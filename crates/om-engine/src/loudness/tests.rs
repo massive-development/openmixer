@@ -480,6 +480,21 @@ fn worker_publishes_the_same_values_as_the_analyser() {
 }
 
 #[test]
+fn audio_fed_right_after_the_first_enable_is_measured() {
+    let (mut tap, control) = Loudness::create();
+    tap.prepare(f64::from(FS));
+    control.enable().expect("worker starts");
+    // No pause: the worker thread has most likely not run yet.
+    tap.process(&[0.25; 1024], &[0.25; 1024]);
+    assert!(
+        wait_until(Duration::from_secs(10), DEFAULT_POLL, || {
+            control.reading().frames_measured == 1024
+        }),
+        "the worker discarded audio fed while it was starting"
+    );
+}
+
+#[test]
 fn reset_through_the_control_clears_the_published_values() {
     let (mut tap, control) = Loudness::create();
     tap.prepare(f64::from(FS));
