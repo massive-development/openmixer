@@ -1,15 +1,22 @@
 //! The app's [`StemHost`]: the model installer (licence answer and verified download), the stem
-//! service, and the mock that stands in for an installed model when `--mock-stems` is given.
+//! service, live stems ([`LiveStems`], ADR 0010), and the mock that stands in for an installed
+//! model when `--mock-stems` is given (offline: `MockSeparator`; live: a `ControlledInference`
+//! with a short fixed delay).
 //!
 //! The model folder and the stem cache sit beside the library file (`models/`, `stems/`). The
 //! manifest is `models/htdemucs.manifest.json`; without it the model is "not installed" and the
 //! page says why. The service is created on first use, once the model is installed (or with the
-//! mock), so an install made in the window takes effect without a restart.
+//! mock), so an install made in the window takes effect without a restart. Live stems start with
+//! [`StemsHost::start_live`] and pick up an install by themselves. Offline jobs wait while a deck
+//! separates live (`crate::offline_hold`). Nothing here downloads outside the installer.
 
 use crate::composition::{
     installed_separator, STEM_MANIFEST_FILE, STEM_SEPARATOR_ID, STEM_SEPARATOR_VERSION,
 };
 use crate::error::AppError;
+use crate::live_setup::{mock_setup, real_setup, LiveSettings, LiveSetup, RateSource};
+use crate::live_stems::LiveStems;
+use crate::offline_hold::HeldSeparator;
 use om_core::jobs::JobHandle;
 use om_stems::{
     clear_stem_cache, InstallState, LazySeparator, MockSeparator, ModelGate, ModelInstaller,
@@ -17,7 +24,9 @@ use om_stems::{
     StemServiceConfig, UrlDownloader, WeightManager, HTDEMUCS_LICENSE_NAME, HTDEMUCS_LICENSE_TEXT,
 };
 use om_ui::settings::{SettingsError, SettingsResult};
-use om_ui::stems::{ModelState, StemHost, StemJob};
+use om_ui::stems::{
+    LiveStemProvider, LiveStemsState, LiveUnavailable, ModelState, StemHost, StemJob,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -40,6 +49,8 @@ pub struct StemsHost {
     auto_prepare: bool,
     /// Every job handed out; cancelled by `clear_cache`.
     jobs: Vec<JobHandle>,
+    live: LiveStems,
+    live_settings: LiveSettings,
 }
 
 impl StemsHost {
@@ -70,35 +81,87 @@ impl StemsHost {
             max_cache_bytes,
             auto_prepare,
             jobs: Vec::new(),
+            live: LiveStems::new(mock_setup()),
+            live_settings: LiveSettings::from_prefs(&om_ui::preferences::StemsPrefs::default()),
         };
-        if mock {
-            return host;
+        if !mock {
+            host.read_manifest();
+            host.live = LiveStems::new(host.live_setup());
         }
-        let Some(folder) = host.folder.clone() else {
-            host.problem = "the library is in memory".into();
-            return host;
+        host
+    }
+
+    /// Reads the manifest beside the library and sets up the installer, or says why not.
+    fn read_manifest(&mut self) {
+        let Some(folder) = self.folder.clone() else {
+            self.problem = "the library is in memory".into();
+            return;
         };
         let models = folder.join(MODEL_DIR);
         let manifest_path = models.join(STEM_MANIFEST_FILE);
         if !manifest_path.is_file() {
-            host.problem = format!("no model manifest at {}", manifest_path.display());
-            return host;
+            self.problem = format!("no model manifest at {}", manifest_path.display());
+            return;
         }
         match std::fs::read_to_string(&manifest_path)
             .map_err(|e| e.to_string())
             .and_then(|json| ModelManifest::from_json(&json).map_err(|e| e.to_string()))
         {
             Ok(manifest) => {
-                host.installer = Some(ModelInstaller::new(
+                self.installer = Some(ModelInstaller::new(
                     manifest.clone(),
                     models,
                     Box::new(UrlDownloader::default()),
                 ));
-                host.manifest = Some(manifest);
+                self.manifest = Some(manifest);
             }
-            Err(error) => host.problem = format!("the model manifest is unreadable: {error}"),
+            Err(error) => self.problem = format!("the model manifest is unreadable: {error}"),
         }
-        host
+    }
+
+    /// The installed model's live setup; without a manifest the gate gives the installer's reason.
+    fn live_setup(&self) -> LiveSetup {
+        let models = self.folder.clone().unwrap_or_default().join(MODEL_DIR);
+        let mut setup = real_setup(models, self.manifest.clone());
+        if self.manifest.is_none() {
+            let problem = self.problem.clone();
+            setup.gate = std::sync::Arc::new(move || {
+                if cfg!(feature = "onnx") {
+                    Err(LiveUnavailable::ModelNotInstalled(problem.clone()))
+                } else {
+                    Err(LiveUnavailable::NoOnnxBuild)
+                }
+            });
+        }
+        setup
+    }
+
+    /// Replaces the live setup (tests: a controlled network, a cache file, a memory size). Call
+    /// before [`Self::start_live`].
+    pub fn with_live_setup(mut self, setup: LiveSetup) -> Self {
+        self.live.stop();
+        self.live = LiveStems::new(setup);
+        self
+    }
+
+    /// Applies the live stems settings: on starts the benchmark and the worker on a setup thread,
+    /// off stops them. `rates` gives the fastest live deck's playback rate for the runtime check.
+    pub fn start_live(&mut self, settings: LiveSettings, rates: Option<RateSource>) {
+        if let Some(rates) = rates {
+            self.live.set_rate_source(rates);
+        }
+        self.live_settings = settings.clone();
+        self.live.apply(settings);
+    }
+
+    /// Live stems as the track loader uses them.
+    pub fn live_provider(&self) -> Arc<dyn LiveStemProvider> {
+        Arc::new(self.live.clone())
+    }
+
+    /// The live stems handle (the offline hold, tests).
+    pub fn live(&self) -> &LiveStems {
+        &self.live
     }
 
     /// The service, when the model is ready now (installed, or the mock). Creates it on first use.
@@ -120,7 +183,7 @@ impl StemsHost {
             .folder
             .clone()
             .ok_or_else(|| AppError::Stems("the library is in memory".into()))?;
-        let (separator, gate) = if self.mock {
+        let (inner, gate) = if self.mock {
             (
                 Arc::new(MockSeparator::new()) as Arc<dyn StemSeparator>,
                 None,
@@ -132,6 +195,7 @@ impl StemsHost {
                 .ok_or_else(|| AppError::Stems(self.problem.clone()))?;
             // The ONNX session is large and slow to build, so it is built by the first job on the
             // worker thread, not here on the UI thread. Until then the model reads as preparing.
+            // It is dropped when the queue runs empty and built again by the next job.
             let native_rate = f64::from(manifest.contract_or_default().sample_rate);
             let model_dir = folder.join(MODEL_DIR);
             let load_manifest = manifest.clone();
@@ -140,7 +204,8 @@ impl StemsHost {
                 STEM_SEPARATOR_VERSION,
                 native_rate,
                 Box::new(move || {
-                    let weights = WeightManager::new(model_dir, Box::new(UrlDownloader::default()));
+                    let weights =
+                        WeightManager::new(model_dir.clone(), Box::new(UrlDownloader::default()));
                     installed_separator(&weights, &load_manifest)
                         .map_err(|e| StemError::Inference(e.to_string()))?
                         .ok_or_else(|| StemError::Inference("the stem model is not ready".into()))
@@ -153,6 +218,11 @@ impl StemsHost {
                 Some(ModelGate::new(manifest, weights)),
             )
         };
+        let live = self.live.clone();
+        let separator: Arc<dyn StemSeparator> = Arc::new(HeldSeparator::new(
+            inner,
+            Arc::new(move || live.holds_offline()),
+        ));
         let service = Arc::new(
             StemService::new(StemServiceConfig {
                 separator,
@@ -287,6 +357,44 @@ impl StemHost for StemsHost {
         self.jobs.retain(|job| !job.is_finished());
         self.jobs.push(handle.clone());
         Ok(handle)
+    }
+
+    fn live_state(&self) -> LiveStemsState {
+        self.live.state()
+    }
+
+    fn set_live(&mut self, on: bool) {
+        self.live_settings.on = on;
+        self.live.apply(self.live_settings.clone());
+    }
+
+    fn set_live_device(&mut self, device: &str) {
+        self.live_settings.device = crate::live_setup::device_from_pref(device);
+        self.live.apply(self.live_settings.clone());
+    }
+
+    fn set_live_tier(&mut self, tier: &str) {
+        self.live_settings.tier = crate::live_setup::tier_from_pref(tier);
+        self.live.apply(self.live_settings.clone());
+    }
+
+    fn live_tiers(&self) -> Vec<String> {
+        self.live.offered_tiers()
+    }
+
+    fn retest_live(&mut self) {
+        self.live.remeasure();
+    }
+
+    fn memory_in_use(&self) -> Option<u64> {
+        crate::live_setup::process_memory()
+    }
+}
+
+impl Drop for StemsHost {
+    /// Live separation stops with the host (the loader's handle then reads as off).
+    fn drop(&mut self) {
+        self.live.stop();
     }
 }
 

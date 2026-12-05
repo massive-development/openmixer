@@ -115,7 +115,7 @@ fn the_exporters_manifest_declares_the_split_contract() {
 fn real_model_matches_demucs() {
     use om_analysis::NullAnalysisContext;
     use om_stems::{
-        HtDemucsPipeline, ModelContract, OrtInference, SliceSource, StemKind, StemSetSink,
+        Device, HtDemucsPipeline, ModelContract, OrtInference, SliceSource, StemKind, StemSetSink,
     };
 
     let Some(path) = std::env::var_os("OPENMIXER_HTDEMUCS_MODEL") else {
@@ -123,8 +123,13 @@ fn real_model_matches_demucs() {
         return;
     };
     let contract = ModelContract::htdemucs_split();
-    let net = OrtInference::load(std::path::Path::new(&path), contract.clone(), None)
-        .expect("the exported graph satisfies the contract");
+    let net = OrtInference::load(
+        std::path::Path::new(&path),
+        contract.clone(),
+        None,
+        Device::Cpu,
+    )
+    .expect("the exported graph satisfies the contract");
     let mut pipeline = HtDemucsPipeline::new(net, contract).expect("pipeline");
 
     let (left, right) = signal();

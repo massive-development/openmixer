@@ -15,10 +15,34 @@ use thiserror::Error;
 /// Schema version written to disk. Files with a higher version are refused.
 ///
 /// History: 1 = audio, midi, library, plugins. 2 adds `stems` (cache cap and auto-prepare). 3 adds
-/// `automix`. 4 adds `record` (mix recording). Each step is additive: an older file has no new section, so it reads with the
-/// defaults and is written back as the current version on the next save. The `plugins` section gained
-/// `clapScan` and `clapWarningAccepted` without a bump: the section is old and both keys are optional.
-pub const PREFERENCES_VERSION: i64 = 4;
+/// `automix`. 4 adds `record` (mix recording). 5 adds live stems to `stems` (`live`, `device`,
+/// `liveTier`; ADR 0010). Each step is additive: an older file has no new section or key, so it
+/// reads with the defaults (live stems on) and is written back as the current version on the next
+/// save. The `plugins` section gained `clapScan` and `clapWarningAccepted` without a bump: the
+/// section is old and both keys are optional.
+pub const PREFERENCES_VERSION: i64 = 5;
+
+/// Compute devices the live stems setting accepts, as stored. `gpu` stands for the platform's GPU
+/// provider; the app maps each name to its device and falls back to CPU when it is not built in.
+pub const STEM_DEVICES: [&str; 7] = ["auto", "cpu", "gpu", "cuda", "rocm", "coreml", "directml"];
+
+/// The stored value of an automatic choice (device or live tier).
+pub const AUTOMATIC: &str = "auto";
+
+/// A device name if it is one of [`STEM_DEVICES`] (any case), else `None`.
+pub fn valid_stem_device(s: &str) -> Option<&'static str> {
+    STEM_DEVICES
+        .iter()
+        .copied()
+        .find(|d| d.eq_ignore_ascii_case(s.trim()))
+}
+
+/// A live tier preference: [`AUTOMATIC`] or a tier id (letters, digits, `.`, `_`, `-`; at most 64).
+pub fn valid_live_tier(s: &str) -> bool {
+    (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
 
 /// What the user answered to the first-run question "scan the standard CLAP folders?". Scanning
 /// loads each plugin library, which runs its code, so nothing outside the plugin folder is scanned
@@ -217,12 +241,20 @@ impl Default for LibraryPrefs {
 pub struct StemsPrefs {
     /// Cap for the stem cache, in GB (1..=1000). Least recently used stems are removed above it.
     pub max_cache_gb: i32,
-    /// Prepare stems for a track automatically. Off by default; loading a track never starts a
-    /// separation on its own, whatever this says.
+    /// Prepare (offline) stems automatically for tracks analysed after the library opened. Off by
+    /// default; loading a track never starts an offline separation, whatever this says.
     pub auto_prepare: bool,
     /// Load a track's cached stems into its deck after the track loads (when the deck is not
-    /// playing). On by default; a track without cached stems loads plain.
+    /// playing). On by default.
     pub auto_load: bool,
+    /// Live (real-time) stems: when a loaded track has no cached stems, separation starts at load
+    /// for that deck while it plays (ADR 0010). On by default; off turns live separation off
+    /// entirely (no benchmark, no model session). Offline auto-prepare is separate.
+    pub live: bool,
+    /// Compute device for live stems, one of [`STEM_DEVICES`]; `auto` by default.
+    pub device: String,
+    /// Live tier: [`AUTOMATIC`] (the benchmark picks) or a tier id, honoured only when it keeps up.
+    pub live_tier: String,
 }
 
 impl Default for StemsPrefs {
@@ -231,6 +263,9 @@ impl Default for StemsPrefs {
             max_cache_gb: 20,
             auto_prepare: false,
             auto_load: true,
+            live: true,
+            device: AUTOMATIC.to_owned(),
+            live_tier: AUTOMATIC.to_owned(),
         }
     }
 }
@@ -389,6 +424,9 @@ impl Preferences {
         stems.insert("maxCacheGb".into(), self.stems.max_cache_gb.into());
         stems.insert("autoPrepare".into(), self.stems.auto_prepare.into());
         stems.insert("autoLoad".into(), self.stems.auto_load.into());
+        stems.insert("live".into(), self.stems.live.into());
+        stems.insert("device".into(), self.stems.device.clone().into());
+        stems.insert("liveTier".into(), self.stems.live_tier.clone().into());
         root.insert("stems".into(), Value::Object(stems));
         let mut automix = Map::new();
         automix.insert("enabled".into(), self.automix.enabled.into());
@@ -540,6 +578,21 @@ fn read_stems(s: &Map<String, Value>, st: &mut StemsPrefs) {
     ) as i32;
     st.auto_prepare = bool_or(s.get("autoPrepare"), st.auto_prepare);
     st.auto_load = bool_or(s.get("autoLoad"), st.auto_load);
+    st.live = bool_or(s.get("live"), st.live);
+    if let Some(device) = s
+        .get("device")
+        .and_then(Value::as_str)
+        .and_then(valid_stem_device)
+    {
+        device.clone_into(&mut st.device);
+    }
+    if let Some(tier) = s
+        .get("liveTier")
+        .and_then(Value::as_str)
+        .filter(|t| valid_live_tier(t))
+    {
+        tier.clone_into(&mut st.live_tier);
+    }
 }
 
 /// Reads the record section. An unknown format falls back to the default, and a folder with a
@@ -630,6 +683,9 @@ mod tests {
                 max_cache_gb: 64,
                 auto_prepare: true,
                 auto_load: false,
+                live: false,
+                device: "gpu".into(),
+                live_tier: "short-segment".into(),
             },
             automix: AutomixPrefs {
                 enabled: true,
@@ -710,8 +766,59 @@ mod tests {
                 max_cache_gb: 20,
                 auto_prepare: false,
                 auto_load: true,
+                live: true,
+                device: "auto".into(),
+                live_tier: "auto".into(),
             }
         );
+    }
+
+    #[test]
+    fn version_four_files_read_with_live_stems_on() {
+        let p = Preferences::from_json(
+            r#"{"version":4,"stems":{"maxCacheGb":7,"autoPrepare":true,"autoLoad":false}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                p.stems.max_cache_gb,
+                p.stems.auto_prepare,
+                p.stems.auto_load
+            ),
+            (7, true, false),
+            "the old keys are kept"
+        );
+        assert!(
+            p.stems.live,
+            "live stems are on by default (owner, 2026-12-04)"
+        );
+        assert_eq!(
+            (p.stems.device.as_str(), p.stems.live_tier.as_str()),
+            ("auto", "auto")
+        );
+        let root: Value = serde_json::from_str(&p.to_json()).unwrap();
+        assert_eq!(root["version"], 5, "written back as the current version");
+        assert_eq!(root["stems"]["live"], true);
+    }
+
+    #[test]
+    fn live_stem_fields_parse_and_hostile_values_fall_back() {
+        let p = Preferences::from_json(
+            r#"{"version":5,"stems":{"live":false,"device":" CUDA ","liveTier":"short-segment"}}"#,
+        )
+        .unwrap();
+        assert!(!p.stems.live);
+        assert_eq!(p.stems.device, "cuda", "stored lower case");
+        assert_eq!(p.stems.live_tier, "short-segment");
+        let p = Preferences::from_json(
+            r#"{"version":5,"stems":{"live":"no","device":"tpu","liveTier":"../x"}}"#,
+        )
+        .unwrap();
+        assert_eq!(p.stems, StemsPrefs::default());
+        assert!(STEM_DEVICES
+            .iter()
+            .all(|d| valid_stem_device(d) == Some(*d)));
+        assert!(valid_live_tier(AUTOMATIC) && !valid_live_tier("") && !valid_live_tier("a b"));
     }
 
     #[test]
@@ -838,7 +945,7 @@ mod tests {
             "[]",
             "{}",
             r#"{"version":0}"#,
-            r#"{"version":5}"#,
+            r#"{"version":6}"#,
             r#"{"version":"1"}"#,
         ] {
             assert!(Preferences::from_json(bad).is_err(), "{bad}");

@@ -27,6 +27,7 @@ pub mod sampler_binding;
 pub mod settings;
 pub mod sidebar;
 pub mod stem_binding;
+pub mod stem_queue;
 pub mod stems;
 pub mod style;
 pub mod theme;

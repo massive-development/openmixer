@@ -235,17 +235,28 @@ impl Playback {
 
     /// True when the held slot holds the playing track's loop start.
     fn slot_usable(&self, sh: &Shared) -> bool {
-        self.current_slot(sh).is_some_and(|s| {
-            s.load_id() == self.playing_load_id
-                && s.start() == self.loop_snap.start
-                && s.stride() == self.stride
+        self.current_slot(sh)
+            .is_some_and(|s| self.holds_loop_start(s))
+    }
+
+    fn holds_loop_start(&self, slot: &PrefetchSlot) -> bool {
+        slot.load_id() == self.playing_load_id
+            && slot.start() == self.loop_snap.start
+            && slot.stride() == self.stride
+    }
+
+    /// True when the decoder published another usable slot for the same loop start than the one
+    /// held (a live stem refill that replaced fallback with separated audio).
+    fn refilled_slot_published(&self, sh: &Shared) -> bool {
+        sh.prefetch.published().is_some_and(|index| {
+            self.slot != Some(index) && self.holds_loop_start(sh.prefetch.slot(index))
         })
     }
 
     /// Switches to the prefetched loop start when the playhead wraps. Falls back to a ring
     /// reposition (not gapless) when no usable slot is published.
     fn enter_loop_slot(&mut self, sh: &Shared) {
-        if !self.slot_usable(sh) {
+        if !self.slot_usable(sh) || self.refilled_slot_published(sh) {
             self.slot = sh.prefetch.acquire();
             if !self.slot_usable(sh) {
                 self.release_slot(sh);

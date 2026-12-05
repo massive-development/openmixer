@@ -490,6 +490,133 @@ fn dj_engine_process_does_not_allocate_in_stem_mode_with_live_stem_changes() {
     );
 }
 
+/// Live stem mode under the guard (metric M6): deck 0 plays live stems inside a loop with
+/// key-lock on while separated segments arrive between blocks, so the decoder refills the loop's
+/// fallback prefetch slot and the audio thread moves to it on a wrap; deck 1 is plain and
+/// key-locked at another rate, FX are on and the stem controls move every block.
+#[test]
+fn dj_engine_process_does_not_allocate_with_a_live_stem_deck() {
+    use crate::callback::AudioCallback;
+    use crate::deck::tests::live_stems::{live_window, publish_segment, stem_set_mix, LIVE_FRAMES};
+    use crate::deck::tests::stems::write_stem_set;
+    use crate::dj_engine::DjEngine;
+    use crate::quantizer::Loop;
+    use om_core::{ParameterRouter, ParameterTarget};
+    use std::time::Duration;
+
+    let fixture = om_testing::fs::TempDir::new("om_engine_live");
+    write_stem_set(fixture.path(), LIVE_FRAMES);
+    let main = fixture.file("main.wav");
+    let mix = stem_set_mix(LIVE_FRAMES);
+    let (engine, mut audio) = DjEngine::new(2);
+    audio.prepare(RATE, BLOCK);
+    let router = ParameterRouter::new();
+    engine.register(&router);
+    for d in 0..2 {
+        engine.deck(d).load(&main).expect("fixture loads");
+    }
+    let window = live_window(4);
+    engine
+        .deck(0)
+        .load_live_stems(&main, window.clone())
+        .expect("live stems load");
+    engine.deck(0).seek(31_000);
+
+    let mut pump = [[0.0_f32; BLOCK]; 4];
+    let mut process = |audio: &mut crate::DjEngineAudio| {
+        let [p0, p1, p2, p3] = &mut pump;
+        let mut outs: [&mut [f32]; 4] = [p0, p1, p2, p3];
+        audio.process(&[], &mut outs);
+    };
+    for (d, at) in [(0, 31_000), (1, 0)] {
+        assert!(
+            wait_until(Duration::from_secs(10), DEFAULT_POLL, || {
+                process(&mut audio);
+                engine.deck(d).position_frames() == at
+                    && engine.deck(d).buffered_frames() >= BLOCK * 4
+            }),
+            "decoder {d} did not buffer in time"
+        );
+    }
+    // Set while no segment is ready, so the slot holds fallback frames.
+    assert!(engine.deck(0).set_loop(Loop {
+        start: 30_000,
+        end: 34_096
+    }));
+    assert!(
+        wait_until(Duration::from_secs(10), DEFAULT_POLL, || engine
+            .deck(0)
+            .is_loop_prefetched()),
+        "loop start was not prefetched"
+    );
+    engine.deck(0).set_keylock(true);
+    engine.deck(1).set_keylock(true);
+    engine.deck(1).set_rate(1.1);
+    for id in ["master.fx0.mix", "ch0.fx1.mix", "ch1.fx2.mix"] {
+        assert!(engine.fx().set_parameter(id, 0.5));
+    }
+    for id in ["master.fx0.enable", "ch0.fx1.enable", "ch1.fx2.enable"] {
+        assert!(engine.fx().set_parameter(id, 1.0));
+    }
+    engine.mixer().set_fader(0, 1.0);
+    engine.mixer().set_fader(1, 1.0);
+    engine.deck(0).play();
+    engine.deck(1).play();
+
+    let mut audible_blocks = 0_usize;
+    for block in 0..BLOCKS {
+        // Worker and control-thread work between blocks: segments arrive, stem controls move.
+        if block == 20 {
+            let before = engine.deck(0).published_prefetch_slot();
+            publish_segment(&window, &mix, 1);
+            assert!(
+                wait_until(Duration::from_secs(10), DEFAULT_POLL, || {
+                    let now = engine.deck(0).published_prefetch_slot();
+                    now.is_some() && now != before
+                }),
+                "the fallback loop slot was not refilled"
+            );
+        }
+        if block == 60 {
+            publish_segment(&window, &mix, 3);
+        }
+        if block == 120 {
+            engine.deck(0).exit_loop();
+        }
+        let t = block as f64;
+        for stem in 0..4 {
+            let phase = t * 0.13 + stem as f64;
+            assert!(
+                router.set_parameter(&format!("stem.0.{stem}.volume"), 0.75 + 0.7 * phase.sin())
+            );
+            assert!(router.set_parameter(&format!("stem.0.{stem}.filter"), (phase * 0.7).sin()));
+        }
+        for d in 0..2 {
+            assert!(
+                wait_until(Duration::from_secs(10), DEFAULT_POLL, || engine
+                    .deck(d)
+                    .buffered_frames()
+                    >= BLOCK * 2),
+                "decoder {d} stalled"
+            );
+        }
+        let [a, b, c, d] = &mut pump;
+        let mut outs: [&mut [f32]; 4] = [a, b, c, d];
+        assert_no_alloc(|| audio.process(&[], &mut outs));
+        assert!(outs[0].iter().all(|v| v.is_finite()));
+        if outs[0].iter().any(|&v| v != 0.0) {
+            audible_blocks += 1;
+        }
+    }
+    let status = engine.deck(0).live_stems();
+    assert!(status.fallback_frames > 0, "{status:?}");
+    assert_eq!(status.hard_switches, 0);
+    assert_eq!(
+        audible_blocks, BLOCKS,
+        "every block should carry master audio"
+    );
+}
+
 /// The sampler under the guard: two playing decks plus all 8 pads triggered every few blocks in
 /// mixed modes, with live gain, pitch and mode changes, gate presses through the router and a pad
 /// sample replaced mid-run. Only `audio.process` runs guarded; assigning runs on the control
@@ -730,4 +857,81 @@ fn rubato_varispeed_with_changing_rates_and_a_loop_wrap_does_not_allocate() {
     }
     assert_eq!(audible, 150, "every block should carry audio");
     assert!(wraps >= 3, "expected loop wraps, saw {wraps}");
+}
+
+/// In-memory track for the live stem reader (its decode is the reader's only I/O).
+struct MemoryTrack(Vec<[f32; 2]>);
+
+impl crate::deck::MixSource for MemoryTrack {
+    fn length_frames(&self) -> i64 {
+        self.0.len() as i64
+    }
+
+    fn read_stereo(&mut self, from: i64, dst: &mut [[f32; 2]]) -> usize {
+        let start = (from.max(0) as usize).min(self.0.len());
+        let n = dst.len().min(self.0.len() - start);
+        dst[..n].copy_from_slice(&self.0[start..start + n]);
+        dst[n..].fill([0.0; 2]);
+        n
+    }
+}
+
+#[test]
+fn live_stems_reader_does_not_allocate() {
+    use crate::deck::{Direction, LiveStemReader, SegmentGrid, StemWake, StemWindow};
+    use std::sync::Arc;
+
+    let mix: Vec<[f32; 2]> = (0..2_000)
+        .map(|n| {
+            let v = (n % 100) as f32 / 100.0;
+            [v, -v]
+        })
+        .collect();
+    let grid = SegmentGrid::new(96, 64, 44_100, 44_100).expect("grid");
+    let window = Arc::new(StemWindow::new(grid, 4, Arc::new(StemWake::new())).expect("window"));
+    // Segments arrive (and evict others) between reads, outside the guard, as a worker would.
+    let publish = |c: u32| {
+        let mut writer = window.begin_write(c).expect("a free slot");
+        let frames: Vec<[f32; 6]> = (grid.start(c)..grid.end(c))
+            .map(|f| {
+                let m = mix[f as usize];
+                [0.5 * m[0], 0.5 * m[1], 0.25 * m[0], 0.25 * m[1], 0.1, -0.1]
+            })
+            .collect();
+        writer.write_frames(0, &frames);
+        writer.publish();
+    };
+    let mut reader =
+        LiveStemReader::with_crossfade(MemoryTrack(mix.clone()), Arc::clone(&window), 64, 8)
+            .expect("reader");
+    let mut out = vec![[0.0_f32; 8]; 100];
+
+    // Forward with stems arriving ahead of the read head: fallback, crossfades, pairs.
+    for block in 0..18_i64 {
+        if block % 2 == 1 {
+            publish(grid.segment_at(block * 100 + 150));
+        }
+        assert_no_alloc(|| {
+            window.publish_want(block * 100, Direction::Forward);
+            reader.read_frames(block * 100, &mut out);
+        });
+    }
+    // A seek, then backward reads (random access in the other direction).
+    reader.set_direction(Direction::Backward);
+    for block in (5..15_i64).rev() {
+        if block % 2 == 0 {
+            publish(grid.segment_at(block * 100 - 150));
+        }
+        assert_no_alloc(|| {
+            if block == 14 {
+                window.publish_reposition(block * 100, Direction::Backward);
+            }
+            reader.read_frames(block * 100, &mut out);
+        });
+    }
+    let stats = reader.stats();
+    assert!(
+        stats.separated_frames > 0 && stats.fallback_frames > 0,
+        "{stats:?}"
+    );
 }

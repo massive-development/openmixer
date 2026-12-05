@@ -102,6 +102,12 @@ pub struct StemsPrefsPage {
     pub auto_prepare: bool,
     /// Load a track's cached stems with it, when the deck is stopped (from the next start).
     pub auto_load: bool,
+    /// Split stems while playing (live stems, ADR 0010); on by default.
+    pub live: bool,
+    /// The live stems compute device: one of `om_ui::preferences::STEM_DEVICES`.
+    pub device: String,
+    /// The live stems quality: `auto` or a tier id.
+    pub live_tier: String,
 }
 
 /// One edit of the stems preferences.
@@ -111,6 +117,9 @@ pub enum StemsPrefsChange {
     MaxCacheGb(i32),
     AutoPrepare(bool),
     AutoLoad(bool),
+    Live(bool),
+    Device(String),
+    LiveTier(String),
 }
 
 /// What an appearance edit leaves the window to apply: the page, the theme's CSS and each deck's
@@ -263,6 +272,20 @@ mod tests {
         let c: StemsPrefsChange =
             serde_json::from_str(r#"{"field":"autoPrepare","value":true}"#).unwrap();
         assert_eq!(c, StemsPrefsChange::AutoPrepare(true));
+        let c: StemsPrefsChange =
+            serde_json::from_str(r#"{"field":"live","value":false}"#).unwrap();
+        assert_eq!(c, StemsPrefsChange::Live(false));
+        let c: StemsPrefsChange =
+            serde_json::from_str(r#"{"field":"device","value":"cpu"}"#).unwrap();
+        assert_eq!(c, StemsPrefsChange::Device("cpu".into()));
+        let c: StemsPrefsChange =
+            serde_json::from_str(r#"{"field":"liveTier","value":"full"}"#).unwrap();
+        assert_eq!(c, StemsPrefsChange::LiveTier("full".into()));
+        assert!(
+            serde_json::from_str::<StemsPrefsChange>(r#"{"field":"live","value":"yes"}"#).is_err()
+        );
+        let page = serde_json::to_string(&StemsPrefsPage::default()).unwrap();
+        assert!(page.contains("\"liveTier\":\"\"") && page.contains("\"live\":false"));
     }
 
     #[test]

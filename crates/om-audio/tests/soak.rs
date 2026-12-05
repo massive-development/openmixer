@@ -6,7 +6,8 @@
 //! - no NaN or Inf and no overflow (|sample| > 4) on the outputs;
 //! - at most 5 xruns (callbacks over the buffer's time budget);
 //! - no steady-state deck underruns (settle windows after seeks, loops, hotcues and key-lock);
-//! - a sane latency monitor (callbacks ran at the configured rate, stats are finite).
+//! - a sane latency monitor (callbacks ran at the configured rate, stats are finite);
+//! - with live stems, the deck played separated audio from the separation worker.
 //!
 //! The device is `MockAudioDevice`: nothing is rendered to a sound card, and the tracks are only
 //! ever read by the engine. Run the short soak with `cargo test -p om-audio --test soak`, the
@@ -22,6 +23,10 @@ mod tone;
 use checker::{OutputChecker, OutputReport};
 use om_audio::{AudioDevice, DjEngine, LatencyStats, MockAudioDevice};
 use om_core::{ParameterRouter, ParameterTarget};
+use om_engine::deck::LiveStemReport;
+use om_stems::{
+    ControlledInference, Latency, LiveServiceStats, LiveStemConfig, LiveStemService, ModelContract,
+};
 use om_testing::fs::TempDir;
 use scenario::{ActionCounts, Scenario, CONTROL_PERIOD};
 use std::time::{Duration, Instant};
@@ -34,6 +39,16 @@ const MAX_XRUNS: u64 = 5;
 /// Underrun budget.
 const MAX_STEADY_UNDERRUNS: u32 = 0;
 
+/// What deck 0 plays from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stems {
+    Off,
+    /// A generated four-stem set on disk.
+    Files,
+    /// Stems separated while it plays, by the live worker on a stand-in network.
+    Live,
+}
+
 struct Outcome {
     seconds: u32,
     latency: LatencyStats,
@@ -44,6 +59,8 @@ struct Outcome {
     sampler_dropped: u64,
     /// Frames written by the mid-run recordings, and frames the recorder dropped.
     recorded: Option<(u64, u64)>,
+    /// Deck 0's live stem status and the worker's counters, with live stems.
+    live: Option<(LiveStemReport, LiveServiceStats)>,
 }
 
 impl Outcome {
@@ -108,6 +125,13 @@ impl Outcome {
                 failed.push(format!("the recorder dropped {dropped} frames"));
             }
         }
+        if let Some((report, stats)) = &self.live {
+            if report.separated_frames == 0 {
+                failed.push(format!(
+                    "the live deck never played separated stems: {report:?}, {stats:?}"
+                ));
+            }
+        }
         failed
     }
 
@@ -143,13 +167,37 @@ impl Outcome {
             "soak: steady-state deck underruns={}, non-finite={}, overflow={}, peak={:.3}",
             self.steady_underruns, self.output.non_finite, self.output.overflow, self.output.peak
         );
+        if let Some((report, stats)) = &self.live {
+            println!(
+                "soak: live stems separated-frames={} fallback-frames={} hard-switches={} segments={} stopped-runs={} dropped={}",
+                report.separated_frames,
+                report.fallback_frames,
+                report.hard_switches,
+                stats.separated,
+                stats.stopped_runs,
+                stats.dropped
+            );
+        }
     }
 }
 
+/// The live separation worker on a stand-in network: 20 ms per segment of 1.5 s, at the model's
+/// 44.1 kHz against the soak's 48 kHz, so every segment is resampled both ways.
+fn live_service() -> LiveStemService {
+    let (network, _) = ControlledInference::new(Latency::Delay(Duration::from_millis(20)));
+    let contract = ModelContract {
+        segment_samples: 65_536,
+        ..ModelContract::htdemucs()
+    };
+    LiveStemService::start(move || Ok(network), contract, LiveStemConfig::default())
+}
+
 /// Runs the scripted soak for `seconds` of paced (wall-clock) time and returns the outcome. With
-/// `stems`, deck 0 plays from a generated four-stem set and the scripted DJ works its stem controls.
-fn run_soak(seconds: u32, stems: bool, record: bool) -> Outcome {
+/// `stems`, deck 0 plays from a generated four-stem set (on disk, or separated live from its mix)
+/// and the scripted DJ works its stem controls.
+fn run_soak(seconds: u32, stems: Stems, record: bool) -> Outcome {
     let dir = TempDir::new("openmixer_soak");
+    let service = (stems == Stems::Live).then(live_service);
     let (engine, audio) = DjEngine::new(2);
     let router = ParameterRouter::new();
     engine.register(&router);
@@ -158,15 +206,24 @@ fn run_soak(seconds: u32, stems: bool, record: bool) -> Outcome {
 
     for d in 0..engine.num_decks() {
         let hz = 220.0 * (d + 1) as f64;
-        if stems && d == 0 {
+        if stems != Stems::Off && d == 0 {
             let stem_dir = dir.file("stems");
             std::fs::create_dir_all(&stem_dir).expect("soak: stem dir");
             let main = tone::write_stem_set(&stem_dir, hz, TONE_SECONDS, RATE);
             engine.deck(d).load(&main).expect("soak: load stem mix");
-            engine
-                .deck(d)
-                .load_stems(&stem_dir)
-                .expect("soak: load stems");
+            match &service {
+                None => engine
+                    .deck(d)
+                    .load_stems(&stem_dir)
+                    .expect("soak: load stems"),
+                Some(service) => {
+                    let live = service.register(&main).expect("soak: register live stems");
+                    engine
+                        .deck(d)
+                        .load_live_stems(&main, live.window)
+                        .expect("soak: load live stems");
+                }
+            }
         } else {
             let file = dir.file(&format!("tone{d}.wav"));
             tone::write_tone(&file, hz, TONE_SECONDS, RATE);
@@ -179,7 +236,7 @@ fn run_soak(seconds: u32, stems: bool, record: bool) -> Outcome {
     device.start(Box::new(checked)).expect("soak: start device");
     device.start_realtime();
 
-    let mut scenario = Scenario::new(&engine, &router, stems);
+    let mut scenario = Scenario::new(&engine, &router, stems != Stems::Off);
     let start = Instant::now();
     let mut last_tick = Duration::ZERO;
     scenario.begin(0);
@@ -233,6 +290,7 @@ fn run_soak(seconds: u32, stems: bool, record: bool) -> Outcome {
         counts: scenario.counts(),
         sampler_dropped: engine.sampler().dropped_commands(),
         recorded: record.then_some((recorded, dropped)),
+        live: service.map(|s| (engine.deck(0).live_stems(), s.stats())),
     }
 }
 
@@ -250,12 +308,12 @@ fn xruns_pass(first: u64, retry: Option<u64>) -> bool {
 /// Runs the soak. Non-finite samples, overflow and steady-state underruns fail on the first run
 /// (zero tolerance). Over the xrun budget, the soak runs once more and fails only if that run is
 /// over the budget too. Each run prints its own xruns and worst callback time.
-fn check(seconds: u32, stems: bool, record: bool) {
+fn check(seconds: u32, stems: Stems, record: bool) {
     let _turn = ONE_SOAK_AT_A_TIME
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let first = run_soak(seconds, stems, record);
-    if stems {
+    if stems != Stems::Off {
         assert!(
             first.counts.stem_changes > 0,
             "the stem soak never touched a stem mute"
@@ -299,26 +357,34 @@ fn an_over_budget_first_run_passes_only_if_the_retry_is_within_budget() {
 /// 30 s of paced simulated mix. Roughly 30 s of wall time.
 #[test]
 fn soak_short() {
-    check(30, false, false);
+    check(30, Stems::Off, false);
 }
 
 /// The same 30 s soak with deck 0 in stem mode and the scripted DJ moving stem volumes, filters
 /// and mutes. Same xrun and underrun budgets.
 #[test]
 fn soak_short_with_stems() {
-    check(30, true, false);
+    check(30, Stems::Files, false);
+}
+
+/// The 30 s stem soak with deck 0's stems separated while it plays (metric M6 of the real-time
+/// stems design): the live worker on a stand-in network follows the scripted seeks, loops and
+/// hotcues. Same xrun and underrun budgets; the deck must have played separated audio.
+#[test]
+fn soak_short_with_live_stems() {
+    check(30, Stems::Live, false);
 }
 
 /// The 30 s soak with two mix recordings started and stopped mid-run (into a temp dir). Same xrun
 /// and underrun budgets; the recorder must drop no frames.
 #[test]
 fn soak_short_with_recording_cycle() {
-    check(30, false, true);
+    check(30, Stems::Off, true);
 }
 
 /// The 10-minute paced-mix soak gate. Takes 10 minutes of wall time.
 #[test]
 #[ignore = "10-minute soak: cargo test -p om-audio --test soak -- --ignored --nocapture"]
 fn soak_10min() {
-    check(600, false, false);
+    check(600, Stems::Off, false);
 }

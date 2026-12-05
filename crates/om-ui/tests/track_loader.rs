@@ -767,3 +767,213 @@ fn a_format_one_waveform_shows_a_silhouette_and_rebuilds_with_the_spectrum() {
         "the rebuilt waveform replaces it"
     );
 }
+
+/// Live stems the loader sees: a state the test sets, and every register and unregister.
+struct FakeLive {
+    state: std::sync::Mutex<om_ui::stems::LiveStemsState>,
+    registered: std::sync::Mutex<Vec<(u64, std::path::PathBuf)>>,
+    unregistered: std::sync::Mutex<Vec<u64>>,
+}
+
+impl FakeLive {
+    fn new(state: om_ui::stems::LiveStemsState) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            state: std::sync::Mutex::new(state),
+            registered: std::sync::Mutex::new(Vec::new()),
+            unregistered: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
+    fn set(&self, state: om_ui::stems::LiveStemsState) {
+        *self.state.lock().unwrap() = state;
+    }
+
+    fn registered(&self) -> Vec<u64> {
+        self.registered
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.0)
+            .collect()
+    }
+
+    fn unregistered(&self) -> Vec<u64> {
+        self.unregistered.lock().unwrap().clone()
+    }
+}
+
+fn ready() -> om_ui::stems::LiveStemsState {
+    om_ui::stems::LiveStemsState::Ready(om_ui::stems::LiveStemsReady {
+        tier: "full".into(),
+        device: "cpu".into(),
+        t_ms: 40.0,
+        expected_gap_ms: 290.0,
+        asleep: false,
+        notes: Vec::new(),
+    })
+}
+
+impl om_ui::stems::LiveStemProvider for FakeLive {
+    fn state(&self) -> om_ui::stems::LiveStemsState {
+        self.state.lock().unwrap().clone()
+    }
+
+    fn register(&self, track: &std::path::Path) -> Result<om_ui::stems::LiveRegistration, String> {
+        let state = self.state();
+        if !state.is_ready() {
+            return Err(state.line());
+        }
+        use om_engine::deck::{SegmentGrid, StemWake, StemWindow};
+        let grid = SegmentGrid::new(8_192, 6_144, 44_100, 44_100).map_err(|e| e.to_string())?;
+        let window = StemWindow::new(grid, 2, std::sync::Arc::new(StemWake::new()))
+            .map_err(|e| e.to_string())?;
+        let mut registered = self.registered.lock().unwrap();
+        let id = registered.len() as u64 + 1;
+        registered.push((id, track.to_owned()));
+        Ok(om_ui::stems::LiveRegistration {
+            id,
+            window: std::sync::Arc::new(window),
+        })
+    }
+
+    fn unregister(&self, id: u64) {
+        self.unregistered.lock().unwrap().push(id);
+    }
+}
+
+fn with_live(rig: &mut LoaderRig, live: &std::sync::Arc<FakeLive>) {
+    let provider: std::sync::Arc<dyn om_ui::stems::LiveStemProvider> = live.clone();
+    rig.loader.configure_live(Some(provider));
+}
+
+#[test]
+fn a_track_without_cached_stems_gets_live_stems_when_they_are_ready() {
+    let mut rig = LoaderRig::new();
+    let track = rig.add_file("song.wav", "8A", true);
+    rig.loader
+        .configure_stems(source(rig.dir.path().join("stems")), true, None);
+    let live = FakeLive::new(ready());
+    with_live(&mut rig, &live);
+    rig.load(0, track).expect("loads");
+    assert_eq!(live.registered(), [1]);
+    assert_eq!(rig.loader.live_id(0), Some(1));
+    assert!(rig.engine.deck(0).has_stems());
+    assert_ne!(
+        rig.engine.deck(0).live_stems().state,
+        om_core::LiveStemState::Off,
+        "the deck plays live stems (pending until the window fills)"
+    );
+    assert_eq!(rig.loader.stem_note(0), None);
+}
+
+#[test]
+fn cached_stems_win_over_live_stems() {
+    let mut rig = LoaderRig::new();
+    let track = rig.add_file("song.wav", "8A", true);
+    let root = cache_stems(&rig, track, false);
+    rig.loader.configure_stems(source(root), true, None);
+    let live = FakeLive::new(ready());
+    with_live(&mut rig, &live);
+    rig.load(0, track).expect("loads");
+    assert!(rig.engine.deck(0).has_stems());
+    assert!(
+        live.registered().is_empty(),
+        "a cached track never separates live"
+    );
+    assert_eq!(rig.loader.live_id(0), None);
+}
+
+#[test]
+fn unavailable_or_off_live_stems_load_the_plain_track() {
+    use om_ui::stems::{LiveStemsState, LiveUnavailable};
+    let mut rig = LoaderRig::new();
+    let track = rig.add_file("song.wav", "8A", true);
+    let live = FakeLive::new(LiveStemsState::Unavailable(
+        LiveUnavailable::LicenceNotAccepted,
+    ));
+    with_live(&mut rig, &live);
+    rig.load(0, track).expect("loads");
+    assert!(!rig.engine.deck(0).has_stems());
+    let note = rig.loader.stem_note(0).expect("a note").to_owned();
+    assert!(
+        note.starts_with("Live stems unavailable: the model licence")
+            && note.ends_with("playing the plain track"),
+        "{note}"
+    );
+    live.set(LiveStemsState::Off);
+    rig.load(1, track).expect("loads");
+    assert!(!rig.engine.deck(1).has_stems());
+    assert_eq!(rig.loader.stem_note(1), None, "off by choice says nothing");
+    assert!(live.registered().is_empty());
+}
+
+#[test]
+fn a_track_loaded_while_live_stems_start_gets_them_once_ready_if_stopped() {
+    use om_ui::stems::LiveStemsState;
+    let mut rig = LoaderRig::new();
+    let track = rig.add_file("song.wav", "8A", true);
+    let live = FakeLive::new(LiveStemsState::Starting);
+    with_live(&mut rig, &live);
+    rig.load(0, track).expect("loads");
+    assert!(rig
+        .loader
+        .stem_note(0)
+        .is_some_and(|n| n.starts_with("live stems are starting")));
+    rig.loader.pump(&rig.engine, &rig.services);
+    assert!(live.registered().is_empty(), "still starting");
+    live.set(ready());
+    rig.engine.deck(0).play();
+    rig.loader.pump(&rig.engine, &rig.services);
+    assert!(
+        live.registered().is_empty(),
+        "a playing deck does not switch mode"
+    );
+    rig.engine.deck(0).pause();
+    rig.loader.pump(&rig.engine, &rig.services);
+    assert_eq!(live.registered(), [1]);
+    assert!(rig.engine.deck(0).has_stems());
+    assert_eq!(rig.loader.stem_note(0), None);
+}
+
+#[test]
+fn loading_another_track_or_switching_stems_off_unregisters_the_live_deck() {
+    let mut rig = LoaderRig::new();
+    let first = rig.add_file("a.wav", "8A", true);
+    let second = rig.add_file("b.wav", "8A", true);
+    let live = FakeLive::new(ready());
+    with_live(&mut rig, &live);
+    rig.load(0, first).expect("loads");
+    rig.load(0, second).expect("loads");
+    assert_eq!(live.registered(), [1, 2]);
+    assert_eq!(live.unregistered(), [1], "the old track's separation stops");
+    assert_eq!(rig.loader.live_id(0), Some(2));
+    let on = rig
+        .loader
+        .toggle_stems(&rig.engine, &rig.services, 0)
+        .expect("stops");
+    assert!(!on && !rig.engine.deck(0).has_stems());
+    assert_eq!(live.unregistered(), [1, 2]);
+    assert_eq!(rig.loader.live_id(0), None);
+    let on = rig
+        .loader
+        .toggle_stems(&rig.engine, &rig.services, 0)
+        .expect("live again");
+    assert!(on && rig.engine.deck(0).has_stems());
+    assert_eq!(live.registered(), [1, 2, 3]);
+}
+
+#[test]
+fn a_failed_load_keeps_the_live_deck_registered() {
+    let mut rig = LoaderRig::new();
+    let first = rig.add_file("a.wav", "8A", true);
+    let missing = rig.add_file("gone.wav", "8A", false);
+    let live = FakeLive::new(ready());
+    with_live(&mut rig, &live);
+    rig.load(0, first).expect("loads");
+    assert!(rig.load(0, missing).is_err());
+    assert!(
+        live.unregistered().is_empty(),
+        "the deck still plays the first track"
+    );
+    assert_eq!(rig.loader.live_id(0), Some(1));
+}
