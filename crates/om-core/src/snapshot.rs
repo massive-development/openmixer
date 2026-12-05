@@ -71,6 +71,24 @@ pub struct DeckSnapshot {
     pub loop_start: i64,
     pub loop_end: i64,
     pub hotcues: [Option<i64>; HOTCUES_PER_DECK as usize],
+    /// Live stem separation on this deck. `Off` while the deck plays a plain file or file stems.
+    pub stems_live: LiveStemState,
+}
+
+/// Where a deck's live stem separation stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LiveStemState {
+    /// No live separation: a plain file or prepared stem files.
+    #[default]
+    Off,
+    /// Live stems are attached but the decoder is producing the fallback (a quarter of the mix
+    /// per stem) until separated audio is ready.
+    Pending,
+    /// The decoder is producing separated stems.
+    Ready,
+    /// Live stems were wanted but cannot run. The engine never reports this itself; the app
+    /// overlays it when it knows why.
+    Unavailable,
 }
 
 impl DeckSnapshot {

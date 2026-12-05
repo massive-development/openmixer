@@ -4,7 +4,9 @@
 
 use crate::gui_tauri_devices::Devices;
 use om_ui::preferences::RECORD_FORMATS;
-use om_ui::preferences::{AutomixPrefs, Preferences, MAX_BPM_GAP_PERCENT};
+use om_ui::preferences::{
+    valid_live_tier, valid_stem_device, AutomixPrefs, Preferences, MAX_BPM_GAP_PERCENT,
+};
 use om_ui::settings::{
     length_label, stats_text, AppearanceSettingsPage, AudioSettingsModel, AudioSettingsPage,
     AutomixSettingsPage, QueueChoice, RecordSettingsPage, SettingsResult, StemsSettingsPage,
@@ -221,6 +223,9 @@ impl SettingsHost for TauriSettings {
             max_cache_limit: StemsSettingsPage::MAX_CACHE_GB,
             auto_prepare: stems.auto_prepare,
             auto_load: stems.auto_load,
+            live: stems.live,
+            device: stems.device.clone(),
+            live_tier: stems.live_tier.clone(),
         }
     }
 
@@ -236,6 +241,20 @@ impl SettingsHost for TauriSettings {
             }
             StemsPrefsChange::AutoLoad(on) => {
                 std::mem::replace(&mut composition.prefs.stems.auto_load, on) != on
+            }
+            StemsPrefsChange::Live(on) => {
+                std::mem::replace(&mut composition.prefs.stems.live, on) != on
+            }
+            StemsPrefsChange::Device(name) => {
+                let device = valid_stem_device(&name)
+                    .ok_or_else(|| format!("unknown stems device: {name}"))?;
+                std::mem::replace(&mut composition.prefs.stems.device, device.to_owned()) != device
+            }
+            StemsPrefsChange::LiveTier(tier) => {
+                if !valid_live_tier(&tier) {
+                    return Err(format!("unknown stems quality: {tier}"));
+                }
+                std::mem::replace(&mut composition.prefs.stems.live_tier, tier.clone()) != tier
             }
         };
         if changed {

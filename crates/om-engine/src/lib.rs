@@ -48,5 +48,5 @@ pub use recorder::{
 };
 pub use sampler::{PadMode, Sample, SampleRegistry, SamplerAudio, SamplerControl, SamplerError};
 pub use stage::{ProcessStage, StageChain, StageInsert, INTERFACE_VERSION, MAX_STAGES};
-pub use stem_control::{EngineCommands, StemSetRegistry};
+pub use stem_control::{EngineCommands, StemSetEntry, StemSetRegistry};
 pub use sync::{Sync, SyncMode};

@@ -32,4 +32,5 @@ realtime-dbus = ["cpal/realtime-dbus"]
 
 [dev-dependencies]
 om-core.workspace = true
+om-stems.workspace = true
 om-testing.workspace = true

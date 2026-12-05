@@ -22,6 +22,7 @@ use crate::ShellTheme;
 use om_core::ParameterRouter;
 use om_engine::DjEngine;
 use om_ui::binding::MixerBinding;
+use om_ui::stem_queue::StemChange;
 use om_ui_bridge::{dispatch_control, slice_controls, FILL, MIN_HALF_PX, PLAYED_BRIGHTNESS};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -357,7 +358,7 @@ pub fn stem_volume(
 ) -> Result<(), String> {
     state
         .instruments
-        .stem_write(deck, |b| b.set_volume(stem, gain))
+        .stem_change(deck, StemChange::Volume { stem, gain })
 }
 
 /// Sets one stem's sweep filter, -1 (low-pass) to +1 (high-pass).
@@ -370,25 +371,29 @@ pub fn stem_filter(
 ) -> Result<(), String> {
     state
         .instruments
-        .stem_write(deck, |b| b.set_filter(stem, position))
+        .stem_change(deck, StemChange::Filter { stem, position })
 }
 
-/// Flips one stem's mute.
+/// Flips one stem's mute. Changes made while live stems separate wait until they are ready.
 #[tauri::command]
 pub fn stem_mute(deck: usize, stem: usize, state: State<'_, ShellState>) -> Result<(), String> {
-    state.instruments.stem_write(deck, |b| b.toggle_mute(stem))
+    state
+        .instruments
+        .stem_change(deck, StemChange::ToggleMute { stem })
 }
 
 /// Solos one stem, or ends the solo when it already is the one.
 #[tauri::command]
 pub fn stem_solo(deck: usize, stem: usize, state: State<'_, ShellState>) -> Result<(), String> {
-    state.instruments.stem_write(deck, |b| b.solo(stem))
+    state
+        .instruments
+        .stem_change(deck, StemChange::Solo { stem })
 }
 
 /// Unmutes every stem at unity gain with the filters off.
 #[tauri::command]
 pub fn stem_all_on(deck: usize, state: State<'_, ShellState>) -> Result<(), String> {
-    state.instruments.stem_write(deck, |b| b.all_on())
+    state.instruments.stem_change(deck, StemChange::AllOn)
 }
 
 /// 'Load stems' / 'Stems off' for the deck's track; the control thread runs it within a tick.

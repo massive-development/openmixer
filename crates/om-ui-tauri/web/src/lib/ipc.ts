@@ -85,7 +85,7 @@ export interface DeckInfo {
   spectral: boolean;
   levels: PeakLevel[];
   hotcues: (number | null)[];
-  /** Counts every change to the deck: track, waveform, hot cues. */
+  /** Counts every change to the deck: track, waveform, hot cues, structure. */
   generation: number;
   /** Counts waveform changes only; the peaks are fetched again only when it moves. */
   peaksGeneration: number;
@@ -353,14 +353,52 @@ export interface Stem {
   volume: number;
   /** -1 low-pass to +1 high-pass, 0 off. */
   filter: number;
-  /** How loud the stem sounds, 0..1. */
+  /** How loud the stem sounds now, 0..1. */
   level: number;
+  /** What waits for the deck's live stems to be ready; the values above already show it. */
+  queued: QueuedStem;
+}
+
+/** A stem change made while live stems separate, applied once they are ready. */
+export interface QueuedStem {
+  /** The mute it will get; null when none waits. */
+  mute: boolean | null;
+  /** A solo press: true plays it alone, false ends its solo; null when none waits. */
+  solo: boolean | null;
+  volume: boolean;
+  filter: boolean;
+  allOn: boolean;
+}
+
+/** Why live stems cannot run, as the shell names it. */
+export type LiveReason =
+  | 'noOnnxBuild'
+  | 'modelNotInstalled'
+  | 'licenceNotAccepted'
+  | 'belowMinimumMemory'
+  | 'tooSlow'
+  | 'failed';
+
+/**
+ * A deck's live stems: `off` (turned off), `starting` (measuring this computer), `idle` (ready,
+ * this deck not separating), `separating` (playing the full mix until stems are ready), `ready`
+ * (playing from live stems) or `unavailable`.
+ */
+export interface LiveDeck {
+  state: 'off' | 'starting' | 'idle' | 'separating' | 'ready' | 'unavailable';
+  reason: LiveReason | null;
+  /** While separating: about how long until stems, in ms; null when there is no estimate. */
+  readyInMs: number | null;
+  /** While separating: the whole expected wait, in ms. */
+  gapMs: number | null;
 }
 
 /** A deck's stems: whether it plays from them and what the track's separation is doing. */
 export interface StemsState {
   deck: number;
+  /** The deck plays from stems: prepared files, or live stems (also while they separate). */
   live: boolean;
+  liveStems: LiveDeck;
   /** The loaded track has a complete cached set to load. */
   cached: boolean;
   /** The track can be separated (a stem host and a library track). */
@@ -370,6 +408,8 @@ export interface StemsState {
   preparing: number | null;
   /** Why the last stems action did not happen. */
   note: string | null;
+  /** Why the track's stems did not load with it. */
+  loaderNote: string | null;
   stems: Stem[];
   maxVolume: number;
   filterDetent: number;
@@ -555,13 +595,55 @@ export interface StemsPrefs {
   maxCacheLimit: number;
   autoPrepare: boolean;
   autoLoad: boolean;
+  /** Split stems while playing. */
+  live: boolean;
+  /** The processor id, one of `host.live.devices`. */
+  device: string;
+  /** The quality id, one of `host.live.tiers`. */
+  liveTier: string;
 }
 
 /** One edit of the stems preferences. */
 export type StemsPrefsChange =
   | { field: 'maxCacheGb'; value: number }
   | { field: 'autoPrepare'; value: boolean }
-  | { field: 'autoLoad'; value: boolean };
+  | { field: 'autoLoad'; value: boolean }
+  | { field: 'live'; value: boolean }
+  | { field: 'device'; value: string }
+  | { field: 'liveTier'; value: string };
+
+/** One processor or quality choice; `note` says why it cannot be picked. */
+export interface LiveChoice {
+  id: string;
+  label: string;
+  available: boolean;
+  note: string | null;
+}
+
+/** Live stems running, for the settings line. */
+export interface LiveReady {
+  /** `full quality`. */
+  quality: string;
+  /** `CPU`. */
+  processor: string;
+  segmentMs: number;
+  gapMs: number;
+  /** Things the host has to say, in its words. */
+  notes: string[];
+}
+
+/** Live stems for the settings page. */
+export interface LiveFacts {
+  state: 'off' | 'starting' | 'ready' | 'unavailable';
+  reason: LiveReason | null;
+  /** The host's own words for the reason. */
+  detail: string | null;
+  ready: LiveReady | null;
+  /** The whole app's memory (`3.8 GB`); null when the host cannot tell. */
+  memory: string | null;
+  devices: LiveChoice[];
+  tiers: LiveChoice[];
+}
 
 /** What the stem host reports: the model, its licence and the cache. */
 export interface StemsHostFacts {
@@ -576,6 +658,7 @@ export interface StemsHostFacts {
   cacheBytes: number;
   /** Separations queued or running. */
   inFlight: number;
+  live: LiveFacts;
 }
 
 /** The stems settings page. */
@@ -592,5 +675,7 @@ export const stemsSettingsChange = (change: StemsPrefsChange): Promise<StemsPage
 /** The user accepted the licence: the model download starts. */
 export const stemsAcceptDownload = (): Promise<void> => invoke<void>('stems_accept_download');
 export const stemsCancelDownload = (): Promise<void> => invoke<void>('stems_cancel_download');
+/** Measures how fast live stems run here again, past the stored result; the page afterwards. */
+export const stemsLiveRetest = (): Promise<StemsPage> => invoke<StemsPage>('stems_live_retest');
 /** Removes every stem set; how many went. */
 export const stemsClearCache = (): Promise<number> => invoke<number>('stems_clear_cache');

@@ -1,10 +1,11 @@
 //! The stems section of the library page: the model state and its licence, the cache size and cap,
-//! the auto-prepare preference and clearing the cache. Downloads go through the [`StemHost`], and
-//! only after [`StemsSettingsPage::accept_and_download`] (the user's acceptance).
+//! the auto-prepare preference, clearing the cache, and the live stems settings (on/off, compute
+//! device, tier) with their state and the choices the Tauri page offers. Downloads go through the
+//! [`StemHost`], and only after [`StemsSettingsPage::accept_and_download`] (the user's acceptance).
 
 use super::{set_if_changed, SettingsResult};
-use crate::preferences::Preferences;
-use crate::stems::{ModelState, StemHost};
+use crate::preferences::{valid_live_tier, valid_stem_device, Preferences, STEM_DEVICES};
+use crate::stems::{LiveStemsState, ModelState, StemHost};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -67,6 +68,70 @@ impl<'a> StemsSettingsPage<'a> {
         changed
     }
 
+    /// Live stems on (the default) or off.
+    pub fn live(&self) -> bool {
+        self.prefs.stems.live
+    }
+
+    /// Stored, and pushed to the host: on starts the benchmark and the worker, off drops them.
+    pub fn set_live(&mut self, on: bool) -> bool {
+        let changed = set_if_changed(&mut self.prefs.stems.live, on);
+        if changed {
+            self.host.set_live(on);
+        }
+        changed
+    }
+
+    /// The live stems compute device, one of [`STEM_DEVICES`].
+    pub fn live_device(&self) -> &str {
+        &self.prefs.stems.device
+    }
+
+    /// The device choices, as stored ([`STEM_DEVICES`]).
+    pub fn live_devices(&self) -> &'static [&'static str] {
+        &STEM_DEVICES
+    }
+
+    /// Stored and pushed to the host, which measures again on the new device. An unknown name is
+    /// refused (returns false, nothing changes).
+    pub fn set_live_device(&mut self, device: &str) -> bool {
+        let Some(device) = valid_stem_device(device) else {
+            return false;
+        };
+        let changed = set_if_changed(&mut self.prefs.stems.device, device.to_owned());
+        if changed {
+            self.host.set_live_device(device);
+        }
+        changed
+    }
+
+    /// The live tier preference: `auto` or a tier id.
+    pub fn live_tier(&self) -> &str {
+        &self.prefs.stems.live_tier
+    }
+
+    /// Tiers on offer here, best first; `auto` is always allowed too.
+    pub fn live_tiers(&self) -> Vec<String> {
+        self.host.live_tiers()
+    }
+
+    /// Stored and pushed to the host (used from the next track load). A malformed id is refused.
+    pub fn set_live_tier(&mut self, tier: &str) -> bool {
+        if !valid_live_tier(tier) {
+            return false;
+        }
+        let changed = set_if_changed(&mut self.prefs.stems.live_tier, tier.to_owned());
+        if changed {
+            self.host.set_live_tier(tier);
+        }
+        changed
+    }
+
+    /// Where live stems stand (off, starting, ready, or unavailable with the reason).
+    pub fn live_state(&self) -> LiveStemsState {
+        self.host.live_state()
+    }
+
     /// Bytes the cache holds now.
     pub fn cache_bytes(&self) -> u64 {
         self.host.cache_bytes()
@@ -93,6 +158,96 @@ impl<'a> StemsSettingsPage<'a> {
     }
 }
 
+/// One choice of the live stems device or quality select: the stored id, its words, whether it
+/// can be picked here, and why not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveChoice {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub available: bool,
+    pub note: Option<&'static str>,
+}
+
+/// Why a graphics device cannot be picked: no execution provider is built in yet (ADR 0010).
+pub const GPU_NOTE: &str = "Graphics card options need a build that supports them.";
+/// Why a tier without a hosted model cannot be picked.
+pub const UNHOSTED_NOTE: &str = "not available yet";
+
+/// Words for each of [`STEM_DEVICES`], in that order.
+const DEVICE_LABELS: [(&str, &str); 7] = [
+    ("auto", "Automatic"),
+    ("cpu", "CPU"),
+    ("gpu", "Graphics card"),
+    ("cuda", "CUDA (NVIDIA)"),
+    ("rocm", "ROCm (AMD)"),
+    ("coreml", "Core ML (Apple)"),
+    ("directml", "DirectML (Windows)"),
+];
+
+/// The quality ladder the page names: the select's label and the words of the status line.
+const TIER_LABELS: [(&str, &str, &str); 2] = [
+    ("full", "Full", "full quality"),
+    (
+        "short-segment",
+        "Shorter segments, less memory",
+        "shorter segments",
+    ),
+];
+
+/// The device choices: automatic and CPU; the graphics devices are listed but cannot be picked
+/// until a build carries their execution providers.
+pub fn live_device_choices() -> Vec<LiveChoice> {
+    DEVICE_LABELS
+        .iter()
+        .map(|&(id, label)| {
+            let available = matches!(id, "auto" | "cpu");
+            LiveChoice {
+                id,
+                label,
+                available,
+                note: (!available).then_some(GPU_NOTE),
+            }
+        })
+        .collect()
+}
+
+/// The quality choices: automatic, full (the model the app has a manifest for), and the shorter
+/// tier, which can be picked only once a model for it is `hosted`.
+pub fn live_tier_choices(hosted: &[String]) -> Vec<LiveChoice> {
+    let automatic = LiveChoice {
+        id: crate::preferences::AUTOMATIC,
+        label: "Automatic",
+        available: true,
+        note: None,
+    };
+    let tiers = TIER_LABELS.iter().map(|&(id, label, _)| {
+        let available = id == "full" || hosted.iter().any(|h| h == id);
+        LiveChoice {
+            id,
+            label,
+            available,
+            note: (!available).then_some(UNHOSTED_NOTE),
+        }
+    });
+    std::iter::once(automatic).chain(tiers).collect()
+}
+
+/// The words for a device in a status line (`CPU`); an unknown id reads as itself.
+pub fn device_words(id: &str) -> String {
+    DEVICE_LABELS
+        .iter()
+        .find(|(d, _)| d.eq_ignore_ascii_case(id))
+        .map_or_else(|| id.to_owned(), |(_, label)| (*label).to_owned())
+}
+
+/// The words for a tier in a status line (`full quality`); an unknown id reads as itself.
+pub fn tier_words(id: &str) -> String {
+    TIER_LABELS
+        .iter()
+        .find(|(t, _, _)| *t == id)
+        .map_or_else(|| id.to_owned(), |(_, _, words)| (*words).to_owned())
+}
+
 /// Bytes as gigabytes with one decimal, for the page (`0.0 GB` for an empty cache).
 pub fn format_gib(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / GIB as f64)
@@ -111,6 +266,7 @@ mod tests {
         cleared: usize,
         state: Option<ModelState>,
         auto: bool,
+        live: Vec<String>,
     }
 
     impl StemHost for Host {
@@ -147,6 +303,73 @@ mod tests {
         fn submit(&mut self, _job: StemJob) -> SettingsResult<JobHandle> {
             unreachable!("the page never submits")
         }
+        fn set_live(&mut self, on: bool) {
+            self.live.push(format!("live {on}"));
+        }
+        fn set_live_device(&mut self, device: &str) {
+            self.live.push(format!("device {device}"));
+        }
+        fn set_live_tier(&mut self, tier: &str) {
+            self.live.push(format!("tier {tier}"));
+        }
+    }
+
+    #[test]
+    fn live_settings_are_stored_validated_and_pushed_to_the_host() {
+        let mut prefs = Preferences::default();
+        let mut host = Host::default();
+        {
+            let mut page = StemsSettingsPage::new(&mut prefs, &mut host);
+            assert!(page.live(), "on by default");
+            assert_eq!((page.live_device(), page.live_tier()), ("auto", "auto"));
+            assert_eq!(
+                page.live_state(),
+                LiveStemsState::Off,
+                "a host without live stems"
+            );
+            assert!(page.set_live(false));
+            assert!(!page.set_live(false));
+            assert!(page.set_live_device("GPU"));
+            assert!(!page.set_live_device("tpu"), "unknown names are refused");
+            assert!(page.set_live_tier("short-segment"));
+            assert!(!page.set_live_tier("../x"));
+            assert!(page.live_devices().contains(&"cpu"));
+        }
+        assert!(!prefs.stems.live);
+        assert_eq!(prefs.stems.device, "gpu");
+        assert_eq!(prefs.stems.live_tier, "short-segment");
+        assert_eq!(
+            host.live,
+            ["live false", "device gpu", "tier short-segment"]
+        );
+    }
+
+    #[test]
+    fn every_device_has_a_choice_and_only_cpu_ones_can_be_picked() {
+        let choices = live_device_choices();
+        let ids: Vec<&str> = choices.iter().map(|c| c.id).collect();
+        assert_eq!(ids, STEM_DEVICES);
+        for choice in &choices {
+            let cpu = matches!(choice.id, "auto" | "cpu");
+            assert_eq!(choice.available, cpu, "{}", choice.id);
+            assert_eq!(choice.note.is_some(), !cpu);
+        }
+        assert_eq!(device_words("cpu"), "CPU");
+        assert_eq!(device_words("npu"), "npu");
+    }
+
+    #[test]
+    fn the_shorter_tier_waits_for_a_hosted_model() {
+        let none = live_tier_choices(&[]);
+        assert_eq!(
+            none.iter().map(|c| (c.id, c.available)).collect::<Vec<_>>(),
+            [("auto", true), ("full", true), ("short-segment", false)]
+        );
+        assert_eq!(none[2].note, Some(UNHOSTED_NOTE));
+        let hosted = live_tier_choices(&["full".into(), "short-segment".into()]);
+        assert!(hosted.iter().all(|c| c.available));
+        assert_eq!(tier_words("full"), "full quality");
+        assert_eq!(tier_words("light"), "light");
     }
 
     #[test]

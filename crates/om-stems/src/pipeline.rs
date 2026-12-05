@@ -11,13 +11,18 @@
 //! track as in the Demucs CLI, because a whole-track pass would need the whole track. Each stem gets
 //! `mean / 4` back, so the stems still add up to the input. A silent segment is divided by a floor
 //! of [`MIN_STD`], which keeps silence exactly silent.
+//!
+//! The per-segment work (normalise, spectrum, network, denormalise) is [`SegmentCore`]
+//! (`segment.rs`), shared with a live worker; this module streams the input, overlap-adds and
+//! resamples around it.
 
 use crate::contract::ModelContract;
+use crate::device::DeviceOutcome;
 use crate::resample::StreamResampler;
+use crate::segment::{SegmentCore, SegmentGrid, SegmentScratch, SegmentStems};
 use crate::separator::{StemError, StemKind, StemSeparator, StemSink, StereoSource};
-use crate::spectral::Spectral;
 use om_analysis::AnalysisContext;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Largest chunk handed to a sink, in frames.
 pub const EMIT_CHUNK: usize = 16_384;
@@ -54,12 +59,30 @@ pub trait StemInference: Send {
         input: &SegmentInput<'_>,
         output: &mut SegmentOutput,
     ) -> Result<(), StemError>;
+
+    /// A handle another thread can use to end a run early (the live worker stops runs whose
+    /// segment is no longer wanted). `None`, the default, when runs cannot be stopped.
+    fn stopper(&self) -> Option<Arc<dyn RunStop>> {
+        None
+    }
+
+    /// Where this network was asked to run and runs, when it chose that itself (`OrtInference`
+    /// falls back to CPU on load). `None`, the default, when it runs where its builder was told.
+    fn device_outcome(&self) -> Option<DeviceOutcome> {
+        None
+    }
+}
+
+/// Ends a [`StemInference`] run from another thread.
+pub trait RunStop: Send + Sync {
+    /// Asks the run in progress, or the next one if none is, to return early with an error.
+    fn stop(&self);
+    /// Clears a stop request; the caller does this before each run.
+    fn reset(&self);
 }
 
 pub struct HtDemucsPipeline<I: StemInference> {
-    inference: I,
-    contract: ModelContract,
-    spectral: Option<Spectral>,
+    core: SegmentCore<I>,
 }
 
 /// Writes model-rate blocks to the sink at the input's rate.
@@ -162,22 +185,30 @@ fn triangular(n: usize) -> Vec<f32> {
     (0..n).map(|i| (i + 1).min(n - i) as f32).collect()
 }
 
+/// Adds one segment's stems, weighted, into the accumulators (`kind_index * 2 + channel`).
+fn overlap_add(acc: &mut [Vec<f32>], wsum: &mut [f32], weights: &[f32], seg: &SegmentStems<'_>) {
+    for (k, kind) in StemKind::ALL.into_iter().enumerate() {
+        for c in 0..2 {
+            let dst = &mut acc[k * 2 + c];
+            for (i, v) in seg.channel(kind, c).iter().enumerate() {
+                dst[i] += weights[i] * v;
+            }
+        }
+    }
+    for i in 0..seg.valid() {
+        wsum[i] += weights[i];
+    }
+}
+
 impl<I: StemInference> HtDemucsPipeline<I> {
     pub fn new(inference: I, contract: ModelContract) -> Result<Self, StemError> {
-        contract.validate().map_err(StemError::Invalid)?;
-        let spectral = contract
-            .spec_input
-            .is_some()
-            .then(|| Spectral::new(contract.n_fft, contract.hop));
         Ok(Self {
-            inference,
-            contract,
-            spectral,
+            core: SegmentCore::new(inference, contract)?,
         })
     }
 
     pub fn contract(&self) -> &ModelContract {
-        &self.contract
+        self.core.contract()
     }
 
     pub fn run(
@@ -190,10 +221,8 @@ impl<I: StemInference> HtDemucsPipeline<I> {
         if !(src_rate.is_finite() && src_rate >= 1000.0) {
             return Err(StemError::Invalid(format!("sample rate {src_rate}")));
         }
-        let model_rate = f64::from(self.contract.sample_rate);
-        let n = self.contract.segment_samples;
-        let overlap_n = ((n as f32 * self.contract.overlap).round() as usize).min(n - 1);
-        let hop = n - overlap_n;
+        let model_rate = f64::from(self.core.contract().sample_rate);
+        let SegmentGrid { len: n, hop } = self.core.grid();
         let weights = triangular(n);
         let resample_in = (model_rate - src_rate).abs() > 1e-6;
         let mut in_resamplers = [
@@ -212,8 +241,7 @@ impl<I: StemInference> HtDemucsPipeline<I> {
 
         let mut acc = vec![vec![0.0f32; n]; 8];
         let mut wsum = vec![0.0f32; n];
-        let mut mix = vec![0.0f32; 2 * n];
-        let mut out = SegmentOutput::default();
+        let mut scratch = SegmentScratch::default();
         let mut block: Vec<Vec<f32>> = vec![Vec::new(); 8];
         let mut emitter = Emitter::new(sink, model_rate, src_rate)?;
         let mut segment_start = 0u64;
@@ -257,88 +285,10 @@ impl<I: StemInference> HtDemucsPipeline<I> {
             let last = avail <= n;
             let valid = avail.min(n);
 
-            // Normalise by the mono mix's mean and standard deviation.
-            let (mean, std) = {
-                let sum: f64 = (0..valid)
-                    .map(|i| f64::from(inbuf[0][i] + inbuf[1][i]) * 0.5)
-                    .sum();
-                let mean = sum / valid as f64;
-                let var: f64 = (0..valid)
-                    .map(|i| {
-                        let d = f64::from(inbuf[0][i] + inbuf[1][i]) * 0.5 - mean;
-                        d * d
-                    })
-                    .sum::<f64>()
-                    / valid as f64;
-                (mean as f32, (var.sqrt() as f32).max(MIN_STD))
-            };
-            for c in 0..2 {
-                let plane = &mut mix[c * n..(c + 1) * n];
-                for i in 0..valid {
-                    plane[i] = (inbuf[c][i] - mean) / std;
-                }
-                plane[valid..].fill(0.0);
-            }
-            let spec = self
-                .spectral
-                .as_ref()
-                .map(|s| s.forward(&mix[..n], &mix[n..]));
-            self.inference.run(
-                &SegmentInput {
-                    frames: n,
-                    mix: &mix,
-                    spec: spec.as_deref(),
-                },
-                &mut out,
-            )?;
-            if out.stems.len() != 8 * n {
-                return Err(StemError::Inference(format!(
-                    "model returned {} samples, expected {}",
-                    out.stems.len(),
-                    8 * n
-                )));
-            }
-            if ctx.is_cancelled() {
-                return Err(StemError::Cancelled);
-            }
-            // A NaN or infinite value would quantise to silence or a full-scale click; refuse the
-            // whole job instead.
-            let finite = |v: &[f32]| v.iter().all(|x| x.is_finite());
-            if !finite(&out.stems) || out.spec.as_deref().is_some_and(|z| !finite(z)) {
-                return Err(StemError::Invalid("non-finite model output".into()));
-            }
-
-            // Denormalise and overlap-add.
-            let spec_stem_len = self.spectral.as_ref().map_or(0, |s| s.spec_len(n));
-            let mut tail_spec: Vec<(Vec<f32>, Vec<f32>)> = Vec::new();
-            if let (Some(s), Some(z)) = (&self.spectral, &out.spec) {
-                if z.len() != 4 * spec_stem_len {
-                    return Err(StemError::Inference(
-                        "spectrum output has the wrong size".into(),
-                    ));
-                }
-                for stem in 0..4 {
-                    tail_spec
-                        .push(s.inverse(&z[stem * spec_stem_len..(stem + 1) * spec_stem_len], n));
-                }
-            }
-            for (model_idx, kind) in self.contract.stem_order.into_iter().enumerate() {
-                let k = StemKind::ALL.iter().position(|&x| x == kind).unwrap_or(0);
-                for c in 0..2 {
-                    let src = &out.stems[(model_idx * 2 + c) * n..(model_idx * 2 + c + 1) * n];
-                    let dst = &mut acc[k * 2 + c];
-                    for i in 0..valid {
-                        let mut v = src[i];
-                        if let Some((l, r)) = tail_spec.get(model_idx) {
-                            v += if c == 0 { l[i] } else { r[i] };
-                        }
-                        dst[i] += weights[i] * (v * std + mean * 0.25);
-                    }
-                }
-            }
-            for i in 0..valid {
-                wsum[i] += weights[i];
-            }
+            let seg = self
+                .core
+                .run(&inbuf[0][..valid], &inbuf[1][..valid], &mut scratch, ctx)?;
+            overlap_add(&mut acc, &mut wsum, &weights, &seg);
 
             let emit_len = if last { valid } else { hop };
             for (idx, b) in block.iter_mut().enumerate() {

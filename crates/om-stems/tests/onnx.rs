@@ -4,7 +4,9 @@
 #![cfg(feature = "onnx")]
 
 use om_analysis::NullAnalysisContext;
-use om_stems::{HtDemucsPipeline, ModelContract, OrtInference, SliceSource, StemKind, StemSetSink};
+use om_stems::{
+    Device, HtDemucsPipeline, ModelContract, OrtInference, SliceSource, StemKind, StemSetSink,
+};
 
 // --- minimal protobuf writer -------------------------------------------------------------------
 
@@ -105,7 +107,7 @@ fn the_toy_model_splits_with_its_gains_through_the_whole_pipeline() {
         segment_samples: 4000,
         ..ModelContract::htdemucs()
     };
-    let net = OrtInference::load(&path, contract.clone(), Some(1)).expect("loads");
+    let net = OrtInference::load(&path, contract.clone(), Some(1), Device::Cpu).expect("loads");
     let mut pipeline = HtDemucsPipeline::new(net, contract).expect("pipeline");
 
     let n = 4000 * 2 + 700;
@@ -143,6 +145,7 @@ fn a_missing_model_file_is_an_error_not_a_panic() {
         std::path::Path::new("/nonexistent/model.onnx"),
         ModelContract::htdemucs(),
         None,
+        Device::Cpu,
     );
     assert!(err.is_err());
 }
@@ -165,7 +168,7 @@ fn a_wrong_tensor_name_or_shape_is_rejected_at_load_not_at_run() {
         ..base.clone()
     };
     for (contract, needle) in [(wrong_output, "stemz"), (wrong_input, "mx")] {
-        match OrtInference::load(&path, contract, Some(1)) {
+        match OrtInference::load(&path, contract, Some(1), Device::Cpu) {
             Ok(_) => panic!("a contract naming {needle} must not load"),
             Err(om_stems::StemError::Invalid(msg)) => {
                 assert!(msg.contains(needle), "{msg}");
@@ -173,4 +176,30 @@ fn a_wrong_tensor_name_or_shape_is_rejected_at_load_not_at_run() {
             Err(other) => panic!("expected an Invalid error, got {other}"),
         }
     }
+}
+
+/// Metric M9 on a real session: a device this build cannot use (no provider is wired) gives a
+/// working CPU session that says why, rather than an error.
+#[test]
+fn an_unusable_device_loads_on_cpu_and_reports_why() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("toy.onnx");
+    std::fs::write(&path, toy_model([0.1, 0.2, 0.3, 0.4])).expect("write model");
+    let contract = ModelContract {
+        segment_samples: 4000,
+        ..ModelContract::htdemucs()
+    };
+    let net = OrtInference::load(&path, contract.clone(), Some(1), Device::Cuda).expect("loads");
+    let outcome = net.device_outcome().clone();
+    assert_eq!(outcome.requested, Device::Cuda);
+    assert_eq!(outcome.used, Device::Cpu);
+    let reason = outcome.fallback_reason.expect("a reason");
+    assert!(reason.contains("cuda"), "{reason}");
+
+    let auto = OrtInference::load(&path, contract, Some(1), Device::Auto).expect("loads");
+    assert_eq!(
+        auto.device_outcome(),
+        &om_stems::DeviceOutcome::direct(Device::Auto)
+    );
+    assert_eq!(auto.device_outcome().used, Device::Cpu);
 }

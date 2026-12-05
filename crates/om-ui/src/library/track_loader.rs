@@ -8,6 +8,12 @@
 //!
 //! A load also restores the track's saved hotcues into the deck, and each pump writes the hotcue
 //! edits back ([`CueSaver`]) and counts playing time for the play history ([`PlayTracker`]).
+//!
+//! Stems on load (ADR 0010): the track's cached stem set when there is one (and `stems.autoLoad`
+//! is on), else live stems when the live provider is ready (the track is registered for live
+//! separation and the deck attaches the window it gets), else the plain track with a status note.
+//! Live separation of a deck stops when it loads another track or its stems are switched off.
+//! While live stems are still starting, a stopped deck gets them on a later pump.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,6 +34,7 @@ use om_library::{
 use super::cue_saver::{CueSaver, Cues};
 use super::play_tracker::PlayTracker;
 use super::services::{LibraryEvent, LibraryServices, TrackAnalysis};
+use crate::stems::{LiveRegistration, LiveStemProvider, LiveStemsState};
 use crate::widgets::deck::TrackInfo;
 
 /// Why a track could not be loaded into a deck. The display text is shown in the status line.
@@ -91,6 +98,10 @@ struct Slot {
     grid: Option<Arc<dyn BeatGrid>>,
     /// Why the track's stems did not load after the last load, for the status line.
     stem_note: Option<String>,
+    /// The deck's live separation, while it has one.
+    live: Option<LiveRegistration>,
+    /// A track waiting for live stems to finish starting.
+    live_waiting: Option<PathBuf>,
 }
 
 pub struct TrackLoader {
@@ -106,6 +117,8 @@ pub struct TrackLoader {
     stem_sink: Option<Arc<dyn CommandSink>>,
     /// Stem directories registered with the engine, so each is registered once.
     stem_sets: HashMap<PathBuf, StemSetRef>,
+    /// Live separation for tracks without cached stems; `None` leaves them plain.
+    live: Option<Arc<dyn LiveStemProvider>>,
 }
 
 impl TrackLoader {
@@ -121,7 +134,19 @@ impl TrackLoader {
             stem_auto_load: false,
             stem_sink: None,
             stem_sets: HashMap::new(),
+            live: None,
         }
+    }
+
+    /// Sets the live stem provider tracks without cached stems use (`None`: they load plain).
+    /// Control thread.
+    pub fn configure_live(&mut self, live: Option<Arc<dyn LiveStemProvider>>) {
+        self.live = live;
+    }
+
+    /// The live separation id of `deck`, while it has one.
+    pub fn live_id(&self, deck: usize) -> Option<u64> {
+        self.slots.get(deck)?.live.as_ref().map(|r| r.id)
     }
 
     /// Sets where cached stems are found, whether a track's stems load with it, and the sink
@@ -175,20 +200,119 @@ impl TrackLoader {
             return Err(LoadError::StemsWhilePlaying);
         }
         self.slots[deck].stem_note = None;
+        self.slots[deck].live_waiting = None;
         if engine.deck(deck).has_stems() {
             engine.deck(deck).clear_stems();
+            self.release_live(deck);
             return Ok(false);
         }
-        let track_id = self.slots[deck]
-            .track
-            .as_ref()
-            .map(|t| t.id)
-            .ok_or(LoadError::NoStems)?;
-        let dir = self
-            .cached_stems(services.library(), track_id)
-            .ok_or(LoadError::NoStems)?;
-        self.start_stems(engine, deck, &dir)?;
+        let track = self.slots[deck].track.clone().ok_or(LoadError::NoStems)?;
+        if let Some(dir) = self.cached_stems(services.library(), track.id) {
+            self.start_stems(engine, deck, &dir)?;
+            return Ok(true);
+        }
+        if !self.live.as_ref().is_some_and(|l| l.state().is_ready()) {
+            return Err(LoadError::NoStems);
+        }
+        self.attach_live(engine, deck, Path::new(&track.path))?;
         Ok(true)
+    }
+
+    /// Ends the deck's live separation: the worker stops serving it and its window closes.
+    fn release_live(&mut self, deck: usize) {
+        self.slots[deck].live_waiting = None;
+        let Some(registration) = self.slots[deck].live.take() else {
+            return;
+        };
+        registration.window.close();
+        if let Some(live) = &self.live {
+            live.unregister(registration.id);
+        }
+    }
+
+    /// Registers `track` for live separation and attaches its window to `deck`, through the
+    /// command sink when there is one. A failed attach unregisters again.
+    fn attach_live(
+        &mut self,
+        engine: &DjEngine,
+        deck: usize,
+        track: &Path,
+    ) -> Result<(), LoadError> {
+        let live = self.live.clone().ok_or(LoadError::NoStems)?;
+        if engine.deck(deck).is_playing() {
+            return Err(LoadError::StemsWhilePlaying);
+        }
+        let registration = live.register(track).map_err(LoadError::Stems)?;
+        let window = Arc::clone(&registration.window);
+        let attached = match self.stem_sink.clone() {
+            None => engine
+                .deck(deck)
+                .load_live_stems(track, window)
+                .map_err(|error| LoadError::Stems(error.to_string())),
+            Some(sink) => {
+                let set = engine.register_live_stem_set(track, window);
+                let deck_number = u8::try_from(deck).map_err(|_| LoadError::NoSuchDeck)?;
+                sink.send(Command::LoadStems {
+                    deck: deck_number,
+                    set,
+                })
+                .map_err(|error| LoadError::Stems(error.to_string()))
+            }
+        };
+        if let Err(error) = attached {
+            registration.window.close();
+            live.unregister(registration.id);
+            return Err(error);
+        }
+        self.slots[deck].live = Some(registration);
+        Ok(())
+    }
+
+    /// The live step of a track load: attach when live stems are ready, wait when they are
+    /// starting, or note why the deck plays plain. Off says nothing.
+    fn start_live(&mut self, engine: &DjEngine, deck: usize, track: &Path) {
+        let Some(live) = self.live.clone() else {
+            return;
+        };
+        let note = match live.state() {
+            LiveStemsState::Off => None,
+            LiveStemsState::Starting => {
+                self.slots[deck].live_waiting = Some(track.to_owned());
+                Some("live stems are starting; playing the plain track until they are ready".into())
+            }
+            LiveStemsState::Unavailable(why) => {
+                Some(format!("{}; playing the plain track", why.line()))
+            }
+            LiveStemsState::Ready(_) => self
+                .attach_live(engine, deck, track)
+                .err()
+                .map(|error| format!("live stems: {error}; playing the plain track")),
+        };
+        self.slots[deck].stem_note = note;
+    }
+
+    /// Attaches live stems to stopped decks whose track waited for them to start.
+    fn retry_live(&mut self, engine: &DjEngine) {
+        for deck in 0..self.slots.len() {
+            let Some(track) = self.slots[deck].live_waiting.clone() else {
+                continue;
+            };
+            if engine.deck(deck).has_stems() {
+                self.slots[deck].live_waiting = None;
+                continue;
+            }
+            let state = self
+                .live
+                .as_ref()
+                .map_or(LiveStemsState::Off, |l| l.state());
+            match state {
+                LiveStemsState::Starting => continue,
+                LiveStemsState::Ready(_) if engine.deck(deck).is_playing() => continue,
+                _ => {}
+            }
+            self.slots[deck].live_waiting = None;
+            self.start_live(engine, deck, &track);
+        }
     }
 
     /// Loads the stem set in `dir` into `deck`, through the command sink when there is one.
@@ -217,21 +341,23 @@ impl TrackLoader {
         .map_err(|error| LoadError::Stems(error.to_string()))
     }
 
-    /// The auto-load after a track loaded: its cached stems start, when the preference is on and
-    /// the deck is stopped. Any problem is kept as the deck's status note; the track stays loaded.
+    /// Stems after a track loaded: its cached stems when the cache has them (and the auto-load
+    /// preference is on), else live stems ([`Self::start_live`]). A cached track never separates
+    /// live. Any problem is kept as the deck's status note; the track stays loaded.
     fn auto_load_stems(
         &mut self,
         engine: &DjEngine,
         library: &Library,
         deck: usize,
-        track_id: i64,
+        track: &TrackRecord,
     ) {
+        let Some(dir) = self.cached_stems(library, track.id) else {
+            self.start_live(engine, deck, Path::new(&track.path));
+            return;
+        };
         if !self.stem_auto_load {
             return;
         }
-        let Some(dir) = self.cached_stems(library, track_id) else {
-            return;
-        };
         if engine.deck(deck).is_playing() {
             self.slots[deck].stem_note = Some(LoadError::StemsWhilePlaying.to_string());
             return;
@@ -295,6 +421,8 @@ impl TrackLoader {
                 file: file_name(path),
             });
         }
+        // The deck closed the old track's live window; the worker stops serving it too.
+        self.release_live(deck);
         let saved = restore_cues(engine, services.library(), deck, track.id);
         self.cues.bind(deck, track.id, saved);
         self.plays[deck].reset(Some(track.id));
@@ -304,7 +432,7 @@ impl TrackLoader {
         slot.awaiting_analysis = !found.analysed;
         slot.stem_note = None;
         apply(engine, slot, deck, track, &found);
-        self.auto_load_stems(engine, services.library(), deck, track.id);
+        self.auto_load_stems(engine, services.library(), deck, track);
         if !found.analysed {
             services.prep_queue_mut().enqueue(track.id, true)?;
         }
@@ -387,9 +515,11 @@ impl TrackLoader {
                 file: file_name(path),
             });
         }
+        self.release_live(deck);
         self.cues.unbind(deck);
         self.plays[deck].reset(None);
         self.slots[deck] = Slot::default();
+        self.start_live(engine, deck, path);
         Ok(())
     }
 
@@ -405,6 +535,7 @@ impl TrackLoader {
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
+        self.retry_live(engine);
         let now = Instant::now();
         let elapsed = self
             .last_pump
