@@ -1,4 +1,4 @@
-# OpenMixer Rust CI: fmt, clippy, test on all platforms; the web front end and its window on Linux;
+# OpenMixer Rust CI: fmt, clippy and test on Linux; the web front end and its window on Linux;
 # licence/ban policy on Linux.
 name: Rust
 
@@ -19,15 +19,14 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    name: check (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    # Linux only for now; macOS and Windows return in the porting phase (see openmixer-workbench/docs/spikes/DECISIONS.md "CI status by platform").
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04]
+  # Split in two so the lint and the tests build in parallel. Together they took 29 minutes of a 30
+  # minute limit, so slow runs were cancelled by the timeout, not by a failure. Linux only for now;
+  # macOS and Windows return in the porting phase (see openmixer-workbench/docs/spikes/DECISIONS.md
+  # "CI status by platform").
+  lint:
+    name: lint (ubuntu-24.04)
+    timeout-minutes: 45
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
 
@@ -45,14 +44,14 @@ jobs:
           components: rustfmt, clippy
 
       - name: Install Linux audio dependencies
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           # libclang-dev: bindgen (rubberband-sys, via om-stretch) needs libclang at build time.
           # libwebkit2gtk-4.1-dev (it brings GTK 3, libsoup 3 and JavaScriptCore): the Tauri window,
           # om-ui-tauri, is a workspace member, so the workspace-wide clippy and test build it.
-          # The rest is the GPUI window (om-ui-gpui is a workspace member and a default feature).
-          sudo apt-get install -y libasound2-dev pkg-config libclang-dev libxkbcommon-dev \
+          # The rest is left over from the retired GPUI window (X11, Wayland, Vulkan, fontconfig);
+          # webkit2gtk brings most of it back, so trimming the list is a follow-up.
+          sudo apt-get install -y -o Acquire::Retries=3 libasound2-dev pkg-config libclang-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig1-dev libwayland-dev \
             libvulkan-dev libssl-dev libdbus-1-dev libwebkit2gtk-4.1-dev
 
@@ -64,8 +63,46 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: cargo clippy (headless binary)
+        run: cargo clippy -p openmixer --no-default-features --all-targets -- -D warnings
+
+  test:
+    name: test (ubuntu-24.04)
+    timeout-minutes: 60
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Read toolchain from rust-toolchain.toml
+        id: tc
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.tc.outputs.channel }}
+          components: rustfmt, clippy
+
+      - name: Install Linux audio dependencies
+        run: |
+          sudo apt-get update
+          # libclang-dev: bindgen (rubberband-sys, via om-stretch) needs libclang at build time.
+          # libwebkit2gtk-4.1-dev (it brings GTK 3, libsoup 3 and JavaScriptCore): the Tauri window,
+          # om-ui-tauri, is a workspace member, so the workspace-wide clippy and test build it.
+          # The rest is left over from the retired GPUI window (X11, Wayland, Vulkan, fontconfig);
+          # webkit2gtk brings most of it back, so trimming the list is a follow-up.
+          sudo apt-get install -y -o Acquire::Retries=3 libasound2-dev pkg-config libclang-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig1-dev libwayland-dev \
+            libvulkan-dev libssl-dev libdbus-1-dev libwebkit2gtk-4.1-dev
+
+      - uses: Swatinem/rust-cache@v2
+
+      # The binary's window tests need a display and the built front end, so the `web` job runs them.
       - name: cargo test
-        run: cargo test --workspace
+        run: cargo test --workspace --exclude openmixer
 
       - name: cargo test (headless binary)
         run: cargo test -p openmixer --no-default-features
@@ -98,9 +135,9 @@ jobs:
       - name: Install Linux audio and window dependencies
         run: |
           sudo apt-get update
-          # The `check` job's packages (the binary builds GPUI by default and the Tauri window with
-          # `gui-tauri`), plus xvfb: the window tests need a display.
-          sudo apt-get install -y libasound2-dev pkg-config libclang-dev libxkbcommon-dev \
+          # The `check` job's packages (the binary builds the Tauri window by default), plus xvfb:
+          # the window tests need a display.
+          sudo apt-get install -y -o Acquire::Retries=3 libasound2-dev pkg-config libclang-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig1-dev libwayland-dev \
             libvulkan-dev libssl-dev libdbus-1-dev libwebkit2gtk-4.1-dev xvfb
 
@@ -131,7 +168,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: cargo test (Tauri window under Xvfb)
-        run: xvfb-run -a cargo test -p openmixer --features gui-tauri
+        run: xvfb-run -a cargo test -p openmixer
 
   deny:
     name: cargo deny (licences and bans)
@@ -174,7 +211,7 @@ jobs:
       - name: Install Linux audio dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev pkg-config libclang-dev
+          sudo apt-get install -y -o Acquire::Retries=3 libasound2-dev pkg-config libclang-dev
 
       - uses: Swatinem/rust-cache@v2
 
@@ -255,8 +292,8 @@ jobs:
         run: |
           sudo apt-get update
           # libclang-dev: bindgen (rubberband-sys, via om-stretch) needs libclang at build time.
-          # The rest is the GPUI window (om-ui-gpui is a workspace member and a default feature).
-          sudo apt-get install -y libasound2-dev pkg-config libclang-dev libxkbcommon-dev \
+          # The rest is left over from the retired GPUI window; the soak and the gate run headless.
+          sudo apt-get install -y -o Acquire::Retries=3 libasound2-dev pkg-config libclang-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig1-dev libwayland-dev \
             libvulkan-dev libssl-dev libdbus-1-dev
 
@@ -266,4 +303,4 @@ jobs:
         run: cargo test -p om-audio --test soak -- --ignored --nocapture
 
       - name: ui gate (openmixer, 10 minutes)
-        run: cargo test -p openmixer --test ui_gate -- --ignored
+        run: cargo test -p openmixer --no-default-features --test ui_gate -- --ignored

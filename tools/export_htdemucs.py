@@ -13,8 +13,15 @@ onnxscript. Run it in a throwaway virtualenv.
 Usage
   python3 tools/export_htdemucs.py --out htdemucs.onnx
   python3 tools/export_htdemucs.py --manifest-only htdemucs.onnx --url https://host/htdemucs.onnx
+  python3 tools/export_htdemucs.py --segment 171990 --out htdemucs-seg171990.onnx
 
-Contract (must match `ModelContract::htdemucs_split()` in crates/om-stems/src/contract.rs)
+--segment exports a live-stems tier with a shorter segment (real-time stems design, section 3.1
+item 6). The graph is fixed to that length; the manifest's segmentSamples and id follow it. Demucs
+itself pads every chunk to its 7.8 s training length, so a shorter segment gives the model less
+context: its quality loss is not measured. Give the same --segment with --manifest-only.
+
+Contract (must match `ModelContract::htdemucs_split()` in crates/om-stems/src/contract.rs; the
+343980 and 336 below become --segment and ceil(segment / 1024) for a shorter-segment tier)
   input  "mix"    float32 [1, 2, 343980]   stereo 44.1 kHz segment, ALREADY normalised by OpenMixer
                                            (mean removed, divided by std; OpenMixer undoes it)
   input  "z"      float32 [1, 4, 2048, 336] STFT of "mix" (n_fft 4096, hop 1024, as Demucs' `_spec`),
@@ -60,10 +67,15 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
-def manifest_for(onnx_path: Path, url: str) -> dict:
-    """The JSON that `ModelManifest::from_json` reads (camelCase keys), with the default contract."""
+def model_id(segment: int) -> str:
+    """The manifest id (also the installed file name): a shorter-segment tier gets its own."""
+    return "htdemucs.onnx" if segment == SEGMENT else f"htdemucs-seg{segment}.onnx"
+
+
+def manifest_for(onnx_path: Path, url: str, segment: int) -> dict:
+    """The JSON that `ModelManifest::from_json` reads (camelCase keys), with the split contract."""
     return {
-        "id": "htdemucs.onnx",
+        "id": model_id(segment),
         "url": url,
         "sha256": sha256_of(onnx_path),
         "sizeBytes": onnx_path.stat().st_size,
@@ -71,7 +83,7 @@ def manifest_for(onnx_path: Path, url: str) -> dict:
         "licenseText": LICENSE_TEXT,
         "contract": {
             "sampleRate": 44100,
-            "segmentSamples": SEGMENT,
+            "segmentSamples": segment,
             "overlap": 0.25,
             "nFft": 4096,
             "hop": 1024,
@@ -84,7 +96,7 @@ def manifest_for(onnx_path: Path, url: str) -> dict:
     }
 
 
-def export(out: Path, opset: int) -> None:
+def export(out: Path, opset: int, segment: int) -> None:
     import torch  # imported late so --manifest-only and --help work without torch
     from demucs.pretrained import get_model
 
@@ -162,8 +174,8 @@ def export(out: Path, opset: int) -> None:
 
     if not (model.cac and model.nfft == 4096 and model.hop_length == 1024):
         sys.exit("expected htdemucs' complex-as-channels spectrogram with n_fft 4096, hop 1024")
-    frames = -(-SEGMENT // model.hop_length)
-    example_mix = torch.zeros(1, 2, SEGMENT)
+    frames = -(-segment // model.hop_length)
+    example_mix = torch.zeros(1, 2, segment)
     example_z = torch.zeros(1, 4, model.nfft // 2, frames)
     # dynamo=False: the legacy TorchScript exporter. The default exporter in recent PyTorch fails on
     # a data-dependent assert in demucs' `pad1d`.
@@ -188,16 +200,20 @@ def main() -> None:
                     help="skip the export; print a manifest (sha256, size) for an existing file")
     ap.add_argument("--url", default="https://example.invalid/htdemucs.onnx",
                     help="where the file will be hosted (goes into the manifest)")
+    ap.add_argument("--segment", type=int, default=SEGMENT,
+                    help=f"segment length in samples at 44.1 kHz (default {SEGMENT}, 7.8 s)")
     args = ap.parse_args()
+    if not 4096 <= args.segment <= SEGMENT:
+        ap.error(f"--segment must be between 4096 and {SEGMENT}")
 
     if args.manifest_only:
         onnx_path = args.manifest_only
     elif args.out:
-        export(args.out, args.opset)
+        export(args.out, args.opset, args.segment)
         onnx_path = args.out
     else:
         ap.error("give --out FILE to export, or --manifest-only FILE")
-    print(json.dumps(manifest_for(onnx_path, args.url), indent=2))
+    print(json.dumps(manifest_for(onnx_path, args.url, args.segment), indent=2))
 
 
 if __name__ == "__main__":

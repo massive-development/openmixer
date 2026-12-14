@@ -25,6 +25,20 @@ pub struct Spectral {
     inv: Arc<dyn ComplexToReal<f32>>,
 }
 
+/// Buffers a [`Spectral`] transform reuses across calls ([`Spectral::forward_into`],
+/// [`Spectral::inverse_into`]), so a segment loop does not allocate per call. Results do not
+/// depend on what the buffers held before.
+#[derive(Default)]
+pub struct SpectralScratch {
+    padded: Vec<f32>,
+    framed: Vec<f32>,
+    frame: Vec<f32>,
+    spectrum: Vec<Complex<f32>>,
+    fft: Vec<Complex<f32>>,
+    acc: Vec<f32>,
+    env: Vec<f32>,
+}
+
 /// `numpy`/`torch` "reflect" index (edge sample not repeated), valid for any offset.
 fn reflect_index(i: i64, len: usize) -> usize {
     if len <= 1 {
@@ -35,12 +49,11 @@ fn reflect_index(i: i64, len: usize) -> usize {
     (if m < len as i64 { m } else { period - m }) as usize
 }
 
-fn reflect_pad(x: &[f32], before: usize, after: usize) -> Vec<f32> {
-    let mut out = Vec::with_capacity(x.len() + before + after);
+fn reflect_pad(x: &[f32], before: usize, after: usize, out: &mut Vec<f32>) {
+    out.clear();
     for i in 0..(x.len() + before + after) {
         out.push(x[reflect_index(i as i64 - before as i64, x.len())]);
     }
-    out
 }
 
 impl Spectral {
@@ -77,16 +90,26 @@ impl Spectral {
         4 * self.bins() * self.frames(len)
     }
 
-    fn forward_channel(&self, x: &[f32], out: &mut [f32], channel: usize) {
+    /// Sizes the frame, spectrum and FFT work buffers for this transform.
+    fn size_fft_buffers(&self, scratch: &mut SpectralScratch) {
+        let fft_len = self.fwd.get_scratch_len().max(self.inv.get_scratch_len());
+        scratch.frame.resize(self.n_fft, 0.0);
+        scratch
+            .spectrum
+            .resize(self.fwd.complex_len(), Complex::new(0.0, 0.0));
+        scratch.fft.resize(fft_len, Complex::new(0.0, 0.0));
+    }
+
+    fn forward_channel(&self, x: &[f32], out: &mut [f32], channel: usize, s: &mut SpectralScratch) {
         let len = x.len();
         let frames = self.frames(len);
         let bins = self.bins();
         let pad = self.hop / 2 * 3;
-        let stage1 = reflect_pad(x, pad, pad + frames * self.hop - len);
-        let stage2 = reflect_pad(&stage1, self.n_fft / 2, self.n_fft / 2);
+        reflect_pad(x, pad, pad + frames * self.hop - len, &mut s.padded);
+        reflect_pad(&s.padded, self.n_fft / 2, self.n_fft / 2, &mut s.framed);
         let scale = 1.0 / (self.n_fft as f32).sqrt();
-        let mut frame = vec![0.0f32; self.n_fft];
-        let mut spectrum = self.fwd.make_output_vec();
+        self.size_fft_buffers(s);
+        let fft_len = self.fwd.get_scratch_len();
         let (re_base, im_base) = (
             2 * channel * bins * frames,
             (2 * channel + 1) * bins * frames,
@@ -94,79 +117,116 @@ impl Spectral {
         for t in 0..frames {
             // Frame index 2 + t of the full STFT.
             let start = (t + 2) * self.hop;
-            for (i, v) in frame.iter_mut().enumerate() {
-                *v = stage2[start + i] * self.window[i];
+            for (i, v) in s.frame.iter_mut().enumerate() {
+                *v = s.framed[start + i] * self.window[i];
             }
             self.fwd
-                .process(&mut frame, &mut spectrum)
+                .process_with_scratch(&mut s.frame, &mut s.spectrum, &mut s.fft[..fft_len])
                 .expect("buffer sizes are fixed by the plan");
             for b in 0..bins {
-                out[re_base + b * frames + t] = spectrum[b].re * scale;
-                out[im_base + b * frames + t] = spectrum[b].im * scale;
+                out[re_base + b * frames + t] = s.spectrum[b].re * scale;
+                out[im_base + b * frames + t] = s.spectrum[b].im * scale;
             }
         }
     }
 
     /// Spectrum of a stereo signal (`left.len() == right.len()`).
     pub fn forward(&self, left: &[f32], right: &[f32]) -> Vec<f32> {
-        let mut out = vec![0.0; self.spec_len(left.len())];
-        self.forward_channel(left, &mut out, 0);
-        self.forward_channel(right, &mut out, 1);
+        let mut out = Vec::new();
+        self.forward_into(left, right, &mut out, &mut SpectralScratch::default());
         out
     }
 
-    fn inverse_channel(&self, z: &[f32], channel: usize, len: usize, out: &mut [f32]) {
+    /// [`Self::forward`] into `out` (resized to [`Self::spec_len`]), reusing `scratch`.
+    pub fn forward_into(
+        &self,
+        left: &[f32],
+        right: &[f32],
+        out: &mut Vec<f32>,
+        scratch: &mut SpectralScratch,
+    ) {
+        // Every element is written below, so stale values need no clearing.
+        out.resize(self.spec_len(left.len()), 0.0);
+        self.forward_channel(left, out, 0, scratch);
+        self.forward_channel(right, out, 1, scratch);
+    }
+
+    fn inverse_channel(&self, z: &[f32], channel: usize, out: &mut [f32], s: &mut SpectralScratch) {
+        let len = out.len();
         let frames = self.frames(len);
         let bins = self.bins();
         let pad = self.hop / 2 * 3;
         let total_frames = frames + 4;
         let full_len = self.n_fft + self.hop * (total_frames - 1);
-        let mut acc = vec![0.0f32; full_len];
-        let mut env = vec![0.0f32; full_len];
+        for buf in [&mut s.acc, &mut s.env] {
+            buf.clear();
+            buf.resize(full_len, 0.0);
+        }
         let (re_base, im_base) = (
             2 * channel * bins * frames,
             (2 * channel + 1) * bins * frames,
         );
-        let mut spectrum = self.inv.make_input_vec();
-        let mut frame = vec![0.0f32; self.n_fft];
+        self.size_fft_buffers(s);
+        let fft_len = self.inv.get_scratch_len();
         let scale = 1.0 / (self.n_fft as f32).sqrt();
         for t in 0..total_frames {
-            spectrum
+            s.spectrum
                 .iter_mut()
                 .for_each(|c| *c = Complex::new(0.0, 0.0));
             if (2..2 + frames).contains(&t) {
                 let k = t - 2;
                 for b in 0..bins {
-                    spectrum[b] =
+                    s.spectrum[b] =
                         Complex::new(z[re_base + b * frames + k], z[im_base + b * frames + k]);
                 }
             }
-            spectrum[0].im = 0.0;
+            s.spectrum[0].im = 0.0;
             // The Nyquist bin (index bins) stays zero, as in Demucs.
             self.inv
-                .process(&mut spectrum, &mut frame)
+                .process_with_scratch(&mut s.spectrum, &mut s.frame, &mut s.fft[..fft_len])
                 .expect("buffer sizes are fixed by the plan");
             let start = t * self.hop;
             for i in 0..self.n_fft {
-                acc[start + i] += frame[i] * scale * self.window[i];
-                env[start + i] += self.window[i] * self.window[i];
+                s.acc[start + i] += s.frame[i] * scale * self.window[i];
+                s.env[start + i] += self.window[i] * self.window[i];
             }
         }
         let offset = self.n_fft / 2 + pad;
         for (i, o) in out.iter_mut().enumerate() {
-            let e = env[offset + i];
-            *o = if e > 1e-11 { acc[offset + i] / e } else { 0.0 };
+            let e = s.env[offset + i];
+            *o = if e > 1e-11 {
+                s.acc[offset + i] / e
+            } else {
+                0.0
+            };
         }
     }
 
     /// Inverse of [`Self::forward`] for `len` samples per channel.
     pub fn inverse(&self, z: &[f32], len: usize) -> (Vec<f32>, Vec<f32>) {
-        assert_eq!(z.len(), self.spec_len(len), "spectrum size");
-        let mut left = vec![0.0; len];
-        let mut right = vec![0.0; len];
-        self.inverse_channel(z, 0, len, &mut left);
-        self.inverse_channel(z, 1, len, &mut right);
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        self.inverse_into(
+            z,
+            len,
+            (&mut left, &mut right),
+            &mut SpectralScratch::default(),
+        );
         (left, right)
+    }
+
+    /// [`Self::inverse`] into `left` and `right` (resized to `len`), reusing `scratch`.
+    pub fn inverse_into(
+        &self,
+        z: &[f32],
+        len: usize,
+        (left, right): (&mut Vec<f32>, &mut Vec<f32>),
+        scratch: &mut SpectralScratch,
+    ) {
+        assert_eq!(z.len(), self.spec_len(len), "spectrum size");
+        left.resize(len, 0.0);
+        right.resize(len, 0.0);
+        self.inverse_channel(z, 0, left, scratch);
+        self.inverse_channel(z, 1, right, scratch);
     }
 }
 
@@ -205,6 +265,24 @@ mod tests {
                 .map(|(a, b)| (a - b).abs())
                 .fold(0.0, f32::max);
             assert!(err < 1e-3, "n={n} err={err}");
+        }
+    }
+
+    #[test]
+    fn reused_buffers_give_the_same_bits_as_fresh_ones() {
+        let s = Spectral::new(512, 128);
+        let mut scratch = SpectralScratch::default();
+        let (mut z, mut l2, mut r2) = (vec![7.0; 3], vec![7.0; 9], Vec::new());
+        // A longer call first leaves stale values in every buffer.
+        for n in [5000usize, 3000, 3001] {
+            let (l, r) = (tone(n, 440.0 + n as f32), tone(n, 1234.0));
+            s.forward_into(&l, &r, &mut z, &mut scratch);
+            assert!(z == s.forward(&l, &r), "forward, n={n}");
+            s.inverse_into(&z, n, (&mut l2, &mut r2), &mut scratch);
+            assert!(
+                (l2.clone(), r2.clone()) == s.inverse(&z, n),
+                "inverse, n={n}"
+            );
         }
     }
 

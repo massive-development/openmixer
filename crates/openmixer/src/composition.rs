@@ -16,6 +16,7 @@ use crate::automix_service::AutomixShared;
 use crate::control_timer::ControlTimer;
 use crate::engine_state::EngineStateReader;
 use crate::error::AppError;
+use crate::live_setup::{LiveSettings, RateSource};
 use crate::midi::{FeedbackThread, MidiService};
 use crate::plugin_state::{state_file_for, PluginStateStore};
 use crate::record_service::RecordService;
@@ -87,7 +88,8 @@ pub struct Services {
     /// settings page and the input list all reach it.
     pub midi: Option<Arc<MidiService>>,
     /// The stem service, once [`AppComposition::attach_stems`] found a separator (an installed
-    /// model with the `onnx` feature, or the mock). Jobs only start when something submits them.
+    /// model with the `onnx` feature, or the mock). Offline jobs only start when something submits
+    /// them; live stems (on by default) start on their own setup thread in the stems host.
     pub stems: Option<Arc<StemService>>,
     /// The sample bank, once [`AppComposition::attach_samples`] has run. Its decodes are installed
     /// by [`SampleBank::pump`], which the window calls from its control tick.
@@ -252,6 +254,10 @@ impl AppComposition {
     /// With `mock`, the mock separator stands in for an installed model. A model that is not
     /// installed is not an error: the host says so and the service is created later, on the first
     /// job after an install. The host goes to the window with [`AppComposition::take_stems_host`].
+    ///
+    /// Live stems start here when `stems.live` is on (the default): the benchmark runs on a setup
+    /// thread and the live service starts once a tier is chosen; any reason they cannot is logged
+    /// and shown by the host.
     pub fn attach_stems(&mut self, mock: bool) -> Result<(), AppError> {
         let db = self
             .library_db
@@ -265,8 +271,19 @@ impl AppComposition {
             self.prefs.stems.auto_prepare,
         );
         self.services.stems = host.service_if_ready()?;
+        host.start_live(
+            LiveSettings::from_prefs(&self.prefs.stems),
+            Some(live_rate_source(&self.engine)),
+        );
         self.stems_host = Some(host);
         Ok(())
+    }
+
+    /// [`AppComposition::attach_stems`] for a library the caller opens itself (the Tauri window
+    /// opens it on its control thread): the stem cache sits beside `library_db`.
+    pub fn attach_stems_for(&mut self, library_db: String, mock: bool) -> Result<(), AppError> {
+        self.library_db = Some(library_db);
+        self.attach_stems(mock)
     }
 
     /// The sink that carries `Command::LoadStems` to the engine and every other command to the
@@ -468,6 +485,19 @@ impl AppComposition {
     }
 }
 
+/// The fastest playback rate among the decks in live stem mode (1.0 when none is), for the live
+/// runtime check.
+pub fn live_rate_source(engine: &Arc<DjEngine>) -> RateSource {
+    let engine = Arc::clone(engine);
+    Arc::new(move || {
+        (0..engine.num_decks())
+            .filter_map(|deck| engine.deck_snapshot(deck))
+            .filter(|s| s.stems_live != om_core::LiveStemState::Off)
+            .map(|s| s.rate.abs())
+            .fold(1.0, f64::max)
+    })
+}
+
 /// Reads the state file into the store and hands the states to the registry, so a plugin gets its
 /// state when it loads. Problems with the file go to stderr.
 fn load_plugin_states(store: &mut PluginStateStore, plugins: &mut PluginRegistry) {
@@ -485,7 +515,10 @@ pub(crate) fn installed_separator(
     weights: &WeightManager,
     manifest: &ModelManifest,
 ) -> Result<Option<Arc<dyn StemSeparator>>, AppError> {
-    use om_stems::{default_threads, HtDemucsSeparator, OrtInference};
+    use om_stems::{
+        default_threads, effective_device, effective_ort_options, Device, HtDemucsSeparator,
+        OrtInference, OrtOptions,
+    };
     if !weights.is_installed(manifest) {
         eprintln!(
             "openmixer: stem model {} is not installed; stems are off",
@@ -494,10 +527,18 @@ pub(crate) fn installed_separator(
         return Ok(None);
     }
     let contract = manifest.contract_or_default();
-    let inference = OrtInference::load(
+    // `OPENMIXER_STEMS_ORT` overrides session options (debugging, memory measurement).
+    let options = effective_ort_options(OrtOptions {
+        threads: Some(default_threads()),
+        ..OrtOptions::default()
+    });
+    let inference = OrtInference::load_with(
         &weights.model_file(manifest),
         contract.clone(),
-        Some(default_threads()),
+        &options,
+        // Offline jobs run on CPU or `auto`; the device preference is for live stems.
+        // `OPENMIXER_STEMS_DEVICE` overrides it.
+        effective_device(Device::Auto),
     )
     .map_err(|e| AppError::Stems(e.to_string()))?;
     let separator = HtDemucsSeparator::new(

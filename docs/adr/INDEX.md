@@ -11,6 +11,7 @@
 | [0007](0007-clap-hosting-with-clack.md) | CLAP plugin hosting with clack, behind the `clap` feature | Accepted |
 | [0008](0008-machined-faceplate-supersedes-e1.md) | The Machined Faceplate look supersedes E1 | Accepted |
 | [0009](0009-web-front-end-tauri-trial.md) | Move the interface to a web front end (Tauri v2 and Svelte); GPUI stays the default until the cut-over | Accepted |
+| [0010](0010-real-time-stems.md) | Real-time ("live") stem separation beside offline precompute, on by default at track load; openly licensed models downloaded, not bundled | Accepted (2026-12-04, with T7) |
 
 ## Writing an ADR
 

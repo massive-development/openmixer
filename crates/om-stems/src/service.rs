@@ -10,6 +10,10 @@
 //!    [`StemCacheSink`]; a cancel is honoured between chunks and before the commit;
 //! 4. commits the cache entry (atomic rename), records `track_stems`, then enforces the cache cap.
 //!
+//! When the last submitted job is final the separator releases its model
+//! ([`StemSeparator::release`]; a [`LazySeparator`](crate::LazySeparator) drops the ONNX session),
+//! so an idle service holds no model memory.
+//!
 //! Nothing starts a job by itself: callers submit explicitly. Loading a track never does.
 //!
 //! Threading: the worker opens its own library connection per job (SQLite WAL allows it beside the
@@ -30,7 +34,7 @@ use om_core::jobs::{JobCtx, JobHandle, WorkerPool};
 use om_core::sync::LockExt;
 use om_library::{core_migrations, Library, LibraryError, OpenMode, TrackStemsRecord};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use thiserror::Error;
 
@@ -188,6 +192,8 @@ type Task = StemRequest;
 pub struct StemService {
     pool: WorkerPool<Task>,
     inner: Arc<Inner>,
+    /// Jobs submitted and not yet final; the separator is released when the last one is.
+    pending: Arc<AtomicUsize>,
 }
 
 impl StemService {
@@ -206,7 +212,11 @@ impl StemService {
                 ctx.fail(message);
             }
         });
-        let service = Self { pool, inner };
+        let service = Self {
+            pool,
+            inner,
+            pending: Arc::new(AtomicUsize::new(0)),
+        };
         // Startup housekeeping, before any job can write: rows whose directory is gone are
         // dropped, and committed directories that no row references (their track was forgotten
         // while the app was closed, or the index was lost) are removed. A library that cannot be
@@ -243,9 +253,17 @@ impl StemService {
     }
 
     /// Queues a separation behind the jobs already waiting. The handle reports progress, status
-    /// and errors; `cancel()` stops it, leaving no partial directory.
+    /// and errors; `cancel()` stops it, leaving no partial directory. Once the last submitted job
+    /// is final the separator is told to release its model ([`StemSeparator::release`]).
     pub fn submit(&self, request: StemRequest) -> JobHandle {
-        self.pool.submit(request)
+        self.pending.fetch_add(1, Ordering::AcqRel);
+        let (pending, inner) = (Arc::clone(&self.pending), Arc::clone(&self.inner));
+        let release_when_idle = Arc::new(move |_: &JobHandle| {
+            if pending.fetch_sub(1, Ordering::AcqRel) == 1 {
+                inner.separator.release();
+            }
+        });
+        self.pool.submit_with_listener(request, release_when_idle)
     }
 
     /// Jobs waiting to start.

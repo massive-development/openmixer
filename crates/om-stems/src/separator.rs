@@ -147,6 +147,11 @@ pub trait StemSeparator: Send + Sync {
         true
     }
 
+    /// Frees what the separator keeps between jobs (a loaded model); the next job loads it again.
+    /// The stem service calls it when its last submitted job is final. The default keeps
+    /// everything.
+    fn release(&self) {}
+
     /// Part of the cache key for stored stems: bump it when the output changes.
     fn version(&self) -> i32;
 

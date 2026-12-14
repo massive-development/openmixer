@@ -85,7 +85,7 @@ export interface DeckInfo {
   spectral: boolean;
   levels: PeakLevel[];
   hotcues: (number | null)[];
-  /** Counts every change to the deck: track, waveform, hot cues. */
+  /** Counts every change to the deck: track, waveform, hot cues, structure. */
   generation: number;
   /** Counts waveform changes only; the peaks are fetched again only when it moves. */
   peaksGeneration: number;
@@ -167,6 +167,10 @@ export interface RunConfig {
   hud: boolean;
   /** A `--ui-drive-out` run: the front end sends its layout map through `uiLayout`. */
   drive: boolean;
+  /** Start with the sampler drawer open (`--demo-scene=sampler`). */
+  samplerOpen: boolean;
+  /** Start deck A on its stems tab (`--demo-scene=stems`). */
+  stemsTab: boolean;
 }
 
 /** The shell's run options. */
@@ -246,3 +250,432 @@ export function onLoadFailed(cb: (failure: LoadFailed) => void): Promise<Unliste
 export function onDeckChanged(cb: (change: DeckChanged) => void): Promise<UnlistenFn> {
   return listen<DeckChanged>('deck-changed', (event) => cb(event.payload));
 }
+
+/** The top bar's Automix strip, as `om_ui::automix_bar` decides it. */
+export interface AutomixBarState {
+  enabled: boolean;
+  /** A pick is loading, armed or mixing: the state word, progress, Skip and Cancel show. */
+  running: boolean;
+  state: string;
+  /** `Next: <title> · <bpm> BPM · <key>`, or `Next: Nothing queued`. */
+  next: string;
+  /** 0 to 1 through the running transition. */
+  progress: number;
+  /** `12 beats left`; empty when no deck leads. */
+  remaining: string;
+  /** The last error or the reason a plan was dropped; empty when none. */
+  error: string;
+  lengthBeats: number;
+  /** `16 beats`, or `Auto`. */
+  lengthLabel: string;
+  /** The length a press of the chip steps to. */
+  nextLengthBeats: number;
+  canStart: boolean;
+  canSkip: boolean;
+  canCancel: boolean;
+}
+
+/** The Record button. */
+export interface RecordBarState {
+  recording: boolean;
+  failed: boolean;
+  /** `Record`, the elapsed time while recording, or `Stopped` after a failure. */
+  label: string;
+  /** `12.3 MB` written so far. */
+  size: string;
+  /** `12 frames dropped`; empty when none were. */
+  warning: string;
+  droppedFrames: number;
+  peakLeft: number;
+  peakRight: number;
+  error: string;
+}
+
+export interface HeaderState {
+  automix: AutomixBarState;
+  record: RecordBarState;
+}
+
+export type AutomixAction = 'start' | 'skip' | 'cancel';
+
+/** Both header parts as the app has them now; rejects when the run has no automix or recorder. */
+export const headerState = (): Promise<HeaderState> => invoke<HeaderState>('header_state');
+
+/** The Off | On switch. */
+export const automixEnable = (on: boolean): Promise<void> => invoke<void>('automix_enable', { on });
+
+/** The length chip: a transition length in beats (0 is Auto). */
+export const automixLength = (beats: number): Promise<void> => invoke<void>('automix_length', { beats });
+
+/** Start, Skip or Cancel. */
+export const automixPress = (action: AutomixAction): Promise<void> => invoke<void>('automix_press', { action });
+
+/** Starts or stops the mix recording. */
+export const recordToggle = (): Promise<void> => invoke<void>('record_toggle');
+/** One sampler pad as the strip draws it. */
+export interface Pad {
+  pad: number;
+  /** The key that presses it (`1` to `8`). */
+  key: string;
+  name: string;
+  loaded: boolean;
+  missing: boolean;
+  loading: boolean;
+  playing: boolean;
+  gain: number;
+  /** Semitones. */
+  pitch: number;
+  mode: 'one-shot' | 'gate' | 'loop';
+  selected: boolean;
+}
+
+/** The sampler: its pads, the selected pad's caption and the ranges its controls take. */
+export interface SamplerState {
+  /** False when the app has no sample bank. */
+  available: boolean;
+  pads: Pad[];
+  selected: number;
+  caption: string;
+  modeHint: string;
+  /** The last problem a sampler action had, until the next action. */
+  status: string | null;
+  maxGain: number;
+  maxPitch: number;
+  /** The velocity a click or key press hits a pad with. */
+  pressVelocity: number;
+}
+
+/** One stem of a deck. */
+export interface Stem {
+  name: string;
+  muted: boolean;
+  soloed: boolean;
+  volume: number;
+  /** -1 low-pass to +1 high-pass, 0 off. */
+  filter: number;
+  /** How loud the stem sounds now, 0..1. */
+  level: number;
+  /** What waits for the deck's live stems to be ready; the values above already show it. */
+  queued: QueuedStem;
+}
+
+/** A stem change made while live stems separate, applied once they are ready. */
+export interface QueuedStem {
+  /** The mute it will get; null when none waits. */
+  mute: boolean | null;
+  /** A solo press: true plays it alone, false ends its solo; null when none waits. */
+  solo: boolean | null;
+  volume: boolean;
+  filter: boolean;
+  allOn: boolean;
+}
+
+/** Why live stems cannot run, as the shell names it. */
+export type LiveReason =
+  | 'noOnnxBuild'
+  | 'modelNotInstalled'
+  | 'licenceNotAccepted'
+  | 'belowMinimumMemory'
+  | 'tooSlow'
+  | 'failed';
+
+/**
+ * A deck's live stems: `off` (turned off), `starting` (measuring this computer), `idle` (ready,
+ * this deck not separating), `separating` (playing the full mix until stems are ready), `ready`
+ * (playing from live stems) or `unavailable`.
+ */
+export interface LiveDeck {
+  state: 'off' | 'starting' | 'idle' | 'separating' | 'ready' | 'unavailable';
+  reason: LiveReason | null;
+  /** While separating: about how long until stems, in ms; null when there is no estimate. */
+  readyInMs: number | null;
+  /** While separating: the whole expected wait, in ms. */
+  gapMs: number | null;
+}
+
+/** A deck's stems: whether it plays from them and what the track's separation is doing. */
+export interface StemsState {
+  deck: number;
+  /** The deck plays from stems: prepared files, or live stems (also while they separate). */
+  live: boolean;
+  liveStems: LiveDeck;
+  /** The loaded track has a complete cached set to load. */
+  cached: boolean;
+  /** The track can be separated (a stem host and a library track). */
+  canPrepare: boolean;
+  /** `None`, `Preparing 42%`, `Ready` or `Failed`. */
+  label: string;
+  preparing: number | null;
+  /** Why the last stems action did not happen. */
+  note: string | null;
+  /** Why the track's stems did not load with it. */
+  loaderNote: string | null;
+  stems: Stem[];
+  maxVolume: number;
+  filterDetent: number;
+}
+
+const failed =
+  (name: string) =>
+  (error: unknown): void =>
+    console.error(`openmixer: ${name}`, error);
+
+/** Runs a shell command whose failure is only logged; the shell's state event carries the reason. */
+function fire(name: string, args?: Record<string, unknown>): void {
+  invoke<void>(name, args).catch(failed(name));
+}
+
+export const samplerState = (): Promise<SamplerState> => invoke<SamplerState>('sampler_state');
+export const samplerPress = (pad: number, velocity: number): void => fire('sampler_press', { pad, velocity });
+export const samplerRelease = (): void => fire('sampler_release');
+export const samplerSelect = (pad: number): void => fire('sampler_select', { pad });
+export const samplerCycleMode = (): void => fire('sampler_cycle_mode');
+export const samplerSetGain = (gain: number): void => fire('sampler_set_gain', { gain });
+export const samplerSetPitch = (semitones: number): void => fire('sampler_set_pitch', { semitones });
+export const samplerLoad = (pad: number, path: string): void => fire('sampler_load', { pad, path });
+export const samplerClear = (pad: number): void => fire('sampler_clear', { pad });
+export const samplerStopAll = (): void => fire('sampler_stop_all');
+
+export const stemsState = (deck: number): Promise<StemsState | null> => invoke<StemsState | null>('stems_state', { deck });
+export const stemVolume = (deck: number, stem: number, gain: number): void => fire('stem_volume', { deck, stem, gain });
+export const stemFilter = (deck: number, stem: number, position: number): void =>
+  fire('stem_filter', { deck, stem, position });
+export const stemMute = (deck: number, stem: number): void => fire('stem_mute', { deck, stem });
+export const stemSolo = (deck: number, stem: number): void => fire('stem_solo', { deck, stem });
+export const stemAllOn = (deck: number): void => fire('stem_all_on', { deck });
+export const stemToggle = (deck: number): void => fire('stem_toggle', { deck });
+export const stemPrepare = (deck: number): void => fire('stem_prepare', { deck });
+
+/** The sampler changed. */
+export function onSamplerState(cb: (state: SamplerState) => void): Promise<UnlistenFn> {
+  return listen<SamplerState>('sampler-state', (event) => cb(event.payload));
+}
+
+/** A deck's stems changed. */
+export function onStemsState(cb: (state: StemsState) => void): Promise<UnlistenFn> {
+  return listen<StemsState>('stems-state', (event) => cb(event.payload));
+}
+/** The audio settings page: what the device offers and the current pick (`SettingsHost`). */
+export interface AudioPage {
+  deviceTypes: string[];
+  deviceType: string;
+  devices: string[];
+  device: string;
+  sampleRates: number[];
+  sampleRate: number;
+  bufferSizes: number[];
+  bufferSize: number;
+  /** Output pair labels of the open device ("Outputs 1-2"). */
+  pairs: string[];
+  masterPair: number;
+  /** The headphone cue pair; null for none. */
+  cuePair: number | null;
+  /** The latency and load readout, or why no device runs. */
+  stats: string;
+  /** The silent mock runs: no change reaches a sound card. */
+  mock: boolean;
+}
+
+/** One edit of the audio page, as the shell reads it. */
+export type AudioChange =
+  | { field: 'deviceType'; value: string }
+  | { field: 'device'; value: string }
+  | { field: 'sampleRate'; value: number }
+  | { field: 'bufferSize'; value: number }
+  | { field: 'masterPair'; value: number }
+  | { field: 'cuePair'; value: number | null };
+
+/** The audio settings page as it stands. */
+export const audioSettings = (): Promise<AudioPage> => invoke<AudioPage>('audio_settings');
+
+/** Applies one edit (saved and pushed into the engine); the page afterwards, or the reason it was refused. */
+export const audioChange = (change: AudioChange): Promise<AudioPage> => invoke<AudioPage>('audio_change', { change });
+
+/** One theme the picker offers. */
+export interface ThemeChoice {
+  id: string;
+  name: string;
+}
+
+/** The appearance page: the themes and the density choice. */
+export interface AppearancePage {
+  themes: ThemeChoice[];
+  theme: string;
+  density: 'automatic' | 'roomy' | 'compact';
+}
+
+/** One edit of the appearance page, as the shell reads it. */
+export type AppearanceChange = { field: 'theme'; value: string } | { field: 'density'; value: AppearancePage['density'] };
+
+/** What an appearance edit leaves the window to apply. */
+export interface AppearanceResult {
+  page: AppearancePage;
+  css: string;
+  stripInks: StripInk[];
+}
+
+/** The appearance settings page as it stands. */
+export const appearanceSettings = (): Promise<AppearancePage> => invoke<AppearancePage>('appearance_settings');
+
+/** Applies one edit; the page and the theme CSS to show, or the reason it was refused. */
+export const appearanceChange = (change: AppearanceChange): Promise<AppearanceResult> =>
+  invoke<AppearanceResult>('appearance_change', { change });
+
+/** Where the automix queue picks from. */
+export interface QueueSource {
+  kind: 'library' | 'playlist' | 'search';
+  /** The playlist id, for `playlist`. */
+  playlist?: number;
+}
+
+/** The Automix settings page: the stored settings and the words for their choices. */
+export interface AutomixPage {
+  enabled: boolean;
+  style: number;
+  styles: string[];
+  lengthBeats: number;
+  lengths: { beats: number; label: string }[];
+  queue: QueueSource;
+  smart: boolean;
+  minBpmGapPercent: number;
+  maxBpmGapPercent: number;
+  autostartAtEnd: boolean;
+}
+
+/** One edit of the Automix page. */
+export type AutomixChange =
+  | { field: 'enabled'; value: boolean }
+  | { field: 'style'; value: number }
+  | { field: 'lengthBeats'; value: number }
+  | { field: 'queue'; value: QueueSource }
+  | { field: 'smart'; value: boolean }
+  | { field: 'minBpmGapPercent'; value: number }
+  | { field: 'autostartAtEnd'; value: boolean };
+
+/** A playlist the automix queue can play, labelled `Folder / Name`. */
+export interface PlaylistChoice {
+  id: number;
+  label: string;
+}
+
+export const automixSettings = (): Promise<AutomixPage> => invoke<AutomixPage>('automix_settings');
+
+/** Applies one edit (stored, pushed to the controller, saved); the page as it stands, or why it was refused. */
+export const automixChange = (change: AutomixChange): Promise<AutomixPage> =>
+  invoke<AutomixPage>('automix_change', { change });
+
+/** The library's playlists, for the queue source; rejects when no library is open. */
+export const automixPlaylists = (): Promise<PlaylistChoice[]> => invoke<PlaylistChoice[]>('automix_playlists');
+
+/** The Recording settings page. */
+export interface RecordPage {
+  /** The stored folder; empty means the default. */
+  folder: string;
+  /** Where an empty folder records to. */
+  defaultFolder: string;
+  format: string;
+  formats: { id: string; label: string }[];
+  stopOnLowDisk: boolean;
+}
+
+/** One edit of the Recording page. */
+export type RecordChange =
+  | { field: 'folder'; value: string }
+  | { field: 'format'; value: string }
+  | { field: 'stopOnLowDisk'; value: boolean };
+
+export const recordSettings = (): Promise<RecordPage> => invoke<RecordPage>('record_settings');
+
+/** Applies one edit (stored, pushed to the recorder, saved); the page as it stands, or why it was refused. */
+export const recordChange = (change: RecordChange): Promise<RecordPage> => invoke<RecordPage>('record_change', { change });
+
+/** The stems preferences. */
+export interface StemsPrefs {
+  maxCacheGb: number;
+  maxCacheLimit: number;
+  autoPrepare: boolean;
+  autoLoad: boolean;
+  /** Split stems while playing. */
+  live: boolean;
+  /** The processor id, one of `host.live.devices`. */
+  device: string;
+  /** The quality id, one of `host.live.tiers`. */
+  liveTier: string;
+}
+
+/** One edit of the stems preferences. */
+export type StemsPrefsChange =
+  | { field: 'maxCacheGb'; value: number }
+  | { field: 'autoPrepare'; value: boolean }
+  | { field: 'autoLoad'; value: boolean }
+  | { field: 'live'; value: boolean }
+  | { field: 'device'; value: string }
+  | { field: 'liveTier'; value: string };
+
+/** One processor or quality choice; `note` says why it cannot be picked. */
+export interface LiveChoice {
+  id: string;
+  label: string;
+  available: boolean;
+  note: string | null;
+}
+
+/** Live stems running, for the settings line. */
+export interface LiveReady {
+  /** `full quality`. */
+  quality: string;
+  /** `CPU`. */
+  processor: string;
+  segmentMs: number;
+  gapMs: number;
+  /** Things the host has to say, in its words. */
+  notes: string[];
+}
+
+/** Live stems for the settings page. */
+export interface LiveFacts {
+  state: 'off' | 'starting' | 'ready' | 'unavailable';
+  reason: LiveReason | null;
+  /** The host's own words for the reason. */
+  detail: string | null;
+  ready: LiveReady | null;
+  /** The whole app's memory (`3.8 GB`); null when the host cannot tell. */
+  memory: string | null;
+  devices: LiveChoice[];
+  tiers: LiveChoice[];
+}
+
+/** What the stem host reports: the model, its licence and the cache. */
+export interface StemsHostFacts {
+  available: boolean;
+  state: 'unavailable' | 'notInstalled' | 'licenceNotAccepted' | 'downloading' | 'preparing' | 'installed' | 'failed';
+  /** The state in words. */
+  line: string;
+  /** Download progress, 0..1. */
+  progress: number | null;
+  ready: boolean;
+  licence: { name: string; text: string } | null;
+  cacheBytes: number;
+  /** Separations queued or running. */
+  inFlight: number;
+  live: LiveFacts;
+}
+
+/** The stems settings page. */
+export interface StemsPage {
+  prefs: StemsPrefs;
+  host: StemsHostFacts;
+  /** `1.5 GB of 20.0 GB used`. */
+  usage: string;
+}
+
+export const stemsSettings = (): Promise<StemsPage> => invoke<StemsPage>('stems_settings');
+export const stemsSettingsChange = (change: StemsPrefsChange): Promise<StemsPage> =>
+  invoke<StemsPage>('stems_settings_change', { change });
+/** The user accepted the licence: the model download starts. */
+export const stemsAcceptDownload = (): Promise<void> => invoke<void>('stems_accept_download');
+export const stemsCancelDownload = (): Promise<void> => invoke<void>('stems_cancel_download');
+/** Measures how fast live stems run here again, past the stored result; the page afterwards. */
+export const stemsLiveRetest = (): Promise<StemsPage> => invoke<StemsPage>('stems_live_retest');
+/** Removes every stem set; how many went. */
+export const stemsClearCache = (): Promise<number> => invoke<number>('stems_clear_cache');

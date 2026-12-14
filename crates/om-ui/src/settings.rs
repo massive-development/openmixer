@@ -29,7 +29,10 @@ pub use plugins::{
     PluginWindowMode, PluginsSettingsPage,
 };
 pub use record::{RecordHost, RecordSettingsPage, FORMAT_LABELS as RECORD_FORMAT_LABELS};
-pub use stems::{format_gib, StemsSettingsPage};
+pub use stems::{
+    device_words, format_gib, live_device_choices, live_tier_choices, tier_words, LiveChoice,
+    StemsSettingsPage, GPU_NOTE, UNHOSTED_NOTE,
+};
 
 /// An error from a layer the settings page does not name (the audio device, the MIDI service, the
 /// plugin host). The owning crate's error goes in boxed; its display text is shown as is.

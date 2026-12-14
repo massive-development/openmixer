@@ -4,6 +4,11 @@
 //! chunks and comes out exactly [`StreamResampler::output_len`] frames long. Not real-time: `push`
 //! and `finish` grow the caller's `Vec`. After construction the resampling itself allocates
 //! nothing. Used to bring any input to the model's rate and the stems back to the input's rate.
+//!
+//! A run can also restart mid-signal ([`StreamResampler::span`], [`StreamResampler::resample_span`]):
+//! rubato's FFT resampler works in fixed input blocks, and each output block depends only on its
+//! own input block and the one before. A restart on a block boundary of the whole run, one block
+//! early plus a spare, therefore reproduces the whole run's output bit for bit.
 
 use audioadapter_buffers::direct::InterleavedSlice;
 use om_engine::resample::fft_resampler;
@@ -15,7 +20,22 @@ use crate::separator::StemError;
 const MAX_RATE_HZ: f64 = 768_000.0;
 /// Largest conversion ratio accepted, either way.
 const MAX_RATIO: f64 = 64.0;
+/// Extra blocks a restarted run reads on each side, beyond the one the overlap needs.
+const SPARE_BLOCKS: u64 = 1;
 
+/// Input a restarted run needs to reproduce output frames `[out_from, out_to)` of one run over the
+/// whole signal (see [`StreamResampler::span`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResampleSpan {
+    /// First input frame to push (a block boundary of the whole run).
+    pub in_from: u64,
+    /// End of the input to push (exclusive), clipped to the signal's length.
+    pub in_to: u64,
+    /// Output frames the restarted run produces before `out_from`.
+    pub skip: usize,
+    /// `out_to - out_from`.
+    pub len: usize,
+}
 #[derive(Debug)]
 pub struct StreamResampler {
     inner: Fft<f32>,
@@ -115,12 +135,62 @@ impl StreamResampler {
     /// Ends the stream (zero-extended) and appends the remaining frames so the total is exactly
     /// [`Self::output_len`] of everything pushed.
     pub fn finish(&mut self, out: &mut Vec<f32>) {
-        let total = (self.pushed as f64 / self.step).round() as u64;
+        let total = self.stream_len(self.pushed);
+        self.flush_to(out, total);
+    }
+
+    /// Output frames this stream produces in total for `n_in` input frames (what [`Self::finish`]
+    /// stops at).
+    pub fn stream_len(&self, n_in: u64) -> u64 {
+        (n_in as f64 / self.step).round() as u64
+    }
+
+    /// Runs zero-extended chunks until `total` frames have been emitted.
+    fn flush_to(&mut self, out: &mut Vec<f32>, total: u64) {
         while self.emitted < total {
             self.chunk_in[self.filled..].fill(0.0);
             self.filled = 0;
             self.run_chunk(out, total);
         }
+    }
+
+    /// Starts a new stream, as if just built (no allocation).
+    pub fn reset(&mut self) {
+        self.inner.reset();
+        self.chunk_in.fill(0.0);
+        self.filled = 0;
+        self.delay_left = self.inner.output_delay();
+        self.pushed = 0;
+        self.emitted = 0;
+    }
+
+    /// Plans a restart that reproduces output frames `[out_from, out_to)` of one run over an
+    /// `in_len`-frame signal. The first restarted block lacks its predecessor's overlap, so the run
+    /// starts a block before the first one needed (plus a spare).
+    pub fn span(&self, in_len: u64, out_from: u64, out_to: u64) -> ResampleSpan {
+        let out_to = out_to.max(out_from);
+        let (block_in, block_out) = (self.chunk as u64, self.inner.output_frames_next() as u64);
+        let delay = self.inner.output_delay() as u64;
+        let first = ((out_from + delay) / block_out).saturating_sub(1 + SPARE_BLOCKS);
+        let last = (out_to + delay).saturating_sub(1) / block_out + SPARE_BLOCKS;
+        ResampleSpan {
+            in_from: (first * block_in).min(in_len),
+            in_to: ((last + 1) * block_in).min(in_len),
+            skip: (out_from - first * block_out) as usize,
+            len: (out_to - out_from) as usize,
+        }
+    }
+
+    /// Restarts the stream and appends output frames `[out_from, out_to)` of `span` to `out`.
+    /// `input` holds input frames `[span.in_from, span.in_to)`.
+    pub fn resample_span(&mut self, span: &ResampleSpan, input: &[f32], out: &mut Vec<f32>) {
+        self.reset();
+        let start = out.len();
+        self.push(input, out);
+        // Past the signal's end this zero-extends exactly as `finish` does in the whole run.
+        self.flush_to(out, (span.skip + span.len) as u64);
+        out.truncate(start + span.skip + span.len);
+        out.drain(start..start + span.skip);
     }
 }
 
@@ -150,6 +220,16 @@ mod tests {
         let x = sine(1000.0, 48_000.0, 48_000);
         let a = run(48_000.0, 44_100.0, &x, 1000);
         let b = run(48_000.0, 44_100.0, &x, 7777);
+        let mut r = StreamResampler::new(48_000.0, 44_100.0).expect("valid rates");
+        assert_eq!(a.len() as u64, r.stream_len(48_000));
+        // A reset stream runs exactly like a new one.
+        let mut c = Vec::new();
+        r.push(&x[..999], &mut c);
+        r.reset();
+        c.clear();
+        r.push(&x, &mut c);
+        r.finish(&mut c);
+        assert_eq!(a, c);
         assert_eq!(
             a.len() as u64,
             StreamResampler::output_len(48_000.0, 44_100.0, 48_000)
@@ -184,6 +264,42 @@ mod tests {
         let y = run(44_100.0, 48_000.0, &x, 999);
         // The step at each end rings for a few hundred frames; the interior must be flat.
         assert!(y[600..y.len() - 600].iter().all(|v| (v - 0.3).abs() < 1e-4));
+    }
+
+    #[test]
+    fn a_restarted_span_equals_the_whole_run_bit_for_bit() {
+        for (rin, rout) in [
+            (48_000.0, 44_100.0),
+            (22_050.0, 44_100.0),
+            (96_000.0, 44_100.0),
+        ] {
+            let n = rin as usize / 3 + 77;
+            let x = sine(997.0, rin, n);
+            let whole = run(rin, rout, &x, 5000);
+            let total = whole.len() as u64;
+            let mut r = StreamResampler::new(rin, rout).expect("valid rates");
+            let mut out = vec![9.0f32; 3];
+            for (from, to) in [
+                (0, 1),
+                (0, 4000),
+                (1234, 9000),
+                (5000, total),
+                (total - 1, total),
+            ] {
+                let span = r.span(n as u64, from, to);
+                out.truncate(3);
+                r.resample_span(
+                    &span,
+                    &x[span.in_from as usize..span.in_to as usize],
+                    &mut out,
+                );
+                assert_eq!(out[..3], [9.0; 3], "appends");
+                assert!(
+                    out[3..] == whole[from as usize..to as usize],
+                    "{rin}->{rout}: [{from}, {to})"
+                );
+            }
+        }
     }
 
     #[test]

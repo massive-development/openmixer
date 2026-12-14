@@ -250,3 +250,57 @@ fn a_second_solo_moves_the_solo_and_keeps_the_first_restore() {
     assert_eq!(mutes(&pads), [false, true, false, false]);
     assert_eq!(pads.soloed(), None);
 }
+
+/// A deck-0 rig whose stems come live from a window nothing fills, so they stay separating.
+fn separating_rig(dir: &Path) -> (Arc<DjEngine>, Arc<ParameterRouter>, Box<dyn std::any::Any>) {
+    use om_engine::deck::{SegmentGrid, StemWake, StemWindow};
+    let (engine, audio) = DjEngine::new(2);
+    let engine = Arc::new(engine);
+    let router = Arc::new(ParameterRouter::new());
+    engine.register(&router);
+    let main = dir.join("main.wav");
+    write_stereo(&main, 220.0);
+    engine.deck(0).load(&main).expect("main loads");
+    let grid = SegmentGrid::new(32_768, 24_576, RATE, RATE).expect("grid");
+    let window = Arc::new(StemWindow::new(grid, 4, Arc::new(StemWake::new())).expect("window"));
+    engine
+        .deck(0)
+        .load_live_stems(&main, window)
+        .expect("live stems attach");
+    (engine, router, Box::new(audio))
+}
+
+#[test]
+fn pads_pressed_while_live_stems_separate_wait_for_them() {
+    use om_core::LiveStemState;
+    use om_ui::stem_queue::{PendingStemChanges, StemChange};
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, router, _audio) = separating_rig(dir.path());
+    let pads = StemBinding::typed(Arc::clone(&engine), router, 0);
+    assert_eq!(pads.live_state(), LiveStemState::Pending);
+    assert!(pads.has_stems(), "the rows are live while separating");
+
+    let mut queue = PendingStemChanges::default();
+    queue.observe(pads.live_state(), Some(1), &pads);
+    assert!(queue.route(pads.live_state(), StemChange::ToggleMute { stem: 1 }, &pads));
+    assert!(queue.route(
+        pads.live_state(),
+        StemChange::Volume { stem: 2, gain: 0.5 },
+        &pads
+    ));
+    assert!(
+        pads.stems().iter().all(|s| !s.muted && s.gain == 1.0),
+        "the fallback keeps its level"
+    );
+
+    // The deck reports separated stems: the queue reaches the engine.
+    queue.observe(LiveStemState::Ready, Some(1), &pads);
+    assert!(pads.stems()[1].muted);
+    assert_eq!(pads.stems()[2].gain, 0.5);
+    assert!(queue.is_empty());
+
+    assert_eq!(
+        StemBinding::typed(engine, Arc::new(ParameterRouter::new()), 7).live_state(),
+        LiveStemState::Off
+    );
+}

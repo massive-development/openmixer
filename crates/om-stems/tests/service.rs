@@ -590,6 +590,36 @@ fn the_model_loads_inside_the_first_job_not_when_the_service_is_created() {
     );
 }
 
+#[test]
+fn the_model_is_released_when_the_last_job_is_final_and_loaded_again_by_the_next() {
+    use om_testing::wait::{wait_until, DEFAULT_POLL};
+    let fx = fixture(2);
+    let model = Arc::new(MockSeparator::new());
+    let (held, loads) = (Arc::clone(&model), Arc::new(AtomicUsize::new(0)));
+    let counter = Arc::clone(&loads);
+    let lazy = om_stems::LazySeparator::new(
+        "lazy-release-test",
+        1,
+        44_100.0,
+        Box::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok(Arc::clone(&held) as Arc<dyn StemSeparator>)
+        }),
+    );
+    let svc = service(&fx, Arc::new(lazy), None, None);
+    // The test and the factory hold the model; a loaded separator holds a third reference.
+    let released = || wait_until(WAIT, DEFAULT_POLL, || Arc::strong_count(&model) == 2);
+    for (i, want_loads) in [(0, 1), (1, 2)] {
+        assert_eq!(finish(&svc.submit(request(&fx, i))), JobStatus::Done);
+        assert!(released(), "job {i}: the model was not released");
+        assert_eq!(loads.load(Ordering::SeqCst), want_loads, "job {i}");
+        assert!(
+            svc.model_loaded(),
+            "a release keeps the model known to load"
+        );
+    }
+}
+
 /// The app's real path with the real model: install from a `file://` URL (size and SHA-256 checked,
 /// licence accepted), load it through `OrtInference` with the manifest's contract, and separate a
 /// 48 kHz track through `StemService` into the cache and the library.
@@ -600,7 +630,7 @@ fn the_model_loads_inside_the_first_job_not_when_the_service_is_created() {
 #[ignore = "needs the exported model: set OPENMIXER_HTDEMUCS_MODEL"]
 fn real_model_installs_and_separates_through_the_service() {
     use om_analysis::NullAnalysisContext;
-    use om_stems::{default_threads, HtDemucsSeparator, OrtInference, UrlDownloader};
+    use om_stems::{default_threads, Device, HtDemucsSeparator, OrtInference, UrlDownloader};
     use sha2::{Digest, Sha256};
 
     let Some(model) = std::env::var_os("OPENMIXER_HTDEMUCS_MODEL").map(PathBuf::from) else {
@@ -635,6 +665,7 @@ fn real_model_installs_and_separates_through_the_service() {
         &weights.model_file(&manifest),
         contract.clone(),
         Some(default_threads()),
+        Device::Cpu,
     )
     .expect("the installed graph satisfies the manifest contract");
     let separator = HtDemucsSeparator::new("htdemucs", 1, inference, contract).expect("separator");

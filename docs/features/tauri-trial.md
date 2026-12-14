@@ -2,12 +2,12 @@
 
 ## What it is
 
-A second window for the decks screen (waveforms, deck headers, transport, hot cues, loops, mixer and meters), built with Tauri v2 and a Svelte 5 front end, running on the real engine beside the GPUI window. [ADR 0009](../adr/0009-web-front-end-tauri-trial.md) makes the web front end the direction for the interface. GPUI stays the default window until the cut-over.
+The app's window: the decks screen (waveforms, deck headers, transport, hot cues, loops, mixer and meters), built with Tauri v2 and a Svelte 5 front end, running on the real engine. [ADR 0009](../adr/0009-web-front-end-tauri-trial.md) makes the web front end the interface; the GPUI window was removed on 2026-11-21, so this is the only window. (The file keeps its name from the trial.)
 
-- Behind the `gui-tauri` cargo feature of `openmixer` (off by default) and the `--ui=tauri` flag.
-- Opens the stored output device (else the default output), as GPUI does; a device that does not open falls back to the silent mock with GPUI's no-device notice. `--mock-device`, `--smoke`, `--ui-bench`, `--ui-drive-out` and the demo flags always run on the mock, so tests and tooling never reach a sound card. No MIDI, plugin state or settings page reach it yet, so the device cannot be changed from this window.
+- Behind the `gui-tauri` cargo feature of `openmixer`, on by default. `--no-default-features` builds the headless binary. The old `--ui=tauri` flag is still accepted and does nothing.
+- Opens the stored output device (else the default output); a device that does not open falls back to the silent mock with a no-device notice. `--mock-device`, `--smoke`, `--ui-bench`, `--ui-drive-out` and the demo flags always run on the mock, so tests and tooling never reach a sound card. The **Settings** button in the top bar opens the settings overlay; its Audio page changes the audio system, output device, sample rate, buffer size, master output and headphone cue pair (see [Settings](#settings)). The MIDI, Mapping and Plugins pages run the controller and the plugins (see [Settings](#settings)).
 - Loads tracks: each deck header's **Load** button opens the system file dialog, and a file dropped from the desktop lands on the deck under the pointer (header, panel or waveform lane; elsewhere, the half of the window it is in). See [Loading tracks](#loading-tracks).
-- The installers (`tools/package.sh`, [Installers](#installers)) build this window as the app, with no GPUI.
+- The installers (`tools/package.sh`, [Installers](#installers)) build this window as the app.
 
 ## Build and run
 
@@ -15,16 +15,16 @@ Linux packages: `libwebkit2gtk-4.1-dev` on top of the usual ones (see [build.md]
 
 ```bash
 cd crates/om-ui-tauri/web && npm ci && npm run build && cd -    # writes web/dist
-cargo run -p openmixer --features gui-tauri -- --ui=tauri --mock-device
-cargo run -p openmixer --features gui-tauri -- --ui=tauri --mock-device --demo-library
-cargo run -p openmixer --features gui-tauri -- --ui=tauri --mock-device --demo-scene=cues
-cargo run -p openmixer --features gui-tauri -- --ui=tauri --mock-device --smoke
+cargo run -p openmixer -- --mock-device
+cargo run -p openmixer -- --mock-device --demo-library
+cargo run -p openmixer -- --mock-device --demo-scene=cues
+cargo run -p openmixer -- --mock-device --smoke
 ```
 
 - `npm run build` first runs `npm run fonts`, which copies `resources/fonts/` into `web/public/fonts/` (ignored by git), then `vite build` into `web/dist/` (ignored by git).
 - The front end is embedded at compile time (`tauri::generate_context!`), so rebuild `web/dist` before the cargo build that should show a front-end change. Without `web/dist`, `build.rs` writes a placeholder `index.html` so the crate compiles; the window is then blank and `--smoke` fails.
 - Demo flags it honours: `--demo-library` (two generated tracks into decks A and B, from a library in the scratch folder `openmixer-smoke-<pid>` under the temp dir) and `--demo-scene=NAME` (the same scenes as GPUI, staged on deck A; implies the demo library). Without either, a plain run opens the user's library (as GPUI does) with empty decks; `--smoke`, `--ui-bench` and `--ui-drive-out` runs open no library. `--demo-map`, `--demo-automix` and `--demo-record` are not read by this window. The scratch folder is removed when the window closes, unless it holds a bench report.
-- Theme: the saved theme, or `OPENMIXER_THEME=<theme id>` for the session (`openmixer.dark`, `openmixer.daylight`, `openmixer.harbour`). The density is resolved once for the opening size, 1600 × 780 (`tauri.conf.json`), with `main_layout::resolve_density`. The theme is sent once at start; there is no live theme switch.
+- Theme: the saved theme, or `OPENMIXER_THEME=<theme id>` for the session (`openmixer.dark`, `openmixer.daylight`, `openmixer.harbour`). The density is resolved for the opening size, 1600 × 780 (`tauri.conf.json`), with `main_layout::resolve_density`. The theme is sent at start and again by each Appearance edit (live switch).
 - On Linux the app sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` unless it is already set (`om_ui_tauri::prepare_environment`, called first in `gui_tauri::main`). Under WSL run it with `WAYLAND_DISPLAY=` as other windows.
 
 ## The two crates
@@ -34,7 +34,7 @@ cargo run -p openmixer --features gui-tauri -- --ui=tauri --mock-device --smoke
 | `om-ui-bridge` | Toolkit-free conversions, tested headless, no `unsafe`: the snapshot packet (`pack_snapshot`, `packet_len`), packed waveform peaks (`pack_peaks`, `peak_levels`), the slice's control keys and ids (`slice_control_ids`) and their specs from the GPUI widget models (`slice_controls`), a knob's printed value (`caption_text`), validated dispatch (`dispatch_control`), and theme tokens as CSS (`theme_css`). Errors: `BridgeError`. | `om-core`, `om-analysis`, `om-ui` |
 | `om-ui-tauri` | The Tauri v2 window: the commands, the `deck-changed` event, the stream thread, the control thread that pumps the demo library and track loader, strip ink, the bench report, the `--ui-drive-out` layout map and state file, and the smoke watchdog. The Svelte front end is in `web/`, the icons in `icons/`. No `unsafe`. Errors: `ShellError`, `BenchError`, `DriveError`. | `om-ui-bridge`, `om-engine`, `om-ui`, `om-analysis`, `om-core`, `tauri` 2 |
 
-The composition (engine, router, theme, demo library) comes from the binary: `crates/openmixer/src/gui_tauri.rs`, using the start-up steps the GPUI window also uses (`openmixer::startup`: mock output, starting the output, demo tracks and decks). `main.rs` dispatches `--ui=tauri` to it.
+The composition (engine, router, theme, demo library) comes from the binary: `crates/openmixer/src/gui_tauri.rs`, using the start-up steps in `openmixer::startup` (mock output, starting the output, demo tracks and decks), and `openmixer::wiring` for the stems host, the automix runner and saved preferences. `main.rs` dispatches to it unless `--headless` is given.
 
 ## Data flow
 
@@ -103,9 +103,9 @@ A wrong magic, a wrong version or a buffer shorter than the counts say is refuse
 | Thread | Name | Runs | Stops |
 |---|---|---|---|
 | Main | (Tauri event loop) | the window and the synchronous commands (`theme_css`, `run_config`, `bench_done`, `smoke_play`, `ready`, `waveform_style`, `strip_ink`, `control`, `controls`, `ui_layout`) | when the window closes or the app exits |
-| Tauri async runtime | (Tauri's) | `start_stream`, `deck_peaks`, `deck_info` | with the app |
+| Tauri async runtime | (Tauri's) | `start_stream`, `deck_peaks`, `deck_info`, the `library_*` commands (each waits up to 5 s for the control thread's answer) | with the app |
 | Stream | `om-ui-stream` | packs and sends snapshot packets at 30 Hz | when `start_stream` replaces it, when the sink fails (the webview is gone), or when `run` closes the stream slot after the window closes; it is joined |
-| Control | `om-ui-control` | builds the library (the library services cannot move between threads), then at 30 Hz runs the queued loads (emitting `load-failed` for the ones that fail), pumps the services and the track loader and emits `deck-changed`; with `--ui-drive-out`, every third tick (10 Hz) it rewrites the state file from `DjEngine::snapshot()` | when `run` sets its stop flag after the window closes; it is joined |
+| Control | `om-ui-control` | builds the library hub (services, track loader and the browser's `LibraryPanel`; none can move between threads), then at 30 Hz runs the library calls the commands queued, the queued loads (emitting `load-failed` for the ones that fail), ticks the panel (which pumps the services and the track loader), publishes each deck's track, waveform and header text and emits `deck-changed`; with `--ui-drive-out`, every third tick (10 Hz) it rewrites the state file from `DjEngine::snapshot()` | when `run` sets its stop flag after the window closes; it is joined |
 | Watchdog | `om-ui-smoke` | smoke and bench runs only: waits for `ready` (60 s) or the bench report (60 s plus the bench length) | when the signal arrives; on timeout it exits the app with code 1 |
 
 Nothing in the web window runs on the audio thread or waits on a plugin.
@@ -127,11 +127,32 @@ Nothing in the web window runs on the audio thread or waits on a plugin.
 | `deck_info` | `deckInfo(deck)` | `DeckInfo`; an error for an unknown deck |
 | `deck_peaks` | `deckPeaks(deck)` | `{ generation, bytes }`: the peaks generation and the packed peaks |
 | `ui_layout` | `uiLayout(map)` | nothing; `--ui-drive-out` runs only (else an error): checks the layout map (see Driving the window) and writes it with every control's spec |
+| `audio_settings` | `audioSettings()` | the Audio page: choices and current pick (`AudioPage`); an error where the run has no settings host |
+| `audio_change` | `audioChange({ field, value })` | applies one edit (saved to the preferences file and pushed into the engine), returns the page afterwards, or the refusal text |
+| `appearance_settings` | `appearanceSettings()` | the Appearance page: themes, current theme, density (`automatic`, `roomy`, `compact`) |
+| `appearance_change` | `appearanceChange({ field, value })` | applies one edit (saved; theme switched in the composition), returns `{ page, css, stripInks }`; the shell keeps the new theme for `theme_css` and `strip_ink` |
+| `automix_settings` | `automixSettings()` | the Automix page: enable, style and length choices, queue source, smart pick, tempo gap, autostart (`AutomixPage`) |
+| `automix_change` | `automixChange({ field, value })` | applies one edit (stored, pushed to the running controller and queue, saved), returns the page; the top bar's switch and length chip use it too |
+| `automix_playlists` | `automixPlaylists()` | the library's playlists for the queue source, `Folder / Name`; an error when no library is open |
+| `record_settings` | `recordSettings()` | the Recording page: folder, default folder, format choices, low-disk stop (`RecordPage`) |
+| `record_change` | `recordChange({ field, value })` | applies one edit (stored, pushed to the recorder for the next recording, saved), returns the page |
+| `header_state` | `headerState()` | the top bar's Automix strip and Record button, 10 Hz |
+| `automix_enable`, `automix_length`, `automix_press`, `record_toggle` | `automixEnable(on)`, `automixLength(beats)`, `automixPress(action)`, `recordToggle()` | the strip's switch, length chip and Start/Skip/Cancel, and Record; the first two edit the Automix settings through the settings host |
 | `load_file` | `loadFile(deck, path)` | nothing (queued for the control thread); an error for an unknown deck |
+| `sampler_state` | `samplerState()` | `SamplerState`: the eight pads, the selected pad's caption and the ranges of its controls |
+| `sampler_press`, `sampler_release` | `samplerPress(pad, velocity)`, `samplerRelease()` | nothing; a press selects the pad and holds it until the release (a gate pad plays while held) |
+| `sampler_select`, `sampler_cycle_mode`, `sampler_set_gain`, `sampler_set_pitch`, `sampler_load`, `sampler_clear`, `sampler_stop_all` | `samplerSelect`, `samplerCycleMode`, `samplerSetGain`, `samplerSetPitch`, `samplerLoad(pad, path)`, `samplerClear`, `samplerStopAll` | nothing, or why the bank refused; the reason also shows in the strip's caption |
+| `stems_state` | `stemsState(deck)` | `StemsState`: live or not, cached, the separation label and progress, the note, the four stems |
+| `stem_volume`, `stem_filter`, `stem_mute`, `stem_solo`, `stem_all_on` | `stemVolume(deck, stem, gain)` and the like | nothing; through `om_ui::stem_binding::StemBinding` (solo restores the mutes from before it) |
+| `stem_toggle`, `stem_prepare` | `stemToggle(deck)`, `stemPrepare(deck)` | nothing (queued for the control thread, which owns the library and the stem host); a refusal (a playing deck, no cached set, no model) shows as the stems note |
+| `stems_settings`, `stems_settings_change` | `stemsSettings()`, `stemsSettingsChange(change)` | `StemsPage`: the saved prefs (cache cap, auto-prepare, auto-load) with the host's facts (model state, licence text, cache size, jobs in flight); a change saves the prefs and pushes the cap and auto-prepare to the stem host |
+| `stems_accept_download`, `stems_cancel_download`, `stems_clear_cache` | `stemsAcceptDownload()`, `stemsCancelDownload()`, `stemsClearCache()` | the refreshed `StemsPage` (run on the control thread through the library panel) |
+| event `sampler-state` | `onSamplerState(cb)` | `SamplerState`, when it changed |
+| event `stems-state` | `onStemsState(cb)` | `StemsState` of one deck, when it changed |
 | event `deck-changed` | `onDeckChanged(cb)` | `{ deck, generation }` |
 | event `load-failed` | `onLoadFailed(cb)` | `{ deck, file, reason }` |
 
-The window's capability (`capabilities/default.json`) grants `core:default` and `dialog:allow-open` (the Load button's file dialog, `tauri-plugin-dialog`) to the `main` window; the app's own commands are allowed by `tauri-build`. The content security policy in `tauri.conf.json` allows only the app's own scripts, styles, fonts and images, inline styles (`style-src 'unsafe-inline'`) and the IPC endpoint.
+The window's capability (`capabilities/default.json`) grants `core:default`, `dialog:allow-open` (the Load button's file dialog and the map import, `tauri-plugin-dialog`) and `dialog:allow-save` (the map export) to the `main` window; the app's own commands are allowed by `tauri-build`. The content security policy in `tauri.conf.json` allows only the app's own scripts, styles, fonts and images, inline styles (`style-src 'unsafe-inline'`) and the IPC endpoint.
 
 ## Rendering, as implemented
 
@@ -144,7 +165,7 @@ The window's capability (`capabilities/default.json`) grants `core:default` and 
 - **Frame cap.** The lanes draw at most `--ui-fps-cap` times a second (default 60, 0 uncapped), with 2 ms slack (`view.ts`, `shouldDraw`). The cap applies to the lanes only.
 - **Text only on change.** Read-outs go through `dom.ts` (`setText`, `setStyle`), which write only a changed value. Values that only assistive technology reads are paced: meters at most every 250 ms, the overview position once a second.
 - **Interaction.** Dragging a lane scrubs (sent as `deck<d>.seek`); the wheel zooms between 1 and 64 visible seconds (default 8). Clicking or dragging the overview seeks. Each lane also takes keys (see Accessibility): a key's seek goes through the same scrub hold and send as a drag's, and its zoom changes the same shared view.
-- **Top bar.** The mock-device notice (`run_config().banner`, the text of `om_ui::labels::Notice::Demo`, which points at a Settings screen this window does not have yet; see the ADR's known gaps), centred, one line, `role="status"`, cut with an ellipsis; nothing when null. GPUI's rule (`gui.rs`): every run here is on the mock device, and a demo run (`flags::demo_run`: `--demo-library`, `--demo-scene`, `--demo-map`, `--demo-automix`, `--demo-record`) shows none. A frame counter (`NN fps · N.NN ms`, drawn frames and mean work) shows only when `run_config().hud` is true (`--ui-bench` or `--debug-panel`); otherwise the ticker makes no counter window, so nothing is counted, formatted or written. It is hidden from assistive technology.
+- **Top bar.** The mock-device notice (`run_config().banner`, the text of `om_ui::labels::Notice::Demo`, which points at the Settings button), centred, one line, `role="status"`, cut with an ellipsis; nothing when null. GPUI's rule (`gui.rs`): every run here is on the mock device, and a demo run (`flags::demo_run`: `--demo-library`, `--demo-scene`, `--demo-map`, `--demo-automix`, `--demo-record`) shows none. A frame counter (`NN fps · N.NN ms`, drawn frames and mean work) shows only when `run_config().hud` is true (`--ui-bench` or `--debug-panel`); otherwise the ticker makes no counter window, so nothing is counted, formatted or written. It is hidden from assistive technology.
 
 ## Front-end map
 
@@ -168,8 +189,12 @@ All under `crates/om-ui-tauri/web/src/`.
 | `lib/controls/` | `Knob`, `Fader`, `Button`, `Meter`; `readout.ts` (a knob's printed value, `om_ui_bridge::caption_text`), `drag.ts` (drag travel and Shift's fine mode, hold while the engine catches up), `keys.ts` (slider keys, through the law), `range.ts` (value and travel through the spec's `law`), `snap.ts` (a dragged knob's detent pull) |
 | `lib/deck/` | `DeckHeader`, `Overview`, `DeckPanel`, `DeckTag`, `HotcuePads`, `LoopRow`, `Transport`; `overview.ts`, `pads.ts`, `transport.ts` (Cue's writes, sent in order) |
 | `lib/mixer/` | `Mixer`, `ChannelStrip` |
+| `lib/sampler/`, `lib/instruments.svelte.ts` | `SamplerStrip` (the pad drawer over the foot of the waveforms: a 4x2 grid, keys 1 to 8, mode, stop, load by dialog or drop, clear, gain and pitch), `pads.ts` (key to pad, read-outs); `Instruments` follows `sampler-state` and `stems-state` |
+| `lib/settings/StemsPage.svelte` | The Stems settings page: model state, licence and Accept and download, cache cap, auto-prepare, auto-load (from the next start), Clear stem cache |
+| `lib/deck/StemsPanel.svelte` | The deck's Stems tab: Load stems or Stems off, Prepare, All on, and per stem mute, solo, volume and filter |
 | `lib/waveform/` | `Waveforms.svelte` (lanes and overlays), `LaneSlider.svelte` and `sliders.svelte.ts` (each lane's keyboard slider and what it shares with the lanes), `gl.ts`, `shader.ts`, `view.ts` (zoom, level choice, grid, frame cap), `scrub.ts`, `lanekeys.ts` (`laneKey`: what a key does to a lane) |
 | `lib/icons/` | `icons.ts`, `Icon.svelte`, `LICENSE-LUCIDE` |
+| `lib/library/` | The library browser: `Library.svelte` (toolbar, search box, status and analysis line, keys), `Sidebar.svelte`, `TrackTable.svelte` (virtualised rows), `browser.svelte.ts` (the view and its row window), `ipc.ts`, `rows.ts` (row window, column widths, sort glyph) and `drag.ts` (pointer drags of tracks and playlists) |
 
 Layout: a top bar, the two deck headers (with their overviews), the waveform lanes, then deck A's panel, the mixer and deck B's panel. Source order is deck A, mixer, deck B, which is the reading and Tab order; each lane's keyboard slider sits in the source right after its deck's header (so after its overview) and is laid over its lane in the waveforms row.
 
@@ -201,11 +226,39 @@ The zoomed lanes' canvas carries a text summary ("Scrolling waveforms of Deck A 
 - Control glyphs: five Lucide icons (ISC; `web/src/lib/icons/LICENSE-LUCIDE`), the same set the GPUI window draws from: `play`, `pause`, `refresh-cw` (Sync), `repeat` (Loop) and `flag` (a set hot cue). `icons.ts` holds each SVG's inner markup unchanged (24 px grid, 2 px stroke), taken from `gpui-kit-assets` 0.8.1 and recorded in `docs/legal/asset-provenance.csv`; `Icon.svelte` draws them in `currentColor`, hidden from assistive technology.
 - App icon: `icons/openmixer-icon.svg` (48 px and up) and `icons/openmixer-icon-small.svg` (32 px and below), the OpenMixer DJ mark from the App Icon design comp (tile 15a) in the colours of the project website's favicon. `icons/render.sh` renders the `.png`, `.ico` and `.icns` files (librsvg, ImageMagick for the `.ico`, Python with Pillow for the `.icns`); do not edit the rasters by hand. The first `.png` in `tauri.conf.json`'s `bundle.icon` is the Linux window icon. The `.icns` has not been checked on macOS.
 
+## Settings
+
+The overlay (`lib/settings/`) opens from the top bar and closes with Escape, its Close button or a click on the scrim. Pages are listed in `SettingsOverlay.svelte`; the Audio page is the first.
+
+- **Host seam:** `om_ui_tauri::SettingsHost` (`settings.rs`) is what the binary offers; `openmixer::gui_tauri_settings::TauriSettings` implements it over the same `om-ui` `AudioSettingsPage` and `SharedOutput` that GPUI's overlay uses, then saves the preferences file and calls `apply_preferences`, as GPUI's `apply_changes` does. The composition holds library services that cannot leave their thread, so the host is not `Send`: `run` keeps it in a main-thread slot and the synchronous commands reach it there.
+- **Appearance page:** theme and density switch live: the front end replaces the `om-theme` style block with the returned CSS and bumps `themeEpoch`, so the decks and the waveform lanes read their ink again. The density is resolved for the opening size (1600 × 780), not the live window.
+- **Saving:** demo runs write to the scratch folder's `preferences.json`, never the user's file (`prefs_save_target`); a preferences file that could not be read is left as it is.
+- **Automix page:** `AutomixSettingsPage` over the composition's preferences, pushed into the controller through `AppAutomixSettings` (so a style, length, queue or tempo-gap edit applies to the running automix). The queue source is the whole library, the library browser's current search, or a playlist (listed through the control thread). The top bar's Off | On switch and length chip go through the same host, so the strip, this page and the preferences file always agree.
+- **Recording page:** `RecordSettingsPage` with the folder (typed, or Browse), the format (16-bit, 24-bit, 32-bit float) and the low-disk stop; an edit reaches the next recording, not one in progress.
+- **MIDI, Mapping and Plugins pages:** `om_ui_tauri::DevicesHost` (`devices.rs`) is their seam, reached through `SettingsHost::devices`; `openmixer::gui_tauri_devices::Devices` implements it over the same `om-ui` logic the GPUI tabs used (`MidiSettingsPage`, `MappingEditorPage`, the plugin host over the composition). Every call answers with the whole page and an optional notice, so the front end holds no state of its own (`lib/settings/devices.ts`, `pager.svelte.ts`: calls run one at a time and a poll waits for an edit). The window attaches MIDI before the audio starts: the system backend on a real run, a mock controller under `--mock-device`, the smoke, bench and demo runs, and `--demo-map` (which also loads the demo map into the scratch folder).
+  - *MIDI:* the input list (polled each second, so a controller plugged in with the page open appears), All inputs and per-device switches, the map file (load with a file dialog, load the current map, use the default) and MIDI learn for the `learnable_targets`; a learn that ends saves the live map and says so, or says no control arrived.
+  - *Mapping:* the binding table with its filter, the edit form (the parse error shows as it is typed, and Apply refuses the same form), add, duplicate, delete, learn selected or new, undo and redo, save, import and export through file dialogs, reset (asks first), conflicts with keep-first or keep-second, and the MIDI monitor (polled twice a second).
+  - *Plugins:* loaded plugins with their latency, an own-window button, a generic parameter panel with a slider and reset per parameter, unload; the built-ins; the folder reload; and with the `clap` feature the CLAP consent (standard folders, the in-process warning) and the `.clap` files found. A plugin's own window opens by `plugin_window.rs`: embedded in a window of its own on X11, floating on Wayland, else the parameter panel. That window code is unverified on a display, as it was under GPUI (ADR 0007).
+- **Not here yet:** the stems page, a later page of this overlay. Plugin themes are counted on the Plugins page; loading a plugin does not refresh the theme list in Appearance until the next start.
+
 ## Loading tracks
 
 - **Front end** (`lib/loading.svelte.ts`): the Load button calls the dialog plugin's `open` with an Audio filter (`AUDIO_EXTENSIONS`); a drop comes from the webview's native drag-and-drop event (paths and position), and `deckAt` picks the deck from the `data-deck` regions (deck headers, panels and waveform lanes). While a file is dragged over the window, that deck's header is outlined in its hue. Either way `loadFile(deck, path)` is called; a failure shows in the deck header in place of the artist (`--om-warning`) for six seconds.
 - **Shell**: `load_file` only queues the request (`Decks::request_load`); the control thread, which owns the library services, runs it on its next tick (`Decks::run_loads`). Without a library every load fails with "no library is open".
 - **Loader** (`om_ui::library::TrackLoader::load_file`): a file the library does not hold yet is added first (`Ingestor::ingest_one`), so it is analysed like any other (grid, waveform, key) and keeps its cues; then it loads as that track. A playing deck refuses ("deck is playing"); an unreadable or unsupported file fails without touching the deck.
+
+## Library browser
+
+The band under the decks (the top bar's Library button hides it and the stage grows), at parity with the old GPUI library: a sidebar tree (All tracks, Playlists with nested folders, Watch folders, Prep queue), a search box, a sortable track table with the Camelot tint, a toolbar (Copy, Analyse, Split stems and Cancel stems when a stems host is attached, New, Rename, New folder, Delete playlist, Remove from playlist) and a status line with the analysis display.
+
+- **Behaviour is `om_ui::library::hub::LibraryPanel`'s** (search, sort, selection, playlists, loads, the key rules); `library.rs` only names it for the wire. The panel is not `Send`, so each `library_*` command hands the control thread a closure over it (`LibraryQueue::call`) and waits up to 5 s for the answer; the closure runs within one control tick (about 33 ms). With no library every call fails with "no library is open"; the band then says the library could not open.
+- **One answer, the whole view.** Every command returns a `LibraryView`: the sidebar lines, the columns (the Stems column only with a stems host), the search and name box text, the status line, the sort, the selected rows, the prep queue's counts, the first selected track's analysis and the rows asked for (`window: { first, count }`, at most 200). The front end keeps no second copy of the library; it asks again every 400 ms while the band is open, so analysis results and scans appear on their own.
+- **The table is virtual.** The front end asks for the rows in the viewport plus six (`rows.ts`, `rowWindow`); a row is absolutely placed in a spacer as tall as the whole list. Widths are from the shell's column list: fixed widths as given, Title and Artist share the rest, Genre and Added show from 1400 px.
+- **Rows** show: the selected tint (slate), the loaded deck's letter and edge, a dashed edge and the reason in words for a track that would not load, the key-compatibility tint (stronger when the tempo fits too) and an ellipsis while a track is queued or analysing.
+- **Loading.** Double-click or Enter loads into the suggested deck (`LibraryPanel::activate_row`); a row dragged onto a deck loads there (`library_load`); the reason a load failed is the status line's.
+- **Dragging is by pointer** (`drag.ts`), not the webview's drag and drop, which Tauri takes for file drops. A press on a row or a playlist becomes a drag after 5 px; the target under the pointer (`data-drop` or a deck's `data-deck`) is marked with `data-drop-hot`. Tracks go to a deck, a playlist or a row of the open playlist (reorder); playlists and folders go to a folder or the Playlists heading.
+- **Keys** while no text box has the keyboard: Up and Down move the selection, Enter loads it, `p` prepares stems, `/` focuses the search box (Enter runs the query, Escape clears it), Ctrl+C copies the selected tracks as text.
+- **Not here yet:** adding files to the library from the band (a file loaded onto a deck is added; watch folders and import are the Library settings page's).
 
 ## Installers
 
@@ -255,11 +308,11 @@ gh attestation verify OpenMixer_0.1.0_amd64.deb --repo massive-development/openm
 
 | Flag | Values | Notes and errors |
 |---|---|---|
-| `--ui=tauri` | | Needs a build with `--features gui-tauri` (else: "--ui=tauri needs the gui-tauri feature"). Implied by the installers' `tauri-default` feature. Ignored with `--headless`. |
-| `--ui-bench=SECONDS` | 1 to 600 | Records the lanes' drawn frames for that long after a 3 s warm-up from the first snapshot, writes the report and exits 0. The file is `OPENMIXER_BENCH_OUT` when set and not empty, else `ui-bench.json` in the scratch folder. Refused with `--smoke`, without `--ui=tauri`, or out of range ("--ui-bench needs a whole number from 1 to 600"). |
-| `--ui-fps-cap=N` | 0 to 1000, default 60 | 0 is uncapped. Needs `--ui=tauri`. |
-| `--debug-panel` | | Shows the frame counter in the top bar (`run_config().hud`); a bench run shows it too. GPUI's flag of the same name shows its device and latency panel. |
-| `--ui-drive-out=PATH` | a file in a folder that exists | For `tools/ui-drive.py`: the front end sends its layout map once the layout settles (and after a resize) and the shell writes it to `PATH`; the control thread rewrites the engine's state to `PATH.state` at 10 Hz. Needs `--ui=tauri`. Refused without a path, for a folder, or when the folder is missing. Nothing is written without it. |
+| `--ui=tauri` | | Accepted and ignored (the window is the default). |
+| `--ui-bench=SECONDS` | 1 to 600 | Records the lanes' drawn frames for that long after a 3 s warm-up from the first snapshot, writes the report and exits 0. The file is `OPENMIXER_BENCH_OUT` when set and not empty, else `ui-bench.json` in the scratch folder. Refused with `--smoke`, or out of range ("--ui-bench needs a whole number from 1 to 600"). |
+| `--ui-fps-cap=N` | 0 to 1000, default 60 | 0 is uncapped. |
+| `--debug-panel` | | Shows the frame counter in the top bar (`run_config().hud`); a bench run shows it too. |
+| `--ui-drive-out=PATH` | a file in a folder that exists | For `tools/ui-drive.py`: the front end sends its layout map once the layout settles (and after a resize) and the shell writes it to `PATH`; the control thread rewrites the engine's state to `PATH.state` at 10 Hz. Refused without a path, for a folder, or when the folder is missing. Nothing is written without it. |
 | `--smoke` | | Exits 0 ("openmixer tauri smoke ok") once the front end has received a valid packet, painted and called `ready`. With a demo library the front end first waits for deck A's track and sends `deck0.play`; the run fails unless the engine then reports deck A playing ("openmixer tauri control round trip ok"). Fails after 60 s without `ready`. |
 
 ## Driving the window
@@ -267,7 +320,7 @@ gh attestation verify OpenMixer_0.1.0_amd64.deb --repo massive-development/openm
 `tools/ui-drive.py` presses, drags, scrolls and types into the running window with real X input and checks every interaction against the engine's state. Linux only (X11, or WSLg's X server), Python 3 standard library only (`libX11` and `libXtst` through `ctypes`, plus `xwininfo` and `xprop`); it never builds.
 
 ```bash
-npm run build --prefix crates/om-ui-tauri/web && cargo build -p openmixer --features gui-tauri
+npm run build --prefix crates/om-ui-tauri/web && cargo build -p openmixer
 python3 tools/ui-drive.py                 # the whole suite, about 2.5 minutes
 python3 tools/ui-drive.py --only knobs    # one group: buttons, knobs, faders, tempo, hotcues, loops,
                                           # overview, lanes, wheel, keys, disabled
@@ -294,14 +347,13 @@ python3 tools/ui-drive.py --verbose       # also the values read during slow dra
   | disabled | With empty decks, clicks on Play, Cue, a pad and a loop change nothing and the app keeps running |
 
 - **Safety.** Before every press it checks that the pointer is where it was sent and that the app's window is under it (an override-redirect window such as a drag-and-drop icon counts as foreign), and aborts otherwise. Every button and key it pressed is released in a `finally` block. If another input moves the pointer during a group (a hand on the mouse), that group fails as interrupted and the run goes on.
-- **Limits.** It moves the real pointer and types on `DISPLAY`. Under WSLg the window manager gives an X window the keyboard focus only while its Windows twin is the active Windows window and takes back a focus a client sets, so the script sets the focus in the same request batch as each key's events; a key that changed nothing is sent once more (a button's Space acts on its release, which can come after the page lost the focus again), and the summary counts those resends. Tooltips and visual state (thumb place, lit buttons, rings) are not read: it checks the engine, and a thumb that jumps back would show as a value that moves after the release. It drives one window size (1600 × 780) at the scale the display gives; it is not run in CI (no display there).
+- **Limits.** It moves the real pointer and types on `DISPLAY`. Under WSLg the window manager gives an X window the keyboard focus only while its Windows twin is the active Windows window and takes back a focus a client sets, so the script sets the focus in the same request batch as each key's events; a key that changed nothing is sent once more (a button's Space acts on its release, which can come after the page lost the focus again), and the summary counts those resends. Tooltips and visual state (thumb place, lit buttons, rings) are not read: it checks the engine, and a thumb that jumps back would show as a value that moves after the release. It drives one window size (1600 × 780; the window now opens at 960 high, so run it with the window resized) at the scale the display gives; it is not run in CI (no display there).
 
 ## Measuring
 
 ```bash
-tools/ui-bench.sh <gpui|tauri> <seconds> [extra openmixer args...]
+tools/ui-bench.sh tauri <seconds> [extra openmixer args...]
 tools/ui-bench.sh tauri 20 --demo-library --ui-fps-cap=60
-tools/ui-bench.sh gpui 20 --demo-library
 tools/ui-bench.sh --self-test
 ```
 
@@ -330,13 +382,23 @@ The frame figures count drawn animation callbacks, not presented frames. The onl
 |---|---|
 | `nice -n 19 env CARGO_BUILD_JOBS=3 cargo test -p om-ui-bridge` | Packet layout and golden file, peaks, control keys, specs (law, ticks, snap, readout), knob captions and dispatch, theme CSS; `tests/meter_table.rs` checks `fixtures/ui-bridge/meter-table.txt` against `om_ui::meter::MeterScale`, `tests/fader_law_table.rs` checks `fixtures/ui-bridge/fader-law.txt` against the specs and `om_ui::fader_law::FaderLaw`, `tests/knob_text_table.rs` checks `fixtures/ui-bridge/knob-text.txt` against `caption_text` and the specs' readouts |
 | `nice -n 19 env CARGO_BUILD_JOBS=3 cargo test -p om-ui-tauri` | Stream, pacer, stream slot, control loop, deck changes, deck info, controls, strip ink, bench report, smoke verdict, the drive layout map and state file; headless |
-| `nice -n 19 env CARGO_BUILD_JOBS=3 cargo test -p openmixer --features gui-tauri` | The flag parsing in `gui_tauri.rs` (with the banner rule and the frame counter flag), and `tests/tauri_window.rs`: window smoke, stream smoke with the demo library, the control round trip and the refusal without `--mock-device`. Needs a display (WSLg, or `xvfb-run -a`) and a built `web/dist` |
+| `nice -n 19 env CARGO_BUILD_JOBS=3 cargo test -p openmixer` | The flag parsing in `gui_tauri.rs` (with the banner rule and the frame counter flag), and `tests/tauri_window.rs`: window smoke, stream smoke with the demo library, the control round trip and the refusal without `--mock-device`. Needs a display (WSLg, or `xvfb-run -a`) and a built `web/dist` |
 | `npm test` in `crates/om-ui-tauri/web` | Vitest over `src/**/*.test.ts`: packet decode and interpolation against the golden packet, the meter table, the fader law table, the knob text table, IPC, bench, the frame counter, controls (law, snap, fine drag, a drag that is no click), keys, names and spoken knob values, overview, pads, Cue's writes, theme, lanes (scrub, lane keys), the drive layout map |
 | `python3 tools/ui-drive.py` | Real pointer and key input into a built window, checked against the engine (see Driving the window); needs a display, not run in CI |
 | `npm run check` | `svelte-check` with warnings as errors |
 | `tools/ui-bench.sh --self-test` | The bench script's arithmetic on a fake `/proc` |
 
 CI runs the front-end steps and the `gui-tauri` tests in the `web` job of `.github/workflows/rust.yml` (Linux, under Xvfb); see [build.md](../guidelines/build.md#tauri-window-web-front-end).
+
+## Sampler and stems
+
+The sampler and the deck stems port GPUI's views over the same headless models: `om_ui::sampler_binding::SamplerBinding` with the `SampleBank`, and one `om_ui::stem_binding::StemBinding` per deck. `om-ui-tauri/src/instruments.rs` holds their wire forms and the control thread's step; the Tauri commands write through the bindings and never touch the audio thread.
+
+- The binary opens the bank after the device starts (`AppComposition::attach_samples`) and hands it to `om_ui_tauri::run`; the control timer already pumps its decodes. The stems host comes from `attach_stems_for`, which puts the cache beside the library file the control thread opens, and goes into `DeckLibrary::stems`. A demo or a check keeps its bank, library and stems in the scratch folder, never the user's.
+- The control thread runs the queued `Load stems`, `Stems off` and `Prepare` actions (they need the library services, which stay on it), then compares the sampler and each deck's stems with what it last sent and emits an event for each that changed (at most 30 Hz).
+- `--demo-scene=sampler` opens the drawer; `--demo-scene=stems` (with the mock separator, implied) separates deck A's track, loads its stems and opens deck A's Stems tab. `--demo-library --mock-stems` leaves the stems to the Prepare and Load stems buttons.
+- The Stems settings page holds the model download behind its licence, the cache cap and the Auto-prepare switch (the hub's `on_analysed` hook separates each newly analysed track while it is on). Auto-load applies from the next start.
+- The library browser's Split stems button prepares the selected rows (Cancel stems appears while jobs run); the deck's Prepare does the same for the loaded track. Not yet: auto-load without a restart. The pads are already in `om_ui::settings::midi::learnable_targets`, so they appear in MIDI learn when the Tauri MIDI page lands.
 
 ## Known gaps and next steps
 

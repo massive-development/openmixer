@@ -1,10 +1,20 @@
 //! The decoder worker: owns the file reader and the producer half of the frame ring. It services
 //! seek and ring-reposition requests from the audio thread's handshake and keeps the ring topped
 //! up in chunks. Never runs on the audio thread.
+//!
+//! With live stems the decoder also tells the separation worker where it reads (the ring's read
+//! head, never a loop prefetch read) and which frames an active loop plays from its prefetch slot,
+//! caps the ring lead while stems are pending, and refills a loop prefetch slot holding fallback
+//! audio once separated audio covers it.
 
+mod live;
+
+use super::live_stems::LiveStemReader;
 use super::shared::Shared;
 use super::source::SourceReader;
-use super::stems::StemReaders;
+use super::stem_window::{Direction, Region};
+use super::stems::StemSource;
+use live::PrefetchWatch;
 use om_dsp::STEM_FRAME_FLOATS;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::Arc;
@@ -23,8 +33,8 @@ pub(super) struct DecoderWorker {
     ring: rtrb::Producer<f32>,
     /// The main file: metadata, length, and the frames in plain mode.
     reader: Option<SourceReader>,
-    /// Stem files, read in lockstep instead of `reader` while present.
-    stems: Option<StemReaders>,
+    /// Stem files or a live separation, read instead of `reader` while present.
+    stems: Option<StemSource>,
     /// Floats per ring frame: 2 in plain mode, 8 in stem mode.
     stride: usize,
     /// Epoch a hand-over must be acknowledged at before anything is produced from its sources.
@@ -39,6 +49,15 @@ pub(super) struct DecoderWorker {
     reader_load_id: u32,
     /// Loop start the prefetch slot currently holds, or -1.
     prefetched_start: i64,
+    /// Live mode: whether the prefetch slot holds fallback frames worth replacing.
+    prefetch_watch: PrefetchWatch,
+    /// Live mode: the rate last published to the window.
+    published_rate: f64,
+    /// Live mode: the loop hold last published to the window; `None` until published.
+    published_hold: Option<Option<(i64, i64)>>,
+    /// Live mode: the last ring chunk was separated audio only, so the reader will go on
+    /// separating while the window covers the frames ahead.
+    ring_separated: bool,
     chunk: Vec<[f32; 2]>,
     stem_chunk: Vec<[f32; STEM_FRAME_FLOATS]>,
     /// Test-only hook run on the decoder thread before each chunk. A panic in it takes the same
@@ -64,6 +83,10 @@ impl DecoderWorker {
             first_chunk: false,
             reader_load_id: 0,
             prefetched_start: -1,
+            prefetch_watch: PrefetchWatch::default(),
+            published_rate: f64::NAN,
+            published_hold: None,
+            ring_separated: false,
             chunk: vec![[0.0; 2]; CHUNK_FRAMES],
             stem_chunk: vec![[0.0; STEM_FRAME_FLOATS]; CHUNK_FRAMES],
             #[cfg(test)]
@@ -81,7 +104,9 @@ impl DecoderWorker {
             } else {
                 self.service_ring_request();
             }
+            self.publish_rate();
             self.service_prefetch();
+            self.publish_loop_hold();
 
             if self.can_produce() {
                 self.produce_chunk();
@@ -112,6 +137,10 @@ impl DecoderWorker {
             pending.has = false;
         }
         if pending.has_stems {
+            if let Some(live) = self.live() {
+                // This reader's loop no longer plays from its window.
+                live.window().publish_hold(None);
+            }
             self.stems = pending.stems.take();
             self.stride = if self.stems.is_some() {
                 STEM_FRAME_FLOATS
@@ -125,6 +154,48 @@ impl DecoderWorker {
             self.hold_epoch = Some(pending.min_epoch);
             self.shared.prefetch.withdraw();
             self.prefetched_start = -1;
+            self.prefetch_watch.clear();
+            self.published_rate = f64::NAN;
+            self.published_hold = None;
+            let live_id = self.live().map(|_| self.reader_load_id);
+            self.shared.live.begin(live_id);
+        }
+    }
+
+    fn live(&self) -> Option<&LiveStemReader> {
+        self.stems.as_ref().and_then(StemSource::live)
+    }
+
+    /// Live mode: keeps the window's rate current, so the worker predicts the playhead.
+    fn publish_rate(&mut self) {
+        let rate = self.shared.rate.load();
+        if rate == self.published_rate {
+            return;
+        }
+        if let Some(live) = self.live() {
+            live.window().set_rate(rate);
+            self.published_rate = rate;
+        }
+    }
+
+    /// Live mode: tells the worker which frames an active loop plays from its prefetch slot. The
+    /// ring's read head (the want frame) sits past the slot then, so without this the worker
+    /// would never separate the loop.
+    fn publish_loop_hold(&mut self) {
+        let Some(snap) = self.shared.loop_state.load() else {
+            return;
+        };
+        let slot_end = snap.start.saturating_add(self.shared.prefetch.capacity());
+        let hold = snap
+            .active()
+            .then(|| (snap.start, snap.end.min(slot_end).min(self.length())))
+            .filter(|&(start, end)| end > start);
+        if self.published_hold == Some(hold) {
+            return;
+        }
+        if let Some(live) = self.live() {
+            live.window().publish_hold(hold);
+            self.published_hold = Some(hold);
         }
     }
 
@@ -145,6 +216,12 @@ impl DecoderWorker {
         self.local_seq = self.local_seq.wrapping_add(1);
         self.first_chunk = true;
         self.shared.ack_seq.store(self.local_seq, Release);
+        self.ring_separated = false;
+        if let Some(live) = self.live() {
+            live.window()
+                .publish_reposition(self.read_pos, Direction::Forward);
+            self.shared.live.repositioned();
+        }
     }
 
     fn sync_to(&mut self, epoch: u32) {
@@ -171,21 +248,41 @@ impl DecoderWorker {
         let Some(loop_snap) = self.shared.loop_state.load() else {
             return;
         };
-        if !loop_snap.valid() || loop_snap.start == self.prefetched_start {
+        if !loop_snap.valid() {
             return;
         }
-        self.fill_prefetch(loop_snap.start);
+        let refresh = loop_snap.start == self.prefetched_start && self.live_prefetch_due();
+        if loop_snap.start != self.prefetched_start || refresh {
+            self.fill_prefetch(loop_snap.start);
+        }
+    }
+
+    /// Live mode: the slot holds fallback frames and the window now covers more of it.
+    fn live_prefetch_due(&mut self) -> bool {
+        let Some(stems) = self.stems.as_ref() else {
+            return false;
+        };
+        stems
+            .live()
+            .is_some_and(|live| self.prefetch_watch.due(live.window()))
     }
 
     fn fill_prefetch(&mut self, start: i64) {
         let prefetch = &self.shared.prefetch;
         let index = prefetch.begin_fill();
         let len = (self.length() - start).clamp(0, prefetch.capacity());
+        let seen = self
+            .live()
+            .map(|live| PrefetchWatch::snapshot(live.window(), start, start + len));
+        let mut fallback = 0;
         let mut done = 0;
         while done < len {
             let n = (len - done).min(CHUNK_FRAMES as i64) as usize;
             if let Some(stems) = self.stems.as_mut() {
                 stems.read_frames(start + done, &mut self.stem_chunk[..n]);
+                if let StemSource::Live(live) = stems {
+                    fallback += live.last_read().fallback_frames;
+                }
                 for (i, frame) in self.stem_chunk[..n].iter().enumerate() {
                     prefetch.write_frame(index, done as usize + i, frame);
                 }
@@ -202,6 +299,19 @@ impl DecoderWorker {
         prefetch.set_meta(index, start, len, self.reader_load_id, self.stride);
         prefetch.publish(index);
         self.prefetched_start = start;
+        match seen {
+            Some(seen) => self
+                .prefetch_watch
+                .filled(start, start + len, seen, fallback),
+            None => self.prefetch_watch.clear(),
+        }
+        self.record_live_stats();
+    }
+
+    fn record_live_stats(&self) {
+        if let Some(live) = self.live() {
+            self.shared.live.record_stats(&live.stats());
+        }
     }
 
     fn service_ring_request(&mut self) {
@@ -234,6 +344,34 @@ impl DecoderWorker {
             && self.read_pos < self.length()
             && free >= need
             && capacity - free + need <= capacity * self.stride / STEM_FRAME_FLOATS
+            && self.live_budget().is_none_or(|budget| {
+                let left = (self.length() - self.read_pos) as usize;
+                budget >= live::MIN_LIVE_CHUNK.min(left)
+            })
+    }
+
+    /// Live mode: the most frames the next chunk may add to the ring (the lead cap); `None`
+    /// otherwise.
+    fn live_budget(&self) -> Option<usize> {
+        let live = self.live()?;
+        let buffered = (self.ring.buffer().capacity() - self.ring.slots()) / self.stride;
+        let lead = live::fallback_lead(self.shared.rate.load()).saturating_sub(buffered);
+        let in_body = matches!(
+            live.window().grid().region_at(self.read_pos),
+            Region::Body(_)
+        );
+        if !self.ring_separated && !in_body {
+            // A stream in fallback stays there to the end of an overlap it entered without
+            // stems (the region is frozen), so the window's horizon is not yet a promise.
+            return Some(lead);
+        }
+        let room = live::separated_room(
+            live.window(),
+            self.read_pos,
+            self.length(),
+            live.crossfade_frames(),
+        );
+        Some(lead.max(room))
     }
 
     fn produce_chunk(&mut self) {
@@ -249,8 +387,15 @@ impl DecoderWorker {
         };
         self.first_chunk = false;
         let n = (len - self.read_pos).min(chunk as i64) as usize;
+        let n = self.live_budget().map_or(n, |budget| n.min(budget));
         let written = if let Some(stems) = self.stems.as_mut() {
             stems.read_frames(self.read_pos, &mut self.stem_chunk[..n]);
+            if let StemSource::Live(live) = stems {
+                let summary = live.last_read();
+                self.ring_separated = n > 0 && summary.fallback_frames == 0;
+                self.shared.live.record_ring(n, &summary);
+                self.shared.live.record_stats(&live.stats());
+            }
             let (written, _) = self
                 .ring
                 .push_partial_slice(self.stem_chunk[..n].as_flattened());
@@ -270,6 +415,11 @@ impl DecoderWorker {
         self.read_pos += n as i64;
         if self.read_pos >= len {
             self.shared.end_of_stream.store(true, Release);
+        }
+        if let Some(live) = self.live() {
+            // The ring's read head, so the worker keeps the segments the reader is using.
+            live.window()
+                .publish_want(self.read_pos, Direction::Forward);
         }
     }
 }

@@ -21,12 +21,16 @@
 //!   itself; waiters must also consider `end_of_stream`.
 
 use super::hotcues::HotcueBank;
+use super::live_stems::{LiveStemStats, ReadSummary};
 use super::loop_state::LoopState;
 use super::prefetch::LoopPrefetch;
 use super::source::SourceReader;
-use super::stems::StemReaders;
+use super::stem_window::StemWindow;
+use super::stems::StemSource;
 use om_core::atomic::AtomicF64;
+use om_core::LiveStemState;
 use om_dsp::StemMixerControl;
+use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64};
 use std::sync::{Arc, Mutex};
 
@@ -37,12 +41,14 @@ pub(super) struct Pending {
     pub has: bool,
     pub reader: Option<SourceReader>,
     pub has_stems: bool,
-    pub stems: Option<StemReaders>,
+    pub stems: Option<StemSource>,
     /// Epoch of the control reposition that goes with this hand-over. The decoder produces
     /// nothing from the new sources until it has acknowledged at least this epoch.
     pub min_epoch: u32,
     pub load_id: u32,
     pub load_counter: u32,
+    /// Control only: the live window last attached, closed once the deck stops using it for good.
+    pub live_window: Option<Arc<StemWindow>>,
 }
 
 pub(super) struct Shared {
@@ -94,6 +100,8 @@ pub(super) struct Shared {
     pub hotcues: HotcueBank,
     /// Stem gains, mutes and filters: written by control, read by the audio-side mixer.
     pub stems: Arc<StemMixerControl>,
+    /// Live stem progress, for the snapshot. Never read by the audio thread.
+    pub live: LiveStemStatus,
 }
 
 impl Shared {
@@ -131,6 +139,126 @@ impl Shared {
             pending: Mutex::new(Pending::default()),
             hotcues: HotcueBank::default(),
             stems: Arc::new(StemMixerControl::new()),
+            live: LiveStemStatus::default(),
+        }
+    }
+}
+
+/// Live stem progress as plain values. Counts cover the frames the decoder put in the ring since
+/// the live source was attached, so they run up to one ring lead ahead of the playhead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LiveStemReport {
+    pub state: LiveStemState,
+    /// First frame made from separated audio only since the last reposition (seek, load or loop
+    /// jump of the ring).
+    pub first_full_frame: Option<i64>,
+    /// Ring frames that carried any fallback audio.
+    pub fallback_frames: u64,
+    /// Ring frames made from separated audio only.
+    pub separated_frames: u64,
+    /// Compositions the reader dropped without a crossfade because the worker evicted a segment
+    /// in use (ring and loop prefetch reads).
+    pub hard_switches: u64,
+}
+
+const NO_SOURCE: u64 = u64::MAX;
+const NO_FRAME: i64 = -1;
+
+/// Live stem progress. Control writes `requested` (under the hand-over lock); the decoder writes
+/// the rest, resetting it and then storing `serving` when it takes a source, so a reader that
+/// sees `serving == requested` sees counts of that source only.
+pub(super) struct LiveStemStatus {
+    requested: AtomicU64,
+    serving: AtomicU64,
+    ready: AtomicBool,
+    first_full_frame: AtomicI64,
+    fallback_frames: AtomicU64,
+    separated_frames: AtomicU64,
+    hard_switches: AtomicU64,
+}
+
+impl Default for LiveStemStatus {
+    fn default() -> Self {
+        Self {
+            requested: AtomicU64::new(NO_SOURCE),
+            serving: AtomicU64::new(NO_SOURCE),
+            ready: AtomicBool::new(false),
+            first_full_frame: AtomicI64::new(NO_FRAME),
+            fallback_frames: AtomicU64::new(0),
+            separated_frames: AtomicU64::new(0),
+            hard_switches: AtomicU64::new(0),
+        }
+    }
+}
+
+fn source_key(load_id: Option<u32>) -> u64 {
+    load_id.map_or(NO_SOURCE, u64::from)
+}
+
+impl LiveStemStatus {
+    /// Control thread: the load id of the live source being handed over, or `None` for none.
+    pub fn request(&self, load_id: Option<u32>) {
+        self.requested.store(source_key(load_id), Release);
+    }
+
+    /// Decoder: it now serves the live source `load_id` (or none); counts start again.
+    pub fn begin(&self, load_id: Option<u32>) {
+        self.repositioned();
+        self.fallback_frames.store(0, Relaxed);
+        self.separated_frames.store(0, Relaxed);
+        self.hard_switches.store(0, Relaxed);
+        self.serving.store(source_key(load_id), Release);
+    }
+
+    /// Decoder: the ring moved, so readiness is measured again from the new position.
+    pub fn repositioned(&self) {
+        self.ready.store(false, Relaxed);
+        self.first_full_frame.store(NO_FRAME, Relaxed);
+    }
+
+    /// Decoder: one ring read of `frames` track frames.
+    pub fn record_ring(&self, frames: usize, summary: &ReadSummary) {
+        let fallback = summary.fallback_frames.min(frames);
+        self.fallback_frames.fetch_add(fallback as u64, Relaxed);
+        self.separated_frames
+            .fetch_add((frames - fallback) as u64, Relaxed);
+        self.ready.store(frames > 0 && fallback == 0, Relaxed);
+        if let Some(frame) = summary.first_separated {
+            let _ = self
+                .first_full_frame
+                .compare_exchange(NO_FRAME, frame, Relaxed, Relaxed);
+        }
+    }
+
+    /// Decoder: the reader's running counters.
+    pub fn record_stats(&self, stats: &LiveStemStats) {
+        self.hard_switches.store(stats.hard_switches, Relaxed);
+    }
+
+    /// Any thread: the status as plain values.
+    pub fn report(&self) -> LiveStemReport {
+        let requested = self.requested.load(Acquire);
+        if requested == NO_SOURCE {
+            return LiveStemReport::default();
+        }
+        if self.serving.load(Acquire) != requested {
+            // Handed over but not yet taken by the decoder.
+            return LiveStemReport {
+                state: LiveStemState::Pending,
+                ..LiveStemReport::default()
+            };
+        }
+        let first = self.first_full_frame.load(Relaxed);
+        LiveStemReport {
+            state: if self.ready.load(Relaxed) {
+                LiveStemState::Ready
+            } else {
+                LiveStemState::Pending
+            },
+            first_full_frame: (first != NO_FRAME).then_some(first),
+            fallback_frames: self.fallback_frames.load(Relaxed),
+            separated_frames: self.separated_frames.load(Relaxed),
+            hard_switches: self.hard_switches.load(Relaxed),
         }
     }
 }

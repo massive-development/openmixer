@@ -11,9 +11,18 @@ mod control_loop;
 mod controls;
 mod deck_info;
 mod decks;
+mod devices;
 mod drive;
+mod header;
+mod instruments;
+mod library;
+mod library_commands;
+mod live_dto;
 mod pacer;
+mod plugin_window;
+mod settings;
 mod smoke;
+mod stems_settings;
 mod stream;
 mod stream_slot;
 mod strip_ink;
@@ -24,9 +33,31 @@ pub use control_loop::CONTROL_THREAD;
 pub use controls::{control_dtos, ControlDto};
 pub use deck_info::{DeckInfo, PeakLevelDto, PEAKS_HEADER_LEN};
 pub use decks::{DeckChanged, DeckLibrary, LibrarySetup, LoadFailed};
+pub use devices::{
+    Choice, ClapSection, DevicesHost, MappingChange, MappingConflict, MappingFilter, MappingForm,
+    MappingPage, MappingRow, MidiChange, MidiPage, Notice, PluginParam, PluginRow, PluginsChange,
+    PluginsPage, View,
+};
 pub use drive::{
     drive_state, parse_layout, write_json_atomic, ControlRect, DriveError, DriveLayout, DriveOut,
     DriveState, LayoutMap, Viewport,
+};
+pub use header::{
+    automix_dto, install_header, next_length, record_dto, AutomixAction, AutomixBarDto, HeaderHost,
+    HeaderParts, HeaderState, RecordBarDto, TickSetup, Ticker,
+};
+pub use instruments::{
+    PadDto, QueuedDto, SamplerDto, StemDto, StemsDto, SAMPLER_EVENT, STEMS_EVENT,
+};
+pub use library::{
+    AnalysisDto, ColumnDto, LibraryView, NamingDto, RowDto, SidebarDto, TrackAnalysisDto,
+    MAX_VIEW_ROWS,
+};
+pub use live_dto::{reason_id, ChoiceDto, LiveDeckDto, LiveFactsDto, LiveReadyDto};
+pub use settings::{
+    AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
+    AutomixPage, FormatChoice, LengthChoice, QueueSource, RecordChange, RecordPage, SettingsHost,
+    StemsPrefsChange, StemsPrefsPage, ThemeChoice,
 };
 pub use smoke::{bench_timeout, SMOKE_TIMEOUT};
 pub use stream::{run_stream, spawn_stream, PacketSink, StreamConfig, STREAM_THREAD};
@@ -36,8 +67,13 @@ use bench::BenchRun;
 use commands::ShellState;
 use control_loop::ControlLoop;
 use decks::Decks;
+use instruments::{InstrumentEvent, Instruments};
+use library::LibraryQueue;
 use om_core::ParameterRouter;
 use om_engine::DjEngine;
+use om_ui::sample_bank::SampleBank;
+use om_ui::sampler_binding::SamplerBinding;
+use om_ui::stem_binding::StemBinding;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -74,6 +110,10 @@ pub struct RunOptions {
     /// `--ui-drive-out`: where the front end's layout map and the engine's state go; `None` writes
     /// neither.
     pub drive_out: Option<DriveOut>,
+    /// Open the sampler drawer at start (`--demo-scene=sampler`).
+    pub sampler_open: bool,
+    /// Start deck A on its stems tab (`--demo-scene=stems`).
+    pub stems_tab: bool,
 }
 
 impl Default for RunOptions {
@@ -86,6 +126,8 @@ impl Default for RunOptions {
             bench_out: std::env::temp_dir().join("openmixer-ui-bench.json"),
             fps_cap: DEFAULT_FPS_CAP,
             drive_out: None,
+            sampler_open: false,
+            stems_tab: false,
         }
     }
 }
@@ -130,14 +172,22 @@ pub fn run(
     router: Arc<ParameterRouter>,
     theme: ShellTheme,
     library: Option<LibrarySetup>,
+    samples: Option<Arc<SampleBank>>,
+    settings: Option<Box<dyn SettingsHost>>,
     options: RunOptions,
 ) -> Result<(), ShellError> {
-    let shared = Shared::new(&engine);
+    let shared = Shared::new(&engine, &router, samples);
     // A smoke run with a library proves a control round trip on the deck it loads.
     let smoke_play = options.smoke && library.is_some();
     let (bench, bench_wait) = bench_run(&options);
     let (state, ready_wait) = shared.shell_state(theme, &options, smoke_play, bench.clone());
-    let app = build_app(Arc::clone(&engine), router, state)?;
+    settings::install(settings);
+    let header = header::take_installed();
+    let (host, tick) = match header {
+        Some(parts) => (Some(parts.host), parts.tick),
+        None => (None, None),
+    };
+    let app = build_app(Arc::clone(&engine), router, state, host)?;
     if options.smoke {
         smoke::spawn_watchdog(app.handle().clone(), ready_wait, SMOKE_TIMEOUT)?;
     }
@@ -145,8 +195,9 @@ pub fn run(
         smoke::spawn_watchdog(app.handle().clone(), wait, smoke::bench_timeout(seconds))?;
     }
     let drive_state = options.drive_out.as_ref().map(|d| d.state.clone());
-    let control = shared.spawn_control(&app, engine, library, drive_state)?;
+    let control = shared.spawn_control(&app, engine, library, tick, drive_state)?;
     let code = app.run_return(|_, _| {});
+    settings::uninstall();
     shared.shut_down(control);
     bench_outcome(bench.as_deref())?;
     smoke::outcome(options.smoke && !shared.ready.load(Ordering::Acquire), code)
@@ -182,15 +233,34 @@ struct Shared {
     ready: Arc<AtomicBool>,
     streams: Arc<StreamSlot>,
     decks: Arc<Decks>,
+    instruments: Arc<Instruments>,
+    library: Arc<LibraryQueue>,
     stop: Arc<AtomicBool>,
 }
 
 impl Shared {
-    fn new(engine: &DjEngine) -> Self {
+    fn new(
+        engine: &Arc<DjEngine>,
+        router: &Arc<ParameterRouter>,
+        samples: Option<Arc<SampleBank>>,
+    ) -> Self {
+        let sampler = samples.map(|bank| {
+            SamplerBinding::new(
+                Arc::clone(engine),
+                Some(router.clone()),
+                router.clone(),
+                Some(bank),
+            )
+        });
+        let stems = (0..engine.num_decks())
+            .map(|deck| StemBinding::typed(Arc::clone(engine), Arc::clone(router), deck))
+            .collect();
         Self {
+            instruments: Arc::new(Instruments::new(sampler, stems)),
             ready: Arc::new(AtomicBool::new(false)),
             streams: Arc::new(StreamSlot::default()),
             decks: Arc::new(Decks::new(engine)),
+            library: Arc::default(),
             stop: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -204,8 +274,7 @@ impl Shared {
     ) -> (ShellState, Receiver<()>) {
         let (ready_signal, ready_wait) = mpsc::channel();
         let state = ShellState {
-            theme_css: theme.css,
-            strip_inks: theme.strip_inks,
+            theme: Mutex::new(theme),
             config: RunConfig {
                 smoke: options.smoke,
                 bench_seconds: options.bench_seconds,
@@ -213,6 +282,8 @@ impl Shared {
                 banner: options.banner.clone(),
                 hud: options.hud,
                 drive: options.drive_out.is_some(),
+                sampler_open: options.sampler_open,
+                stems_tab: options.stems_tab,
             },
             drive_layout: options.drive_out.as_ref().map(|d| d.layout.clone()),
             bench,
@@ -221,6 +292,8 @@ impl Shared {
             ready_signal,
             streams: Arc::clone(&self.streams),
             decks: Arc::clone(&self.decks),
+            instruments: Arc::clone(&self.instruments),
+            library: Arc::clone(&self.library),
         };
         (state, ready_wait)
     }
@@ -230,14 +303,18 @@ impl Shared {
         app: &App,
         engine: Arc<DjEngine>,
         setup: Option<LibrarySetup>,
+        tick: Option<TickSetup>,
         drive_state: Option<PathBuf>,
     ) -> Result<JoinHandle<()>, ShellError> {
         let control = ControlLoop {
             engine,
             decks: Arc::clone(&self.decks),
+            library: Arc::clone(&self.library),
             setup,
+            tick,
             stop: Arc::clone(&self.stop),
             drive_state,
+            instruments: Arc::clone(&self.instruments),
         };
         let handle = app.handle().clone();
         let emit = move |change: DeckChanged| {
@@ -252,7 +329,19 @@ impl Shared {
                 tracing::debug!(%error, "load-failed not delivered");
             }
         };
-        control.spawn(emit, failed).map_err(ShellError::Control)
+        let handle = app.handle().clone();
+        let instrument = move |event: InstrumentEvent| {
+            let sent = match event {
+                InstrumentEvent::Sampler(state) => handle.emit(SAMPLER_EVENT, state),
+                InstrumentEvent::Stems(state) => handle.emit(STEMS_EVENT, state),
+            };
+            if let Err(error) = sent {
+                tracing::debug!(%error, "instrument state not delivered");
+            }
+        };
+        control
+            .spawn(emit, failed, instrument)
+            .map_err(ShellError::Control)
     }
 
     fn shut_down(&self, control: JoinHandle<()>) {
@@ -268,12 +357,14 @@ fn build_app(
     engine: Arc<DjEngine>,
     router: Arc<ParameterRouter>,
     state: ShellState,
+    header: Option<Arc<dyn HeaderHost>>,
 ) -> Result<App, ShellError> {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(engine)
         .manage(router)
         .manage(state)
+        .manage(header::HeaderSlot(header))
         .invoke_handler(tauri::generate_handler![
             commands::theme_css,
             commands::run_config,
@@ -289,6 +380,69 @@ fn build_app(
             commands::deck_info,
             commands::load_file,
             commands::ui_layout,
+            commands::sampler_state,
+            commands::sampler_press,
+            commands::sampler_release,
+            commands::sampler_select,
+            commands::sampler_cycle_mode,
+            commands::sampler_set_gain,
+            commands::sampler_set_pitch,
+            commands::sampler_load,
+            commands::sampler_clear,
+            commands::sampler_stop_all,
+            commands::stems_state,
+            commands::stem_volume,
+            commands::stem_filter,
+            commands::stem_mute,
+            commands::stem_solo,
+            commands::stem_all_on,
+            commands::stem_toggle,
+            commands::stem_prepare,
+            stems_settings::stems_settings,
+            stems_settings::stems_settings_change,
+            stems_settings::stems_accept_download,
+            stems_settings::stems_cancel_download,
+            stems_settings::stems_clear_cache,
+            stems_settings::stems_live_retest,
+            commands::audio_settings,
+            commands::audio_change,
+            commands::midi_page,
+            commands::midi_change,
+            commands::mapping_page,
+            commands::mapping_change,
+            commands::plugins_page,
+            commands::plugins_change,
+            commands::open_plugin_window,
+            commands::appearance_settings,
+            commands::appearance_change,
+            library_commands::library_view,
+            library_commands::library_search,
+            library_commands::library_clear_search,
+            library_commands::library_select_sidebar,
+            library_commands::library_sort,
+            library_commands::library_select_row,
+            library_commands::library_key,
+            library_commands::library_activate,
+            library_commands::library_load,
+            library_commands::library_analyse,
+            library_commands::library_stems,
+            library_commands::library_name,
+            library_commands::library_delete_playlist,
+            library_commands::library_remove_from_playlist,
+            library_commands::library_drop_on_playlist,
+            library_commands::library_drop_playlist,
+            library_commands::library_drop_on_row,
+            library_commands::library_copy,
+            header::header_state,
+            header::automix_enable,
+            header::automix_length,
+            header::automix_press,
+            header::record_toggle,
+            commands::automix_settings,
+            commands::automix_change,
+            commands::record_settings,
+            commands::record_change,
+            header::automix_playlists,
         ])
         .build(tauri::generate_context!())?;
     Ok(app)

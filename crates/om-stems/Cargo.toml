@@ -21,6 +21,8 @@ rubato.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
+# Already in this crate's tree through om-engine; declared for the compute-device fallback log.
+tracing.workspace = true
 # HTTPS through rustls (the `tls` feature). The root bundle is webpki-roots, licensed
 # CDLA-Permissive-2.0, which deny.toml allows (see the comment there).
 ureq = { version = "2", default-features = false, features = ["tls"] }
@@ -32,7 +34,16 @@ ort = { version = "=2.0.0-rc.13", optional = true, default-features = false, fea
 [features]
 # Off by default: the default build has no ONNX Runtime and needs no network.
 onnx = ["dep:ort"]
+# Execution providers for a non-CPU compute device (`Device`). Off by default and not wired yet:
+# the owner chose CPU only first, and GPU providers wait for the CPU measurements (Todo 59). Each
+# turns on the matching `ort` feature (which makes `download-binaries` fetch that runtime build);
+# until a provider is registered in `onnx.rs`, asking for its device falls back to CPU.
+ep-cuda = ["onnx", "ort/cuda"]
+ep-rocm = ["onnx", "ort/rocm"]
+ep-coreml = ["onnx", "ort/coreml"]
+ep-directml = ["onnx", "ort/directml"]
 
 [dev-dependencies]
 assert_no_alloc = "1.1"
+om-testing.workspace = true
 tempfile.workspace = true

@@ -101,6 +101,11 @@ impl LoopPrefetch {
         self.published.load(SeqCst) >= 0
     }
 
+    /// The published slot index, without acquiring it. Any thread.
+    pub fn published(&self) -> Option<usize> {
+        usize::try_from(self.published.load(SeqCst)).ok()
+    }
+
     /// Decoder thread: unpublishes, then returns the index of a slot the audio thread is not
     /// reading. The caller writes frames and metadata into it, then calls [`Self::publish`].
     pub fn begin_fill(&self) -> usize {

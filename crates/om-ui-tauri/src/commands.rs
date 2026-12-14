@@ -5,27 +5,38 @@ use crate::bench::BenchRun;
 use crate::controls::{control_dtos, ControlDto};
 use crate::deck_info::{self, DeckInfo};
 use crate::decks::Decks;
+use crate::devices::{
+    DevicesHost, MappingChange, MappingPage, MidiChange, MidiPage, PluginsChange, PluginsPage, View,
+};
 use crate::drive::{parse_layout, write_json_atomic, DriveLayout};
+use crate::instruments::{Instruments, SamplerDto, StemAction, StemsDto};
+use crate::library::LibraryQueue;
+use crate::settings::{
+    with_host, AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage,
+    AutomixChange, AutomixPage, RecordChange, RecordPage,
+};
 use crate::stream::{PacketSink, StreamConfig};
 use crate::stream_slot::StreamSlot;
 use crate::strip_ink::StripInkDto;
+use crate::ShellTheme;
 use om_core::ParameterRouter;
 use om_engine::DjEngine;
 use om_ui::binding::MixerBinding;
+use om_ui::stem_queue::StemChange;
 use om_ui_bridge::{dispatch_control, slice_controls, FILL, MIN_HALF_PX, PLAYED_BRIGHTNESS};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tauri::ipc::{Channel, InvokeResponseBody, Response};
 use tauri::{AppHandle, State};
 
 /// What the commands share for the life of the window.
 pub(crate) struct ShellState {
-    pub(crate) theme_css: String,
-    pub(crate) strip_inks: Vec<StripInkDto>,
+    /// The active theme; an appearance edit replaces it.
+    pub(crate) theme: Mutex<ShellTheme>,
     pub(crate) config: RunConfig,
     /// Set for a `--ui-bench` run.
     pub(crate) bench: Option<Arc<BenchRun>>,
@@ -34,6 +45,9 @@ pub(crate) struct ShellState {
     pub(crate) ready_signal: Sender<()>,
     pub(crate) streams: Arc<StreamSlot>,
     pub(crate) decks: Arc<Decks>,
+    pub(crate) instruments: Arc<Instruments>,
+    /// Calls on the library browser, which the control thread answers.
+    pub(crate) library: Arc<LibraryQueue>,
     /// `--ui-drive-out`: where `ui_layout` writes the layout map; `None` refuses it.
     pub(crate) drive_layout: Option<PathBuf>,
 }
@@ -53,7 +67,7 @@ pub struct WaveformStyle {
 /// The active theme as one `:root` block of `--om-*` variables.
 #[tauri::command]
 pub fn theme_css(state: State<'_, ShellState>) -> String {
-    state.theme_css.clone()
+    crate::lock(&state.theme).css.clone()
 }
 
 /// How the shell runs the window, as the front end reads it once at start.
@@ -72,6 +86,10 @@ pub struct RunConfig {
     pub hud: bool,
     /// A `--ui-drive-out` run: the front end sends its layout map through `ui_layout`.
     pub drive: bool,
+    /// Start with the sampler drawer open.
+    pub sampler_open: bool,
+    /// Start deck A on its stems tab.
+    pub stems_tab: bool,
 }
 
 /// The run's smoke, bench and frame-cap settings.
@@ -132,7 +150,7 @@ pub fn waveform_style() -> WaveformStyle {
 /// Deck `deck`'s waveform lane colours and marker sizes.
 #[tauri::command]
 pub fn strip_ink(deck: usize, state: State<'_, ShellState>) -> Result<StripInkDto, String> {
-    state
+    crate::lock(&state.theme)
         .strip_inks
         .get(deck)
         .cloned()
@@ -236,6 +254,272 @@ pub fn load_file(deck: usize, path: String, state: State<'_, ShellState>) -> Res
     state.decks.request_load(deck, PathBuf::from(path))
 }
 
+/// The sampler's pads and the selected pad's controls, as the strip draws them.
+#[tauri::command]
+pub fn sampler_state(state: State<'_, ShellState>) -> SamplerDto {
+    state.instruments.sampler_dto()
+}
+
+/// Presses `pad` (and selects it) with `velocity`; it is held until `sampler_release`.
+#[tauri::command]
+pub fn sampler_press(
+    pad: usize,
+    velocity: f32,
+    state: State<'_, ShellState>,
+) -> Result<(), String> {
+    let velocity = velocity.clamp(0.0, 1.0);
+    state.instruments.sampler_action(|s| {
+        if s.press_held(pad, velocity) {
+            Ok(())
+        } else {
+            Err(format!("no pad {pad}"))
+        }
+    })
+}
+
+/// Lets go of the held pad; a gate pad's voices end, the other modes ignore it.
+#[tauri::command]
+pub fn sampler_release(state: State<'_, ShellState>) -> Result<(), String> {
+    state
+        .instruments
+        .sampler_action(|s| -> Result<_, String> { Ok(s.release_held()) })
+}
+
+/// Selects `pad` without playing it.
+#[tauri::command]
+pub fn sampler_select(pad: usize, state: State<'_, ShellState>) -> Result<(), String> {
+    state.instruments.sampler_action(|s| {
+        if s.select(pad) {
+            Ok(())
+        } else {
+            Err(format!("no pad {pad}"))
+        }
+    })
+}
+
+/// Moves the selected pad to its next mode (one-shot, gate, loop).
+#[tauri::command]
+pub fn sampler_cycle_mode(state: State<'_, ShellState>) -> Result<(), String> {
+    state
+        .instruments
+        .sampler_action(|s| s.cycle_mode(s.selected()))
+}
+
+/// Sets the selected pad's gain (linear; the engine clamps it to its ceiling).
+#[tauri::command]
+pub fn sampler_set_gain(gain: f32, state: State<'_, ShellState>) -> Result<(), String> {
+    state
+        .instruments
+        .sampler_action(|s| s.set_gain(s.selected(), gain))
+}
+
+/// Sets the selected pad's pitch in semitones (the engine clamps it to its limit).
+#[tauri::command]
+pub fn sampler_set_pitch(semitones: f32, state: State<'_, ShellState>) -> Result<(), String> {
+    state
+        .instruments
+        .sampler_action(|s| s.set_pitch(s.selected(), semitones))
+}
+
+/// Copies the audio file at `path` into the bank and decodes it onto `pad`.
+#[tauri::command]
+pub fn sampler_load(pad: usize, path: String, state: State<'_, ShellState>) -> Result<(), String> {
+    state.instruments.load_pad(pad, &PathBuf::from(path))
+}
+
+/// Empties `pad`.
+#[tauri::command]
+pub fn sampler_clear(pad: usize, state: State<'_, ShellState>) -> Result<(), String> {
+    state.instruments.sampler_action(|s| s.clear(pad))
+}
+
+/// Stops every sounding pad.
+#[tauri::command]
+pub fn sampler_stop_all(state: State<'_, ShellState>) -> Result<(), String> {
+    state.instruments.sampler_action(|s| -> Result<(), String> {
+        s.stop_all();
+        Ok(())
+    })
+}
+
+/// Deck `deck`'s stems as the control thread last reported them.
+#[tauri::command]
+pub fn stems_state(deck: usize, state: State<'_, ShellState>) -> Option<StemsDto> {
+    state.instruments.stems_latest(deck)
+}
+
+/// Sets one stem's volume (linear gain, clamped to the engine's range).
+#[tauri::command]
+pub fn stem_volume(
+    deck: usize,
+    stem: usize,
+    gain: f64,
+    state: State<'_, ShellState>,
+) -> Result<(), String> {
+    state
+        .instruments
+        .stem_change(deck, StemChange::Volume { stem, gain })
+}
+
+/// Sets one stem's sweep filter, -1 (low-pass) to +1 (high-pass).
+#[tauri::command]
+pub fn stem_filter(
+    deck: usize,
+    stem: usize,
+    position: f64,
+    state: State<'_, ShellState>,
+) -> Result<(), String> {
+    state
+        .instruments
+        .stem_change(deck, StemChange::Filter { stem, position })
+}
+
+/// Flips one stem's mute. Changes made while live stems separate wait until they are ready.
+#[tauri::command]
+pub fn stem_mute(deck: usize, stem: usize, state: State<'_, ShellState>) -> Result<(), String> {
+    state
+        .instruments
+        .stem_change(deck, StemChange::ToggleMute { stem })
+}
+
+/// Solos one stem, or ends the solo when it already is the one.
+#[tauri::command]
+pub fn stem_solo(deck: usize, stem: usize, state: State<'_, ShellState>) -> Result<(), String> {
+    state
+        .instruments
+        .stem_change(deck, StemChange::Solo { stem })
+}
+
+/// Unmutes every stem at unity gain with the filters off.
+#[tauri::command]
+pub fn stem_all_on(deck: usize, state: State<'_, ShellState>) -> Result<(), String> {
+    state.instruments.stem_change(deck, StemChange::AllOn)
+}
+
+/// 'Load stems' / 'Stems off' for the deck's track; the control thread runs it within a tick.
+#[tauri::command]
+pub fn stem_toggle(deck: usize, state: State<'_, ShellState>) -> Result<(), String> {
+    state.instruments.queue(StemAction::Toggle(deck))
+}
+
+/// Separates the deck's track into stems; progress shows in `stems_state`.
+#[tauri::command]
+pub fn stem_prepare(deck: usize, state: State<'_, ShellState>) -> Result<(), String> {
+    state.instruments.queue(StemAction::Prepare(deck))
+}
+
+/// The audio settings page as it stands.
+#[tauri::command]
+pub fn audio_settings() -> Result<AudioPage, String> {
+    with_host(|host| host.audio())
+}
+
+/// One edit of the audio page: saved and applied, then the page as it stands.
+#[tauri::command]
+pub fn audio_change(change: AudioChange) -> Result<AudioPage, String> {
+    with_host(|host| host.change_audio(change))?
+}
+
+/// The Automix settings page as it stands.
+#[tauri::command]
+pub fn automix_settings() -> Result<AutomixPage, String> {
+    with_host(|host| host.automix())
+}
+
+/// One edit of the Automix page: stored, pushed to the running controller and saved.
+#[tauri::command]
+pub fn automix_change(change: AutomixChange) -> Result<AutomixPage, String> {
+    with_host(|host| host.change_automix(change))?
+}
+
+/// The Recording settings page as it stands.
+#[tauri::command]
+pub fn record_settings() -> Result<RecordPage, String> {
+    with_host(|host| host.record())
+}
+
+/// One edit of the Recording page: stored, pushed to the recorder and saved.
+#[tauri::command]
+pub fn record_change(change: RecordChange) -> Result<RecordPage, String> {
+    with_host(|host| host.change_record(change))?
+}
+
+/// Runs `f` on the app's MIDI, mapping and plugins host.
+fn with_devices<R>(f: impl FnOnce(&dyn DevicesHost) -> R) -> Result<R, String> {
+    with_host(|host| host.devices().map(f))?
+        .ok_or_else(|| "MIDI and plugins are not available".to_owned())
+}
+
+/// The MIDI page as it stands; also where a finished MIDI learn reports.
+#[tauri::command]
+pub fn midi_page() -> Result<View<MidiPage>, String> {
+    with_devices(|d| d.midi())
+}
+
+/// One edit of the MIDI page, then the page.
+#[tauri::command]
+pub fn midi_change(change: MidiChange) -> Result<View<MidiPage>, String> {
+    with_devices(|d| d.change_midi(change))
+}
+
+/// The mapping editor as it stands.
+#[tauri::command]
+pub fn mapping_page() -> Result<View<MappingPage>, String> {
+    with_devices(|d| d.mapping())
+}
+
+/// One edit of the mapping editor, then the page.
+#[tauri::command]
+pub fn mapping_change(change: MappingChange) -> Result<View<MappingPage>, String> {
+    with_devices(|d| d.change_mapping(change))
+}
+
+/// The plugins page as it stands.
+#[tauri::command]
+pub fn plugins_page() -> Result<View<PluginsPage>, String> {
+    with_devices(|d| d.plugins())
+}
+
+/// One edit of the plugins page, then the page.
+#[tauri::command]
+pub fn plugins_change(change: PluginsChange) -> Result<View<PluginsPage>, String> {
+    with_devices(|d| d.change_plugins(change))
+}
+
+/// Opens loaded plugin `id`'s own window; says what happened, or why the page's Parameters panel
+/// is the way in. Runs on the main thread (a synchronous command), where windows are made.
+#[tauri::command]
+pub fn open_plugin_window(
+    id: String,
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let source = with_devices(|d| d.plugin_window(&id))?
+        .ok_or_else(|| "This plugin has no window of its own; use Parameters.".to_owned())?;
+    crate::plugin_window::open(&app, &window, &id, source)
+}
+
+/// The appearance settings page as it stands.
+#[tauri::command]
+pub fn appearance_settings() -> Result<AppearancePage, String> {
+    with_host(|host| host.appearance())
+}
+
+/// One edit of the appearance page; the shell keeps the new theme for `theme_css` and `strip_ink`
+/// and returns it so the front end can switch at once.
+#[tauri::command]
+pub fn appearance_change(
+    change: AppearanceChange,
+    state: State<'_, ShellState>,
+) -> Result<AppearanceResult, String> {
+    let result = with_host(|host| host.change_appearance(change))??;
+    *crate::lock(&state.theme) = ShellTheme {
+        css: result.css.clone(),
+        strip_inks: result.strip_inks.clone(),
+    };
+    Ok(result)
+}
+
 /// Raw packets into the front end's channel; a failed send means the webview is gone.
 struct ChannelSink(Channel<InvokeResponseBody>);
 
@@ -257,6 +541,8 @@ mod tests {
             banner: banner.map(str::to_owned),
             hud: true,
             drive: false,
+            sampler_open: false,
+            stems_tab: false,
         };
         serde_json::to_string(&config).unwrap()
     }

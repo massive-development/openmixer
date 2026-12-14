@@ -10,14 +10,20 @@
 //! same ring, eight floats per frame instead of two. The audio thread folds each pulled frame to
 //! stereo with the deck's [`StemMixer`](om_dsp::StemMixer) before interpolation and key-lock, so
 //! positions, loops, hotcues and rate are frame indexes exactly as in plain mode.
+//!
+//! Live stem mode (`load_live_stems`): the decoder builds the same eight-float frames from its own
+//! second reader on the track and a [`StemWindow`] that a separation worker fills, so the audio
+//! thread cannot tell the two stem modes apart.
 
 mod decoder;
 mod hotcues;
+mod live_stems;
 mod loop_state;
 mod playback;
 mod prefetch;
 mod shared;
 mod source;
+mod stem_window;
 mod stems;
 
 use crate::callback::AudioCallback;
@@ -36,12 +42,18 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 pub use hotcues::NUM_CUES;
+pub use live_stems::{LiveStemReader, LiveStemStats, MixSource, ReadSummary, CROSSFADE_FRAMES};
 use om_dsp::{StemMixerControl, STEM_FRAME_FLOATS};
 pub use playback::VarispeedQuality;
 pub use prefetch::LoopPrefetch;
+pub use shared::LiveStemReport;
 pub use source::{SourceError, SourceReader, TrackInfo};
-use stems::StemReaders;
+pub use stem_window::{
+    Direction, PinnedSegment, SegmentGrid, SegmentWriter, StemWake, StemWindow, StemWindowError,
+    Want, MAX_SEGMENT, MAX_SLOTS, WINDOW_FRAME_FLOATS,
+};
 pub use stems::{DeckError, LENGTH_TOLERANCE_FRAMES, STEM_FILES};
+use stems::{StemReaders, StemSource};
 
 /// Default loop prefetch size in source frames.
 pub const DEFAULT_PREFETCH_FRAMES: i64 = 1 << 16;
@@ -177,8 +189,74 @@ impl Deck {
         };
         let readers = StemReaders::open(dir, track, decoder::CHUNK_FRAMES)?;
         sh.stems.set_available(true);
-        self.hand_over(None, Some(Some(readers)), self.position_frames());
+        self.hand_over(
+            None,
+            Some(Some(StemSource::Files(readers))),
+            self.position_frames(),
+        );
         Ok(())
+    }
+
+    /// Switches the deck to live stems: the decoder opens `track` (the loaded track's file) a
+    /// second time and combines it with the separated segments in `window`, which a separation
+    /// worker fills. Until segments arrive each stem carries a quarter of the mix, so the deck
+    /// sounds as before at unity gains. The window's file rate must be the track's. Playback
+    /// restarts at the current position, as with [`Self::load_stems`]. Control thread. On error
+    /// the deck is left untouched.
+    ///
+    /// The deck closes the window ([`StemWindow::close`], which unregisters it from the worker)
+    /// when it loads another track, unloads, drops, or attaches another live window; a closed
+    /// window is refused.
+    pub fn load_live_stems(&self, track: &Path, window: Arc<StemWindow>) -> Result<(), DeckError> {
+        let sh = &self.shared;
+        if !self.is_loaded() {
+            return Err(DeckError::NotLoaded);
+        }
+        if window.is_closed() {
+            return Err(StemWindowError::Closed.into());
+        }
+        let expected = sh.file_sample_rate.load();
+        let grid_rate = f64::from(window.grid().file_rate());
+        if (grid_rate - expected).abs() > 0.5 {
+            return Err(DeckError::RateMismatch {
+                name: "stem window",
+                found: grid_rate,
+                expected,
+            });
+        }
+        let reader = self.open_second_reader(track)?;
+        let live = LiveStemReader::new(reader, window, decoder::CHUNK_FRAMES)?;
+        sh.stems.set_available(true);
+        self.hand_over(
+            None,
+            Some(Some(StemSource::Live(Box::new(live)))),
+            self.position_frames(),
+        );
+        Ok(())
+    }
+
+    /// Opens `track` again for a live reader and checks it is the loaded track.
+    fn open_second_reader(&self, track: &Path) -> Result<SourceReader, DeckError> {
+        const NAME: &str = "track";
+        let reader =
+            SourceReader::open(track).map_err(|source| DeckError::Source { name: NAME, source })?;
+        let info = reader.info();
+        let expected = self.file_sample_rate();
+        if (info.sample_rate - expected).abs() > 0.5 {
+            return Err(DeckError::RateMismatch {
+                name: NAME,
+                found: info.sample_rate,
+                expected,
+            });
+        }
+        if info.length_frames != self.length_frames() {
+            return Err(DeckError::LengthMismatch {
+                name: NAME,
+                found: info.length_frames,
+                expected: self.length_frames(),
+            });
+        }
+        Ok(reader)
     }
 
     /// Leaves stem mode and plays the main file again from the current position. Stem gains, mutes
@@ -192,9 +270,15 @@ impl Deck {
         self.hand_over(None, Some(None), self.position_frames());
     }
 
-    /// True while the deck plays from stems.
+    /// True while the deck plays from stems, prepared or live.
     pub fn has_stems(&self) -> bool {
         self.shared.stems.is_available()
+    }
+
+    /// Live stem progress; [`LiveStemState::Off`](om_core::LiveStemState::Off) unless the deck is
+    /// in live stem mode. Any control thread.
+    pub fn live_stems(&self) -> LiveStemReport {
+        self.shared.live.report()
     }
 
     /// Control side of the stem mixer: gains, mutes and filters, readable and writable from any
@@ -223,7 +307,7 @@ impl Deck {
     fn hand_over(
         &self,
         reader: Option<Option<SourceReader>>,
-        stems: Option<Option<StemReaders>>,
+        stems: Option<Option<StemSource>>,
         target: i64,
     ) {
         let sh = &self.shared;
@@ -234,11 +318,18 @@ impl Deck {
             pending.load_counter = pending.load_counter.wrapping_add(1);
             pending.load_id = pending.load_counter;
         }
+        let next_window = match &stems {
+            Some(Some(StemSource::Live(live))) => Some(Arc::clone(live.window())),
+            _ => None,
+        };
+        retire_live_window(&mut pending, reader.is_some(), next_window);
         if let Some(reader) = reader {
             pending.reader = reader;
             pending.has = true;
         }
         if let Some(stems) = stems {
+            let live = matches!(stems, Some(StemSource::Live(_)));
+            sh.live.request(live.then_some(pending.load_id));
             pending.stems = stems;
             pending.has_stems = true;
         }
@@ -384,6 +475,12 @@ impl Deck {
             && sh.drained_seq.load(Acquire) == sh.ack_seq.load(Acquire)
     }
 
+    /// The published loop prefetch slot, so a test can see a refill land.
+    #[cfg(test)]
+    pub(crate) fn published_prefetch_slot(&self) -> Option<usize> {
+        self.shared.prefetch.published()
+    }
+
     /// Stereo frames currently buffered in the ring, readable from any thread.
     pub fn buffered_frames(&self) -> usize {
         let written = self.shared.written_samples.load(Relaxed);
@@ -422,8 +519,33 @@ impl Deck {
     }
 }
 
+/// Closes the live window a deck stops using for good: on a new track or an unload (`track_changed`),
+/// or when another live window replaces it. Leaving live mode for file stems or plain playback keeps
+/// it open, so the same live set can be attached again. Caller holds the hand-over lock.
+fn retire_live_window(
+    pending: &mut shared::Pending,
+    track_changed: bool,
+    next: Option<Arc<StemWindow>>,
+) {
+    let replaced = match (&pending.live_window, &next) {
+        (Some(old), Some(new)) => !Arc::ptr_eq(old, new),
+        _ => false,
+    };
+    if track_changed || replaced {
+        if let Some(old) = pending.live_window.take() {
+            old.close();
+        }
+    }
+    if next.is_some() {
+        pending.live_window = next;
+    }
+}
+
 impl Drop for Deck {
     fn drop(&mut self) {
+        if let Some(window) = self.shared.pending.lock_unpoisoned().live_window.take() {
+            window.close();
+        }
         self.shared.stop.store(true, Release);
         if let Some(handle) = self.decoder.take() {
             let _ = handle.join();
