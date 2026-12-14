@@ -581,7 +581,7 @@ dependencies = [
 
 [[package]]
 name = "clap-gain-fixture"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "clack-extensions",
  "clack-plugin",
@@ -628,9 +628,9 @@ checksum = "baf0a07a401f374238ab8e2f11a104d2851bf9ce711ec69804834de8af45c7af"
 
 [[package]]
 name = "cookie"
-version = "0.18.2"
+version = "0.18.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a373e3602691c3cdea496d2f0ee5935151e6168fe87739483c463db1b2f2f87"
+checksum = "6d1051564d50bd034562c2205b1757823903e6bdf5f9cc4b0bb1d3d757889010"
 dependencies = [
  "time",
  "version_check",
@@ -834,7 +834,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.9",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1328,9 +1328,9 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "form_urlencoded"
-version = "1.2.2"
+version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
 ]
@@ -1408,7 +1408,7 @@ dependencies = [
 
 [[package]]
 name = "gain-plugin"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "om-core",
  "om-engine",
@@ -1418,7 +1418,7 @@ dependencies = [
 
 [[package]]
 name = "gain-plugin-cdylib"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 
 [[package]]
 name = "gdk"
@@ -2961,7 +2961,7 @@ dependencies = [
 
 [[package]]
 name = "om-analysis"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "base64 0.22.1",
  "divan",
@@ -2979,7 +2979,7 @@ dependencies = [
 
 [[package]]
 name = "om-audio"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "cpal",
  "om-core",
@@ -2993,7 +2993,7 @@ dependencies = [
 
 [[package]]
 name = "om-automix"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "om-core",
  "proptest",
@@ -3002,7 +3002,7 @@ dependencies = [
 
 [[package]]
 name = "om-core"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "om-testing",
  "proptest",
@@ -3011,7 +3011,7 @@ dependencies = [
 
 [[package]]
 name = "om-dsp"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "om-core",
  "om-testing",
@@ -3019,7 +3019,7 @@ dependencies = [
 
 [[package]]
 name = "om-engine"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "assert_no_alloc",
  "audioadapter-buffers",
@@ -3040,7 +3040,7 @@ dependencies = [
 
 [[package]]
 name = "om-library"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lofty",
  "om-analysis",
@@ -3057,7 +3057,7 @@ dependencies = [
 
 [[package]]
 name = "om-midi"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "midir",
  "om-core",
@@ -3070,7 +3070,7 @@ dependencies = [
 
 [[package]]
 name = "om-plugins"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "assert_no_alloc",
  "clack-extensions",
@@ -3091,7 +3091,7 @@ dependencies = [
 
 [[package]]
 name = "om-stems"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "assert_no_alloc",
  "audioadapter-buffers",
@@ -3113,7 +3113,7 @@ dependencies = [
 
 [[package]]
 name = "om-stretch"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "om-testing",
  "rubberband-sys",
@@ -3122,14 +3122,14 @@ dependencies = [
 
 [[package]]
 name = "om-testing"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "om-ui"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "dirs 5.0.1",
  "om-analysis",
@@ -3146,7 +3146,7 @@ dependencies = [
 
 [[package]]
 name = "om-ui-bridge"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "om-analysis",
  "om-core",
@@ -3157,7 +3157,7 @@ dependencies = [
 
 [[package]]
 name = "om-ui-tauri"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "om-analysis",
  "om-core",
@@ -3184,7 +3184,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openmixer"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",
@@ -3265,7 +3265,7 @@ dependencies = [
 
 [[package]]
 name = "param-plugin-cdylib"
-version = "0.1.0"
+version = "0.1.0-alpha.2"
 
 [[package]]
 name = "parking_lot"
@@ -4160,9 +4160,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "foldhash",
  "indexmap 2.14.2",
@@ -5483,9 +5483,9 @@ dependencies = [
 
 [[package]]
 name = "url"
-version = "2.5.8"
+version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
+checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
 dependencies = [
  "form_urlencoded",
  "idna",
