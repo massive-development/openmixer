@@ -3,10 +3,11 @@
 //! control thread). One command joins them; the host's own actions go through the library queue.
 
 use crate::commands::ShellState;
+use crate::live_dto::LiveFactsDto;
 use crate::settings::{with_host, StemsPrefsChange, StemsPrefsPage};
 use om_ui::library::hub::LibraryPanel;
 use om_ui::settings::format_gib;
-use om_ui::stems::ModelState;
+use om_ui::stems::{LiveStemsState, ModelState, StemHost};
 use serde::Serialize;
 use tauri::State;
 
@@ -36,6 +37,8 @@ pub struct HostFacts {
     pub cache_bytes: u64,
     /// Separations queued or running.
     pub in_flight: usize,
+    /// Live stems: where they stand, the choices and the memory in use.
+    pub live: LiveFactsDto,
 }
 
 impl HostFacts {
@@ -49,6 +52,7 @@ impl HostFacts {
             licence: None,
             cache_bytes: 0,
             in_flight: 0,
+            live: LiveFactsDto::new(&LiveStemsState::Off, &[], None),
         }
     }
 }
@@ -91,6 +95,22 @@ fn host_facts(panel: &LibraryPanel) -> HostFacts {
         licence: host.licence().map(|(name, text)| LicenceDto { name, text }),
         cache_bytes: host.cache_bytes(),
         in_flight: hub.stems.in_flight(),
+        live: LiveFactsDto::new(&host.live_state(), &host.live_tiers(), host.memory_in_use()),
+    }
+}
+
+/// Pushes one edit to the stem host: the cap and auto-prepare take effect at once, and a live
+/// stems change starts live stems over (the host does nothing when the value is unchanged).
+fn push(host: &mut dyn StemHost, change: &StemsPrefsChange, prefs: &StemsPrefsPage) {
+    match change {
+        StemsPrefsChange::MaxCacheGb(_) => {
+            host.set_max_cache_bytes(u64::try_from(prefs.max_cache_gb).unwrap_or(0) * GIB);
+        }
+        StemsPrefsChange::AutoPrepare(_) => host.set_auto_prepare(prefs.auto_prepare),
+        StemsPrefsChange::AutoLoad(_) => {}
+        StemsPrefsChange::Live(_) => host.set_live(prefs.live),
+        StemsPrefsChange::Device(_) => host.set_live_device(&prefs.device),
+        StemsPrefsChange::LiveTier(_) => host.set_live_tier(&prefs.live_tier),
     }
 }
 
@@ -118,25 +138,39 @@ pub fn stems_settings(state: State<'_, ShellState>) -> Result<StemsPageDto, Stri
     Ok(page(prefs, host))
 }
 
-/// One edit of the preferences: saved, then pushed to the stem host (the cap and auto-prepare take
-/// effect at once); the page afterwards.
+/// One edit of the preferences: saved, then pushed to the stem host (see [`push`]); the page
+/// afterwards.
 #[tauri::command]
 pub fn stems_settings_change(
     change: StemsPrefsChange,
     state: State<'_, ShellState>,
 ) -> Result<StemsPageDto, String> {
-    let prefs = with_host(|host| host.change_stems_prefs(change))??;
+    let prefs = with_host(|host| host.change_stems_prefs(change.clone()))??;
     let pushed = prefs.clone();
     let host = state
         .library
         .call(move |panel| {
             if let Some(host) = panel.hub().borrow_mut().stem_host.as_deref_mut() {
-                host.set_max_cache_bytes(u64::try_from(pushed.max_cache_gb).unwrap_or(0) * GIB);
-                host.set_auto_prepare(pushed.auto_prepare);
+                push(host, &change, &pushed);
             }
             host_facts(panel)
         })
         .unwrap_or_else(|_| HostFacts::unavailable());
+    Ok(page(prefs, host))
+}
+
+/// 'Test speed again': live stems measure this computer again, ignoring stored results; the page
+/// afterwards (live stems then read as starting).
+#[tauri::command]
+pub fn stems_live_retest(state: State<'_, ShellState>) -> Result<StemsPageDto, String> {
+    let prefs = with_host(|host| host.stems_prefs())?;
+    let host = state.library.call(|panel| {
+        match panel.hub().borrow_mut().stem_host.as_deref_mut() {
+            Some(host) => host.retest_live(),
+            None => return Err("stems are not available".to_owned()),
+        }
+        Ok(host_facts(panel))
+    })??;
     Ok(page(prefs, host))
 }
 
@@ -184,6 +218,7 @@ mod tests {
             max_cache_limit: 1000,
             auto_prepare: false,
             auto_load: true,
+            ..StemsPrefsPage::default()
         };
         let host = HostFacts {
             cache_bytes: 3 * GIB / 2,

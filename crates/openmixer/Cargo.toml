@@ -21,6 +21,8 @@ thiserror.workspace = true
 om-ui.workspace = true
 dirs.workspace = true
 serde_json.workspace = true
+# Already in the dependency graph (om-stems, om-engine); the app installs a subscriber for it.
+tracing.workspace = true
 base64 = "0.22"
 # The example plugin, compiled in as a built-in the Plugins page can load and unload.
 gain-plugin = { path = "../../examples/plugins/gain-plugin" }

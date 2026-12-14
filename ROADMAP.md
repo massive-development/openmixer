@@ -27,7 +27,7 @@ The nine implementation waves below are stable identifiers for the tasks in `ope
 | 4 | Library | Database, metadata import, search, track loading |
 | 5 | UI | Design tokens, deck widgets, mixer, library browser |
 | 6 | Hardware | Controller maps, HID, mapping editor (basic MIDI + trace harness land in Wave 2) |
-| 7 | Intelligence | Stem mixing, Automix, sampler |
+| 7 | Intelligence | Stem mixing, live (real-time) stems, Automix, sampler |
 | 8 | Pro Surface | Recording, broadcast, DVS, video |
 | 9 | Release | Legal audit, packaging, docs, v1.0.0 |
 
@@ -35,7 +35,7 @@ The nine implementation waves below are stable identifiers for the tasks in `ope
 
 1. **Clean-room originality** - Features are lawfully copied, expression is not
 2. **Depth where DJs spend their time** - waveform, library, mixing and reliability come before breadth; extras do not wait on the engine, and the interface does not wait on extras (ADR 0005)
-3. **Precomputed stems** - Offline separation, not real-time
+3. **Precomputed stems stay the quality path; live stems run beside them** - Offline separation and its cache remain the high-quality path. Real-time ("live") separation runs beside it (ADR 0010, accepted 2026-12-04): on by default at track load with a setting to turn it off, CPU only first, openly licensed models downloaded, not bundled. The CPU cost and memory were measured on a desktop CPU (T8, Todo 70); a start-up benchmark and a memory rule decide per computer
 4. **Pure AGPLv3** - No contributor CLA required
 5. **Unsigned releases** - Signing is a pre-release decision
 6. **Audible vertical slice first** - mixer, MIDI and a minimal debug panel come before time-stretch, FX and heavy dependencies so sound can be tested early
@@ -62,10 +62,12 @@ The nine implementation waves below are stable identifiers for the tasks in `ope
 3. **Hardware** - MIDI input and mapping done; controller maps and HID (Todos 34-35) open; the mapping editor (Todo 36) is done at logic and view level, not verified with hardware.
 4. **Platform refresh** (issues #218 to #229, #241, #250) - done and tested headless: the UI stack of the time (GPUI, since removed), Rust 1.95, `midir`, `rubato`, `ebur128` loudness metering, media keys and desktop integration, SQLite tuning, bounds-check work. Open: CLAP hosting (#225; first-run prompt, state and latency readout built, delay compensation deferred, nothing third-party run by a person), real-time priority on Linux (#244, on by default, unconfirmed on a device), the EBU 3341/3342 reference files, and the real-hardware pass in `docs/testing/hardware-checklist.md`.
 5. **Before Wave 7** - the prioritised list in `openmixer-workbench/TODO.md` (blockers, verification debt, smaller gaps). Done before Wave 7 starts.
-6. **Remaining waves** - Wave 7 (stems, Automix, sampler): partial; stem playback, the 8-pad sampler and Automix are in, not heard (mock device only). Wave 8 (recording, broadcast, DVS, video): partial; mix recording is in, not heard; broadcast, DVS and video not started. Wave 9 (release): not started.
+6. **Remaining waves** - Wave 7 (stems, Automix, sampler): partial; stem playback, the 8-pad sampler and Automix are in, not heard (mock device only). Live stems (ADR 0010, Todos 52 to 59 and 70): built at logic level and wired into the app (T1 to T7): the segment core, window and reader, decoder integration, the live worker, benchmark and tiers, the compute device with a CPU fallback, and the app wiring (states and reasons, preferences, load order, `--mock-stems`); measured with the real model on the 7900X (T8, memory in Todo 70). Not heard; no UI for the toggle, the pending indicator or the device yet (owner UI decision); no GPU provider. Wave 8 (recording, broadcast, DVS, video): partial; mix recording is in, not heard; broadcast, DVS and video not started. Wave 9 (release): not started.
 7. **Windows and macOS support** - WASAPI and CoreAudio runtime targets, window checks, device runs and the Rubber Band FFI build cost on both. Later. CI is Linux only until then.
 8. **Connector for external bots and streaming tools** (issue #261) - unscheduled and opt-in. OpenMixer would not host or ship a bot. It would offer a local connector that other people's bots and tools use: now-playing and performance events, and later the master output as a live stream, with Discord bots as the first target. Nothing is designed or decided here; the issue holds the sketch.
    - Licensing and service terms are the responsibility of the bot's operator or developer; the docs would say so. OpenMixer only provides the connector.
+   - The 2026-12-04 feature-brief triage lists a local control API (JSON-RPC over WebSocket, OSC out) as P3, depending on this design.
+9. **Feature brief** (triaged 2026-12-04 in `openmixer-workbench/docs/TRIAGE-feature-brief.md`) - a clean-room list of functional ideas only, implemented from first principles under ADR 0001: no other product's code, names, presets, thresholds, layouts or artwork; importers use public or community format documentation only. Its P1 items are Todos 60 to 69 in `openmixer-workbench/TODO.md` (sync modes and phase lock, FX beat-phase lock, bar-aligned sections and a section classifier, vocal activity, Traktor, Serato, Engine and VirtualDJ importers, the Automix gap list); none is started. P2 and P3 items have no Todo numbers yet. Ableton Link waits on a licence ADR.
 
 ## Current Status
 

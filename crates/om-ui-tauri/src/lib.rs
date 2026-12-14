@@ -17,6 +17,7 @@ mod header;
 mod instruments;
 mod library;
 mod library_commands;
+mod live_dto;
 mod pacer;
 mod plugin_window;
 mod settings;
@@ -45,11 +46,14 @@ pub use header::{
     automix_dto, install_header, next_length, record_dto, AutomixAction, AutomixBarDto, HeaderHost,
     HeaderParts, HeaderState, RecordBarDto, TickSetup, Ticker,
 };
-pub use instruments::{PadDto, SamplerDto, StemDto, StemsDto, SAMPLER_EVENT, STEMS_EVENT};
+pub use instruments::{
+    PadDto, QueuedDto, SamplerDto, StemDto, StemsDto, SAMPLER_EVENT, STEMS_EVENT,
+};
 pub use library::{
     AnalysisDto, ColumnDto, LibraryView, NamingDto, RowDto, SidebarDto, TrackAnalysisDto,
     MAX_VIEW_ROWS,
 };
+pub use live_dto::{reason_id, ChoiceDto, LiveDeckDto, LiveFactsDto, LiveReadyDto};
 pub use settings::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
     AutomixPage, FormatChoice, LengthChoice, QueueSource, RecordChange, RecordPage, SettingsHost,
@@ -399,6 +403,7 @@ fn build_app(
             stems_settings::stems_accept_download,
             stems_settings::stems_cancel_download,
             stems_settings::stems_clear_cache,
+            stems_settings::stems_live_retest,
             commands::audio_settings,
             commands::audio_change,
             commands::midi_page,

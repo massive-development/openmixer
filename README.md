@@ -70,7 +70,7 @@ Pre-release. On Linux the audio engine, analysis, library, MIDI mapping, plugins
 
 What is planned is in [ROADMAP.md](ROADMAP.md). Work that is built but not yet verified is tracked in [Known gaps](https://github.com/massive-development/openmixer/issues/283), and [docs/testing/hardware-checklist.md](docs/testing/hardware-checklist.md) lists what to check on a real device.
 
-Not planned: Spotify integration (its terms prohibit DJ mixing), mobile apps, and real-time stem separation (stems are computed ahead of time).
+Not planned: Spotify integration (its terms prohibit DJ mixing) and mobile apps. Real-time stem separation is built at logic level and on by default ([ADR 0010](docs/adr/0010-real-time-stems.md), accepted; not listened to yet, no UI for it yet); stems computed ahead of time stay the high-quality path.
 
 ## Documentation
 

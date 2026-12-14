@@ -9,7 +9,7 @@
 //! Threads: control methods from any non-audio thread; `prepare`/`process` on the audio side only.
 
 use crate::callback::AudioCallback;
-use crate::deck::{Deck, DeckAudio, DEFAULT_RING_FRAMES, NUM_CUES};
+use crate::deck::{Deck, DeckAudio, StemWindow, DEFAULT_RING_FRAMES, NUM_CUES};
 use crate::deck_control::{DeckBank, DeckControl};
 use crate::fx_routing::FxRouting;
 use crate::grid::BeatGrid;
@@ -182,6 +182,12 @@ impl DjEngine {
         self.stem_sets.register(dir)
     }
 
+    /// Registers a live separation of the track at `path` into `window` and returns the handle
+    /// `Command::LoadStems` carries; loading it calls [`Deck::load_live_stems`]. Control thread.
+    pub fn register_live_stem_set(&self, path: &Path, window: Arc<StemWindow>) -> StemSetRef {
+        self.stem_sets.register_live(path, window)
+    }
+
     /// The mix recorder's control side.
     pub fn recorder(&self) -> &RecorderControl {
         &self.recorder
@@ -291,6 +297,7 @@ impl DjEngine {
             loop_start: bounds.start,
             loop_end: bounds.end,
             hotcues: std::array::from_fn(|cue| deck.hotcue(cue)),
+            stems_live: deck.live_stems().state,
         }
     }
 

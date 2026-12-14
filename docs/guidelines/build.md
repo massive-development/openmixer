@@ -70,6 +70,14 @@ Cargo features of the `openmixer` binary. Off by default: `clap` (CLAP plugin ho
 
 Environment variables: `OPENMIXER_FRAME_STATS=1` prints frame-time percentiles every five seconds. `OPENMIXER_PREFS` (preferences file), `OPENMIXER_LIBRARY_DB` (library database), `OPENMIXER_THEME` (theme id), `OPENMIXER_WINDOW=WIDTHxHEIGHT` (window size), `OPENMIXER_WAVE_STYLE` (waveform style), `OPENMIXER_MOCK_STEMS` (mock stem separator), `OPENMIXER_DEMO_TRACK` (a real file for the demo deck) and `OPENMIXER_FFMPEG` (the `ffmpeg` executable).
 
+Stems and logging (debugging; each overrides a setting for the session only):
+
+- `OPENMIXER_STEMS_DEVICE`: the compute device for stem separation, one of `auto`, `cpu`, `cuda`, `rocm`, `coreml`, `directml` (case-insensitive). It wins over the `stems.device` preference. No GPU provider is built in yet, so a GPU name falls back to CPU with one log line; an unknown name is ignored with a warning.
+- `OPENMIXER_STEMS_ORT`: ONNX Runtime session options as a comma-separated `key=value` list over the shipped defaults (`om-stems/src/ort_options.rs`, `OrtOptions`), for example `arena=on,shrink=off,threads=8`. Keys: `threads` (a count or `auto`), `opt` (`off`, `basic`, `extended`, `layout`, `all`), and the switches `arena`, `pattern`, `shrink`, `init-device-alloc` (`on`/`off`). Used for memory measurement; applies to offline and live sessions, only with the `onnx` feature; an invalid value is ignored with a warning.
+- `OPENMIXER_LOG`: the most detailed log level printed to stderr, `error`, `warn`, `info` (default), `debug` or `trace` (`openmixer/src/logging.rs`).
+
+`cargo run -p openmixer -- --headless --smoke --mock-stems` also checks live stems on the mock network (benchmark, track load through the loader, separated audio on deck A) and prints the live stems status line before `smoke ok`.
+
 ## Build setup and cost rule
 
 - **sccache (Linux, optional):** to share compiled dependencies between worktrees, install `sccache` and put this in `~/.cargo/config.toml`:

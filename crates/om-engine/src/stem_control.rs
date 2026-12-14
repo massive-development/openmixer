@@ -1,9 +1,9 @@
 //! Stem control surface: the `stem.<deck>.<stem>.volume|mute|filter` parameter target, the registry
-//! that turns a stem directory into a [`StemSetRef`] handle, and a command sink for
-//! `Command::LoadStems`. All control-thread; the audio side only sees the deck's
+//! that turns a stem directory or a live separation into a [`StemSetRef`] handle, and a command
+//! sink for `Command::LoadStems`. All control-thread; the audio side only sees the deck's
 //! [`StemMixerControl`] atomics.
 
-use crate::deck::Deck;
+use crate::deck::{Deck, DeckError, StemWindow};
 use crate::sampler::{SampleRegistry, SamplerControl};
 use om_core::param_id::StemParam;
 use om_core::sync::LockExt;
@@ -60,24 +60,71 @@ pub(crate) fn snapshot_stems(control: &StemMixerControl) -> [StemSnapshot; STEM_
     })
 }
 
-/// Maps [`StemSetRef`] handles to stem directories, so commands carry an id instead of a path.
+/// What a [`StemSetRef`] stands for.
+#[derive(Clone)]
+pub enum StemSetEntry {
+    /// A directory of prepared stem files (`Deck::load_stems`).
+    Dir(PathBuf),
+    /// A live separation of the track at `path` into `window` (`Deck::load_live_stems`).
+    Live {
+        path: PathBuf,
+        window: Arc<StemWindow>,
+    },
+}
+
+impl StemSetEntry {
+    /// Attaches the set to `deck`. Control thread.
+    pub fn load_into(&self, deck: &Deck) -> Result<(), DeckError> {
+        match self {
+            Self::Dir(dir) => deck.load_stems(dir),
+            Self::Live { path, window } => deck.load_live_stems(path, Arc::clone(window)),
+        }
+    }
+}
+
+/// Maps [`StemSetRef`] handles to stem sets, so commands carry an id instead of a path.
 #[derive(Default)]
 pub struct StemSetRegistry {
     next: AtomicU64,
-    sets: Mutex<HashMap<u64, PathBuf>>,
+    sets: Mutex<HashMap<u64, StemSetEntry>>,
 }
 
 impl StemSetRegistry {
     /// Registers `dir` and returns its handle. Control thread.
     pub fn register(&self, dir: &Path) -> StemSetRef {
+        self.insert(StemSetEntry::Dir(dir.to_owned()))
+    }
+
+    /// Registers a live separation of the track at `path` into `window`. Control thread. Drops
+    /// live sets whose window is closed (their deck moved on): each holds tens of megabytes.
+    pub fn register_live(&self, path: &Path, window: Arc<StemWindow>) -> StemSetRef {
+        self.sets.lock_unpoisoned().retain(|_, entry| match entry {
+            StemSetEntry::Live { window, .. } => !window.is_closed(),
+            StemSetEntry::Dir(_) => true,
+        });
+        self.insert(StemSetEntry::Live {
+            path: path.to_owned(),
+            window,
+        })
+    }
+
+    fn insert(&self, entry: StemSetEntry) -> StemSetRef {
         let id = self.next.fetch_add(1, Relaxed) + 1;
-        self.sets.lock_unpoisoned().insert(id, dir.to_owned());
+        self.sets.lock_unpoisoned().insert(id, entry);
         StemSetRef(id)
     }
 
-    /// The directory behind a handle.
-    pub fn path(&self, set: StemSetRef) -> Option<PathBuf> {
+    /// The set behind a handle.
+    pub fn entry(&self, set: StemSetRef) -> Option<StemSetEntry> {
         self.sets.lock_unpoisoned().get(&set.0).cloned()
+    }
+
+    /// The directory behind a handle; `None` for a live set.
+    pub fn path(&self, set: StemSetRef) -> Option<PathBuf> {
+        match self.entry(set)? {
+            StemSetEntry::Dir(dir) => Some(dir),
+            StemSetEntry::Live { .. } => None,
+        }
     }
 
     /// Drops a handle.
@@ -122,12 +169,12 @@ impl CommandSink for EngineCommands {
                     .decks
                     .get(usize::from(deck))
                     .ok_or_else(|| CommandError::Rejected(format!("no deck {deck}")))?;
-                let dir = self
+                let entry = self
                     .registry
-                    .path(set)
+                    .entry(set)
                     .ok_or_else(|| CommandError::Rejected(format!("unknown stem set {}", set.0)))?;
-                target
-                    .load_stems(&dir)
+                entry
+                    .load_into(target)
                     .map_err(|e| CommandError::Rejected(e.to_string()))
             }
             Command::SamplerAssign { pad, sample } => {

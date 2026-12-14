@@ -378,6 +378,7 @@ fn configure_stems(
         }
     });
     loader.configure_stems(source, auto_load, Some(sink));
+    loader.configure_live(Some(host.live_provider()));
     Some(Box::new(host))
 }
 

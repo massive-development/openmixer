@@ -22,7 +22,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// Hands the stems host to the hub, shared by the browser and the settings page. Cached stems load
-/// with their track when the preference says so, through the same sink the MIDI and UI controls use.
+/// with their track when the preference says so, through the same sink the MIDI and UI controls use;
+/// a track without cached stems gets live stems when they are on and ready.
 pub fn attach_stems_host(hub: &mut LibraryHub, composition: &mut AppComposition) {
     let Some(host) = composition.take_stems_host() else {
         return;
@@ -40,6 +41,7 @@ pub fn attach_stems_host(hub: &mut LibraryHub, composition: &mut AppComposition)
         composition.prefs.stems.auto_load,
         Some(composition.stem_command_sink()),
     );
+    hub.loader.configure_live(Some(host.live_provider()));
     hub.stem_host = Some(Box::new(host));
 }
 

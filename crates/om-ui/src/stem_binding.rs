@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 
 use om_core::param_id::{ParamError, StemParam, STEMS_PER_DECK};
 use om_core::sync::LockExt;
-use om_core::{CommandSink, ParamId, ParameterRouter, ParameterTarget, StemSnapshot};
+use om_core::{
+    CommandSink, LiveStemState, ParamId, ParameterRouter, ParameterTarget, StemSnapshot,
+};
 use om_dsp::STEM_COUNT;
 use om_engine::DjEngine;
 
@@ -206,6 +208,22 @@ impl StemBinding {
         let mut state = self.solo.lock_unpoisoned();
         reconcile(&mut state, &stems);
         state.stem
+    }
+
+    /// The solo state, ended first when the engine no longer reflects it (see [`Self::soloed`]).
+    pub fn solo_state(&self) -> SoloState {
+        let stems = self.stems();
+        let mut state = self.solo.lock_unpoisoned();
+        reconcile(&mut state, &stems);
+        *state
+    }
+
+    /// Where the deck's live separation stands; `Off` for an unknown deck or file stems.
+    pub fn live_state(&self) -> LiveStemState {
+        if self.index >= self.engine.num_decks() {
+            return LiveStemState::Off;
+        }
+        self.engine.deck(self.index).live_stems().state
     }
 
     /// The typed id of one stem parameter of this deck. Fails when the index or the stem does not

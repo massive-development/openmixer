@@ -3,16 +3,37 @@
 //! ([`crate::WeightManager`]); its tensor names and shapes are the [`ModelContract`].
 
 use crate::contract::ModelContract;
-use crate::pipeline::{SegmentInput, SegmentOutput, StemInference};
+use crate::device::{open_on_device, Device, DeviceOutcome};
+use crate::ort_options::{GraphOptimization, OrtOptions};
+use crate::pipeline::{RunStop, SegmentInput, SegmentOutput, StemInference};
 use crate::separator::StemError;
-use ort::session::builder::GraphOptimizationLevel;
-use ort::session::Session;
+use ort::ep;
+use ort::session::builder::{GraphOptimizationLevel, SessionBuilder};
+use ort::session::{RunOptions, Session};
 use ort::value::{TensorElementType, TensorRef, ValueType};
 use std::path::Path;
+use std::sync::Arc;
 
 pub struct OrtInference {
     session: Session,
     contract: ModelContract,
+    /// Every run goes through these options, so another thread can set their terminate flag.
+    stop: Arc<OrtStop>,
+    device: DeviceOutcome,
+}
+
+/// ONNX Runtime's run-termination flag (`RunOptions::terminate`, checked between graph nodes).
+struct OrtStop(RunOptions);
+
+impl RunStop for OrtStop {
+    fn stop(&self) {
+        // A failure leaves the run going to its end, which costs time, not correctness.
+        let _ = self.0.terminate();
+    }
+
+    fn reset(&self) {
+        let _ = self.0.unterminate();
+    }
 }
 
 fn ort_err(e: impl std::fmt::Display) -> StemError {
@@ -27,27 +48,122 @@ pub fn default_threads() -> usize {
 }
 
 impl OrtInference {
-    /// Loads `model` (an ONNX file already verified against its manifest). `threads` defaults to
-    /// [`default_threads`] and is capped at the number of cores.
+    /// Loads `model` (an ONNX file already verified against its manifest) on `device` with the
+    /// default [`OrtOptions`]. `threads` defaults to [`default_threads`] and is capped at the
+    /// number of cores.
+    ///
+    /// A device other than CPU that cannot be used (its provider not built or not wired, or the
+    /// session failing to build on it) falls back to a CPU session, with one log line; where it
+    /// ended up is [`Self::device_outcome`].
+    ///
+    /// # Errors
+    /// An invalid contract, or the CPU session failing (missing file, wrong tensor names).
     pub fn load(
         model: &Path,
         contract: ModelContract,
         threads: Option<usize>,
+        device: Device,
+    ) -> Result<Self, StemError> {
+        let options = OrtOptions {
+            threads,
+            ..OrtOptions::default()
+        };
+        Self::load_with(model, contract, &options, device)
+    }
+
+    /// [`Self::load`] with explicit session `options`.
+    ///
+    /// # Errors
+    /// As [`Self::load`].
+    pub fn load_with(
+        model: &Path,
+        contract: ModelContract,
+        options: &OrtOptions,
+        device: Device,
     ) -> Result<Self, StemError> {
         contract.validate().map_err(StemError::Invalid)?;
-        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let threads = threads.unwrap_or_else(default_threads).clamp(1, cores);
-        let session = Session::builder()
-            .map_err(ort_err)?
-            .with_optimization_level(GraphOptimizationLevel::Level3)
-            .map_err(ort_err)?
-            .with_intra_threads(threads)
-            .map_err(ort_err)?
-            .commit_from_file(model)
-            .map_err(ort_err)?;
-        check_io(&session, &contract)?;
-        Ok(Self { session, contract })
+        let (mut net, outcome) = open_on_device(device, |d| {
+            Self::load_on(model, contract.clone(), options, d)
+        })?;
+        net.device = outcome;
+        Ok(net)
     }
+
+    /// Where this session was asked to run and runs.
+    pub fn device_outcome(&self) -> &DeviceOutcome {
+        &self.device
+    }
+
+    /// Loads on exactly `device` (a resolved one), with no fallback.
+    fn load_on(
+        model: &Path,
+        contract: ModelContract,
+        options: &OrtOptions,
+        device: Device,
+    ) -> Result<Self, StemError> {
+        // A provider is registered on the builder here once wired; none is yet (CPU only first).
+        device
+            .check_supported()
+            .map_err(|e| StemError::Inference(e.to_string()))?;
+        let session = builder(options)?.commit_from_file(model).map_err(ort_err)?;
+        check_io(&session, &contract)?;
+        let stop = Arc::new(OrtStop(run_options(options)?));
+        Ok(Self {
+            session,
+            contract,
+            stop,
+            device: DeviceOutcome::direct(device),
+        })
+    }
+}
+
+/// A session builder with `options` applied.
+fn builder(options: &OrtOptions) -> Result<SessionBuilder, StemError> {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = options
+        .threads
+        .unwrap_or_else(default_threads)
+        .clamp(1, cores);
+    // The CPU provider only switches the arena; a GPU provider goes before it once wired.
+    let cpu = ep::CPU::default()
+        .with_arena_allocator(options.cpu_arena)
+        .build();
+    let builder = Session::builder()
+        .map_err(ort_err)?
+        .with_optimization_level(level(options.optimization))
+        .map_err(ort_err)?
+        .with_intra_threads(threads)
+        .map_err(ort_err)?
+        .with_memory_pattern(options.memory_pattern)
+        .map_err(ort_err)?
+        .with_execution_providers([cpu])
+        .map_err(ort_err)?;
+    if options.device_allocator_for_initializers {
+        return builder
+            .with_device_allocated_initializers()
+            .map_err(ort_err);
+    }
+    Ok(builder)
+}
+
+fn level(optimization: GraphOptimization) -> GraphOptimizationLevel {
+    match optimization {
+        GraphOptimization::Off => GraphOptimizationLevel::Disable,
+        GraphOptimization::Basic => GraphOptimizationLevel::Level1,
+        GraphOptimization::Extended => GraphOptimizationLevel::Level2,
+        GraphOptimization::Layout => GraphOptimizationLevel::Level3,
+        GraphOptimization::All => GraphOptimizationLevel::All,
+    }
+}
+
+/// The options every run goes through: the stop flag, and arena shrinking when asked for.
+fn run_options(options: &OrtOptions) -> Result<RunOptions, StemError> {
+    let mut run = RunOptions::new().map_err(ort_err)?;
+    if options.cpu_arena && options.shrink_arena {
+        run.set("memory.enable_memory_arena_shrinkage", "cpu:0")
+            .map_err(ort_err)?;
+    }
+    Ok(run)
 }
 
 /// Checks the session's declared inputs and outputs against the contract, so a wrong name or shape
@@ -162,12 +278,15 @@ impl StemInference for OrtInference {
                 let frames = spec.len() as i64 / (4 * bins);
                 let z =
                     TensorRef::from_array_view(([1i64, 4, bins, frames], spec)).map_err(ort_err)?;
-                self.session
-                    .run(ort::inputs![self.contract.mix_input.as_str() => mix, name.as_str() => z])
+                self.session.run_with_options(
+                    ort::inputs![self.contract.mix_input.as_str() => mix, name.as_str() => z],
+                    &self.stop.0,
+                )
             }
-            _ => self
-                .session
-                .run(ort::inputs![self.contract.mix_input.as_str() => mix]),
+            _ => self.session.run_with_options(
+                ort::inputs![self.contract.mix_input.as_str() => mix],
+                &self.stop.0,
+            ),
         }
         .map_err(ort_err)?;
 
@@ -196,5 +315,13 @@ impl StemInference for OrtInference {
             None => None,
         };
         Ok(())
+    }
+
+    fn stopper(&self) -> Option<Arc<dyn RunStop>> {
+        Some(Arc::clone(&self.stop) as Arc<dyn RunStop>)
+    }
+
+    fn device_outcome(&self) -> Option<DeviceOutcome> {
+        Some(self.device.clone())
     }
 }

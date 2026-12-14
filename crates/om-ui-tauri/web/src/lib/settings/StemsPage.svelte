@@ -4,11 +4,13 @@
     stemsAcceptDownload,
     stemsCancelDownload,
     stemsClearCache,
+    stemsLiveRetest,
     stemsSettings,
     stemsSettingsChange,
     type StemsPage as StemsPageData,
     type StemsPrefsChange,
   } from '../ipc';
+  import { liveLine } from '../liveStems';
 
   // While the model downloads the page follows it.
   const POLL_MS = 1000;
@@ -24,6 +26,10 @@
   const host = $derived(page?.host ?? null);
   const downloading = $derived(host?.state === 'downloading');
   const canAccept = $derived(host !== null && !host.ready && host.licence !== null && !downloading);
+  const live = $derived(host?.live ?? null);
+  const measuring = $derived(live?.state === 'starting');
+  // One note for the graphics devices, shown once under the select.
+  const deviceNote = $derived(live?.devices.find((d) => !d.available)?.note ?? null);
 
   function show(next: StemsPageData): void {
     page = next;
@@ -69,7 +75,7 @@
     void run(stemsSettings());
     // Follows a download or a running separation; a quiet page asks nothing.
     const timer = setInterval(() => {
-      if (busy || !(downloading || (host?.inFlight ?? 0) > 0)) return;
+      if (busy || !(downloading || measuring || (host?.inFlight ?? 0) > 0)) return;
       stemsSettings().then(show, () => {});
     }, POLL_MS);
     return () => clearInterval(timer);
@@ -80,8 +86,69 @@
   <form onsubmit={(e) => e.preventDefault()} aria-busy={busy}>
     <p class="note">
       Stems are prepared for the tracks you pick (Split stems in the library, or Prepare on a deck) or, with
-      auto-prepare on, for tracks analysed after they were added. Loading a track never starts a separation.
+      auto-prepare on, for tracks analysed after they were added. Live stems start when you load a track, so the
+      first seconds after a load or seek use the full mix. Turn this off to split only tracks you prepare in advance.
     </p>
+
+    {#if live}
+      <h3>Live stems</h3>
+      <p class="status" role="status">
+        {#each liveLine(live) as part, i (i)}{#if part.mono}<span class="num">{part.text}</span>{:else}{part.text}{/if}{/each}
+      </p>
+      <div class="field">
+        <span id="stems-live-label">Split stems while playing</span>
+        <button
+          type="button"
+          class="switch"
+          class:on={page.prefs.live}
+          aria-labelledby="stems-live-label"
+          aria-pressed={page.prefs.live}
+          disabled={busy || !host.available}
+          onclick={() => void change({ field: 'live', value: !page?.prefs.live })}
+        >
+          {page.prefs.live ? 'On' : 'Off'}
+        </button>
+      </div>
+      <label>
+        <span>Processor</span>
+        <select
+          value={page.prefs.device}
+          disabled={busy || !host.available || !page.prefs.live}
+          aria-describedby={deviceNote ? 'stems-device-note' : undefined}
+          onchange={(e) => void change({ field: 'device', value: e.currentTarget.value })}
+        >
+          {#each live.devices as d (d.id)}<option value={d.id} disabled={!d.available}>{d.label}</option>{/each}
+        </select>
+      </label>
+      {#if deviceNote}<p class="hint" id="stems-device-note">{deviceNote}</p>{/if}
+      <label>
+        <span>Quality</span>
+        <select
+          value={page.prefs.liveTier}
+          disabled={busy || !host.available || !page.prefs.live}
+          onchange={(e) => void change({ field: 'liveTier', value: e.currentTarget.value })}
+        >
+          {#each live.tiers as t (t.id)}
+            <option value={t.id} disabled={!t.available}>{t.note ? `${t.label} (${t.note})` : t.label}</option>
+          {/each}
+        </select>
+      </label>
+      {#if live.memory}
+        <div class="field">
+          <span>Memory in use (whole app)</span>
+          <span class="value num">{live.memory}</span>
+        </div>
+      {/if}
+      <div class="row">
+        <button
+          type="button"
+          onclick={() => void run(stemsLiveRetest())}
+          disabled={busy || measuring || !page.prefs.live || !host.available}
+        >
+          Test speed again
+        </button>
+      </div>
+    {/if}
 
     <h3>Stem model</h3>
     <p class="status" role="status">{host.line}</p>
@@ -202,7 +269,8 @@
     gap: var(--om-inner-gap);
   }
 
-  label {
+  label,
+  .field {
     display: grid;
     grid-template-columns: 180px minmax(0, 1fr);
     align-items: center;
@@ -248,13 +316,71 @@
   }
 
   button:disabled {
-    opacity: 0.5;
     cursor: default;
   }
 
   progress {
     width: 100%;
     accent-color: var(--om-accent-0);
+  }
+
+  .field .value {
+    color: var(--om-text-primary);
+  }
+
+  .hint {
+    margin: 0 0 0 calc(180px + var(--om-gap));
+    color: var(--om-text-muted);
+    font-size: var(--om-type-label);
+  }
+
+  .switch {
+    justify-self: start;
+    min-width: 4em;
+  }
+
+  /* On: the neutral on state with a bar along its foot, so it does not rest on colour. */
+  .switch.on {
+    color: var(--om-text-primary);
+    border-color: var(--om-border-strong);
+    background: var(--om-surface-hover);
+    box-shadow: inset 0 calc(-1 * var(--om-inset-small)) 0 currentColor;
+  }
+
+  /* Native select chrome ignores the theme in WebKitGTK; draw the box and a chevron from tokens. */
+  select {
+    justify-self: start;
+    width: min(100%, 24em);
+    appearance: none;
+    padding: var(--om-density-space-1) 28px var(--om-density-space-1) var(--om-inner-gap);
+    border: 1px solid var(--om-border);
+    border-radius: var(--om-control-radius);
+    background-color: var(--om-surface-raised);
+    background-image: linear-gradient(45deg, transparent 50%, var(--om-text-secondary) 50%),
+      linear-gradient(135deg, var(--om-text-secondary) 50%, transparent 50%);
+    background-position:
+      calc(100% - 14px) 50%,
+      calc(100% - 9px) 50%;
+    background-size:
+      5px 5px,
+      5px 5px;
+    background-repeat: no-repeat;
+    color: var(--om-text-primary);
+    font: inherit;
+  }
+
+  select:focus-visible {
+    outline: none;
+    box-shadow: var(--om-focus-ring);
+  }
+
+  /* Disabled: the panel's tone and a dashed edge, as DESIGN.md's disabled control. */
+  select:disabled,
+  button:disabled {
+    border-style: dashed;
+    border-color: var(--om-border-strong);
+    background-color: var(--om-surface);
+    color: var(--om-text-muted);
   }
 
   .error {

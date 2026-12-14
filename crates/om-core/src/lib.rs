@@ -22,7 +22,7 @@ pub use parameter::{ParamTarget, ParameterTarget};
 pub use router::{AutomixSink, InputObserver, ParameterRouter};
 pub use snapshot::{
     AutomixSnapshot, AutomixState, AutomixStyle, ChannelSnapshot, DeckSnapshot, EngineSnapshot,
-    FxSnapshot, FxUnitSnapshot, MixerSnapshot, PadMode, PadSnapshot, RecordSnapshot,
+    FxSnapshot, FxUnitSnapshot, LiveStemState, MixerSnapshot, PadMode, PadSnapshot, RecordSnapshot,
     SamplerSnapshot, StemSnapshot, XfaderAssign,
 };
 pub use state::{StateKey, StateReader};

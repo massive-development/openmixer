@@ -1,16 +1,135 @@
 //! Stem separation for the UI: the model state, the per-track prepare jobs with live progress and
-//! cancel, the stems label of a track, and the auto-prepare trigger. The separator and the model
-//! download sit behind [`StemHost`], which the app implements over `om-stems`, so this module has
-//! no separator types. Nothing here starts a job by itself except the auto-prepare trigger, which
-//! only fires for a track analysed after the library opened and only when the preference is on.
+//! cancel, the stems label of a track, the auto-prepare trigger, and the live (real-time) stems
+//! state. The separator and the model download sit behind [`StemHost`], and live separation behind
+//! [`LiveStemProvider`], which the app implements over `om-stems`, so this module has no separator
+//! types. No offline job starts by itself except the auto-prepare trigger, which only fires for a
+//! track analysed after the library opened and only when the preference is on. Live separation
+//! starts when a track without cached stems loads and live stems are on (the track loader).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use om_core::jobs::{JobHandle, JobStatus};
+use om_engine::deck::StemWindow;
 use om_library::{Library, PrepStatus};
 
 use crate::settings::{SettingsError, SettingsResult};
+
+/// Why live stems cannot run. Each reason has a line for the status text.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LiveUnavailable {
+    /// The build has no ONNX Runtime (the `onnx` feature is off).
+    NoOnnxBuild,
+    /// The model is not on disk; the text says why (no manifest, not downloaded, no library folder).
+    ModelNotInstalled(String),
+    LicenceNotAccepted,
+    /// The computer has less memory than any hosted tier needs (GB, as measured and as needed).
+    BelowMinimumMemory {
+        total_gb: f64,
+        needed_gb: f64,
+    },
+    /// No tier keeps up on this computer (benchmark or runtime check); the text gives the numbers.
+    TooSlow(String),
+    /// The network could not be built or the worker stopped.
+    Failed(String),
+}
+
+impl LiveUnavailable {
+    pub fn line(&self) -> String {
+        let why = match self {
+            Self::NoOnnxBuild => "this build has no ONNX runtime (the onnx feature is off)".into(),
+            Self::ModelNotInstalled(reason) if reason.is_empty() => {
+                "the model is not installed".into()
+            }
+            Self::ModelNotInstalled(reason) => format!("the model is not installed: {reason}"),
+            Self::LicenceNotAccepted => "the model licence has not been accepted".into(),
+            Self::BelowMinimumMemory {
+                total_gb,
+                needed_gb,
+            } => format!(
+                "below minimum memory ({total_gb:.1} GB here, {needed_gb:.0} GB needed for the \
+                 hosted model)"
+            ),
+            Self::TooSlow(reason) | Self::Failed(reason) => reason.clone(),
+        };
+        format!("Live stems unavailable: {why}")
+    }
+}
+
+/// Live stems running: on which tier and device, and how fast.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveStemsReady {
+    pub tier: String,
+    /// The device the network runs on (`cpu`, …).
+    pub device: String,
+    /// Benchmark run time of one segment, in milliseconds.
+    pub t_ms: f64,
+    /// Expected seek-to-stems gap, in milliseconds.
+    pub expected_gap_ms: f64,
+    /// The model session was dropped after a quiet spell; the next segment builds it again.
+    pub asleep: bool,
+    /// Things worth saying (a device fell back to CPU, a tier preference was not honoured, a tier
+    /// stepped down, the seek gap is over target).
+    pub notes: Vec<String>,
+}
+
+/// Where live stems stand, for the settings page and the status line.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LiveStemsState {
+    /// Turned off in the settings (or no live stems in this host).
+    Off,
+    /// Benchmarking, or building the model session.
+    Starting,
+    Ready(LiveStemsReady),
+    Unavailable(LiveUnavailable),
+}
+
+impl LiveStemsState {
+    pub fn line(&self) -> String {
+        match self {
+            Self::Off => "Live stems off".to_owned(),
+            Self::Starting => "Live stems starting (measuring this computer)…".to_owned(),
+            Self::Ready(r) => {
+                let mut line = format!(
+                    "Live stems ready: {} on {}, {:.0} ms per segment, about {:.1} s after a seek",
+                    r.tier,
+                    r.device,
+                    r.t_ms,
+                    r.expected_gap_ms / 1000.0
+                );
+                for note in &r.notes {
+                    line.push_str("; ");
+                    line.push_str(note);
+                }
+                line
+            }
+            Self::Unavailable(why) => why.line(),
+        }
+    }
+
+    pub fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready(_))
+    }
+}
+
+/// One deck's live separation: the window to attach to the deck, and the id to unregister it with.
+#[derive(Clone)]
+pub struct LiveRegistration {
+    pub id: u64,
+    pub window: Arc<StemWindow>,
+}
+
+/// Live separation as the track loader uses it. Implemented by the app over `om-stems`; any
+/// control thread.
+pub trait LiveStemProvider: Send + Sync {
+    fn state(&self) -> LiveStemsState;
+    /// Starts separating `track` for one deck. Refused with a reason unless [`Self::state`] is
+    /// ready. Nothing is downloaded.
+    fn register(&self, track: &Path) -> Result<LiveRegistration, String>;
+    /// Stops separating for a registration; unknown ids are ignored.
+    fn unregister(&self, id: u64);
+}
 
 /// Where the stem model is.
 #[derive(Debug, Clone, PartialEq)]
@@ -89,6 +208,27 @@ pub trait StemHost {
     fn set_auto_prepare(&mut self, on: bool);
     /// Queues one separation. The handle reports progress, status and errors.
     fn submit(&mut self, job: StemJob) -> SettingsResult<JobHandle>;
+    /// Where live stems stand. Hosts without live stems are always off.
+    fn live_state(&self) -> LiveStemsState {
+        LiveStemsState::Off
+    }
+    /// The live stems preference changed: on starts the benchmark and the worker, off drops them.
+    fn set_live(&mut self, _on: bool) {}
+    /// The compute device preference changed (one of `preferences::STEM_DEVICES`).
+    fn set_live_device(&mut self, _device: &str) {}
+    /// The live tier preference changed (`auto` or a tier id).
+    fn set_live_tier(&mut self, _tier: &str) {}
+    /// Tiers a user may choose, best first (hosted and able to keep up here).
+    fn live_tiers(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Measures this computer again, ignoring stored results ('Test speed again'). Live stems
+    /// start over as after a settings change; nothing happens while they are off.
+    fn retest_live(&mut self) {}
+    /// Memory the whole app holds now, in bytes, when the host can tell (not the stems alone).
+    fn memory_in_use(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// The stems indicator of a track.
@@ -450,6 +590,49 @@ mod tests {
     fn a_model_being_loaded_is_ready_and_says_so() {
         assert!(ModelState::Preparing.ready());
         assert_eq!(ModelState::Preparing.line(), "Preparing model…");
+    }
+
+    #[test]
+    fn live_state_lines_name_each_state_and_reason() {
+        assert_eq!(LiveStemsState::Off.line(), "Live stems off");
+        assert!(LiveStemsState::Starting.line().contains("starting"));
+        let ready = LiveStemsState::Ready(LiveStemsReady {
+            tier: "full".into(),
+            device: "cpu".into(),
+            t_ms: 1020.0,
+            expected_gap_ms: 1270.0,
+            asleep: false,
+            notes: vec!["cuda unavailable, using CPU".into()],
+        });
+        assert!(ready.is_ready());
+        let line = ready.line();
+        assert!(
+            line.contains("full on cpu") && line.contains("1.3 s"),
+            "{line}"
+        );
+        assert!(line.ends_with("cuda unavailable, using CPU"), "{line}");
+        let reasons = [
+            (LiveUnavailable::NoOnnxBuild, "onnx feature"),
+            (
+                LiveUnavailable::ModelNotInstalled(String::new()),
+                "not installed",
+            ),
+            (LiveUnavailable::LicenceNotAccepted, "licence"),
+            (
+                LiveUnavailable::BelowMinimumMemory {
+                    total_gb: 7.6,
+                    needed_gb: 16.0,
+                },
+                "below minimum memory (7.6 GB here, 16 GB",
+            ),
+            (LiveUnavailable::TooSlow("too slowly".into()), "too slowly"),
+            (LiveUnavailable::Failed("broken".into()), "broken"),
+        ];
+        for (why, text) in reasons {
+            let line = LiveStemsState::Unavailable(why).line();
+            assert!(line.starts_with("Live stems unavailable: "), "{line}");
+            assert!(line.contains(text), "{line}");
+        }
     }
 
     #[test]

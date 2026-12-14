@@ -10,6 +10,8 @@ use std::time::Duration;
 #[cfg(test)]
 mod keylock;
 #[cfg(test)]
+pub(crate) mod live_stems;
+#[cfg(test)]
 mod loops;
 #[cfg(test)]
 pub(crate) mod stems;

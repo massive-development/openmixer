@@ -1,8 +1,11 @@
-//! Stem mode sources: four stereo files (drums, bass, vocals, other) read in lockstep, one
-//! eight-float frame per source frame. Runs on the decoder thread (and on the control thread when
-//! `load_stems` validates the files), never on the audio thread.
+//! Stem mode sources: four stereo files (drums, bass, vocals, other) read in lockstep, or a live
+//! separation reader; either gives one eight-float frame per source frame. Runs on the decoder
+//! thread (and on the control thread when `load_stems` validates the files), never on the audio
+//! thread.
 
+use super::live_stems::LiveStemReader;
 use super::source::{SourceError, SourceReader, TrackInfo};
+use super::stem_window::StemWindowError;
 use om_dsp::{STEM_COUNT, STEM_FRAME_FLOATS};
 use std::path::Path;
 
@@ -37,6 +40,31 @@ pub enum DeckError {
         found: i64,
         expected: i64,
     },
+    #[error("live stems: {0}")]
+    LiveStems(#[from] StemWindowError),
+}
+
+/// Where stem-mode frames come from: prepared stem files or a live separation.
+pub(super) enum StemSource {
+    Files(StemReaders),
+    Live(Box<LiveStemReader>),
+}
+
+impl StemSource {
+    /// Fills `dst` from source frame `from`; the same contract as [`StemReaders::read_frames`].
+    pub(super) fn read_frames(&mut self, from: i64, dst: &mut [[f32; STEM_FRAME_FLOATS]]) -> usize {
+        match self {
+            Self::Files(files) => files.read_frames(from, dst),
+            Self::Live(live) => live.read_frames(from, dst),
+        }
+    }
+
+    pub(super) fn live(&self) -> Option<&LiveStemReader> {
+        match self {
+            Self::Files(_) => None,
+            Self::Live(live) => Some(live),
+        }
+    }
 }
 
 /// The four stem readers and a scratch buffer for lockstep reads.

@@ -2,7 +2,8 @@
 
 //! `openmixer` binary. Headless flags run the engine and composition without a window; the Tauri window
 //! (ADR 0009) is the only window and opens by default behind the `gui-tauri` feature (see `gui_tauri.rs`).
-//! `--headless --smoke` is the start-up check that opens no window; without the feature
+//! `--headless --smoke` is the start-up check that opens no window (with `--mock-stems` it also
+//! checks live stems on the mock network); without the feature
 //! (`--no-default-features`) `--headless` is implied. `--ui=tauri` is still accepted and changes nothing.
 
 #[cfg(feature = "gui-tauri")]
@@ -26,6 +27,8 @@ const SMOKE_BLOCK: usize = 256;
 const SMOKE_BLOCKS: usize = 120;
 
 fn main() -> ExitCode {
+    // Library warnings (a compute device falling back to CPU, live stems unavailable) reach stderr.
+    openmixer::logging::install();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let headless = args.iter().any(|a| a == "--headless");
     args.retain(|a| a != "--headless");
@@ -54,7 +57,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     match args.first().map(String::as_str) {
-        Some("--smoke") => match headless_smoke() {
+        Some("--smoke") => match headless_smoke(openmixer::flags::mock_stems(&args)) {
             Ok(()) => {
                 println!("openmixer {} smoke ok", om_core::VERSION);
                 ExitCode::SUCCESS
@@ -82,7 +85,8 @@ fn is_window_only(arg: &str) -> bool {
 
 /// Builds the composition, starts the engine on the paced-free mock device, applies the saved
 /// preferences and renders a fixed number of blocks into memory. Nothing reaches a sound card.
-fn headless_smoke() -> Result<(), AppError> {
+/// With `mock_stems`, live stems on the mock network load into deck 0 and must separate.
+fn headless_smoke(mock_stems: bool) -> Result<(), AppError> {
     let mut composition = AppComposition::with_defaults();
     let audio = composition
         .take_audio()
@@ -99,6 +103,12 @@ fn headless_smoke() -> Result<(), AppError> {
     composition.apply_preferences(&pairs, None, None);
 
     let rendered = device.render_blocks(SMOKE_BLOCKS);
+    if mock_stems {
+        let line = openmixer::stems_smoke::run(&mut composition, &mut || {
+            device.render_blocks(4);
+        })?;
+        println!("openmixer: {line}");
+    }
     device.stop();
     if rendered != SMOKE_BLOCKS {
         return Err(AppError::SmokeRendered {

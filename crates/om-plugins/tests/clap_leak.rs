@@ -140,8 +140,13 @@ fn live() -> isize {
     LIVE.load(Ordering::Relaxed)
 }
 
+/// The byte counter is process-wide, so the tests must not overlap: one test's temporary
+/// allocations would otherwise read as growth in the other. Each test holds this for its whole run.
+static SERIAL: Mutex<()> = Mutex::new(());
+
 #[test]
 fn load_activate_process_deactivate_drop_does_not_leak() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let path = fixture(None);
     let n = iterations();
     for cycle in 0..5 {
@@ -164,6 +169,7 @@ fn load_activate_process_deactivate_drop_does_not_leak() {
 
 #[test]
 fn a_faulting_plugin_does_not_leak_either() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let path = fixture(Some("error-in-process"));
     let n = iterations() / 3;
     for cycle in 0..3 {
