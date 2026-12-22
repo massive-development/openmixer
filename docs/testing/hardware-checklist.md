@@ -58,11 +58,10 @@ The window is the Tauri window with a Svelte front end; the GPUI window these ch
 
 ## 4. Desktop integration (#229)
 
-- [ ] File pickers: the Browse buttons for watch folder, recording folder, library XML import and controller map open the system file dialog (portal on Wayland) and return the chosen path.
+- [ ] File pickers: the Browse buttons for the recording folder, the controller map (Mapping and MIDI pages), sampler pads and track loading open the system file dialog (`tauri-plugin-dialog`, portal on Wayland) and return the chosen path. Watch folders and library XML import have no Tauri UI yet.
 - [ ] Copy: the Copy button and Ctrl/Cmd+C copy the selected tracks; paste into a text editor to check the text.
-- [ ] System notifications appear when a recording stops and when the stem queue empties.
-- [ ] Media keys: play, pause and stop control the lead deck, and the desktop now-playing widget (MPRIS) shows title, artist and play state. With no session bus, the app still starts.
-- [ ] Windows and macOS (not built by CI): `souvlaki` and the media-key module were only compiled for those targets in isolation.
+- [ ] System notifications when a recording stops and when the stem queue empties: not ported to the Tauri window yet (no notification code in `om-ui-tauri`); check once ported.
+- [ ] Media keys and the desktop now-playing widget (MPRIS): not ported; `souvlaki` and the media-key module went with the GPUI window. Check once ported, on Linux, Windows and macOS.
 
 ## 5. CLAP plugin host (#225, ADR 0007)
 
