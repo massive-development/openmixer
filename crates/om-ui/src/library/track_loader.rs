@@ -25,7 +25,7 @@ use om_analysis::WaveformData;
 use om_core::param_id::HOTCUES_PER_DECK;
 use om_core::{Command, CommandSink, StemSetRef};
 use om_engine::deck::STEM_FILES;
-use om_engine::grid::BeatGrid;
+use om_engine::grid::{BeatGrid, PhraseGrid};
 use om_engine::DjEngine;
 use om_library::{
     Ingestor, Library, LibraryError, MetadataReaderRegistry, PrepEntry, PrepStatus, TrackRecord,
@@ -88,14 +88,29 @@ pub struct StemSource {
     pub version: i32,
 }
 
+/// A deck's beat grid and the phrases counted on it.
+#[derive(Default)]
+struct Timing {
+    grid: Option<Arc<dyn BeatGrid>>,
+    phrase: Option<PhraseGrid>,
+}
+
+impl Timing {
+    /// Grid first: the engine drops the phrase with the grid it was counted on.
+    fn give_to(&self, engine: &DjEngine, deck: usize) {
+        engine.set_grid(deck, self.grid.clone());
+        engine.set_phrase(deck, self.phrase);
+    }
+}
+
 #[derive(Default)]
 struct Slot {
     track: Option<TrackRecord>,
     /// Queued for analysis; refreshed when the queue reports it done.
     awaiting_analysis: bool,
     waveform: Option<Arc<WaveformData>>,
-    /// The grid the deck was given for `track`; put back if a later load fails.
-    grid: Option<Arc<dyn BeatGrid>>,
+    /// What the deck was given for `track`; put back if a later load fails.
+    timing: Timing,
     /// Why the track's stems did not load after the last load, for the status line.
     stem_note: Option<String>,
     /// The deck's live separation, while it has one.
@@ -412,11 +427,11 @@ impl TrackLoader {
         // Hotcue edits since the last pump belong to the outgoing track. Write them before the
         // deck's bank is cleared by the load.
         self.save_cue_edits(engine, services.library(), deck);
-        let previous_grid = self.slots[deck].grid.take();
+        let previous = std::mem::take(&mut self.slots[deck].timing);
         engine.set_grid(deck, None);
         if engine.deck(deck).load(path).is_err() {
-            engine.set_grid(deck, previous_grid.clone());
-            self.slots[deck].grid = previous_grid;
+            previous.give_to(engine, deck);
+            self.slots[deck].timing = previous;
             return Err(LoadError::Decode {
                 file: file_name(path),
             });
@@ -431,7 +446,14 @@ impl TrackLoader {
         slot.track = Some(track.clone());
         slot.awaiting_analysis = !found.analysed;
         slot.stem_note = None;
-        apply(engine, slot, deck, track, &found);
+        apply(
+            engine,
+            slot,
+            deck,
+            track,
+            &found,
+            services.phrase_for(track),
+        );
         self.auto_load_stems(engine, services.library(), deck, track);
         // An outdated structure still serves automix, so the deck does not wait for the new one.
         if !found.analysed || services.structure_outdated(track) {
@@ -507,11 +529,11 @@ impl TrackLoader {
         path: &Path,
     ) -> Result<(), LoadError> {
         self.save_cue_edits(engine, services.library(), deck);
-        let previous_grid = self.slots[deck].grid.take();
+        let previous = std::mem::take(&mut self.slots[deck].timing);
         engine.set_grid(deck, None);
         if engine.deck(deck).load(path).is_err() {
-            engine.set_grid(deck, previous_grid.clone());
-            self.slots[deck].grid = previous_grid;
+            previous.give_to(engine, deck);
+            self.slots[deck].timing = previous;
             return Err(LoadError::Decode {
                 file: file_name(path),
             });
@@ -583,14 +605,26 @@ impl TrackLoader {
             return;
         }
         for deck in 0..self.slots.len() {
-            let waiting = self.slots[deck].awaiting_analysis
-                && self.slots[deck]
-                    .track
-                    .as_ref()
-                    .is_some_and(|t| t.id == entry.track_id);
-            if waiting {
-                self.refresh_from_library(engine, services, deck);
+            let track = self.slots[deck].track.as_ref();
+            if track.is_none_or(|t| t.id != entry.track_id) {
+                continue;
             }
+            if self.slots[deck].awaiting_analysis {
+                self.refresh_from_library(engine, services, deck);
+            } else {
+                self.refresh_phrase(engine, services, deck);
+            }
+        }
+    }
+
+    /// A renewed structure changes only the phrase. The grid stays as it is, because setting it
+    /// again would make sync choose the tempo multiple of a playing deck anew.
+    fn refresh_phrase(&mut self, engine: &DjEngine, services: &LibraryServices, deck: usize) {
+        let slot = &mut self.slots[deck];
+        let phrase = slot.track.as_ref().and_then(|t| services.phrase_for(t));
+        if slot.timing.phrase != phrase {
+            slot.timing.phrase = phrase;
+            engine.set_phrase(deck, phrase);
         }
     }
 
@@ -605,7 +639,14 @@ impl TrackLoader {
         let found = services.analysis_for(&fresh);
         let slot = &mut self.slots[deck];
         slot.awaiting_analysis = !found.analysed;
-        apply(engine, slot, deck, &fresh, &found);
+        apply(
+            engine,
+            slot,
+            deck,
+            &fresh,
+            &found,
+            services.phrase_for(&fresh),
+        );
         slot.track = Some(fresh);
     }
 
@@ -698,9 +739,13 @@ fn apply(
     deck: usize,
     track: &TrackRecord,
     found: &TrackAnalysis,
+    phrase: Option<PhraseGrid>,
 ) {
-    engine.set_grid(deck, found.grid.clone());
-    slot.grid = found.grid.clone();
+    slot.timing = Timing {
+        grid: found.grid.clone(),
+        phrase,
+    };
+    slot.timing.give_to(engine, deck);
     slot.waveform = found.waveform.clone();
     slot.track = Some(track.clone());
 }

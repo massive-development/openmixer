@@ -30,7 +30,7 @@ pub fn sync_mode_note(mode: SyncMode) -> &'static str {
         SyncMode::Beat => "Matches the tempo and keeps the beats together.",
         SyncMode::Bar => "Also puts the first beats of the bars together.",
         SyncMode::Phrase => {
-            "Also puts the starts of the phrases together. Uses the bar when a track has no phrases."
+            "Keeps the bars together. Does not move a deck to the phrase yet, so start it on one."
         }
     }
 }
