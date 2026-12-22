@@ -12,6 +12,47 @@ pub trait BeatGrid: Send + Sync {
     fn beat_at_frame(&self, frame: i64) -> f64;
 
     fn frame_at_beat(&self, beat: f64) -> i64;
+
+    /// The constant-tempo stretch that holds `frame`, which the FX racks follow on the audio
+    /// thread. The default measures a short stretch; a grid that knows its tempo changes should
+    /// return the whole one, so effects find the beat at once after a jump inside it.
+    fn segment_at(&self, frame: i64) -> GridSegment {
+        let end = frame.saturating_add(MEASURED_FRAMES);
+        let beat = self.beat_at_frame(frame);
+        GridSegment {
+            start_frame: frame as f64,
+            end_frame: end as f64,
+            anchor_frame: frame as f64,
+            anchor_beat: beat,
+            beats_per_frame: (self.beat_at_frame(end) - beat) / MEASURED_FRAMES as f64,
+        }
+    }
+}
+
+/// Length of the stretch the default [`BeatGrid::segment_at`] measures: about 90 ms, so two of them
+/// outlast several control ticks.
+const MEASURED_FRAMES: i64 = 4096;
+
+/// A stretch of a [`BeatGrid`] with one tempo, in source frames. The ends may be infinite.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct GridSegment {
+    pub start_frame: f64,
+    /// First frame past the segment.
+    pub end_frame: f64,
+    /// A frame whose beat is known; it need not lie inside the segment.
+    pub anchor_frame: f64,
+    pub anchor_beat: f64,
+    pub beats_per_frame: f64,
+}
+
+impl GridSegment {
+    pub fn contains(&self, frame: f64) -> bool {
+        (self.start_frame..self.end_frame).contains(&frame)
+    }
+
+    pub fn beat_at(&self, frame: f64) -> f64 {
+        self.anchor_beat + (frame - self.anchor_frame) * self.beats_per_frame
+    }
 }
 
 /// Where phrases fall on a deck's [`BeatGrid`]: one starts at beat `first_beat` and every `beats`
@@ -62,6 +103,16 @@ impl BeatGrid for FixedTempoGrid {
     fn frame_at_beat(&self, beat: f64) -> i64 {
         let offset = if beat < 0.0 { -0.5 } else { 0.5 };
         self.origin + (beat * self.frames_per_beat + offset) as i64
+    }
+
+    fn segment_at(&self, _frame: i64) -> GridSegment {
+        GridSegment {
+            start_frame: f64::NEG_INFINITY,
+            end_frame: f64::INFINITY,
+            anchor_frame: self.origin as f64,
+            anchor_beat: 0.0,
+            beats_per_frame: 1.0 / self.frames_per_beat,
+        }
     }
 }
 

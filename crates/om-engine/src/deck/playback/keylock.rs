@@ -20,6 +20,10 @@ const RING_FRAMES: usize = 16_384;
 const MIN_KEYLOCK_RATE: f64 = 0.05;
 /// Extra frames pulled per block while priming, which bounds the CPU cost.
 const PRIME_CHUNK: usize = 512;
+/// Input the stretcher takes per analysis step near unity: how much of its start pad is not latency.
+const ANALYSIS_HOP: usize = 256;
+/// Share of a measured error taken into the heard position per block.
+const HEARD_GAIN: f64 = 0.05;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -46,6 +50,10 @@ pub(super) struct KeylockState {
     stretch_ratio: f64,
     /// Source index of the newest frame fed to the stretcher.
     last_fed_idx: i64,
+    /// Source frames fed since priming began.
+    fed_frames: i64,
+    /// How many of those have been heard; `None` until the stretcher plays.
+    heard_frames: Option<f64>,
     /// Frames the interpolator replays before pulling new ones.
     pub(super) lookahead: FrameRing,
     /// Newest frames the interpolator has taken in, for replay on leaving the path.
@@ -65,6 +73,8 @@ impl KeylockState {
             aligned_source: 0.0,
             stretch_ratio: 1.0,
             last_fed_idx: 0,
+            fed_frames: 0,
+            heard_frames: None,
             lookahead: FrameRing::new(RING_FRAMES),
             history: FrameRing::new(RING_FRAMES),
         }
@@ -153,6 +163,8 @@ impl Playback {
         k.aligned_source = 0.0;
         k.tee_count = 0;
         k.priming_pops = 0;
+        k.fed_frames = 0;
+        k.heard_frames = None;
         k.mode = Mode::Priming;
         if self.primed {
             // Pulled already but not yet heard: it must reach the stretcher too.
@@ -224,9 +236,37 @@ impl Playback {
         if done < total {
             self.note_starved(sh);
             clear_tail(left, right, done);
+            // The gap breaks the count, so it is measured afresh.
+            self.keylock.heard_frames = None;
+        } else {
+            self.heard = self.stretched_frame(total);
         }
         let position = (self.keylock.last_fed_idx - self.stretch_latency_frames()).max(0);
         sh.position_frames.store(position, Relaxed);
+    }
+
+    /// Source frame of the last of the `frames` stretcher outputs just played.
+    fn stretched_frame(&mut self, frames: usize) -> Option<f64> {
+        let k = &mut self.keylock;
+        let stretch = k.stretch.as_ref()?;
+        let step = 1.0 / k.stretch_ratio;
+        // Input and output frames inside the stretcher. `position_frames` leaves out the input side.
+        let input = stretch.start_pad().saturating_sub(ANALYSIS_HOP) as f64;
+        let output = (stretch.start_delay() + stretch.available() + 1) as f64;
+        let measured = k.fed_frames as f64 - input - output * step;
+        k.heard_frames = Some(match k.heard_frames {
+            // The measure jitters by a hop; the deck's speed does not.
+            Some(heard) => {
+                let expected = heard + frames as f64 * step;
+                expected + (measured - expected) * HEARD_GAIN
+            }
+            None => measured,
+        });
+        // Looked up in the history, because across a loop wrap or a seek the frames still inside
+        // the stretcher do not count back from the newest.
+        let age = (k.fed_frames as f64 - 1.0 - k.heard_frames?).max(0.0);
+        let index = k.history.index_by_age(age.ceil() as usize)?;
+        Some(index as f64 + age.ceil() - age)
     }
 
     /// Switches off the key-lock path. Frames the stretcher took in but has not played go back into
@@ -258,6 +298,7 @@ impl Playback {
         k.tee_in[1][k.tee_count] = frame[1];
         k.tee_count += 1;
         k.last_fed_idx = index;
+        k.fed_frames += 1;
         k.history.push(frame, index);
     }
 

@@ -2,7 +2,7 @@
 //! frames at the track's own sample rate; beat 0 (and every multiple of `beats_per_bar`) is a
 //! downbeat. Edits mark the grid manual so re-analysis can leave user corrections alone.
 
-use om_engine::grid::BeatGrid;
+use om_engine::grid::{BeatGrid, GridSegment};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
@@ -222,6 +222,26 @@ impl BeatGridModel {
         (grid.sample_rate > 0.0).then_some(grid)
     }
 
+    /// The tempo segment that holds `frame`. The first one also covers everything before it. An
+    /// empty grid gives a segment that holds no frame.
+    pub fn segment_at_frame(&self, frame: f64) -> GridSegment {
+        let next = self.markers.partition_point(|m| m.frame <= frame).max(1);
+        let Some(m) = self.markers.get(next - 1) else {
+            return GridSegment::default();
+        };
+        GridSegment {
+            start_frame: if next == 1 {
+                f64::NEG_INFINITY
+            } else {
+                m.frame
+            },
+            end_frame: self.markers.get(next).map_or(f64::INFINITY, |m| m.frame),
+            anchor_frame: m.frame,
+            anchor_beat: m.beat,
+            beats_per_frame: 1.0 / self.frames_per_beat(m),
+        }
+    }
+
     fn frames_per_beat(&self, m: &TempoMarker) -> f64 {
         self.sample_rate * 60.0 / m.bpm
     }
@@ -282,6 +302,10 @@ impl BeatGrid for AnalysedBeatGrid {
 
     fn frame_at_beat(&self, beat: f64) -> i64 {
         self.model.frame_at_beat(beat).round() as i64
+    }
+
+    fn segment_at(&self, frame: i64) -> GridSegment {
+        self.model.segment_at_frame(frame as f64)
     }
 }
 

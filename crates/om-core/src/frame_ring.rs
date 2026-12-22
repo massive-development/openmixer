@@ -67,6 +67,12 @@ impl FrameRing {
         }
     }
 
+    /// Source index of the frame pushed `age` pushes before the newest one, while it is held.
+    pub fn index_by_age(&self, age: usize) -> Option<i64> {
+        let from_oldest = self.count.checked_sub(age.checked_add(1)?)?;
+        Some(self.indices[(self.head + from_oldest) % self.capacity()])
+    }
+
     fn drop_oldest(&mut self) {
         self.head = (self.head + 1) % self.capacity();
         self.count -= 1;
@@ -87,6 +93,19 @@ mod tests {
         assert_eq!(ring.pop(), Some(([2.0, 2.0], 2)));
         assert_eq!(ring.pop(), Some(([3.0, 3.0], 3)));
         assert_eq!(ring.pop(), None);
+    }
+
+    #[test]
+    fn index_by_age_counts_back_from_the_newest_held_frame() {
+        let mut ring = FrameRing::new(3);
+        assert_eq!(ring.index_by_age(0), None);
+        for i in 10..15 {
+            ring.push([0.0, 0.0], i);
+        }
+        assert_eq!(ring.index_by_age(0), Some(14));
+        assert_eq!(ring.index_by_age(2), Some(12));
+        assert_eq!(ring.index_by_age(3), None);
+        assert_eq!(ring.index_by_age(usize::MAX), None);
     }
 
     #[test]

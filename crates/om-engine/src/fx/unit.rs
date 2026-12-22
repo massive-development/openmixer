@@ -4,6 +4,7 @@
 //! Threads: `set_parameter`/`set_*` on the control thread (atomics, so `&self`); `prepare` before
 //! insertion; `process` on the audio thread (fixed-size scratch, no allocation, locks or I/O).
 
+use super::beat_link::BlockBeats;
 use super::effect::{Effect, FxContext, ParamControl, MAX_BPM, MIN_BPM};
 use super::wipe::SLICE;
 use crate::ProcessStage;
@@ -219,6 +220,24 @@ impl FxUnit {
     }
 }
 
+impl FxUnit {
+    /// [`ProcessStage::process`] with the beats under the block, for effects that follow the grid.
+    pub(crate) fn process_on_beats(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        beats: Option<&BlockBeats>,
+    ) {
+        debug_assert_eq!(left.len(), right.len());
+        let total = left.len();
+        for offset in (0..total).step_by(CHUNK) {
+            let end = (offset + CHUNK).min(total);
+            self.ctx.beat = beats.and_then(|b| b.at(offset));
+            self.process_chunk(&mut left[offset..end], &mut right[offset..end]);
+        }
+    }
+}
+
 impl ParameterTarget for FxUnit {
     /// Ids: "enable" (>= 0.5 on), "mix" (0..1), "bpm", plus the effect's own names (e.g. "time").
     /// Returns `false` for unknown ids and non-finite values.
@@ -334,11 +353,6 @@ impl ProcessStage for FxUnit {
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
-        debug_assert_eq!(left.len(), right.len());
-        let total = left.len();
-        for offset in (0..total).step_by(CHUNK) {
-            let end = (offset + CHUNK).min(total);
-            self.process_chunk(&mut left[offset..end], &mut right[offset..end]);
-        }
+        self.process_on_beats(left, right, None);
     }
 }

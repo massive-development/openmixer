@@ -4,12 +4,14 @@
 //! Ids: `master.<rack id>` and `ch<N>.<rack id>`, where `<rack id>` is an `FxRack` id ("bpm",
 //! "fx<N>.enable", "fx<N>.mix", "fx<N>.<effect param>"), e.g. "master.fx1.mix", "ch0.fx2.enable".
 
-use crate::deck::Deck;
-use crate::fx::{FxRack, FxRackControl};
+use crate::deck::{Deck, DeckClock};
+use crate::fx::beat_link::GridPiece;
+use crate::fx::{FxFactory, FxRack, FxRackControl};
 use crate::mixer::MixerControl;
 use crate::sync::Sync;
 use om_core::param_id::FxRack as RackId;
 use om_core::{FxSnapshot, FxUnitSnapshot, ParamId, ParamTarget, ParameterTarget};
+use std::sync::Arc;
 
 pub const INSERT_SLOT: usize = 0;
 
@@ -20,14 +22,28 @@ pub struct FxRouting {
 
 impl FxRouting {
     /// Creates one rack per channel and one for master, and inserts each into `mixer`. Control thread.
+    /// The effects cannot follow a deck's beats; see [`Self::with_decks`].
     pub fn new(mixer: &MixerControl) -> Self {
+        Self::with_clocks(mixer, &[])
+    }
+
+    /// [`Self::new`] for a mixer whose blocks come from `decks`, in channel order.
+    pub fn with_decks(mixer: &MixerControl, decks: &[Arc<Deck>]) -> Self {
+        let clocks: Vec<_> = decks.iter().map(|deck| deck.clock()).collect();
+        Self::with_clocks(mixer, &clocks)
+    }
+
+    fn with_clocks(mixer: &MixerControl, clocks: &[Arc<DeckClock>]) -> Self {
+        let factory = FxFactory::with_built_ins();
+        let new_rack =
+            || FxRack::with_clocks(FxFactory::builtin_names(), &factory, clocks.to_vec());
         let mut channel_racks = Vec::with_capacity(mixer.num_channels());
         for ch in 0..mixer.num_channels() {
-            let rack = FxRack::default();
+            let rack = new_rack();
             channel_racks.push(rack.control());
             mixer.set_channel_insert(ch, INSERT_SLOT, Some(Box::new(rack)));
         }
-        let rack = FxRack::default();
+        let rack = new_rack();
         let master_rack = rack.control();
         mixer.set_master_insert(INSERT_SLOT, Some(Box::new(rack)));
         Self {
@@ -44,22 +60,17 @@ impl FxRouting {
         &self.master_rack
     }
 
-    /// Feeds each rack the tempo of its deck (grid bpm x rate). Master follows the sync leader,
-    /// else the first deck that has a grid. Racks without a grid keep their last tempo. A deck
-    /// with a grid overwrites a manually set `bpm` on every call. Control thread, about 30 Hz.
+    /// Feeds each rack the tempo of its deck (grid bpm x rate) and the grid around its playhead.
+    /// Master follows the sync leader, else the first deck that has a grid. Racks without a grid
+    /// keep their last tempo and run freely. A deck with a grid overwrites a manually set `bpm` on
+    /// every call. Control thread, about 30 Hz.
     pub fn follow_decks(&self, decks: &[Option<&Deck>], sync: &Sync) {
         let count = decks.len();
         for (d, rack) in self.channel_racks.iter().enumerate().take(count) {
-            if let (Some(grid), Some(Some(deck))) = (sync.grid(d), decks.get(d)) {
-                rack.set_tempo_from_grid(grid.as_ref(), deck.rate());
-            }
+            follow_deck(rack, Some(d), decks, sync);
         }
-        if let Some(source) = master_source_deck(sync, count) {
-            if let (Some(grid), Some(Some(deck))) = (sync.grid(source), decks.get(source)) {
-                self.master_rack
-                    .set_tempo_from_grid(grid.as_ref(), deck.rate());
-            }
-        }
+        let source = master_source_deck(sync, count);
+        follow_deck(&self.master_rack, source, decks, sync);
     }
 
     /// Switch and mix of every unit of every channel rack, from the control atomics. Control thread.
@@ -111,6 +122,17 @@ impl ParameterTarget for FxRouting {
             Err(_) => false,
         }
     }
+}
+
+fn follow_deck(rack: &FxRackControl, index: Option<usize>, decks: &[Option<&Deck>], sync: &Sync) {
+    let followed = index.and_then(|d| Some((d, sync.grid(d)?, (*decks.get(d)?)?)));
+    let Some((d, grid, deck)) = followed else {
+        return rack.follow_beats(None);
+    };
+    rack.set_tempo_from_grid(grid.as_ref(), deck.rate());
+    let loop_start = deck.is_looping().then(|| deck.loop_state().start);
+    let piece = GridPiece::around(d, grid.as_ref(), deck.position_frames(), loop_start);
+    rack.follow_beats(Some(&piece));
 }
 
 /// Deck whose grid drives master: the sync leader when it has a grid, else the first deck with one.

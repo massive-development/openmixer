@@ -265,8 +265,9 @@ impl Varispeed {
             done += n;
         }
         self.apply_declick(&mut left[..done], &mut right[..done]);
-        if let Some(index) = self.last_pos.and_then(|p| self.index_at(p)) {
+        if let Some((pos, index)) = self.last_pos.and_then(|p| Some((p, self.index_at(p)?))) {
             sh.position_frames.store(index, Relaxed);
+            pb.heard = (done == total).then_some(index as f64 + pos.rem_euclid(1.0));
         }
     }
 
