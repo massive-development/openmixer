@@ -6,6 +6,7 @@
 //! the next save. No UI or subsystem knowledge here: `PreferencesApplier` pushes values into
 //! subsystems.
 
+use om_engine::{SyncMode, SyncSettings};
 use serde_json::{Map, Value};
 use std::ffi::OsStr;
 use std::fs;
@@ -19,7 +20,8 @@ use thiserror::Error;
 /// `liveTier`; ADR 0010). Each step is additive: an older file has no new section or key, so it
 /// reads with the defaults (live stems on) and is written back as the current version on the next
 /// save. The `plugins` section gained `clapScan` and `clapWarningAccepted` without a bump: the
-/// section is old and both keys are optional.
+/// section is old and both keys are optional. `density` and the `sync` section came without a bump
+/// too: a file without them reads with the defaults, and an older build ignores them.
 pub const PREFERENCES_VERSION: i64 = 5;
 
 /// Compute devices the live stems setting accepts, as stored. `gpu` stands for the platform's GPU
@@ -285,6 +287,8 @@ pub struct Preferences {
     pub stems: StemsPrefs,
     pub automix: AutomixPrefs,
     pub record: RecordPrefs,
+    /// Sync mode and what keeps sync on. A file without the section reads beat lock, all kept.
+    pub sync: SyncSettings,
 }
 
 impl Default for Preferences {
@@ -300,6 +304,7 @@ impl Default for Preferences {
             stems: StemsPrefs::default(),
             automix: AutomixPrefs::default(),
             record: RecordPrefs::default(),
+            sync: SyncSettings::default(),
         }
     }
 }
@@ -449,6 +454,7 @@ impl Preferences {
         record.insert("format".into(), self.record.format.clone().into());
         record.insert("stopOnLowDisk".into(), self.record.stop_on_low_disk.into());
         root.insert("record".into(), Value::Object(record));
+        root.insert("sync".into(), Value::Object(write_sync(&self.sync)));
         Value::Object(root).to_string()
     }
 
@@ -488,6 +494,7 @@ impl Preferences {
         read_stems(section(root, "stems"), &mut p.stems);
         read_automix(section(root, "automix"), &mut p.automix);
         read_record(section(root, "record"), &mut p.record);
+        read_sync(section(root, "sync"), &mut p.sync);
         Ok(p)
     }
 
@@ -609,6 +616,26 @@ fn read_record(s: &Map<String, Value>, r: &mut RecordPrefs) {
     r.stop_on_low_disk = bool_or(s.get("stopOnLowDisk"), r.stop_on_low_disk);
 }
 
+fn write_sync(sync: &SyncSettings) -> Map<String, Value> {
+    let mut s = Map::new();
+    s.insert("mode".into(), sync.mode.id().into());
+    s.insert("keepOnPause".into(), sync.keep.on_pause.into());
+    s.insert("keepOnJump".into(), sync.keep.on_jump.into());
+    s.insert("keepOnLoad".into(), sync.keep.on_load.into());
+    s
+}
+
+fn read_sync(s: &Map<String, Value>, sync: &mut SyncSettings) {
+    sync.mode = s
+        .get("mode")
+        .and_then(Value::as_str)
+        .and_then(SyncMode::from_id)
+        .unwrap_or(sync.mode);
+    sync.keep.on_pause = bool_or(s.get("keepOnPause"), sync.keep.on_pause);
+    sync.keep.on_jump = bool_or(s.get("keepOnJump"), sync.keep.on_jump);
+    sync.keep.on_load = bool_or(s.get("keepOnLoad"), sync.keep.on_load);
+}
+
 /// A stored recording folder that is short, has no NUL and no `..` component.
 pub fn safe_folder(folder: &str) -> bool {
     folder.len() <= 4096
@@ -702,7 +729,33 @@ mod tests {
                 format: "float32".into(),
                 stop_on_low_disk: false,
             },
+            sync: SyncSettings {
+                mode: SyncMode::Phrase,
+                keep: om_engine::KeepSync {
+                    on_pause: false,
+                    on_jump: true,
+                    on_load: false,
+                },
+            },
         }
+    }
+
+    #[test]
+    fn older_files_read_with_todays_sync_and_hostile_values_fall_back() {
+        for json in [
+            r#"{"version":1}"#,
+            r#"{"version":5}"#,
+            r#"{"version":5,"sync":{"mode":"warp","keepOnPause":"no","keepOnJump":0}}"#,
+            r#"{"version":5,"sync":7}"#,
+        ] {
+            let p = Preferences::from_json(json).unwrap();
+            assert_eq!(p.sync, SyncSettings::default(), "{json}");
+        }
+        let p =
+            Preferences::from_json(r#"{"version":5,"sync":{"mode":"tempo","keepOnLoad":false}}"#)
+                .unwrap();
+        assert_eq!(p.sync.mode, SyncMode::Tempo);
+        assert!(p.sync.keep.on_pause && !p.sync.keep.on_load);
     }
 
     #[test]

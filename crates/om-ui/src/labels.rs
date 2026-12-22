@@ -37,6 +37,9 @@ pub fn param_label(id: &str) -> String {
     match normal.as_str() {
         "mixer.cue.level" => return "Headphone Volume".to_owned(),
         "mixer.cue.mix" => return "Headphone Mix".to_owned(),
+        "sync.keep.pause" => return "Keep Sync on Pause".to_owned(),
+        "sync.keep.jump" => return "Keep Sync on Jump".to_owned(),
+        "sync.keep.load" => return "Keep Sync on Load".to_owned(),
         _ => {}
     }
     let segments: Vec<&str> = normal.split('.').collect();
@@ -229,6 +232,9 @@ mod tests {
             ("sync.enabled.0", "Deck 1 Sync"),
             ("sync.0.sync", "Deck 1 Sync"),
             ("deck.0.rate", "Deck 1 Tempo"),
+            ("sync.mode", "Sync Mode"),
+            ("sync.keep.jump", "Keep Sync on Jump"),
+            ("deck.0.sync.master", "Deck 1 Sync Master"),
             ("router.unknown", "Unrouted messages"),
             ("mixer.master", "Master"),
             ("sampler.pad2.trigger", "Sampler Pad 3 Trigger"),
