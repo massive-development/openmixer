@@ -80,7 +80,7 @@ pub fn deck_plan(scene: DemoScene, length: i64, rate: f64) -> DeckPlan {
             play: true,
             ..DeckPlan::default()
         },
-        DemoScene::Sampler | DemoScene::Stems => DeckPlan::default(),
+        DemoScene::Sampler | DemoScene::Stems | DemoScene::Fx => DeckPlan::default(),
     }
 }
 

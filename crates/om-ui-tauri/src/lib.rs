@@ -13,6 +13,7 @@ mod deck_info;
 mod decks;
 mod devices;
 mod drive;
+mod fx;
 mod header;
 mod instruments;
 mod library;
@@ -42,6 +43,7 @@ pub use drive::{
     drive_state, parse_layout, write_json_atomic, ControlRect, DriveError, DriveLayout, DriveOut,
     DriveState, LayoutMap, Viewport,
 };
+pub use fx::{FxKnobDto, FxRackDto, FxUnitDto, FX_EVENT};
 pub use header::{
     automix_dto, install_header, next_length, record_dto, AutomixAction, AutomixBarDto, HeaderHost,
     HeaderParts, HeaderState, RecordBarDto, TickSetup, Ticker,
@@ -72,6 +74,7 @@ use instruments::{InstrumentEvent, Instruments};
 use library::LibraryQueue;
 use om_core::ParameterRouter;
 use om_engine::DjEngine;
+use om_ui::binding::MixerBinding;
 use om_ui::sample_bank::SampleBank;
 use om_ui::sampler_binding::SamplerBinding;
 use om_ui::stem_binding::StemBinding;
@@ -113,6 +116,8 @@ pub struct RunOptions {
     pub drive_out: Option<DriveOut>,
     /// Open the sampler drawer at start (`--demo-scene=sampler`).
     pub sampler_open: bool,
+    /// Open the FX strip at start (`--demo-scene=fx`).
+    pub fx_open: bool,
     /// Start deck A on its stems tab (`--demo-scene=stems`).
     pub stems_tab: bool,
 }
@@ -128,6 +133,7 @@ impl Default for RunOptions {
             fps_cap: DEFAULT_FPS_CAP,
             drive_out: None,
             sampler_open: false,
+            fx_open: false,
             stems_tab: false,
         }
     }
@@ -256,8 +262,9 @@ impl Shared {
         let stems = (0..engine.num_decks())
             .map(|deck| StemBinding::typed(Arc::clone(engine), Arc::clone(router), deck))
             .collect();
+        let mixer = MixerBinding::typed(Arc::clone(engine), Arc::clone(router));
         Self {
-            instruments: Arc::new(Instruments::new(sampler, stems)),
+            instruments: Arc::new(Instruments::new(sampler, stems).with_fx(mixer)),
             ready: Arc::new(AtomicBool::new(false)),
             streams: Arc::new(StreamSlot::default()),
             decks: Arc::new(Decks::new(engine)),
@@ -284,6 +291,7 @@ impl Shared {
                 hud: options.hud,
                 drive: options.drive_out.is_some(),
                 sampler_open: options.sampler_open,
+                fx_open: options.fx_open,
                 stems_tab: options.stems_tab,
             },
             drive_layout: options.drive_out.as_ref().map(|d| d.layout.clone()),
@@ -335,6 +343,7 @@ impl Shared {
             let sent = match event {
                 InstrumentEvent::Sampler(state) => handle.emit(SAMPLER_EVENT, state),
                 InstrumentEvent::Stems(state) => handle.emit(STEMS_EVENT, state),
+                InstrumentEvent::Fx(rack) => handle.emit(FX_EVENT, rack),
             };
             if let Err(error) = sent {
                 tracing::debug!(%error, "instrument state not delivered");
@@ -391,6 +400,7 @@ fn build_app(
             commands::sampler_load,
             commands::sampler_clear,
             commands::sampler_stop_all,
+            commands::fx_state,
             commands::stems_state,
             commands::stem_volume,
             commands::stem_filter,

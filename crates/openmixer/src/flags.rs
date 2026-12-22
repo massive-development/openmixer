@@ -60,6 +60,8 @@ pub fn demo_run(args: &[String]) -> bool {
 /// (scratch folder, temporary preferences) and the mock-device banner rules of the other demos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DemoScene {
+    /// FX strip open, the echo running on channel A.
+    Fx,
     /// Sampler drawer open, pads loaded, the Bass loop pad playing.
     Sampler,
     /// Deck A: hot cues set, playing from cue 3, a one-beat loop active over the beat grid.
@@ -75,13 +77,14 @@ pub enum DemoScene {
 }
 
 /// The scene names `--demo-scene=` accepts.
-const SCENES: [(&str, DemoScene); 6] = [
+const SCENES: [(&str, DemoScene); 7] = [
     ("platter", DemoScene::Platter),
     ("sampler", DemoScene::Sampler),
     ("cues", DemoScene::Cues),
     ("meters", DemoScene::Meters),
     ("stems", DemoScene::Stems),
     ("track", DemoScene::Track),
+    ("fx", DemoScene::Fx),
 ];
 
 /// `--demo-scene=NAME`. `Ok(None)` when the flag is absent; `Err` names an unknown scene.
@@ -94,7 +97,9 @@ pub fn demo_scene(args: &[String]) -> Result<Option<DemoScene>, String> {
         .find(|(n, _)| n.eq_ignore_ascii_case(name))
         .map(|(_, scene)| Some(*scene))
         .ok_or_else(|| {
-            format!("unknown demo scene {name:?} (sampler, cues, meters, stems, platter, track)")
+            format!(
+                "unknown demo scene {name:?} (sampler, cues, meters, stems, platter, track, fx)"
+            )
         })
 }
 

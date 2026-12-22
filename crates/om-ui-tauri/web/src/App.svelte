@@ -9,6 +9,8 @@
   import RecordButton from './lib/header/RecordButton.svelte';
   import { DeckData } from './lib/decks.svelte';
   import { Instruments } from './lib/instruments.svelte';
+  import FxStrip from './lib/fx/FxStrip.svelte';
+  import { unitsOn } from './lib/fx/fx';
   import SamplerStrip from './lib/sampler/SamplerStrip.svelte';
   import { DECK_ATTRIBUTE, Loading } from './lib/loading.svelte';
   import { setText } from './lib/dom';
@@ -64,6 +66,10 @@
   const instruments = new Instruments();
   // The sampler drawer over the foot of the waveforms.
   let samplerOpen = $state(false);
+  // The FX strip between the decks and the library.
+  let fxOpen = $state(false);
+  // Shown on the closed strip's button too: a forgotten echo must not hide behind it.
+  const fxOn = $derived(unitsOn(instruments.fx));
   // Deck A's drawer starts on stems for a staged scene.
   let openStems = $state(false);
   // After a theme switch the decks read their ink again.
@@ -160,6 +166,7 @@
       banner = config.banner;
       hudShown = config.hud;
       samplerOpen = config.samplerOpen;
+      fxOpen = config.fxOpen;
       if (config.stemsTab) openStems = true;
       if (config.hud) ticker.onHud((text) => setText(hud, text));
       applyThemeCss(document, await themeCss());
@@ -219,7 +226,7 @@
 {#if themed}
   <!-- Source order is the reading and Tab order (deck A, mixer, deck B; a deck's header before its
        panel); the grid areas put each region in its row. -->
-  <main class="shell" class:library-hidden={!libraryShown}>
+  <main class="shell" class:library-hidden={!libraryShown} class:fx-open={fxOpen}>
     <header class="top-bar">
       <h1 class="wordmark">OPENMIXER</h1>
       <button
@@ -231,6 +238,17 @@
         onclick={() => (samplerOpen = !samplerOpen)}
       >
         Sampler
+      </button>
+      <button
+        type="button"
+        class="drawer-toggle"
+        class:on={fxOpen}
+        aria-pressed={fxOpen}
+        aria-controls="fx-strip"
+        aria-label={fxOn > 0 ? `FX, ${fxOn} running` : 'FX'}
+        onclick={() => (fxOpen = !fxOpen)}
+      >
+        FX{#if fxOn > 0}<span class="count num">{fxOn}</span>{/if}
       </button>
       {#if header.state}<AutomixBar bar={header.state.automix} {header} />{/if}
       <Button on={libraryShown} pressed={libraryShown} onpress={() => (libraryShown = !libraryShown)}>Library</Button>
@@ -292,6 +310,11 @@
         <SamplerStrip sampler={instruments.sampler} onclose={() => (samplerOpen = false)} />
       </section>
     {/if}
+    {#if fxOpen}
+      <section class="fx-strip" id="fx-strip" aria-label="Effects">
+        <FxStrip racks={instruments.fx} {controls} stamp={snapshot?.receivedAt ?? 0} />
+      </section>
+    {/if}
     {#if libraryShown}
       <section class="region library-band" aria-label="Library band">
         <Library />
@@ -323,6 +346,39 @@
   /* The library hidden (the top bar's button): the stage takes its height. */
   .shell.library-hidden {
     grid-template-rows: 44px 104px minmax(180px, 1fr) 372px;
+  }
+
+  /* The FX strip is a row of its own that the library gives up, so it covers neither a playhead nor
+     the transport, and the sampler drawer stays free to open beside it. The waveforms keep the
+     height they have in the opening window, so the decks do not move under the DJ's hand. */
+  .shell.fx-open {
+    grid-template-rows: 44px 104px minmax(163px, 0.6fr) 372px auto minmax(0, 1fr);
+    grid-template-areas:
+      'top top top top'
+      'head-a head-a head-b head-b'
+      'wave wave wave wave'
+      'deck-a mixer mixer deck-b'
+      'fx fx fx fx'
+      'lib lib lib lib';
+  }
+
+  .shell.fx-open.library-hidden {
+    grid-template-rows: 44px 104px minmax(163px, 1fr) 372px auto 0;
+  }
+
+  .fx-strip {
+    display: grid;
+    grid-area: fx;
+    grid-template-columns: subgrid;
+    min-width: 0;
+  }
+
+  .fx-strip > :global(*) {
+    grid-column: 1 / -1;
+  }
+
+  .fx-open .library-band {
+    overflow: hidden;
   }
 
   .library-band {
@@ -386,6 +442,14 @@
     border-color: var(--om-border-strong);
     background: var(--om-surface-hover);
     box-shadow: inset 0 calc(-1 * var(--om-inset-small)) 0 currentColor;
+  }
+
+  .count {
+    margin-left: var(--om-density-space-2);
+    padding: 0 var(--om-density-space-2);
+    border-radius: var(--om-control-radius);
+    background: var(--om-text-primary);
+    color: var(--om-surface);
   }
 
   /* Over the foot of the waveforms, in the same grid area, so opening it moves nothing else. */

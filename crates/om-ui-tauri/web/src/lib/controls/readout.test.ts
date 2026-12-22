@@ -9,7 +9,7 @@ const rows = new TextDecoder()
   .filter((line) => line.trim() !== '' && !line.startsWith('#'))
   .map((line) => /^(\S+) (\S+) (\S+) (.+)$/.exec(line));
 
-const READOUTS: readonly string[] = ['gain', 'decibels', 'filter'] satisfies KnobReadout[];
+const READOUTS: readonly string[] = ['gain', 'decibels', 'filter', 'percent', 'whole', 'fixed2'] satisfies KnobReadout[];
 
 test('the table pins at least twelve values of every knob kind', () => {
   expect(rows.length).toBeGreaterThanOrEqual(12);
@@ -61,6 +61,22 @@ test('the filter is spoken with its side and the word percent', () => {
   expect(spokenText('filter', -0.4)).toBe('low-pass 40 percent');
   expect(spokenText('filter', 1)).toBe('high-pass 100 percent');
   expect(spokenText('filter', -0.125)).toBe('low-pass 13 percent');
+});
+
+test('the FX readouts are spoken as they read, a sign in words', () => {
+  expect(spokenText('percent', 0.5)).toBe('50 percent');
+  expect(spokenText('whole', 12.4)).toBe('12');
+  expect(spokenText('fixed2', -0.5)).toBe('minus 0.50');
+});
+
+test('two decimals round an exact half to the even digit, as Rust does', () => {
+  expect([0.125, 0.375, 0.625, 0.875, 1.5].map((v) => captionText('fixed2', v))).toEqual([
+    '0.12',
+    '0.38',
+    '0.62',
+    '0.88',
+    '1.50',
+  ]);
 });
 
 test('every table value is spoken without a bare hyphen or a percent sign', () => {

@@ -1,6 +1,6 @@
 //! Library database: SQLite schema and migrations, track/cue/playlist/watch-folder DAOs, and the
 //! track record and key helpers. Metadata readers, folder ingest and watch folders, search and
-//! filter, library import (iTunes, Rekordbox), and the track prep queue.
+//! filter, library import (iTunes, Rekordbox, Traktor, VirtualDJ), and the track prep queue.
 //!
 //! Threading: one writer per database file. A `Database` is used by one thread at a time; the UI
 //! opens its own read-only connection to the same file (WAL lets it read while the writer commits).
@@ -30,6 +30,7 @@ mod database;
 mod error;
 mod file_url;
 mod import_cues;
+mod import_fields;
 mod import_merge;
 mod import_model;
 mod import_writer;
@@ -59,6 +60,11 @@ mod track_file_dao;
 mod track_key;
 mod track_record;
 mod track_stems_dao;
+mod traktor_cues;
+mod traktor_importer;
+mod traktor_playlists;
+mod virtualdj_importer;
+mod virtualdj_pois;
 mod watch_folder_dao;
 mod watch_folders;
 mod xml;
@@ -101,6 +107,8 @@ pub use track_file_dao::{TrackFileDao, TrackFileEntry, TrackFileState};
 pub use track_key::{normalise_key, set_key};
 pub use track_record::TrackRecord;
 pub use track_stems_dao::{TrackStemsDao, TrackStemsRecord};
+pub use traktor_importer::TraktorImporter;
+pub use virtualdj_importer::VirtualDjImporter;
 pub use watch_folder_dao::WatchFolderDao;
 pub use watch_folders::{Clock, ErrorCallback, ScanDoneCallback, WatchFolderOptions, WatchFolders};
 pub use xml::{parse_xml, read_xml_file, XmlElement};

@@ -14,13 +14,15 @@
     /** Changes with every snapshot, so a held value knows when the engine has caught up. */
     stamp: number;
     label?: string;
+    /** The accessible name, where the key and label alone do not make one (an FX knob). */
+    name?: string;
     /** Label on the knob's left (deck B's strip mirrors deck A's). */
     mirrored?: boolean;
     /** The value as printed under the label, for a knob whose label is drawn elsewhere (the master). */
     printed?: string;
   }
 
-  let { key, spec, value, stamp, label = '', mirrored = false, printed = $bindable('') }: Props = $props();
+  let { key, spec, value, stamp, label = '', name: given, mirrored = false, printed = $bindable('') }: Props = $props();
 
   const held = new Held();
   // A double-click whose second press dragged ends a drag; it does not reset.
@@ -42,7 +44,7 @@
   const angle = $derived(spec ? sweepAngle(toPosition(shown, spec)) : -135);
   // The detent mark sits where the detent value does: 12 o'clock unless a taper moves it.
   const markAngle = $derived(spec && spec.detent !== null ? sweepAngle(toPosition(spec.detent, spec)) : null);
-  const name = $derived(controlName(key, label));
+  const name = $derived(given ?? controlName(key, label));
   // GPUI's caption under the label; the slider speaks the same reading with its unit in words.
   const text = $derived(knobValueText(key, shown, spec?.readout ?? null));
   const spoken = $derived(knobSpokenText(key, shown, spec?.readout ?? null));

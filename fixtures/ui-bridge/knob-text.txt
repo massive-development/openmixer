@@ -40,3 +40,17 @@ mixer.master gain 0.5 -6
 mixer.master gain 0.7 -3
 mixer.master gain 1 0
 mixer.master gain 2 +6
+fx.master.fx0.mix percent 0 0%
+fx.master.fx0.mix percent 0.125 13%
+fx.master.fx0.mix percent 0.5 50%
+fx.master.fx0.mix percent 0.995 100%
+fx.master.fx0.mix percent 1 100%
+fx.master.fx0.time fixed2 0 0.00
+fx.master.fx0.time fixed2 0.125 0.12
+fx.master.fx0.time fixed2 0.45 0.45
+fx.master.fx0.time fixed2 0.955 0.95
+fx.master.fx0.time fixed2 1 1.00
+fx.master.fx2.time whole 1 1
+fx.master.fx2.time whole 2.5 3
+fx.master.fx2.time whole 15.49 15
+fx.master.fx2.time whole 32 32

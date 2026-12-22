@@ -169,6 +169,8 @@ export interface RunConfig {
   drive: boolean;
   /** Start with the sampler drawer open (`--demo-scene=sampler`). */
   samplerOpen: boolean;
+  /** Start with the FX strip open (`--demo-scene=fx`). */
+  fxOpen: boolean;
   /** Start deck A on its stems tab (`--demo-scene=stems`). */
   stemsTab: boolean;
 }
@@ -415,6 +417,24 @@ export interface StemsState {
   filterDetent: number;
 }
 
+/** One FX rack: the master's (`channel` null) or a channel's, with its units in chain order. */
+export interface FxRack {
+  channel: number | null;
+  units: FxUnit[];
+}
+
+/** One FX unit; `enableKey` and each knob's `key` name entries of `Controls`. */
+export interface FxUnit {
+  /** The effect's name as printed. */
+  name: string;
+  enabled: boolean;
+  enableKey: ControlKey;
+  /** The tempo it runs at, as printed. */
+  tempo: string;
+  /** The wet/dry mix first, then the effect's own parameters. */
+  knobs: { key: ControlKey; value: number }[];
+}
+
 const failed =
   (name: string) =>
   (error: unknown): void =>
@@ -445,6 +465,14 @@ export const stemSolo = (deck: number, stem: number): void => fire('stem_solo', 
 export const stemAllOn = (deck: number): void => fire('stem_all_on', { deck });
 export const stemToggle = (deck: number): void => fire('stem_toggle', { deck });
 export const stemPrepare = (deck: number): void => fire('stem_prepare', { deck });
+
+/** Every FX rack as the engine has it now. */
+export const fxState = (): Promise<FxRack[]> => invoke<FxRack[]>('fx_state');
+
+/** An FX rack changed, from this window, a controller or automix. */
+export function onFxState(cb: (rack: FxRack) => void): Promise<UnlistenFn> {
+  return listen<FxRack>('fx-state', (event) => cb(event.payload));
+}
 
 /** The sampler changed. */
 export function onSamplerState(cb: (state: SamplerState) => void): Promise<UnlistenFn> {

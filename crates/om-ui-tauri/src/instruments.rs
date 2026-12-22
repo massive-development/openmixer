@@ -1,12 +1,14 @@
-//! The sampler pads and the deck stems as the front end sees them: wire forms for each, the
-//! commands' shared state, and the control thread's step that works the stem actions and reports
-//! what changed. The models are `om_ui::sampler_binding` and `om_ui::stem_binding`; nothing here
-//! runs on the audio thread.
+//! The sampler pads, the deck stems and the FX racks as the front end sees them: wire forms for
+//! the first two (the racks' are in `fx`), the commands' shared state, and the control thread's
+//! step that works the stem actions and reports what changed. The models are
+//! `om_ui::sampler_binding` and `om_ui::stem_binding`; nothing here runs on the audio thread.
 
+use crate::fx::{FxRackDto, ReportedFx};
 use crate::live_dto::LiveDeckDto;
 use crate::lock;
 use om_core::LiveStemState;
 use om_engine::sampler::{PadMode, MAX_PAD_GAIN, MAX_PITCH_SEMITONES};
+use om_ui::binding::MixerBinding;
 use om_ui::library::hub::{LibraryHub, LibraryPanel};
 use om_ui::sampler_binding::{mode_hint, mode_label, PadView, SamplerBinding};
 use om_ui::stem_binding::{StemBinding, FILTER_DETENT, MAX_VOLUME, STEM_NAMES};
@@ -146,6 +148,8 @@ pub(crate) enum StemAction {
 pub(crate) struct Instruments {
     pub(crate) sampler: Option<SamplerBinding>,
     pub(crate) stems: Vec<StemBinding>,
+    /// The mixer the FX racks are read through; `None` reports none.
+    fx: Option<MixerBinding>,
     sampler_status: Mutex<Option<String>>,
     actions: Mutex<Vec<StemAction>>,
     notes: Mutex<Vec<Option<String>>>,
@@ -168,6 +172,7 @@ impl Instruments {
         Self {
             sampler,
             stems,
+            fx: None,
             sampler_status: Mutex::new(None),
             actions: Mutex::new(Vec::new()),
             notes: Mutex::new(notes),
@@ -175,6 +180,21 @@ impl Instruments {
             pending: Mutex::new(pending),
             separating_since: Mutex::new(since),
         }
+    }
+
+    /// Also reports the FX racks of `mixer`.
+    pub(crate) fn with_fx(self, mixer: MixerBinding) -> Self {
+        Self {
+            fx: Some(mixer),
+            ..self
+        }
+    }
+
+    /// Every FX rack as the engine has it now.
+    pub(crate) fn fx_dtos(&self) -> Vec<FxRackDto> {
+        let views = self.fx.as_ref().map(om_ui_bridge::fx_racks);
+        let views = views.unwrap_or_default();
+        views.into_iter().map(FxRackDto::from).collect()
     }
 
     /// Runs one sampler action and keeps its failure for the strip's caption.
@@ -370,12 +390,14 @@ pub(crate) struct StemFacts {
 pub(crate) struct Reported {
     sampler: Option<SamplerDto>,
     stems: Vec<Option<StemsDto>>,
+    fx: ReportedFx,
 }
 
 /// One event for the front end.
 pub(crate) enum InstrumentEvent {
     Sampler(SamplerDto),
     Stems(StemsDto),
+    Fx(FxRackDto),
 }
 
 impl Reported {
@@ -441,7 +463,10 @@ impl Instruments {
             })
             .collect();
         *lock(&self.latest) = stems.clone();
-        reported.changes(self.sampler_dto(), stems)
+        let mut events = reported.changes(self.sampler_dto(), stems);
+        let racks = reported.fx.changes(self.fx_dtos());
+        events.extend(racks.into_iter().map(InstrumentEvent::Fx));
+        events
     }
 }
 
