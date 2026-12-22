@@ -314,7 +314,7 @@ fn a_cut_off_database_keeps_the_tracks_before_the_cut() {
     let data = fs::read(&file).unwrap();
     fs::write(&file, &data[..data.len() - 3]).unwrap();
     let (data, report) = drive.parse();
-    assert_eq!(data.tracks.len(), 1);
+    assert_eq!((data.tracks.len(), report.errors), (1, 2), "{report:?}");
     assert!(report.messages.iter().any(|m| m.contains("cut off")));
 }
 
@@ -497,6 +497,17 @@ fn smart_crates_and_unknown_entries_are_reported() {
         .messages
         .iter()
         .any(|m| m.starts_with("1 smart crates")));
+}
+
+#[test]
+fn crates_nested_too_deeply_are_refused() {
+    let drive = Drive::with_files(&["a.mp3"]);
+    drive.add_crate(&vec!["x"; 33].join("%%"), &["Music/a.mp3"]);
+    drive.add_crate(&vec!["y"; 32].join("%%"), &["Music/a.mp3"]);
+    let (data, report) = drive.parse();
+    let names: Vec<&str> = data.playlists.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["y"]);
+    assert!(report.messages.iter().any(|m| m.contains("unusable name")));
 }
 
 // ---- Merge ----
