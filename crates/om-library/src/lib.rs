@@ -1,6 +1,6 @@
 //! Library database: SQLite schema and migrations, track/cue/playlist/watch-folder DAOs, and the
 //! track record and key helpers. Metadata readers, folder ingest and watch folders, search and
-//! filter, library import (iTunes, Rekordbox, Traktor, VirtualDJ), and the track prep queue.
+//! filter, library import (iTunes, Rekordbox, Traktor, VirtualDJ, Serato), and the track prep queue.
 //!
 //! Threading: one writer per database file. A `Database` is used by one thread at a time; the UI
 //! opens its own read-only connection to the same file (WAL lets it read while the writer commits).
@@ -25,6 +25,7 @@
 #![forbid(unsafe_code)]
 
 mod artwork_dao;
+mod base64_text;
 mod cue_dao;
 mod database;
 mod error;
@@ -56,6 +57,14 @@ mod search_fields;
 mod search_keys;
 mod search_parser;
 mod search_query;
+mod serato_crates;
+mod serato_database;
+mod serato_drive;
+mod serato_folder;
+mod serato_importer;
+mod serato_markers;
+mod serato_records;
+mod serato_tags;
 mod track_dao;
 mod track_file_dao;
 mod track_key;
@@ -104,6 +113,7 @@ pub use search_fields::{free_text_columns, FieldKind, SearchField, SearchFieldRe
 pub use search_keys::key_camelot_codes;
 pub use search_parser::{parse_query, ParsedQuery};
 pub use search_query::{FilterTerm, SearchQuery, SearchValue, SqlFragment};
+pub use serato_importer::SeratoImporter;
 pub use track_dao::{read_row, PlayEntry, TrackDao, SELECT_COLUMNS};
 pub use track_file_dao::{TrackFileDao, TrackFileEntry, TrackFileState};
 pub use track_key::{normalise_key, set_key};

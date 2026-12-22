@@ -58,9 +58,13 @@ pub fn clamp_stars(value: i64) -> i32 {
 
 /// Unix seconds as milliseconds; `None` when missing, zero or out of range.
 pub fn unix_ms(e: &XmlElement, name: &str) -> Option<i64> {
-    integer(e, name)
-        .filter(|s| (1..=MAX_UNIX_SECONDS).contains(s))
-        .map(|s| s * 1000)
+    integer(e, name).and_then(unix_seconds_ms)
+}
+
+/// `None` when zero or out of range.
+pub fn unix_seconds_ms(seconds: i64) -> Option<i64> {
+    let usable = (1..=MAX_UNIX_SECONDS).contains(&seconds);
+    usable.then(|| seconds * 1000)
 }
 
 /// 0-based hotcue pad from a source pad number whose first pad is `first`; -1 (no pad) when it is
