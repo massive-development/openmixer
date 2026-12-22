@@ -4,8 +4,10 @@
 //! Called from the ingest thread only.
 
 use crate::error::{LibraryError, Result};
+use lofty::config::ParseOptions;
 use lofty::file::{AudioFile, TaggedFile, TaggedFileExt};
 use lofty::picture::PictureType;
+use lofty::probe::Probe;
 use lofty::tag::{ItemKey, Tag};
 use std::path::Path;
 
@@ -124,6 +126,14 @@ impl MetadataReader for LoftyMetadataReader {
         }
         Ok(())
     }
+}
+
+/// The file's own sample rate from its header, skipping tags; `None` when it cannot be read.
+pub(crate) fn file_sample_rate(path: &Path) -> Option<f64> {
+    let options = ParseOptions::new().read_tags(false).read_cover_art(false);
+    let file = Probe::open(path).ok()?.options(options).read().ok()?;
+    let rate = file.properties().sample_rate()?;
+    (rate > 0).then_some(f64::from(rate))
 }
 
 fn read_tagged(tagged: &TaggedFile) -> TrackMetadata {

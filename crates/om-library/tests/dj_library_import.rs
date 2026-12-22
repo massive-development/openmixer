@@ -1,6 +1,9 @@
 //! Traktor and VirtualDJ importers: exact field, cue and playlist values, re-import and junk input.
 //! Fixtures are read from fixtures/import at the workspace root.
 
+mod common;
+
+use common::{write_wav, Tags, TempDir, RATE};
 use om_library::{
     core_migrations, import_library_file, parse_xml, read_xml_file, CueKind, ImportReport,
     ImportWriter, ImportedCue, ImportedLibrary, ItunesImporter, Library, LibraryImporter,
@@ -334,6 +337,29 @@ fn virtualdj_import_writes_cues_and_loops() {
         (2, 5_292_000, 5_490_450, String::new()),
     ];
     assert_eq!(stored_loops(&lib, id), want);
+}
+
+/// Neither format gives a sample rate, and cues are stored in the file's own frames.
+#[test]
+fn cues_use_the_sample_rate_of_the_audio_file() {
+    let dir = TempDir::new().unwrap();
+    let wav = write_wav(&dir.path().join("a.wav"), 3.0, &Tags::default(), 440.0);
+    let xml = dir.path().join("database.xml");
+    let song = format!(
+        r#"<VirtualDJ_Database><Song FilePath="{}"><Poi Pos="2.0" Type="cue" Num="1"/></Song></VirtualDJ_Database>"#,
+        wav.display()
+    );
+    std::fs::write(&xml, song).unwrap();
+
+    let lib = memory_library();
+    let registry = LibraryImporterRegistry::with_defaults();
+    let mut report = ImportReport::default();
+    import_library_file(&lib, &registry, &xml, &mut report).unwrap();
+
+    let track = lib.tracks().find_by_path(&wav.to_string_lossy()).unwrap();
+    let id = track.expect("track imported").id;
+    let want = vec![(0, 2 * i64::from(RATE), String::new(), 0)];
+    assert_eq!(stored_cues(&lib, id), want);
 }
 
 #[test]
