@@ -183,13 +183,7 @@ fn pick_length(
         return LENGTHS[0];
     }
     let long = LENGTHS[2];
-    let outro = out
-        .last_section(SectionKind::Outro)
-        .map_or(0.0, |s| s.length_beats());
-    let intro = inc
-        .section_after(SectionKind::Intro, f64::NEG_INFINITY)
-        .map_or(0.0, |s| s.length_beats());
-    if distance <= 0.03 && (outro >= long || intro >= long) {
+    if distance <= 0.03 && (out.outro_beats() >= long || inc.intro_beats() >= long) {
         long
     } else {
         LENGTHS[1]

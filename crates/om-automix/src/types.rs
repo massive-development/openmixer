@@ -101,22 +101,26 @@ impl Camelot {
     }
 }
 
-/// What a section is, from the analysis label.
+/// What a section is to the planner, which asks only where a mix may start and how long the quiet
+/// ends are. So `Main` is everything the track should be left to play, whatever analysis calls it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SectionKind {
     Intro,
+    /// The loud part (`"main"` or `"drop"`) or the build into it: no place to start mixing out.
     Main,
     Breakdown,
     Outro,
 }
 
 impl SectionKind {
-    /// From the analysis label (`"intro"`, `"main"`, `"breakdown"`, `"outro"`); unknown is `Main`.
+    /// From the analysis label (`"intro"`, `"build"`, `"drop"`, `"main"`, `"breakdown"`,
+    /// `"outro"`); unknown is `Main`.
     pub fn from_label(label: &str) -> Self {
         match label.trim().to_ascii_lowercase().as_str() {
             "intro" => Self::Intro,
             "breakdown" => Self::Breakdown,
             "outro" => Self::Outro,
+            "main" | "drop" | "build" => Self::Main,
             _ => Self::Main,
         }
     }
@@ -197,6 +201,17 @@ impl DeckInfo {
             .min_by(|a, b| a.start_beat.total_cmp(&b.start_beat))
     }
 
+    /// Beats of intro at the start. An intro can come in several sections (the bass still missing
+    /// after the drums came in).
+    pub fn intro_beats(&self) -> f64 {
+        run_beats(self.sections.iter(), SectionKind::Intro)
+    }
+
+    /// Beats of outro at the end, over all its sections.
+    pub fn outro_beats(&self) -> f64 {
+        run_beats(self.sections.iter().rev(), SectionKind::Outro)
+    }
+
     /// The last section of `kind`.
     pub fn last_section(&self, kind: SectionKind) -> Option<&Section> {
         self.sections
@@ -204,6 +219,14 @@ impl DeckInfo {
             .filter(|s| s.kind == kind)
             .max_by(|a, b| a.start_beat.total_cmp(&b.start_beat))
     }
+}
+
+/// Length of the sections of `kind` that `sections` starts with.
+fn run_beats<'a>(sections: impl Iterator<Item = &'a Section>, kind: SectionKind) -> f64 {
+    sections
+        .take_while(|s| s.kind == kind)
+        .map(Section::length_beats)
+        .sum()
 }
 
 #[cfg(test)]
@@ -261,6 +284,35 @@ mod tests {
         assert_eq!(SectionKind::from_label("Intro"), SectionKind::Intro);
         assert_eq!(SectionKind::from_label("outro"), SectionKind::Outro);
         assert_eq!(SectionKind::from_label("breakdown"), SectionKind::Breakdown);
-        assert_eq!(SectionKind::from_label("whatever"), SectionKind::Main);
+        // The full track, and the build into it, is where automix must not start to mix out.
+        for playing in ["main", "drop", "build", "whatever"] {
+            assert_eq!(
+                SectionKind::from_label(playing),
+                SectionKind::Main,
+                "{playing}"
+            );
+        }
+    }
+
+    #[test]
+    fn intro_and_outro_lengths_span_their_sections() {
+        let mut info = crate::fixtures::info(0, 120.0, "8A", false);
+        let s = |start_beat, end_beat, kind| Section {
+            start_beat,
+            end_beat,
+            kind,
+            energy: 0.5,
+        };
+        info.sections = vec![
+            s(0.0, 16.0, SectionKind::Intro),
+            s(16.0, 32.0, SectionKind::Intro),
+            s(32.0, 96.0, SectionKind::Main),
+            s(96.0, 112.0, SectionKind::Outro),
+            s(112.0, 144.0, SectionKind::Outro),
+        ];
+        assert_eq!(info.intro_beats(), 32.0);
+        assert_eq!(info.outro_beats(), 48.0);
+        info.sections.clear();
+        assert_eq!((info.intro_beats(), info.outro_beats()), (0.0, 0.0));
     }
 }
