@@ -96,7 +96,13 @@ pub trait AudioCallback: Send {
 - **Where:** `om-engine` (`grid.rs`: the read-only `BeatGrid` trait and the `FixedTempoGrid` constant-tempo grid; `om-analysis` implements it for `AnalysedBeatGrid` in `beat_grid.rs`).
 - **Why:** sync/quantize can be built and tested before analysis exists; analysis plugs in by implementing `BeatGrid`.
 - **Reuse when:** a feature depends on data another phase produces: define the minimal read-only trait first, test with a mock.
-- **Notes:** `Sync::step` is a pure function of deck states (control thread, ~20-50 Hz); only `apply` sends a rate command. Grids are shared immutably as `Arc<dyn BeatGrid>` (the trait requires `Send + Sync`). `om-analysis` depends on `om-engine` for this trait, so the trait has to stay in the engine crate.
+- **Notes:** `Sync::step` takes deck states and returns rates (control thread, ~20-50 Hz); only `apply` sends a rate command. Grids are shared immutably as `Arc<dyn BeatGrid>` (the trait requires `Send + Sync`). `om-analysis` depends on `om-engine` for this trait, so the trait has to stay in the engine crate.
+
+### Pure decision modules behind one stateful coordinator (Sync)
+- **Where:** `om-engine` (`sync/leader.rs`, `sync/tempo.rs`, `sync/phase.rs`, `sync/handling.rs` decide; `sync/state.rs` keeps the books; `sync.rs` turns a `SyncDecision` into a rate). User moves arrive as counters (`deck/touches.rs`).
+- **Why:** each rule is a small function of plain values, tested without decks or a clock. Counters catch a pause and a play between two control steps, which watching a flag misses.
+- **Reuse when:** a control-side feature mixes several rules with memory between ticks.
+- **Notes:** change how a rate is reached in `follower_rate`, not in the decision.
 
 ### Checking decorator for headless runs (OutputChecker)
 - **Where:** `crates/om-audio/tests/soak/checker.rs` (`OutputChecker<C: AudioCallback>`)
