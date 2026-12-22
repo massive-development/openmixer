@@ -14,6 +14,7 @@ mod snapshot;
 mod state;
 pub mod state_id;
 pub mod sync;
+mod tempo;
 
 pub use command::{Command, CommandError, CommandSink, SampleId, StemSetRef};
 pub use frame_ring::FrameRing;
@@ -27,6 +28,7 @@ pub use snapshot::{
 };
 pub use state::{StateKey, StateReader};
 pub use state_id::StateId;
+pub use tempo::TempoMatch;
 
 /// The OpenMixer crate version, taken from the workspace package version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

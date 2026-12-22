@@ -25,6 +25,7 @@ mod shared;
 mod source;
 mod stem_window;
 mod stems;
+mod touches;
 
 use crate::callback::AudioCallback;
 use crate::quantizer::Loop;
@@ -54,6 +55,7 @@ pub use stem_window::{
 };
 pub use stems::{DeckError, LENGTH_TOLERANCE_FRAMES, STEM_FILES};
 use stems::{StemReaders, StemSource};
+pub use touches::{DeckTouches, TouchCounts};
 
 /// Default loop prefetch size in source frames.
 pub const DEFAULT_PREFETCH_FRAMES: i64 = 1 << 16;
@@ -170,6 +172,7 @@ impl Deck {
         sh.stems.set_available(false);
         self.hand_over(Some(Some(reader)), Some(None), 0);
         sh.loaded.store(true, Relaxed);
+        sh.touches.loaded();
         Ok(())
     }
 
@@ -298,6 +301,7 @@ impl Deck {
         sh.stems.reset();
         sh.stems.set_available(false);
         self.hand_over(Some(None), Some(None), 0);
+        sh.touches.loaded();
     }
 
     /// Publishes new sources to the decoder and repositions to `target` in one step. `reader` is
@@ -346,12 +350,21 @@ impl Deck {
     }
 
     pub fn set_playing(&self, playing: bool) {
-        self.shared.playing.store(playing, Relaxed);
+        let was_playing = self.shared.playing.swap(playing, Relaxed);
+        if was_playing && !playing {
+            self.shared.touches.paused();
+        }
     }
 
     /// Jumps to `source_frame` (clamped to zero from below) and clears the finished flag. Jumping
     /// outside an active loop exits it.
     pub fn seek(&self, source_frame: i64) {
+        self.shared.touches.jumped();
+        self.resume_at(source_frame);
+    }
+
+    /// A seek the user did not make: slip puts the playhead back where the track would have been.
+    pub(crate) fn resume_at(&self, source_frame: i64) {
         let loop_ = self.loop_state();
         if self.is_looping() && (source_frame < loop_.start || source_frame >= loop_.end) {
             self.exit_loop();
@@ -429,6 +442,11 @@ impl Deck {
 
     pub fn rate(&self) -> f64 {
         self.shared.rate.load()
+    }
+
+    /// Counters of what the user did to this deck. Control threads.
+    pub fn touches(&self) -> Arc<DeckTouches> {
+        Arc::clone(&self.shared.touches)
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -630,7 +648,10 @@ impl Deck {
     pub(crate) fn set_deck_param(&self, p: &DeckParam, value: f64) -> bool {
         match p {
             DeckParam::Play => self.set_playing(value >= 0.5),
-            DeckParam::Rate => self.set_rate(value),
+            DeckParam::Rate => {
+                self.shared.touches.tempo_moved();
+                self.set_rate(value);
+            }
             DeckParam::Keylock => self.set_keylock(value >= 0.5),
             DeckParam::LoopExit => {
                 if value >= 0.5 {

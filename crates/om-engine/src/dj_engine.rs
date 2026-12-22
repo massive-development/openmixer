@@ -12,7 +12,7 @@ use crate::callback::AudioCallback;
 use crate::deck::{Deck, DeckAudio, StemWindow, DEFAULT_RING_FRAMES, NUM_CUES};
 use crate::deck_control::{DeckBank, DeckControl};
 use crate::fx_routing::FxRouting;
-use crate::grid::BeatGrid;
+use crate::grid::{BeatGrid, PhraseGrid};
 use crate::loudness::{Loudness, LoudnessControl, LoudnessTap};
 use crate::mixer::{ChannelInput, Mixer, MixerControl, MAX_CHANNELS};
 use crate::recorder::{Recorder, RecorderControl, RecorderTap};
@@ -176,6 +176,12 @@ impl DjEngine {
         self.controls[deck].set_grid(grid);
     }
 
+    /// Phrase positions of a deck for phrase lock (`None` when unknown). Call it after
+    /// [`Self::set_grid`], which drops the old ones.
+    pub fn set_phrase(&self, deck: usize, phrase: Option<PhraseGrid>) {
+        self.sync.set_phrase(deck, phrase);
+    }
+
     /// Registers a stem directory and returns the handle `Command::LoadStems` carries. Control
     /// thread.
     pub fn register_stem_set(&self, dir: &Path) -> StemSetRef {
@@ -258,6 +264,7 @@ impl DjEngine {
     /// ghosts.
     pub fn update_control(&self, elapsed_seconds: f64) {
         let decks: Vec<Option<&Deck>> = self.decks.iter().map(|d| Some(d.as_ref())).collect();
+        self.sync.advance(elapsed_seconds);
         self.sync.apply(&decks);
         self.fx.follow_decks(&decks, &self.sync);
         for control in &self.controls {
