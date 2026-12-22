@@ -207,12 +207,18 @@ impl LoudnessControl {
                 LoudnessError::Meter("the loudness ring is already owned".to_owned())
             })?;
             let shared = Arc::clone(&self.shared);
+            // Enabled before the spawn, so the worker never sees a disabled meter first and then
+            // discards as stale the audio that arrived while it was starting.
+            self.shared.enabled.store(true, Release);
             let spawned = std::thread::Builder::new()
                 .name("om-loudness".to_owned())
                 .spawn(move || worker::run(&shared, rx));
             match spawned {
                 Ok(handle) => inner.worker = Some(handle),
-                Err(e) => return Err(LoudnessError::Spawn(e)),
+                Err(e) => {
+                    self.shared.enabled.store(false, Release);
+                    return Err(LoudnessError::Spawn(e));
+                }
             }
         }
         self.shared.enabled.store(true, Release);
