@@ -11,7 +11,7 @@
 //! mixer.crossfader | mixer.crossfader.curve | mixer.master | mixer.cue.level | mixer.cue.mix
 //! fx.master.bpm | fx.ch<c>.bpm                        rack is `master` or `ch<c>`, c < 4
 //! fx.<rack>.fx<u>.enable | mix | bpm | <effect param>  u <= 999; <effect param> is one segment
-//! sync.leader | sync.mode | sync.<d>.sync
+//! sync.leader | sync.mode | sync.keep.pause | sync.keep.jump | sync.keep.load | sync.<d>.sync
 //! stem.<d>.<s>.volume | mute | filter                s < 4
 //! sampler.pad<p>.trigger | volume | gate | pitch      p < 8
 //! automix.enable | start | cancel | style
@@ -202,7 +202,14 @@ pub enum FxParam {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncParam {
     Leader,
+    /// 0 beat, 1 bar, 2 phrase, 3 tempo only.
     Mode,
+    /// `sync.keep.pause`: sync stays on when its deck is paused.
+    KeepOnPause,
+    /// `sync.keep.jump`: sync stays on across a seek or a hot cue jump.
+    KeepOnJump,
+    /// `sync.keep.load`: sync stays on when a new track is loaded.
+    KeepOnLoad,
     /// `sync.<d>.sync`: the deck follows the leader.
     DeckEnabled(u8),
 }
@@ -363,6 +370,9 @@ impl fmt::Display for SyncParam {
         match self {
             Self::Leader => f.write_str("leader"),
             Self::Mode => f.write_str("mode"),
+            Self::KeepOnPause => f.write_str("keep.pause"),
+            Self::KeepOnJump => f.write_str("keep.jump"),
+            Self::KeepOnLoad => f.write_str("keep.load"),
             Self::DeckEnabled(deck) => write!(f, "{deck}.sync"),
         }
     }

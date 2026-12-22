@@ -20,6 +20,7 @@
 use crate::moves::{build_moves, pick_echo_unit};
 use crate::plan::{PlanError, PlanOptions, Style, TempoPlan, TransitionPlan, LENGTHS};
 use crate::types::{DeckInfo, SectionKind};
+use om_core::TempoMatch;
 
 /// Anything that can plan a transition.
 pub trait TransitionPlanner {
@@ -72,8 +73,11 @@ impl TransitionPlanner for DefaultPlanner {
         } else {
             1.0
         };
-        let follower_rate = out.bpm * out_rate / inc.bpm;
-        let distance = (follower_rate - 1.0).abs();
+        // The gap is judged one to one, so a half or double tempo pair is still a wide gap here.
+        let direct_rate = out.bpm * out_rate / inc.bpm;
+        let distance = (direct_rate - 1.0).abs();
+        // The rate sync will really set: the same choice, from the same function.
+        let follower_rate = direct_rate * TempoMatch::natural(direct_rate).factor();
         let tempo_ok = distance <= opts.max_bpm_ratio;
 
         let key_ok = match (out.key(), inc.key()) {
@@ -183,13 +187,7 @@ fn pick_length(
         return LENGTHS[0];
     }
     let long = LENGTHS[2];
-    let outro = out
-        .last_section(SectionKind::Outro)
-        .map_or(0.0, |s| s.length_beats());
-    let intro = inc
-        .section_after(SectionKind::Intro, f64::NEG_INFINITY)
-        .map_or(0.0, |s| s.length_beats());
-    if distance <= 0.03 && (outro >= long || intro >= long) {
+    if distance <= 0.03 && (out.outro_beats() >= long || inc.intro_beats() >= long) {
         long
     } else {
         LENGTHS[1]

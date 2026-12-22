@@ -43,7 +43,10 @@ impl AutomixController {
         // Drive: the plan's value at this beat for every control, sent when it changed.
         for (id, value) in plan.values_at(beat) {
             let known = run.watches.iter().find(|w| w.id == id).map(|w| w.cur);
-            if known.is_some_and(|cur| cur == value) {
+            // Sync may lead from this deck by its own choice, which it may also change. Automix
+            // needs an explicit claim for as long as the transition runs.
+            let unclaimed = is_leader_id(&id) && !run.was_sent(&id);
+            if !unclaimed && known.is_some_and(|cur| cur == value) {
                 continue;
             }
             if known.is_none() && run.last_sent(&id) == Some(value) {

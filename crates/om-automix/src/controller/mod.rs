@@ -326,6 +326,17 @@ fn send(sink: &dyn CommandSink, id: &ParamId, value: f64) -> Result<(), CommandE
     })
 }
 
+/// A tempo leader switch (`deck.<d>.sync.master`).
+fn is_leader_id(id: &ParamId) -> bool {
+    matches!(
+        id,
+        ParamId::Deck {
+            p: DeckParam::SyncMaster,
+            ..
+        }
+    )
+}
+
 fn fader(deck: u8) -> ParamId {
     ParamId::Mixer(MixerParam::Channel {
         ch: deck,

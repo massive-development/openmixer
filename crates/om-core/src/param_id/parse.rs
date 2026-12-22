@@ -268,6 +268,9 @@ fn parse_sync_param(id: &str, rest: &[&str]) -> Result<SyncParam, ParamError> {
     Ok(match rest {
         ["leader"] => SyncParam::Leader,
         ["mode"] => SyncParam::Mode,
+        ["keep", "pause"] => SyncParam::KeepOnPause,
+        ["keep", "jump"] => SyncParam::KeepOnJump,
+        ["keep", "load"] => SyncParam::KeepOnLoad,
         [deck, "sync"] => SyncParam::DeckEnabled(index_u8(id, deck, "deck", MAX_DECKS)?),
         _ => return Err(unknown(id)),
     })

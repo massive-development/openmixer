@@ -1,10 +1,13 @@
-//! Loudness curve and section boundaries for structure analysis (feeds Automix). Sections are cut
-//! where the smoothed energy before and after a point differs most, then labelled by loudness.
+//! Loudness and bass curves and section boundaries for structure analysis (feeds Automix). Sections
+//! are cut where the smoothed level before and after a point differs most; `section_labels` names
+//! them.
 
+use crate::band_level::{block_power, hop_samples, level, level_power, low_block_power, top_db};
 use crate::AudioClip;
 
-/// Dynamic range of the energy curve, in dB.
-const RANGE_DB: f64 = 40.0;
+/// The bass counts half: it swings over the whole range when a kick stops, which is a smaller change
+/// than the whole mix doing so.
+pub(crate) const LOW_BAND_WEIGHT: f64 = 0.5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnergyCurve {
@@ -22,13 +25,33 @@ impl Default for EnergyCurve {
     }
 }
 
+impl EnergyCurve {
+    /// The blocks that `section` covers, to the nearest block.
+    pub(crate) fn blocks(&self, section: &Section) -> &[f32] {
+        let index = |seconds: f64| {
+            let block = (seconds / self.hop_seconds).round().max(0.0) as usize;
+            block.min(self.values.len())
+        };
+        self.values
+            .get(index(section.start_seconds)..index(section.end_seconds))
+            .unwrap_or_default()
+    }
+
+    /// Mean level over `section`; `None` when it covers no block.
+    pub(crate) fn mean_over(&self, section: &Section) -> Option<f32> {
+        let blocks = self.blocks(section);
+        let sum: f64 = blocks.iter().map(|&v| f64::from(v)).sum();
+        (!blocks.is_empty()).then(|| (sum / blocks.len() as f64) as f32)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Section {
     pub start_seconds: f64,
     pub end_seconds: f64,
     /// Mean of the curve over the section.
     pub energy: f32,
-    /// "intro", "main", "breakdown" or "outro".
+    /// "intro", "build", "drop", "main", "breakdown" or "outro".
     pub label: String,
 }
 
@@ -39,7 +62,7 @@ pub struct SegmentOptions {
     pub min_section_seconds: f64,
     /// Energy step needed for a boundary.
     pub min_change: f32,
-    /// Sections this close to the loud level count as main.
+    /// Sections this close to the loud level count as loud (main or drop, when the bass plays).
     pub main_within_db: f64,
 }
 
@@ -55,22 +78,26 @@ impl Default for SegmentOptions {
 }
 
 /// Prefix sums for O(1) range means over `[from, to)`.
-struct PrefixMean {
+pub(crate) struct PrefixMean {
     sums: Vec<f64>,
 }
 
 impl PrefixMean {
-    fn new(values: &[f32]) -> Self {
+    pub(crate) fn new<T: Copy + Into<f64>>(values: &[T]) -> Self {
         let mut sums = Vec::with_capacity(values.len() + 1);
         sums.push(0.0);
         for &v in values {
             let last = *sums.last().unwrap_or(&0.0);
-            sums.push(last + f64::from(v));
+            sums.push(last + v.into());
         }
         Self { sums }
     }
 
-    fn mean(&self, from: usize, to: usize) -> f64 {
+    pub(crate) fn len(&self) -> usize {
+        self.sums.len() - 1
+    }
+
+    pub(crate) fn mean(&self, from: usize, to: usize) -> f64 {
         if to > from {
             (self.sums[to] - self.sums[from]) / (to - from) as f64
         } else {
@@ -79,20 +106,42 @@ impl PrefixMean {
     }
 }
 
-fn novelty_curve(curve: &EnergyCurve, span: usize) -> Vec<f64> {
-    let prefix = PrefixMean::new(&curve.values);
-    let n = curve.values.len();
-    let mut novelty = vec![0.0f64; n];
-    for (i, slot) in novelty.iter_mut().enumerate().skip(1) {
-        let ahead = prefix.mean(i, n.min(i + span));
-        let behind = prefix.mean(i.saturating_sub(span), i);
-        *slot = (ahead - behind).abs();
+/// Novelty of the mix, raised towards that of the bass where the bass changes more: a build smears
+/// the change of the mix over many bars while the bass still marks the bar of the drop.
+fn combined_novelty(curve: &EnergyCurve, low: &EnergyCurve, span: usize) -> Vec<f64> {
+    let share = LOW_BAND_WEIGHT / (1.0 + LOW_BAND_WEIGHT);
+    let mut novelty = novelty_curve(curve, span);
+    for (full, low) in novelty.iter_mut().zip(bass_novelty(low, span)) {
+        *full += share * (low - *full).max(0.0);
     }
     novelty
 }
 
+fn novelty_curve(curve: &EnergyCurve, span: usize) -> Vec<f64> {
+    step_curve(&PrefixMean::new(&curve.values), span, |mean| mean)
+}
+
+/// Taken from the mean power, not the mean level: between sparse kicks the bass is silent, and a
+/// mean of levels swings with how many silent blocks the window catches.
+fn bass_novelty(low: &EnergyCurve, span: usize) -> Vec<f64> {
+    let power: Vec<f64> = low.values.iter().map(|&v| level_power(v)).collect();
+    step_curve(&PrefixMean::new(&power), span, |mean| level(mean, 0.0))
+}
+
+/// Difference of the means of `span` blocks after and before each block, read through `scale`.
+fn step_curve(means: &PrefixMean, span: usize, scale: impl Fn(f64) -> f64) -> Vec<f64> {
+    let n = means.len();
+    let mut steps = vec![0.0f64; n];
+    for (i, slot) in steps.iter_mut().enumerate().skip(1) {
+        let ahead = scale(means.mean(i, n.min(i + span)));
+        let behind = scale(means.mean(i.saturating_sub(span), i));
+        *slot = (ahead - behind).abs();
+    }
+    steps
+}
+
 /// Strongest change points first, each at least `min_gap` from the others and from both ends.
-fn pick_boundaries(novelty: &[f64], min_gap: usize, min_change: f64) -> Vec<usize> {
+pub(crate) fn pick_boundaries(novelty: &[f64], min_gap: usize, min_change: f64) -> Vec<usize> {
     let mut order: Vec<usize> = (0..novelty.len()).collect();
     order.sort_by(|&a, &b| novelty[b].total_cmp(&novelty[a]));
 
@@ -110,57 +159,34 @@ fn pick_boundaries(novelty: &[f64], min_gap: usize, min_change: f64) -> Vec<usiz
     picked
 }
 
-/// The loudest section sets the reference, so steady tracks are a single main section.
-fn label_sections(sections: &mut [Section], main_within_db: f64) {
-    let loud = sections.iter().fold(0.0f32, |acc, s| acc.max(s.energy));
-    let threshold = loud - (main_within_db / RANGE_DB) as f32;
-    for s in sections.iter_mut() {
-        s.label = if s.energy >= threshold {
-            "main"
-        } else {
-            "breakdown"
-        }
-        .into();
-    }
-    if sections.len() < 2 {
-        return;
-    }
-    if sections[0].label != "main" {
-        sections[0].label = "intro".into();
-    }
-    let last = sections.len() - 1;
-    if sections[last].label != "main" {
-        sections[last].label = "outro".into();
-    }
-}
-
 /// Loudness curve of `clip`, one value per `hop_seconds`.
 pub fn compute_energy_curve(clip: &AudioClip, hop_seconds: f64) -> EnergyCurve {
-    let mut curve = EnergyCurve {
-        hop_seconds,
-        values: Vec::new(),
-    };
-    let hop = (hop_seconds * clip.sample_rate).max(1.0) as usize;
-    let samples = &clip.samples;
-    let db: Vec<f64> = samples
-        .chunks(hop)
-        .map(|block| {
-            let sum: f64 = block.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
-            10.0 * (sum / block.len() as f64 + 1.0e-12).log10()
-        })
-        .collect();
-    let Some(top) = db.iter().copied().reduce(f64::max) else {
-        return curve;
-    };
-    curve.values = db
-        .iter()
-        .map(|d| ((d - (top - RANGE_DB)) / RANGE_DB).clamp(0.0, 1.0) as f32)
-        .collect();
-    curve
+    let power = block_power(&clip.samples, hop_samples(clip, hop_seconds));
+    curve_of(&power, &power, hop_seconds)
 }
 
-/// Sections of `curve`, labelled. Empty for an empty curve.
-pub fn segment_sections(curve: &EnergyCurve, options: &SegmentOptions) -> Vec<Section> {
+/// The same for the bass, on the scale of [`compute_energy_curve`] so the two compare.
+pub(crate) fn compute_low_curve(clip: &AudioClip, hop_seconds: f64) -> EnergyCurve {
+    let hop = hop_samples(clip, hop_seconds);
+    let full = block_power(&clip.samples, hop);
+    curve_of(&low_block_power(clip, hop), &full, hop_seconds)
+}
+
+/// `power` over the range below the loudest block of `reference`.
+fn curve_of(power: &[f64], reference: &[f64], hop_seconds: f64) -> EnergyCurve {
+    let top = top_db(reference).unwrap_or_default();
+    EnergyCurve {
+        hop_seconds,
+        values: power.iter().map(|&p| level(p, top) as f32).collect(),
+    }
+}
+
+/// Sections of `curve` and its bass `low`, not yet labelled. Empty for an empty curve.
+pub(crate) fn segment_sections(
+    curve: &EnergyCurve,
+    low: &EnergyCurve,
+    options: &SegmentOptions,
+) -> Vec<Section> {
     if curve.values.is_empty() || curve.hop_seconds <= 0.0 {
         return Vec::new();
     }
@@ -172,7 +198,7 @@ pub fn segment_sections(curve: &EnergyCurve, options: &SegmentOptions) -> Vec<Se
         .round()
         .max(1.0) as usize;
     let mut cuts = pick_boundaries(
-        &novelty_curve(curve, span),
+        &combined_novelty(curve, low, span),
         min_gap,
         f64::from(options.min_change),
     );
@@ -180,15 +206,12 @@ pub fn segment_sections(curve: &EnergyCurve, options: &SegmentOptions) -> Vec<Se
     cuts.push(curve.values.len());
 
     let prefix = PrefixMean::new(&curve.values);
-    let mut sections: Vec<Section> = cuts
-        .windows(2)
+    cuts.windows(2)
         .map(|w| Section {
             start_seconds: w[0] as f64 * curve.hop_seconds,
             end_seconds: w[1] as f64 * curve.hop_seconds,
             energy: prefix.mean(w[0], w[1]) as f32,
             label: String::new(),
         })
-        .collect();
-    label_sections(&mut sections, options.main_within_db);
-    sections
+        .collect()
 }

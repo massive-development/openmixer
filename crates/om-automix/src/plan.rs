@@ -81,9 +81,11 @@ pub struct TempoPlan {
     pub leader_deck: u8,
     /// The deck that follows through sync (the incoming one).
     pub follower_deck: u8,
-    /// Playback rate the follower needs to match the leader (1.0 = its own tempo).
+    /// Playback rate sync gives the follower: the leader's tempo, or half or double of it when that
+    /// changes the follower less (1.0 = its own tempo).
     pub follower_rate: f64,
-    /// `|follower_rate - 1|`: how far the follower is stretched.
+    /// How far apart the tempos are one to one, as a fraction. The style and length are chosen
+    /// from this, so a half or double tempo pair counts as a wide gap.
     pub bpm_distance: f64,
 }
 

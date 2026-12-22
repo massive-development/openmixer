@@ -1,4 +1,5 @@
 use super::*;
+use om_core::param_id::SyncParam;
 use std::fmt;
 
 /// Why a plan stopped early. Shown in `last_error`.
@@ -63,6 +64,10 @@ impl AutomixController {
         for w in &run.watches {
             // The outgoing deck stopping at its last frame is the end of the track, not a pause.
             if ended && w.id == play_id(run.out) {
+                continue;
+            }
+            // Until automix claims the leader, sync may change it: that is not the user.
+            if is_leader_id(&w.id) && !run.was_sent(&w.id) {
                 continue;
             }
             let Some(v) = read_param(snap, &w.id) else {
@@ -201,7 +206,11 @@ pub(super) fn involves(run: &Run, id: &ParamId) -> bool {
             rack: om_core::param_id::FxRack::Channel(ch),
             ..
         } => decks.contains(ch),
-        ParamId::Sync(_) => true,
+        // The keep-sync settings do not move a deck.
+        ParamId::Sync(p) => !matches!(
+            p,
+            SyncParam::KeepOnPause | SyncParam::KeepOnJump | SyncParam::KeepOnLoad
+        ),
         _ => false,
     }
 }

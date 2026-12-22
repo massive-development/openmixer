@@ -77,6 +77,9 @@ impl LearnRequest {
             r.initial = 1.0;
         } else if id == "mixer.master" || id == "mixer.cue.level" {
             r.max = 2.0;
+        } else if id == "sync.mode" {
+            // Beat, bar, phrase, tempo only.
+            r.max = 3.0;
         } else if id.ends_with(".trim") {
             r.max = 4.0;
             r.initial = 1.0;
@@ -90,6 +93,9 @@ impl LearnRequest {
                 ".sync.master",
                 ".slip",
                 ".quantize",
+                ".keep.pause",
+                ".keep.jump",
+                ".keep.load",
             ],
         ) {
             r.learn_type = LearnType::Toggle;

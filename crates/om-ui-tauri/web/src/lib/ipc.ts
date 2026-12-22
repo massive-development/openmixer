@@ -617,6 +617,22 @@ export const recordSettings = (): Promise<RecordPage> => invoke<RecordPage>('rec
 /** Applies one edit (stored, pushed to the recorder, saved); the page as it stands, or why it was refused. */
 export const recordChange = (change: RecordChange): Promise<RecordPage> => invoke<RecordPage>('record_change', { change });
 
+/** The Sync settings page; every label comes from Rust. */
+export interface SyncPage {
+  mode: string;
+  modes: { id: string; label: string; note: string }[];
+  /** The events sync can stay on across, and whether it does. */
+  keep: { id: string; label: string; on: boolean }[];
+}
+
+/** One edit of the Sync page. */
+export type SyncChange = { field: 'mode'; value: string } | { field: 'keep'; value: { id: string; on: boolean } };
+
+export const syncSettings = (): Promise<SyncPage> => invoke<SyncPage>('sync_settings');
+
+/** Applies one edit (stored, pushed to the engine, saved); the page as it stands, or why it was refused. */
+export const syncChange = (change: SyncChange): Promise<SyncPage> => invoke<SyncPage>('sync_change', { change });
+
 /** The stems preferences. */
 export interface StemsPrefs {
   maxCacheGb: number;

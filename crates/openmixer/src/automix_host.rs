@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use om_analysis::{Section as AnalysisSection, StructureResult};
+use om_analysis::{arrange, Section as AnalysisSection};
 use om_automix::queue::{AutomixQueue, QueueTrack};
 use om_automix::{
     AutomixHost, Camelot, DeckInfo, GridView, LoadPoll, NextTrack, Section, SectionKind,
@@ -48,6 +48,20 @@ impl GridView for EngineGrid {
     }
 }
 
+/// Beats this close to a whole one are whole: an aligned boundary passes through whole frames on
+/// its way here, which costs up to half a frame, and 31.99999 beats must still count as 32.
+const WHOLE_BEAT_TOLERANCE: f64 = 0.001;
+
+fn beat_at(seconds: f64, rate: f64, grid: &dyn BeatGrid) -> f64 {
+    let beat = grid.beat_at_frame((seconds * rate).round() as i64);
+    let whole = beat.round();
+    if (beat - whole).abs() <= WHOLE_BEAT_TOLERANCE {
+        whole
+    } else {
+        beat
+    }
+}
+
 /// `DeckInfo` for the track on a deck, from the library's cache and the engine's deck state.
 /// Returns `None` when the deck is empty.
 fn deck_info_for<L: AutomixLibrary>(library: &L, engine: &DjEngine, deck: u8) -> Option<DeckInfo> {
@@ -60,11 +74,11 @@ fn deck_info_for<L: AutomixLibrary>(library: &L, engine: &DjEngine, deck: u8) ->
         44_100.0
     };
     let grid = services.analysis_for(track).grid;
+    // Aligned here, to the grid read just above, so a corrected grid needs no re-analysis.
     let structure = services
-        .cached_analysis(track, "structure")
-        .and_then(|json| StructureResult::from_json(&json));
-    let to_beat =
-        |seconds: f64, grid: &dyn BeatGrid| grid.beat_at_frame((seconds * rate).round() as i64);
+        .structure_for(track)
+        .map(|s| arrange(&s, grid.as_deref(), rate));
+    let to_beat = |seconds: f64, grid: &dyn BeatGrid| beat_at(seconds, rate, grid);
     let (bpm, length_beats, sections, mix_in, mix_out) = match &grid {
         Some(g) => {
             let sections = structure
@@ -241,5 +255,26 @@ impl AutomixLibrary for om_ui::library::hub::LibraryHub {
 
     fn parts_mut(&mut self) -> (&mut LibraryServices, &mut TrackLoader) {
         (&mut self.services, &mut self.loader)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use om_analysis::{AnalysedBeatGrid, BeatGridModel};
+
+    #[test]
+    fn a_bar_line_reads_as_a_whole_beat_at_any_tempo() {
+        let rate = 44_100.0;
+        for bpm in [87.3, 123.45, 128.0, 173.9] {
+            let grid = AnalysedBeatGrid::new(BeatGridModel::constant(bpm, rate, 1234.5, 4));
+            for bar in 0..200 {
+                let beat = f64::from(bar) * 4.0;
+                let seconds = grid.frame_at_beat(beat) as f64 / rate;
+                assert_eq!(beat_at(seconds, rate, &grid), beat, "{bpm} BPM");
+            }
+            let between = grid.frame_at_beat(10.25) as f64 / rate;
+            assert!((beat_at(between, rate, &grid) - 10.25).abs() < 0.001);
+        }
     }
 }

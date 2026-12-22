@@ -207,6 +207,8 @@ impl AppComposition {
             }
         };
 
+        engine.sync().set_settings(prefs.sync);
+
         Self {
             _control_timer: control_timer,
             automix,
