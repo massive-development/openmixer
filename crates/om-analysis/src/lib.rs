@@ -5,8 +5,11 @@
 #![forbid(unsafe_code)]
 
 mod analyzer;
+mod arrangement;
+mod band_level;
 mod beat_grid;
 mod bpm;
+mod change_points;
 mod chromagram;
 mod clip;
 mod clip_source;
@@ -16,9 +19,11 @@ mod job_runner;
 mod key;
 mod musical_key;
 mod onset;
+mod phrase;
 mod picker;
 mod registry;
 mod result_cache;
+mod section_labels;
 mod segmenter;
 mod service;
 mod spectrum;
@@ -35,8 +40,10 @@ mod waveform_demo;
 mod test_signals;
 
 pub use analyzer::{Analyzer, INTERFACE_VERSION};
+pub use arrangement::{arrange, Arrangement};
 pub use beat_grid::{make_engine_grid, AnalysedBeatGrid, BeatGridModel, TempoMarker};
 pub use bpm::{BpmAnalyzer, BpmEstimator, BpmOptions, BpmResult};
+pub use change_points::ChangePoint;
 pub use chromagram::{compute_chroma, Chroma, ChromaOptions};
 pub use clip::AudioClip;
 pub use clip_source::{hash_clip, hash_file_content, ClipSource, FileClipSource, MemoryClipSource};
@@ -48,15 +55,18 @@ pub use musical_key::{is_harmonically_compatible, MusicalKey};
 pub use onset::{
     compute_band_onsets, compute_linear_band_flux, FrequencyBand, OnsetEnvelope, OnsetOptions,
 };
+pub use phrase::PhraseEstimate;
 pub use picker::{pick_onsets, OnsetPickOptions};
 pub use registry::{AnalyzerRegistry, RegistryError};
 pub use result_cache::ResultCache;
-pub use segmenter::{compute_energy_curve, segment_sections, EnergyCurve, Section, SegmentOptions};
+pub use segmenter::{compute_energy_curve, EnergyCurve, Section, SegmentOptions};
 pub use service::{AnalysisService, Listener};
 pub use spectrum::{CENTROID_MIN_HZ, CENTROID_OCTAVES, SPREAD_MAX_OCTAVES};
 pub use sqlite_cache::{CacheError, SqliteResultCache, SCHEMA_VERSION};
 pub use stft::MagnitudeStft;
-pub use structure::{StructureAnalyzer, StructureEstimator, StructureResult};
+pub use structure::{
+    StructureAnalyzer, StructureEstimator, StructureResult, LEGACY_STRUCTURE_VERSION,
+};
 pub use tempo::{
     estimate_coarse_bpm, find_downbeat_offset, fit_to_onsets, period_frames, refine_beat_phase,
     resolve_half_beat, BeatPhase,
