@@ -17,7 +17,9 @@ pub(super) fn run(shared: &Shared, mut rx: rtrb::Consumer<f32>) {
     let mut scratch = vec![0.0_f32; CHUNK];
     let mut analyser: Option<LoudnessAnalyser> = None;
     let mut failed_rate = 0_u32;
-    let mut was_enabled = false;
+    // The first enable starts this thread with an empty ring (the tap writes only while enabled),
+    // so nothing is stale yet; draining here would lose audio fed before the thread got to run.
+    let mut was_enabled = true;
 
     while !shared.stop.load(Acquire) {
         if !shared.enabled.load(Relaxed) {
