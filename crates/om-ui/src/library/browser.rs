@@ -686,7 +686,7 @@ impl LibraryBrowser {
         ids.len()
     }
 
-    /// Imports an iTunes, Rekordbox, Traktor or VirtualDJ library file and reports the outcome in the status line.
+    /// Imports another program's library file or folder and reports the outcome in the status line.
     pub fn import_from(
         &mut self,
         services: &mut LibraryServices,

@@ -291,10 +291,10 @@ pub trait AudioCallback: Send {
 - **Notes:** functions return `Result<SqlFragment, LibraryError>` (thiserror, through the crate's `Result` alias), so a bad field or value fails rather than returning "no results". Custom compile functions must never splice user text into the SQL string. Text match is LIKE-contains with escaped wildcards.
 
 ### Importer registry + parse/merge split (extension point)
-- **Where:** `om-library` import (`library_importer.rs` `LibraryImporterRegistry`, `itunes_importer.rs`, `rekordbox_importer.rs`, `traktor_importer.rs`, `virtualdj_importer.rs`, `import_merge.rs`, `import_writer.rs`)
-- **Why:** importers only turn a foreign XML document into a neutral `ImportedLibrary` (no database code); one writer merges any importer's output in a single transaction, so every format gets the same dedupe and rollback behaviour.
+- **Where:** `om-library` import (`library_importer.rs` `LibraryImporterRegistry`, `import_source.rs` `ImportSource`, `itunes_importer.rs`, `rekordbox_importer.rs`, `traktor_importer.rs`, `virtualdj_importer.rs`, `serato_importer.rs`, `import_merge.rs`, `import_writer.rs`)
+- **Why:** importers only turn a foreign library into a neutral `ImportedLibrary` (no database code); one writer merges any importer's output in a single transaction, so every format gets the same dedupe and rollback behaviour.
 - **Reuse when:** adding another library format (register an importer) or another bulk write that must be all-or-nothing and re-runnable.
-- **Notes:** merge policy (local data wins, imports fill gaps) is documented in the merge module. Re-import is idempotent. A failed lookup aborts the import rather than counting as "new".
+- **Notes:** merge policy (local data wins, imports fill gaps) is documented in the merge module. Re-import is idempotent. A failed lookup aborts the import rather than counting as "new". `recognises` and `parse` take an `ImportSource`: the chosen file or folder, plus `xml()`, which sniffs the start of the file and parses the document at most once, on first use. A format that is not XML checks `path()` and never triggers the parse. When no importer takes the source, `into_error()` reports its read or XML error before "not recognised".
 
 ### Owner-thread pump over a background service (PrepQueue)
 - **Where:** `om-library` prep queue (`prep_queue.rs` `PrepQueue` with `pump()`, `prep_queue_dao.rs`)
