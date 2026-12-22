@@ -1,4 +1,5 @@
-//! Turns the `file://` URLs found in iTunes and Rekordbox exports into local paths.
+//! Turns the file locations found in foreign libraries (`file://` URLs, plain paths) into local
+//! paths.
 
 /// Handles `file:///p`, `file://localhost/p`, drive letters (`file:///C:/p`), UNC hosts and `%XX`
 /// (UTF-8). `None` when the text is not a file URL.
@@ -21,6 +22,23 @@ pub fn file_url_to_path(url: &str) -> Option<String> {
         path
     };
     Some(native_separators(path))
+}
+
+/// A plain absolute path (`/p`, `C:\p`, `\\host\p`) with the separators [`file_url_to_path`]
+/// uses, so every importer names a file the same way. `None` for relative paths and URLs.
+pub fn local_path(path: &str) -> Option<String> {
+    let is_windows = path.starts_with("\\\\") || is_drive_path(path);
+    if is_windows {
+        Some(native_separators(path.replace('\\', "/")))
+    } else if path.starts_with('/') {
+        Some(native_separators(path.to_owned()))
+    } else {
+        None
+    }
+}
+
+fn is_drive_path(path: &str) -> bool {
+    has_drive_letter(path) && matches!(path.as_bytes().get(2), Some(b'/' | b'\\'))
 }
 
 fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
@@ -83,7 +101,7 @@ fn native_separators(path: String) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::file_url_to_path;
+    use super::{file_url_to_path, local_path};
 
     // The function returns native separators (`\` on Windows), so expectations are written with `/`
     // and converted the same way the production code does.
@@ -122,6 +140,22 @@ mod tests {
         assert_eq!(file_url_to_path("http://example.invalid/a"), None);
         assert_eq!(file_url_to_path(""), None);
         assert_eq!(file_url_to_path("file://"), None);
+    }
+
+    #[test]
+    fn plain_paths_match_the_url_form() {
+        assert_eq!(
+            local_path("D:\\Music\\a b.mp3"),
+            file_url_to_path("file:///D:/Music/a%20b.mp3")
+        );
+        assert_eq!(
+            local_path("\\\\nas\\dj\\a.mp3"),
+            file_url_to_path("file://nas/dj/a.mp3")
+        );
+        assert_eq!(local_path("/music/a.mp3"), Some(native("/music/a.mp3")));
+        for other in ["", "a.mp3", "\\Music\\a.mp3", "C:", "C:a.mp3", "td://123"] {
+            assert_eq!(local_path(other), None, "{other}");
+        }
     }
 
     #[test]

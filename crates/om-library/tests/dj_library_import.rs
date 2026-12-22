@@ -1,0 +1,249 @@
+//! Traktor importer: exact field, cue and playlist values, re-import and junk input.
+//! Fixtures are read from fixtures/import at the workspace root.
+
+use om_library::{
+    core_migrations, import_library_file, parse_xml, read_xml_file, CueKind, ImportReport,
+    ImportWriter, ImportedCue, ImportedLibrary, ItunesImporter, Library, LibraryImporter,
+    LibraryImporterRegistry, OpenMode, RekordboxImporter, TrackRecord, TraktorImporter,
+    FIRST_MEMORY_SLOT,
+};
+use std::path::{Path, PathBuf};
+
+const TRAKTOR: &str = "traktor_small.nml";
+const GLASS: &str = "/Users/dj/Music/Glass Harbour.wav";
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/import")
+        .join(name)
+}
+
+/// Paths come back with native separators.
+fn native(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('/', "\\")
+    } else {
+        path.to_owned()
+    }
+}
+
+fn memory_library() -> Library {
+    Library::open(":memory:", OpenMode::ReadWrite, core_migrations()).unwrap()
+}
+
+fn parse_text(importer: &dyn LibraryImporter, xml: &str) -> (ImportedLibrary, ImportReport) {
+    let root = parse_xml(xml).unwrap();
+    let (mut data, mut report) = Default::default();
+    importer.parse(&root, &mut data, &mut report).unwrap();
+    (data, report)
+}
+
+fn parse(importer: &dyn LibraryImporter, name: &str) -> (ImportedLibrary, ImportReport) {
+    parse_text(importer, &std::fs::read_to_string(fixture(name)).unwrap())
+}
+
+fn import(lib: &Library, name: &str) -> ImportReport {
+    let mut report = ImportReport::default();
+    let registry = LibraryImporterRegistry::with_defaults();
+    import_library_file(lib, &registry, &fixture(name), &mut report).unwrap();
+    report
+}
+
+fn stored(lib: &Library, path: &str) -> TrackRecord {
+    let found = lib.tracks().find_by_path(&native(path)).unwrap();
+    found.expect("track imported")
+}
+
+/// (slot, frame, label, colour)
+fn stored_cues(lib: &Library, id: i64) -> Vec<(i32, i64, String, u32)> {
+    let cues = lib.cues().cues(id).unwrap().into_iter();
+    cues.map(|c| (c.slot, c.position_frames, c.label, c.colour_argb))
+        .collect()
+}
+
+/// (slot, start frame, end frame, label)
+fn stored_loops(lib: &Library, id: i64) -> Vec<(i32, i64, i64, String)> {
+    let loops = lib.cues().loops(id).unwrap().into_iter();
+    loops
+        .map(|l| (l.slot, l.start_frames, l.end_frames, l.label))
+        .collect()
+}
+
+/// Every playlist as (path of names, track titles in order), depth first.
+fn playlists(lib: &Library) -> Vec<(String, Vec<String>)> {
+    fn walk(lib: &Library, parent: Option<i64>, at: &str, out: &mut Vec<(String, Vec<String>)>) {
+        for p in lib.playlists().children(parent).unwrap() {
+            let name = format!("{at}/{}", p.name);
+            let entries = lib.playlists().entries(p.id).unwrap();
+            let titles = entries
+                .iter()
+                .map(|e| lib.tracks().find_by_id(e.track_id).unwrap().unwrap().title);
+            out.push((name.clone(), titles.collect()));
+            walk(lib, Some(p.id), &name, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(lib, None, "", &mut out);
+    out
+}
+
+fn cue(num: i32, start_sec: f64, label: &str, colour_argb: u32) -> ImportedCue {
+    ImportedCue {
+        kind: CueKind::Cue,
+        num,
+        start_sec,
+        end_sec: 0.0,
+        label: label.into(),
+        colour_argb,
+    }
+}
+
+fn saved_loop(num: i32, start_sec: f64, end_sec: f64, label: &str, colour: u32) -> ImportedCue {
+    ImportedCue {
+        kind: CueKind::Loop,
+        end_sec,
+        ..cue(num, start_sec, label, colour)
+    }
+}
+
+fn assert_reimport_adds_nothing(name: &str) {
+    let lib = memory_library();
+    let first = import(&lib, name);
+    let before = playlists(&lib);
+    let tracks = lib.tracks().count().unwrap();
+    let second = import(&lib, name);
+    assert_eq!(second.tracks_added, 0);
+    assert_eq!(second.tracks_merged, first.tracks_added);
+    assert_eq!(second.cues_imported, 0);
+    assert_eq!(second.playlists_created, 0);
+    assert_eq!(second.entries_added, 0);
+    assert_eq!(lib.tracks().count().unwrap(), tracks);
+    assert_eq!(playlists(&lib), before);
+}
+
+#[test]
+fn each_document_is_claimed_by_exactly_one_importer() {
+    let importers: [&dyn LibraryImporter; 3] =
+        [&ItunesImporter, &RekordboxImporter, &TraktorImporter];
+    let documents = ["itunes_small.xml", "rekordbox_small.xml", TRAKTOR];
+    for (d, document) in documents.iter().enumerate() {
+        let root = read_xml_file(&fixture(document)).unwrap();
+        for (i, importer) in importers.iter().enumerate() {
+            assert_eq!(importer.recognises(&root), i == d, "{document}, {i}");
+        }
+    }
+    let other = parse_xml("<nml/>").unwrap();
+    assert!(importers.iter().all(|i| !i.recognises(&other)));
+}
+
+#[test]
+fn traktor_track_fields() {
+    let (data, report) = parse(&TraktorImporter, TRAKTOR);
+    assert_eq!(data.tracks.len(), 3);
+    assert_eq!(report.tracks_skipped, 1);
+    let want = TrackRecord {
+        path: native(GLASS),
+        title: "Glass Harbour".into(),
+        artist: "Fixture Artist".into(),
+        album: "Fixture EP".into(),
+        genre: "Techno".into(),
+        comment: "first & best".into(),
+        year: 2006,
+        duration_sec: 422.0,
+        bpm: Some(125.5),
+        key: "Cm".into(), // Open Key 10m
+        camelot: "5A".into(),
+        rating: 4,
+        play_count: 20,
+        date_added_ms: 1_272_672_000_000,        // 2010-05-01
+        last_played_ms: Some(1_286_841_600_000), // 2010-10-12
+        ..TrackRecord::default()
+    };
+    assert_eq!(data.tracks[0].record, want);
+    let paths: Vec<_> = data.tracks.iter().map(|t| t.record.path.clone()).collect();
+    assert_eq!(paths[1], native("C:/Music/House/Paper Lanterns.mp3"));
+    assert_eq!(paths[2], native("/Volumes/USBSTICK/Sets/stick.flac"));
+}
+
+#[test]
+fn traktor_cues_and_loops() {
+    let (data, _) = parse(&TraktorImporter, TRAKTOR);
+    let want = vec![
+        cue(0, 1.5, "Intro", 0),
+        cue(1, 2.0, "", 0), // a load marker on a pad is still a pad
+        saved_loop(2, 60.0, 75.25, "Roll", 0),
+        cue(-1, 90.0, "", 0),
+    ];
+    assert_eq!(data.tracks[0].cues, want);
+}
+
+#[test]
+fn traktor_junk_is_counted_and_the_rest_survives() {
+    let (data, report) = parse(&TraktorImporter, TRAKTOR);
+    let bad = &data.tracks[1];
+    assert_eq!(report.errors, 6);
+    assert_eq!(bad.cues, vec![cue(-1, 4.0, "Good", 0)]); // pad 99 does not exist
+    assert_eq!(bad.record.key, "C#m");
+    assert_eq!(bad.record.camelot, "12A");
+    assert_eq!(bad.record.bpm, None);
+    assert_eq!(bad.record.rating, 0);
+    assert_eq!(bad.record.play_count, 0);
+    assert_eq!(bad.record.duration_sec, 0.0);
+    assert_eq!(bad.record.year, 0);
+    assert_eq!(bad.record.date_added_ms, 0);
+}
+
+#[test]
+fn traktor_import_writes_cues_and_ordered_playlists() {
+    let lib = memory_library();
+    let report = import(&lib, TRAKTOR);
+    assert_eq!(report.tracks_added, 3);
+    assert_eq!(report.cues_imported, 5);
+    assert_eq!(report.playlists_created, 3);
+    assert_eq!(report.entries_added, 4);
+    assert_eq!(report.entries_skipped, 3); // unknown node, missing track, entry without a key
+    let id = stored(&lib, GLASS).id;
+    let want = vec![
+        (0, 66_150, "Intro".to_owned(), 0),
+        (1, 88_200, String::new(), 0),
+        (FIRST_MEMORY_SLOT, 3_969_000, String::new(), 0),
+    ];
+    assert_eq!(stored_cues(&lib, id), want);
+    let roll = (2, 2_646_000, 3_318_525, "Roll".to_owned());
+    assert_eq!(stored_loops(&lib, id), vec![roll]);
+    let peak = ["Paper Lanterns", "On The Stick", "Glass Harbour"];
+    let want = vec![
+        ("/Club".to_owned(), vec![]),
+        (
+            "/Club/Peak Time".to_owned(),
+            peak.map(String::from).to_vec(),
+        ),
+        ("/Openers".to_owned(), vec!["Glass Harbour".to_owned()]),
+    ];
+    assert_eq!(playlists(&lib), want);
+}
+
+#[test]
+fn traktor_reimport_adds_nothing() {
+    assert_reimport_adds_nothing(TRAKTOR);
+}
+
+/// `depth` folders inside each other, with a normal playlist beside them.
+fn nested_folders(depth: usize) -> String {
+    let open = "<NODE TYPE=\"FOLDER\" NAME=\"f\"><SUBNODES>".repeat(depth);
+    let close = "</SUBNODES></NODE>".repeat(depth);
+    let sibling = "<NODE TYPE=\"PLAYLIST\" NAME=\"After\"/>";
+    format!("<NML><PLAYLISTS><NODE TYPE=\"FOLDER\" NAME=\"$ROOT\"><SUBNODES>{open}{close}{sibling}</SUBNODES></NODE></PLAYLISTS></NML>")
+}
+
+#[test]
+fn traktor_very_deep_folders_are_cut_and_siblings_survive() {
+    let (data, report) = parse_text(&TraktorImporter, &nested_folders(50_000));
+    assert_eq!(report.errors, 1);
+    assert_eq!(data.playlists.len(), 2);
+    assert_eq!(data.playlists[1].name, "After");
+    let lib = memory_library();
+    let mut written = ImportReport::default();
+    ImportWriter::new(&lib, &mut written).write(&data).unwrap();
+    assert_eq!(written.playlists_created, 65); // 64 folders and "After"
+}

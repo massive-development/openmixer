@@ -381,7 +381,7 @@ fn later_registration_wins_and_names_are_listed() {
         }
     }
     let mut registry = LibraryImporterRegistry::with_defaults();
-    assert_eq!(registry.names().len(), 2);
+    assert_eq!(registry.names().len(), 3);
     registry.add(Arc::new(Fake));
     let lib = memory_library();
     let mut report = ImportReport::default();
