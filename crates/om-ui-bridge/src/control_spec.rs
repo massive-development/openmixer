@@ -57,7 +57,7 @@ pub struct ControlSpec {
 
 /// The value shape of one control, before its key and id are attached.
 #[derive(Debug, Clone, PartialEq)]
-struct Shape {
+pub(crate) struct Shape {
     min: f64,
     max: f64,
     default: f64,
@@ -92,7 +92,7 @@ fn composite_spec(c: Composite) -> ControlSpec {
     }
 }
 
-fn spec(key: String, id: String, s: Shape) -> ControlSpec {
+pub(crate) fn spec(key: String, id: String, s: Shape) -> ControlSpec {
     ControlSpec {
         key,
         id,
@@ -164,7 +164,7 @@ fn tapered(shape: Shape, law: FaderLaw) -> Shape {
     }
 }
 
-fn snapping(k: &Knob) -> Shape {
+pub(crate) fn snapping(k: &Knob) -> Shape {
     Shape {
         snap: snap_spec(k),
         ..knob(k)
@@ -247,9 +247,13 @@ fn ranged(r: &Ranged, label: &str) -> Shape {
 
 // The engine reads a press as a value of 0.5 or more.
 fn toggle(button: TransportButton) -> Shape {
+    switch(button.label())
+}
+
+pub(crate) fn switch(label: &str) -> Shape {
     Shape {
         kind: ControlKind::Toggle,
-        label: button.label().to_owned(),
+        label: label.to_owned(),
         ..trigger(String::new())
     }
 }

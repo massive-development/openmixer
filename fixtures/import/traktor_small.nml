@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<NML VERSION="19">
+  <HEAD COMPANY="hand-written fixture" PROGRAM="none"></HEAD>
+  <COLLECTION ENTRIES="4">
+    <ENTRY TITLE="Glass Harbour" ARTIST="Fixture Artist">
+      <LOCATION DIR="/:Users/:dj/:Music/:" FILE="Glass Harbour.wav" VOLUME="Macintosh HD" VOLUMEID="Macintosh HD"></LOCATION>
+      <ALBUM TITLE="Fixture EP"></ALBUM>
+      <INFO GENRE="Techno" COMMENT="first &amp; best" KEY="10m" PLAYCOUNT="20" PLAYTIME="422" RANKING="204" IMPORT_DATE="2010/5/1" LAST_PLAYED="2010/10/12" RELEASE_DATE="2006/1/1"></INFO>
+      <TEMPO BPM="125.500000" BPM_QUALITY="100"></TEMPO>
+      <CUE_V2 NAME="AutoGrid" DISPL_ORDER="0" TYPE="4" START="96.5" LEN="0" REPEATS="-1" HOTCUE="-1"></CUE_V2>
+      <CUE_V2 NAME="Intro" DISPL_ORDER="0" TYPE="0" START="1500.0" LEN="0" REPEATS="-1" HOTCUE="0"></CUE_V2>
+      <CUE_V2 NAME="n.n." DISPL_ORDER="0" TYPE="3" START="2000.0" LEN="0" REPEATS="-1" HOTCUE="1"></CUE_V2>
+      <CUE_V2 NAME="Roll" DISPL_ORDER="0" TYPE="5" START="60000.0" LEN="15250.0" REPEATS="-1" HOTCUE="2"></CUE_V2>
+      <CUE_V2 NAME="n.n." DISPL_ORDER="0" TYPE="0" START="90000.0" LEN="0" REPEATS="-1" HOTCUE="-1"></CUE_V2>
+      <CUE_V2 NAME="Out" DISPL_ORDER="0" TYPE="2" START="400000.0" LEN="0" REPEATS="-1" HOTCUE="-1"></CUE_V2>
+    </ENTRY>
+    <ENTRY TITLE="Paper Lanterns" ARTIST="Second Fixture">
+      <LOCATION DIR="/:Music/:House/:" FILE="Paper Lanterns.mp3" VOLUME="C:" VOLUMEID="b0b0b0b0"></LOCATION>
+      <INFO KEY="C#m" PLAYCOUNT="-4" PLAYTIME="NaN" RANKING="99999999999999999999" IMPORT_DATE="soon" RELEASE_DATE=""></INFO>
+      <TEMPO BPM="1e999"></TEMPO>
+      <CUE_V2 NAME="not a number" TYPE="0" START="NaN" LEN="0" HOTCUE="0"></CUE_V2>
+      <CUE_V2 NAME="negative" TYPE="0" START="-5000" LEN="0" HOTCUE="1"></CUE_V2>
+      <CUE_V2 NAME="huge" TYPE="0" START="1e300" LEN="0" HOTCUE="2"></CUE_V2>
+      <CUE_V2 NAME="no start" TYPE="0" HOTCUE="3"></CUE_V2>
+      <CUE_V2 NAME="unknown type" TYPE="42" START="1000" LEN="0" HOTCUE="4"></CUE_V2>
+      <CUE_V2 NAME="empty loop" TYPE="5" START="1000" LEN="0" HOTCUE="5"></CUE_V2>
+      <CUE_V2 NAME="Good" TYPE="0" START="4000" LEN="0" HOTCUE="99"></CUE_V2>
+    </ENTRY>
+    <ENTRY TITLE="On The Stick">
+      <LOCATION DIR="/:Sets/:" FILE="stick.flac" VOLUME="USBSTICK"></LOCATION>
+    </ENTRY>
+    <ENTRY TITLE="No Location"></ENTRY>
+  </COLLECTION>
+  <PLAYLISTS>
+    <NODE TYPE="FOLDER" NAME="$ROOT">
+      <SUBNODES COUNT="3">
+        <NODE TYPE="FOLDER" NAME="Club">
+          <SUBNODES COUNT="1">
+            <NODE TYPE="PLAYLIST" NAME="Peak Time">
+              <PLAYLIST ENTRIES="5" TYPE="LIST">
+                <ENTRY><PRIMARYKEY TYPE="TRACK" KEY="C:/:Music/:House/:Paper Lanterns.mp3"></PRIMARYKEY></ENTRY>
+                <ENTRY><PRIMARYKEY TYPE="TRACK" KEY="C:/:Gone/:missing.mp3"></PRIMARYKEY></ENTRY>
+                <ENTRY></ENTRY>
+                <ENTRY><PRIMARYKEY TYPE="TRACK" KEY="USBSTICK/:Sets/:stick.flac"></PRIMARYKEY></ENTRY>
+                <ENTRY><PRIMARYKEY TYPE="TRACK" KEY="Macintosh HD/:Users/:dj/:Music/:Glass Harbour.wav"></PRIMARYKEY></ENTRY>
+              </PLAYLIST>
+            </NODE>
+          </SUBNODES>
+        </NODE>
+        <NODE TYPE="MYSTERY" NAME="Unknown Kind"></NODE>
+        <NODE TYPE="PLAYLIST" NAME="Openers">
+          <PLAYLIST ENTRIES="1" TYPE="LIST">
+            <ENTRY><PRIMARYKEY TYPE="TRACK" KEY="Macintosh HD/:Users/:dj/:Music/:Glass Harbour.wav"></PRIMARYKEY></ENTRY>
+          </PLAYLIST>
+        </NODE>
+      </SUBNODES>
+    </NODE>
+  </PLAYLISTS>
+</NML>

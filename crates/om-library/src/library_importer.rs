@@ -6,13 +6,15 @@ use crate::error::ImportError;
 use crate::import_model::{ImportReport, ImportedLibrary};
 use crate::itunes_importer::ItunesImporter;
 use crate::rekordbox_importer::RekordboxImporter;
+use crate::traktor_importer::TraktorImporter;
+use crate::virtualdj_importer::VirtualDjImporter;
 use crate::xml::XmlElement;
 use std::sync::Arc;
 
 pub trait LibraryImporter: Send + Sync {
     fn name(&self) -> &str;
 
-    /// Cheap check of the document root; both supported formats share the `.xml` extension.
+    /// Cheap check of the document root; several formats share the `.xml` extension.
     fn recognises(&self, root: &XmlElement) -> bool;
 
     /// Pure parsing, no database access. Unusable entries are counted in `report`, not thrown.
@@ -35,11 +37,13 @@ impl LibraryImporterRegistry {
         Self::default()
     }
 
-    /// Registry preloaded with the iTunes/Music and Rekordbox importers.
+    /// Registry preloaded with the iTunes/Music, Rekordbox, Traktor and VirtualDJ importers.
     pub fn with_defaults() -> Self {
         let mut registry = Self::new();
         registry.add(Arc::new(ItunesImporter));
         registry.add(Arc::new(RekordboxImporter));
+        registry.add(Arc::new(TraktorImporter));
+        registry.add(Arc::new(VirtualDjImporter));
         registry
     }
 

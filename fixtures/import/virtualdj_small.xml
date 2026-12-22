@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VirtualDJ_Database Version="8.2">
+ <Song FilePath="/music/Techno/Slow Comet.flac" FileSize="100000">
+  <Tags Author="Fixture Artist" Title="Slow Comet" Genre="Techno" Album="Fixture EP" Year="2021" Stars="4" Key="Am" Bpm="0.50" Flag="1" />
+  <Infos SongLength="300.250000" FirstSeen="1583298367" LastPlay="1583384767" PlayCount="7" Bitrate="1464" UserColor="4294901760" />
+  <Comment>warm &amp; slow</Comment>
+  <Scan Version="801" Bpm="0.468750" Phase="0.050000" Volume="1.0" Key="C" />
+  <Poi Type="beatgrid" Pos="0.050000" />
+  <Poi Type="cue" Num="1" Name="Start" />
+  <Poi Type="cue" Pos="32.500000" Num="3" Name="Drop" Color="4294901760" />
+  <Poi Type="cue" Pos="64.000000" Num="9" Name="Ninth" />
+  <Poi Type="loop" Pos="96.000000" Name="Eight Beats" Size="8" Slot="2" Color="4278190208" />
+  <Poi Type="loop" Pos="120.000000" Num="-1" Seconds="4.500000" Slot="3" />
+  <Poi Type="automix" Pos="1.000000" Point="realStart" />
+  <Poi Type="remix" Pos="90.000000" Name="Break 1" />
+ </Song>
+ <Song FilePath="D:\Music\Copper Tide.mp3" FileSize="100001">
+  <Tags Author="Second Fixture" Title="Copper Tide" Year="-7" Stars="250" />
+  <Infos SongLength="1e300" FirstSeen="9223372036854775807" LastPlay="never" PlayCount="99999999999" />
+  <Scan Bpm="0" Key="8A" />
+  <Poi Type="cue" Pos="NaN" Num="1" Name="not a number" />
+  <Poi Type="cue" Pos="-3" Num="2" Name="negative" />
+  <Poi Type="cue" Pos="" Num="3" Name="empty" />
+  <Poi Type="teleport" Pos="5.0" Num="4" Name="unknown type" />
+  <Poi Pos="5.0" Num="4" Name="no type" />
+  <Poi Type="loop" Pos="10.0" Size="8" Slot="1" Name="no tempo for beats" />
+  <Poi Type="loop" Pos="10.0" Slot="1" Name="no length" />
+  <Poi Type="cue" Pos="12.5" Num="nope" Name="Good" Color="-1" />
+ </Song>
+ <Song FilePath="netsearch://td000000001" FileSize="0">
+  <Tags Author="Fixture Artist" Title="Streamed" />
+ </Song>
+ <Song FilePath="\Music\relative.mp3" />
+ <Song />
+</VirtualDJ_Database>

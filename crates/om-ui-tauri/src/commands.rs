@@ -9,6 +9,7 @@ use crate::devices::{
     DevicesHost, MappingChange, MappingPage, MidiChange, MidiPage, PluginsChange, PluginsPage, View,
 };
 use crate::drive::{parse_layout, write_json_atomic, DriveLayout};
+use crate::fx::FxRackDto;
 use crate::instruments::{Instruments, SamplerDto, StemAction, StemsDto};
 use crate::library::LibraryQueue;
 use crate::settings::{
@@ -23,7 +24,9 @@ use om_core::ParameterRouter;
 use om_engine::DjEngine;
 use om_ui::binding::MixerBinding;
 use om_ui::stem_queue::StemChange;
-use om_ui_bridge::{dispatch_control, slice_controls, FILL, MIN_HALF_PX, PLAYED_BRIGHTNESS};
+use om_ui_bridge::{
+    dispatch_control, fx_controls, slice_controls, FILL, MIN_HALF_PX, PLAYED_BRIGHTNESS,
+};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -88,6 +91,8 @@ pub struct RunConfig {
     pub drive: bool,
     /// Start with the sampler drawer open.
     pub sampler_open: bool,
+    /// Start with the FX strip open.
+    pub fx_open: bool,
     /// Start deck A on its stems tab.
     pub stems_tab: bool,
 }
@@ -182,7 +187,9 @@ fn slice_specs(
 ) -> HashMap<String, ControlDto> {
     let decks = u8::try_from(engine.num_decks()).unwrap_or(u8::MAX);
     let mixer = MixerBinding::typed(Arc::clone(engine), Arc::clone(router));
-    control_dtos(slice_controls(&mixer, decks))
+    let mut specs = slice_controls(&mixer, decks);
+    specs.extend(fx_controls(&mixer));
+    control_dtos(specs)
 }
 
 /// The controls' rectangles for an outside driver: checked, then written to the drive path.
@@ -258,6 +265,12 @@ pub fn load_file(deck: usize, path: String, state: State<'_, ShellState>) -> Res
 #[tauri::command]
 pub fn sampler_state(state: State<'_, ShellState>) -> SamplerDto {
     state.instruments.sampler_dto()
+}
+
+/// Every FX rack as the engine has it now; changes come as `fx-state` events.
+#[tauri::command]
+pub fn fx_state(state: State<'_, ShellState>) -> Vec<FxRackDto> {
+    state.instruments.fx_dtos()
 }
 
 /// Presses `pad` (and selects it) with `velocity`; it is held until `sampler_release`.
@@ -542,6 +555,7 @@ mod tests {
             hud: true,
             drive: false,
             sampler_open: false,
+            fx_open: false,
             stems_tab: false,
         };
         serde_json::to_string(&config).unwrap()

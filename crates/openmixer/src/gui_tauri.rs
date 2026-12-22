@@ -235,6 +235,18 @@ fn demo_of(args: &[String]) -> Result<Option<Demo>, String> {
     Ok(Some(Demo { scene, user_track }))
 }
 
+/// The FX scene: channel A's echo runs at half mix.
+fn stage_fx(engine: &DjEngine) {
+    let fx = engine.fx();
+    let Some(rack) = fx.channel_rack(0) else {
+        return;
+    };
+    if let Some(echo) = rack.find_unit("echo").and_then(|i| rack.unit(i)) {
+        echo.set_mix(0.5);
+        echo.set_enabled(true);
+    }
+}
+
 fn run_window(
     window: Window,
     device: Device,
@@ -268,9 +280,13 @@ fn run_window(
         fps_cap: window.frames.fps_cap,
         drive_out: window.drive,
         sampler_open: scene == Some(DemoScene::Sampler),
+        fx_open: scene == Some(DemoScene::Fx),
         stems_tab: scene == Some(DemoScene::Stems),
     };
     let router = Arc::clone(&composition.router);
+    if scene == Some(DemoScene::Fx) {
+        stage_fx(&engine);
+    }
     install_header(HeaderParts {
         host: Arc::new(header_host(&composition, &router)),
         tick: Some(automix_tick(&composition)),
