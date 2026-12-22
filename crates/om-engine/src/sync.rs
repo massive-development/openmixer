@@ -232,7 +232,7 @@ fn follower_rate(decision: &SyncDecision, playing: bool) -> f64 {
         // Phase is meaningless until the follower plays.
         return decision.base_rate;
     }
-    let error = decision.error();
+    let error = decision.steerable_error();
     let nudge = if error.abs() < DEADBAND {
         0.0
     } else {

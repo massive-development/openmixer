@@ -738,7 +738,7 @@ fn a_format_one_waveform_shows_a_silhouette_and_rebuilds_with_the_spectrum() {
     let cache_path = cache_dir.path().join("analysis.db");
     let mut options = memory_options();
     options.cache_path = cache_path.to_string_lossy().into_owned();
-    options.analyzers = Some(registry_with_waveform(Some(std::sync::Arc::new(
+    options.analyzers = Some(registry_with(Some(std::sync::Arc::new(
         om_analysis::WaveformAnalyzer::default(),
     ))));
     let mut rig = LoaderRig::with_options(options);
@@ -818,6 +818,94 @@ fn a_version_one_structure_serves_until_loading_the_track_renews_it() {
     assert!(!rig.services.structure_outdated(&track));
     let fresh = rig.services.structure_for(&track).expect("new structure");
     assert_ne!(fresh, old);
+}
+
+/// A rig whose structure analyser (at `version`) finds phrases from bar `first_bar`.
+fn phrased_options(version: i32, first_bar: u32) -> om_ui::library::Options {
+    let mut options = memory_options();
+    options.analyzers = Some(registry_with(Some(std::sync::Arc::new(FixedAnalyzer {
+        id: "structure".to_owned(),
+        version,
+        payload: phrased_structure_json(first_bar),
+    }))));
+    options
+}
+
+fn phrase_of(rig: &LoaderRig, deck: usize) -> Option<(f64, u32)> {
+    let phrase = rig.engine.sync().phrase(deck);
+    phrase.map(|p| (p.first_beat, p.beats))
+}
+
+#[test]
+fn the_deck_gets_the_phrases_with_the_grid_and_loses_them_with_the_track() {
+    let mut rig = LoaderRig::with_options(phrased_options(1, 2));
+    let id = rig.add_file("a.wav", "8A", true);
+    rig.load(0, id).expect("loads");
+    assert_eq!(phrase_of(&rig, 0), None, "not analysed yet");
+    assert!(rig.wait_for_waveform(0));
+    assert_eq!(
+        phrase_of(&rig, 0),
+        Some((8.0, 32)),
+        "when the analysis ends"
+    );
+    rig.load(1, id).expect("loads");
+    assert_eq!(
+        phrase_of(&rig, 1),
+        Some((8.0, 32)),
+        "at once from the cache"
+    );
+
+    let junk = rig.add_file("junk.wav", "8A", true);
+    std::fs::write(rig.dir.path().join("junk.wav"), b"not audio").unwrap();
+    assert!(rig.load(1, junk).is_err());
+    assert_eq!(
+        phrase_of(&rig, 1),
+        Some((8.0, 32)),
+        "back with the old grid"
+    );
+
+    let other = rig.add_file("b.wav", "8A", true);
+    rig.load(1, other).expect("loads");
+    assert_eq!(phrase_of(&rig, 1), None, "never the old track's phrases");
+}
+
+#[test]
+fn a_renewed_structure_changes_the_phrase_and_leaves_the_grid() {
+    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_path = cache_dir.path().join("analysis.db");
+    let cache_path = cache_path.to_string_lossy();
+    let mut options = phrased_options(om_analysis::LEGACY_STRUCTURE_VERSION + 1, 3);
+    options.cache_path = cache_path.clone().into_owned();
+    let mut rig = LoaderRig::with_options(options);
+    let id = rig.add_file("old.wav", "8A", true);
+    let hash = rig.loader_hash(id);
+    let cache = om_analysis::SqliteResultCache::open(&cache_path).unwrap();
+    for (analyser, payload) in [
+        ("bpm", bpm_json(128.0)),
+        ("waveform", waveform_json()),
+        ("structure", phrased_structure_json(1)),
+    ] {
+        assert!(om_analysis::ResultCache::store(
+            &cache, &hash, analyser, 1, &payload
+        ));
+    }
+
+    rig.load(0, id).expect("loads");
+    assert_eq!(phrase_of(&rig, 0), Some((4.0, 32)), "the old one serves");
+    let grid = rig.engine.deck_control(0).grid().expect("grid");
+    assert!(
+        wait_until(Duration::from_secs(8), DEFAULT_POLL, || {
+            rig.services.pump();
+            rig.loader.pump(&rig.engine, &rig.services);
+            phrase_of(&rig, 0) == Some((12.0, 32))
+        }),
+        "the renewed one replaces it"
+    );
+    let after = rig.engine.deck_control(0).grid().expect("grid");
+    assert!(
+        std::sync::Arc::ptr_eq(&grid, &after),
+        "a grid set again makes a playing deck choose its tempo multiple anew"
+    );
 }
 
 /// Live stems the loader sees: a state the test sets, and every register and unregister.

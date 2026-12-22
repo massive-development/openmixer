@@ -8,12 +8,14 @@ Matches a follower deck to a leader. Runs on the control clock only; the audio t
 |---|---|---|
 | 0 | `beat` (default) | tempo, and the beats together |
 | 1 | `bar` | also the first beats of the bars |
-| 2 | `phrase` | also the phrase starts; the bar while either deck has no usable phrase |
+| 2 | `phrase` | measures the distance to the phrase, steers to the bar (see below) |
 | 3 | `tempo` | tempo only, the phase is never nudged |
 
 Units that never line up (a 3/4 bar against a 4/4 bar) fall back to the beat, phrases that never line up to the bar.
 
-Phrases come in through `DjEngine::set_phrase(deck, Option<PhraseGrid>)`. Nothing calls it yet, so phrase mode locks to the bar today. Call it after `set_grid`: a new grid drops the phrase, which was counted on the old one.
+**Phrase mode sounds like bar mode today.** A playing deck is nudged by at most 5%, so closing 16 beats would take over two minutes, off the beat for most of it. `PhaseLock::error` therefore reports the distance to the phrase, while `PhaseLock::steerable` gives the nudge only the part inside the bar. A deck started on a phrase stays on it. Moving a deck to the phrase in one step belongs to the re-alignment of issue #313.
+
+The track loader gives each deck its phrases with its grid (`LibraryServices::phrase_for`, from the [structure analysis](../crates.md)), through `DjEngine::set_phrase(deck, Option<PhraseGrid>)`. Call it after `set_grid`: a new grid drops the phrase, which was counted on the old one. When only the structure is analysed again, the loader sets the phrase and leaves the grid, because a new grid makes a playing deck choose its tempo multiple again.
 
 ## Half and double tempo
 

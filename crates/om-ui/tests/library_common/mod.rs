@@ -10,16 +10,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use om_analysis::{
-    AnalysisContext, Analyzer, AnalyzerRegistry, AudioClip, BeatGridModel, BpmResult, KeyResult,
-    MusicalKey, WaveformData, WaveformLevel, WaveformPoint,
+    AnalysisContext, Analyzer, AnalyzerRegistry, AudioClip, BeatGridModel, BpmResult, ChangePoint,
+    KeyResult, MusicalKey, StructureResult, WaveformData, WaveformLevel, WaveformPoint,
 };
 use om_library::{Library, TrackRecord};
 use om_ui::library::{LibraryServices, Options};
 
 /// Analyser that returns the same payload for every clip.
 pub struct FixedAnalyzer {
-    id: String,
-    payload: String,
+    pub id: String,
+    pub version: i32,
+    pub payload: String,
 }
 
 impl Analyzer for FixedAnalyzer {
@@ -28,7 +29,7 @@ impl Analyzer for FixedAnalyzer {
     }
 
     fn version(&self) -> i32 {
-        1
+        self.version
     }
 
     fn analyze(&self, _clip: &AudioClip, _context: &dyn AnalysisContext) -> Option<String> {
@@ -71,12 +72,29 @@ pub fn bpm_json(bpm: f64) -> String {
     .to_json()
 }
 
-pub fn fake_analyzers() -> Arc<AnalyzerRegistry> {
-    registry_with_waveform(None)
+/// A structure that changes every eight bars from bar `first_bar` on the grid of [`bpm_json`] at
+/// 128 BPM, so its phrases are 32 beats from beat `4 * first_bar`.
+pub fn phrased_structure_json(first_bar: u32) -> String {
+    let bar_seconds = 4.0 * 60.0 / 128.0;
+    let changes = (0..5)
+        .map(|n| ChangePoint {
+            seconds: f64::from(first_bar + 8 * n) * bar_seconds,
+            strength: 0.5,
+        })
+        .collect();
+    StructureResult {
+        changes,
+        ..StructureResult::default()
+    }
+    .to_json()
 }
 
-/// The fake analysers, with `waveform` standing in for the fake waveform one when given.
-pub fn registry_with_waveform(waveform: Option<Arc<dyn Analyzer>>) -> Arc<AnalyzerRegistry> {
+pub fn fake_analyzers() -> Arc<AnalyzerRegistry> {
+    registry_with(None)
+}
+
+/// The fake analysers, with `real` standing in for the fake one of the same id when given.
+pub fn registry_with(real: Option<Arc<dyn Analyzer>>) -> Arc<AnalyzerRegistry> {
     let registry = AnalyzerRegistry::new();
     let key = KeyResult {
         key: MusicalKey::new(9, true), // A minor = 8A
@@ -91,13 +109,14 @@ pub fn registry_with_waveform(waveform: Option<Arc<dyn Analyzer>>) -> Arc<Analyz
         ("structure", "{}".to_owned()),
     ];
     for (id, payload) in analyzers {
-        if let (true, Some(real)) = (id == "waveform", &waveform) {
+        if let Some(real) = real.as_ref().filter(|r| r.id() == id) {
             registry.add(real.clone()).expect("unique ids");
             continue;
         }
         registry
             .add(Arc::new(FixedAnalyzer {
                 id: id.to_owned(),
+                version: 1,
                 payload,
             }))
             .expect("unique ids");

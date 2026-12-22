@@ -98,6 +98,11 @@ impl SyncDecision {
         self.lock
             .map_or(0.0, |l| l.error(self.leader_beat, self.follower_beat))
     }
+
+    /// The part of [`Self::error`] a playing deck is nudged by.
+    pub fn steerable_error(&self) -> f64 {
+        self.lock.map_or(0.0, |l| l.steerable(self.error()))
+    }
 }
 
 #[derive(Default)]
