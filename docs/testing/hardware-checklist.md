@@ -25,22 +25,22 @@ cargo build -p openmixer --features clap
 
 ## 1. Window and look (UI rewrite: #223, #229, #222 UI, CLAP panel)
 
-The window is the Tauri window with a Svelte front end; the GPUI window these checks were written for is gone, so some items below name features it had that Tauri lacks (settings tabs, library table, dialogs, toasts). Skip those until they are ported.
+The window is the Tauri window with a Svelte front end; the GPUI window these checks were written for is gone, so some items below name features it had that Tauri lacks (toasts, the loudness meter). Skip those until they are ported.
 
 - [ ] The window opens at the default size (1920x1080, shrunk to fit the display) and at the minimum, 1280x720 (`OPENMIXER_WINDOW=1280x720`), without clipping.
 - [ ] Capture the window (`import -silent`, ImageMagick) and compare it with `docs/screenshots/` (captured from the retired GPUI window, so layout differs). Look for: spacing, fonts, colours, dark and daylight themes, the settings tabs, the library table, dialogs.
-- [ ] Dark and daylight themes both apply to the buttons, inputs, table, tabs, dialogs and toasts (the component theme follows the om-ui tokens).
+- [ ] Dark and daylight themes both apply to the buttons, inputs, table, tabs and dialogs (the front end styles only from the `--om-*` theme variables).
 - [ ] Library: the track table scrolls smoothly with a large library, sort arrows show, row selection works, the sidebar tree selects folders and playlists.
 - [ ] Buttons fire on click release (this changed from press); a drag off the button cancels.
 - [ ] Keys: `/` focuses library search and does not type a slash; Escape clears it and returns focus; keys 1 to 8 trigger sampler pads only when no text field is focused, and type digits when the search box or a settings field is focused.
 - [ ] Dialogs: clear stem cache, reset mapping, and leave with unsaved mapping each ask before acting and Cancel does nothing.
-- [ ] Toasts: the mock-device banner and the settings status messages appear and dismiss.
+- [ ] Notices: the mock-device notice shows in the top bar, and the settings pages show their status messages.
 - [ ] Keyboard-only: Tab reaches every control in settings and the library; focus rings are visible.
 
 ## 2. Audio
 
 - [ ] The audio device list shows your real devices and playback works (no clicks, no xruns in the debug panel at the default buffer).
-- [ ] Real-time priority (Linux, on by default through the `realtime-dbus` feature; needs `libdbus-1-dev`): run the default build under a desktop with rtkit, and check that xruns drop under CPU load compared with a build without it (`cargo build -p openmixer --no-default-features --features gui`). Promotion has never been tried on a real desktop. See issue #244.
+- [ ] Real-time priority (Linux, on by default through the `realtime-dbus` feature; needs `libdbus-1-dev`): run the default build under a desktop with rtkit, and check that xruns drop under CPU load compared with a build without it (`cargo build -p openmixer --no-default-features --features gui-tauri`). Promotion has never been tried on a real desktop. See issue #244.
 - [ ] Varispeed (#241, sinc 128): play a tonal track at rates 0.9, 1.0 and 1.08 and compare by ear with the old build (`git checkout` the commit before #246). Listen for pre-ringing at the start and end of a track, aliasing above rate 1 on bright material, and clicks when changing rate, seeking, looping or loading. The last ~130 source frames of a track are known not to play.
 - [ ] Loop wrap at several rates is seamless; two decks at different rates stay in sync with sync on.
 - [ ] Sampler pads and stems: samples play at the right pitch and length (the resamplers were replaced with rubato). Check a 48 kHz sample on a 44.1 kHz device and the other way round.
@@ -58,11 +58,10 @@ The window is the Tauri window with a Svelte front end; the GPUI window these ch
 
 ## 4. Desktop integration (#229)
 
-- [ ] File pickers: the Browse buttons for watch folder, recording folder, library XML import and controller map open the system file dialog (portal on Wayland) and return the chosen path.
+- [ ] File pickers: the Browse buttons for the recording folder, the controller map (Mapping and MIDI pages), sampler pads and track loading open the system file dialog (`tauri-plugin-dialog`, portal on Wayland) and return the chosen path. Watch folders and library XML import have no Tauri UI yet.
 - [ ] Copy: the Copy button and Ctrl/Cmd+C copy the selected tracks; paste into a text editor to check the text.
-- [ ] System notifications appear when a recording stops and when the stem queue empties.
-- [ ] Media keys: play, pause and stop control the lead deck, and the desktop now-playing widget (MPRIS) shows title, artist and play state. With no session bus, the app still starts.
-- [ ] Windows and macOS (not built by CI): `souvlaki` and the media-key module were only compiled for those targets in isolation.
+- [ ] System notifications when a recording stops and when the stem queue empties: not ported to the Tauri window yet (no notification code in `om-ui-tauri`); check once ported.
+- [ ] Media keys and the desktop now-playing widget (MPRIS): not ported; `souvlaki` and the media-key module went with the GPUI window. Check once ported, on Linux, Windows and macOS.
 
 ## 5. CLAP plugin host (#225, ADR 0007)
 
