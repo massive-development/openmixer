@@ -251,7 +251,7 @@ fn a_ride_through_the_switching_point_never_flips_a_playing_deck() {
 }
 
 #[test]
-fn phrase_mode_lines_phrases_up_and_falls_back_to_the_bar() {
+fn phrase_mode_measures_the_phrase_and_steers_within_the_bar() {
     let sync = pair(120.0, 120.0, 0);
     sync.set_mode(SyncMode::Phrase);
     let mut sim = Sim::new();
@@ -265,8 +265,14 @@ fn phrase_mode_lines_phrases_up_and_falls_back_to_the_bar() {
     assert_eq!(sync.phase_error(&sim.decks, 1), 0.0, "one phrase: the bar");
     sync.set_phrase(1, phrase(4.0));
     assert!((sync.phase_error(&sim.decks, 1).abs() - 4.0).abs() < 1e-9);
-    sim.run(&sync, 90.0);
-    assert!(sync.phase_error(&sim.decks, 1).abs() < 0.03);
+    let matched = sim.decks[1].rate;
+    sim.run(&sync, 30.0);
+    assert_eq!(sim.decks[1].rate, matched, "a bar away: no slide");
+    assert!((sync.phase_error(&sim.decks, 1).abs() - 4.0).abs() < 0.03);
+    // Three tenths of a beat off the bar as well: only that part closes.
+    sim.decks[1].position += (0.3 * 60.0 / 120.0 * RATE) as i64;
+    sim.run(&sync, 60.0);
+    assert!((sync.phase_error(&sim.decks, 1).abs() - 4.0).abs() < 0.03);
     sync.set_grid(1, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
     assert_eq!(sync.phrase(1), None, "a new grid drops the old phrase");
 }

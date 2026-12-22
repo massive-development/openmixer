@@ -20,11 +20,11 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use om_analysis::{
-    hash_file_content, make_engine_grid, AnalysisService, Analyzer, AnalyzerRegistry, BpmResult,
-    FileClipSource, ResultCache, SqliteResultCache, StructureResult, WaveformData,
+    arrange, hash_file_content, make_engine_grid, AnalysisService, Analyzer, AnalyzerRegistry,
+    BpmResult, FileClipSource, ResultCache, SqliteResultCache, StructureResult, WaveformData,
     LEGACY_FORMAT_VERSION, LEGACY_STRUCTURE_VERSION, SPECTRAL_FORMAT_VERSION,
 };
-use om_engine::grid::BeatGrid;
+use om_engine::grid::{BeatGrid, PhraseGrid};
 use om_library::{
     core_migrations, Database, ImportReport, Library, LibraryError, LibraryImporterRegistry,
     MetadataReaderRegistry, OpenMode, PrepEntry, PrepOptions, PrepQueue, SearchEngine, TrackRecord,
@@ -408,6 +408,19 @@ impl LibraryServices {
             .cached(&hash, "structure")
             .and_then(|json| StructureResult::from_json(&json));
         current.or_else(|| self.legacy_structure(&hash))
+    }
+
+    /// Where the phrases of `track` fall on its analysed grid; `None` without a grid, or when the
+    /// music does not show them.
+    pub fn phrase_for(&self, track: &TrackRecord) -> Option<PhraseGrid> {
+        let bpm = BpmResult::from_json(&self.cached_analysis(track, "bpm")?)?;
+        let grid = make_engine_grid(&bpm.grid)?;
+        let structure = self.structure_for(track)?;
+        let found = arrange(&structure, Some(grid.as_ref()), bpm.grid.sample_rate()).phrase?;
+        Some(PhraseGrid {
+            first_beat: found.first_beat,
+            beats: found.beats,
+        })
     }
 
     /// Whether the cache holds only an older structure for `track`, so it should be analysed again.

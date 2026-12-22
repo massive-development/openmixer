@@ -29,6 +29,8 @@ pub struct PhaseLock {
     pub mode: SyncMode,
     /// The two decks line up every `unit` follower beats.
     pub unit: f64,
+    /// What a playing deck is steered by: the unit, but the bar under a phrase lock.
+    steer_unit: f64,
     /// The beat each deck counts its units from, on its own grid.
     leader_origin: f64,
     follower_origin: f64,
@@ -41,6 +43,12 @@ impl PhaseLock {
         let leader = (leader_beat - self.leader_origin) * self.factor;
         let follower = follower_beat - self.follower_origin;
         wrap_half((leader - follower) / self.unit) * self.unit
+    }
+
+    /// The part of `error` a playing deck may be nudged by. The nudge is small, so sliding whole
+    /// bars to a phrase would leave the deck off the beat for minutes.
+    pub fn steerable(&self, error: f64) -> f64 {
+        wrap_half(error / self.steer_unit) * self.steer_unit
     }
 }
 
@@ -63,10 +71,12 @@ pub(super) fn lock(
 }
 
 fn beat_lock(tempo: TempoMatch) -> PhaseLock {
+    // Every beat of the slower deck is on one of the faster deck's.
+    let unit = tempo.factor().min(1.0);
     PhaseLock {
         mode: SyncMode::Beat,
-        // Every beat of the slower deck is on one of the faster deck's.
-        unit: tempo.factor().min(1.0),
+        unit,
+        steer_unit: unit,
         leader_origin: 0.0,
         follower_origin: 0.0,
         factor: tempo.factor(),
@@ -79,6 +89,7 @@ fn bar_lock(tempo: TempoMatch, leader: Units, follower: Units) -> Option<PhaseLo
     Some(unit.map_or(beat, |unit| PhaseLock {
         mode: SyncMode::Bar,
         unit,
+        steer_unit: unit,
         ..beat
     }))
 }
@@ -89,6 +100,7 @@ fn phrase_lock(tempo: TempoMatch, leader: Units, follower: Units) -> Option<Phas
     Some(PhaseLock {
         mode: SyncMode::Phrase,
         unit: common_unit(f64::from(l.beats) * factor, f64::from(f.beats))?,
+        steer_unit: bar_lock(tempo, leader, follower)?.unit,
         leader_origin: l.first_beat,
         follower_origin: f.first_beat,
         factor,
@@ -167,6 +179,22 @@ mod tests {
         let double = lock(SyncMode::Phrase, TempoMatch::Double, l, f).expect("lock");
         assert_eq!(double.unit, 32.0);
         assert!(close(double.error(10.0, 4.0), 4.0));
+    }
+
+    #[test]
+    fn a_phrase_lock_steers_only_within_the_bar() {
+        let u = units(4.0, Some((0.0, 32)));
+        let phrase = lock(SyncMode::Phrase, TempoMatch::Same, u, u).expect("lock");
+        for (error, steered) in [(0.5, 0.5), (4.0, 0.0), (-8.25, -0.25), (13.0, 1.0)] {
+            assert!(close(phrase.steerable(error), steered), "{error}");
+        }
+        let half = lock(SyncMode::Phrase, TempoMatch::Half, u, u).expect("lock");
+        assert!(close(half.steerable(2.5), 0.5), "a leader bar is two beats");
+        let bar = lock(SyncMode::Bar, TempoMatch::Same, u, u).expect("lock");
+        assert!(
+            close(bar.steerable(1.5), 1.5),
+            "a bar lock closes all of it"
+        );
     }
 
     #[test]
