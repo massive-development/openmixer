@@ -7,6 +7,9 @@ use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::Reader;
 use std::path::Path;
 
+/// Why: the tree is dropped and walked recursively, so a hostile file must not set its depth.
+const MAX_DEPTH: usize = 256;
+
 /// One element of a parsed document.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct XmlElement {
@@ -153,8 +156,11 @@ fn element_from(start: &BytesStart<'_>) -> Result<XmlElement, ImportError> {
 }
 
 /// Adds a finished element to its parent. Only the first root element is kept; anything after
-/// it is ignored.
+/// it is ignored, and so is anything nested deeper than [`MAX_DEPTH`].
 fn attach(stack: &mut [XmlElement], root: &mut Option<XmlElement>, element: XmlElement) {
+    if stack.len() > MAX_DEPTH {
+        return;
+    }
     if let Some(parent) = stack.last_mut() {
         parent.children.push(element);
     } else if root.is_none() {

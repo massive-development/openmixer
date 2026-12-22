@@ -42,7 +42,8 @@ pub struct ImportedTrack {
     pub key: String,
     /// `record.path` is the decoded local path.
     pub record: TrackRecord,
-    /// 0 = unknown (the writer assumes 44100).
+    /// 0 = the source does not say; `import_library_file` then reads it from the audio file, and
+    /// the writer assumes 44100 when that fails too.
     pub sample_rate: f64,
     pub cues: Vec<ImportedCue>,
 }
