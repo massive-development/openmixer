@@ -94,12 +94,14 @@
         </button>
       </div>
     </div>
-    {#if tab === 'stems'}
-      <StemsPanel {deck} {stems} tint={ink?.cues[0] ?? null} {loaded} />
-    {:else}
-      <HotcuePads {deck} {controls} {info} {ink} {loaded} />
-    {/if}
-    <LoopRow {deck} {controls} {info} {frame} />
+    <div class="drawer" class:stems-open={tab === 'stems'}>
+      {#if tab === 'stems'}
+        <StemsPanel {deck} {stems} tint={ink?.cues[0] ?? null} {loaded} />
+      {:else}
+        <HotcuePads {deck} {controls} {info} {ink} {loaded} />
+      {/if}
+      <div class="loop-slot"><LoopRow {deck} {controls} {info} {frame} /></div>
+    </div>
     <Transport {deck} {controls} {frame} {mirrored} />
   </div>
 </div>
@@ -134,11 +136,23 @@
   .main {
     grid-area: main;
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    /* The column holds the panel's width: an auto one grows with the read-outs, and the pads and
+       the transport then run under the mixer. */
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
     gap: var(--om-gap);
     min-width: 0;
     min-height: 0;
     container-type: inline-size;
+  }
+
+  /* The open tab over the loop row. */
+  .drawer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: var(--om-gap);
+    min-height: 0;
   }
 
   .readouts {
@@ -170,6 +184,39 @@
   .mirrored .tabs {
     margin-left: 0;
     margin-right: auto;
+  }
+
+  /* Too narrow for the read-outs and the tabs side by side: the tabs take a row of their own. */
+  @container (max-width: 400px) {
+    .readouts {
+      flex-wrap: wrap;
+      row-gap: var(--om-inset-large);
+      margin-bottom: calc(var(--om-inner-gap) - var(--om-gap));
+      padding-bottom: var(--om-inset-large);
+    }
+
+    .drawer {
+      margin-bottom: calc(var(--om-inner-gap) - var(--om-gap));
+    }
+
+    .tabs,
+    .mirrored .tabs {
+      width: 100%;
+      margin: 0;
+    }
+
+    .tab {
+      flex: 1;
+    }
+
+    /* Four stem rows and the loops do not both fit; the loops are one tab away, on Cues. */
+    .stems-open {
+      grid-template-rows: minmax(0, 1fr);
+    }
+
+    .stems-open .loop-slot {
+      display: none;
+    }
   }
 
   .tab {
@@ -206,6 +253,8 @@
     font-size: var(--om-type-display);
     font-weight: 400;
     line-height: 1;
+    /* An empty deck's `--` would break between its dashes. */
+    white-space: nowrap;
   }
 
   .sub b {
