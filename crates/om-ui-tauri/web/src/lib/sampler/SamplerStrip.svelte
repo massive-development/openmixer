@@ -170,6 +170,8 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: var(--om-gap);
+    /* Why: the padding would otherwise be added to the height and cover the mixer headings. */
+    box-sizing: border-box;
     height: 100%;
     padding: var(--om-gap);
     border-top: var(--om-border-width) solid var(--om-border);
