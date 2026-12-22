@@ -5,6 +5,7 @@
 use crate::error::ImportError;
 use crate::file_url::file_url_to_path;
 use crate::import_model::{ImportReport, ImportedLibrary, ImportedPlaylist, ImportedTrack};
+use crate::import_source::ImportSource;
 use crate::library_importer::LibraryImporter;
 use crate::plist_reader::PlistDict;
 use crate::track_record::TrackRecord;
@@ -20,17 +21,18 @@ impl LibraryImporter for ItunesImporter {
         "iTunes / Music Library.xml"
     }
 
-    fn recognises(&self, root: &XmlElement) -> bool {
-        root_dict(root).is_some_and(|dict| PlistDict::new(dict).has("Tracks"))
+    fn recognises(&self, source: &ImportSource) -> bool {
+        let dict = source.xml().and_then(root_dict);
+        dict.is_some_and(|dict| PlistDict::new(dict).has("Tracks"))
     }
 
     fn parse(
         &self,
-        root: &XmlElement,
+        source: &ImportSource,
         out: &mut ImportedLibrary,
         report: &mut ImportReport,
     ) -> Result<(), ImportError> {
-        let dict = root_dict(root).ok_or(ImportError::Plist)?;
+        let dict = root_dict(source.require_xml()?).ok_or(ImportError::Plist)?;
         let top = PlistDict::new(dict);
         read_tracks(&top, out, report);
         let flat = read_playlists(&top);
