@@ -431,6 +431,18 @@ fn bad_markers_are_counted_and_good_ones_kept() {
     assert!(data.tracks[1].cues.is_empty());
 }
 
+#[test]
+fn a_tag_stuffed_with_markers_is_cut_short() {
+    let drive = Drive::with_files(&["a.mp3"]);
+    write_mp3_48k(&drive.music("a.mp3"));
+    let many: Vec<Vec<u8>> = (0..300).map(|i| cue(9, i, [0; 3], "")).collect();
+    tag_id3(
+        &drive.music("a.mp3"),
+        &[("Serato Markers2", &markers2(&many))],
+    );
+    assert_eq!(drive.parse().0.tracks[0].cues.len(), 256);
+}
+
 // ---- Crates ----
 
 fn outline(nodes: &[ImportedPlaylist]) -> String {
@@ -615,7 +627,8 @@ fn time_a_large_library() {
     save_tag(&first, &tag_of(TagType::Id3v2, &Tags::night_drive()));
     tag_id3(&first, &[("Serato Markers2", &sample_markers())]);
     for name in &refs[1..] {
-        fs::copy(&first, drive.music(name)).unwrap();
+        // Links, so the run needs no disk space for the audio.
+        fs::hard_link(&first, drive.music(name)).unwrap();
     }
     let db = drive.dir.path().join("library.db");
     let lib = Library::open(db.to_str().unwrap(), OpenMode::ReadWrite, core_migrations()).unwrap();

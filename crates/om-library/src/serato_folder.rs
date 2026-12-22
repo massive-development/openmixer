@@ -35,14 +35,17 @@ pub fn read_database_file(folder: &Path) -> Result<Vec<u8>, ImportError> {
 
 /// Fails for anything but a regular file up to the size cap.
 pub fn read_capped(path: &Path) -> std::io::Result<Vec<u8>> {
+    read_up_to(path, MAX_FILE_BYTES)
+}
+
+fn read_up_to(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     if !std::fs::metadata(path)?.is_file() {
         return Err(std::io::Error::other("not a regular file"));
     }
     let mut data = Vec::new();
-    let read = File::open(path)?
-        .take(MAX_FILE_BYTES + 1)
-        .read_to_end(&mut data)?;
-    if read as u64 > MAX_FILE_BYTES {
+    // One byte more than allowed, to tell a full file from a longer one.
+    let read = File::open(path)?.take(limit + 1).read_to_end(&mut data)?;
+    if read as u64 > limit {
         return Err(std::io::Error::other("file is too large"));
     }
     Ok(data)
@@ -73,4 +76,19 @@ fn name_is(path: &Path, name: &str) -> bool {
 fn entries(folder: &Path) -> impl Iterator<Item = PathBuf> {
     let listing = std::fs::read_dir(folder).ok().into_iter().flatten();
     listing.filter_map(|entry| Some(entry.ok()?.path()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_over_the_limit_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("crate");
+        std::fs::write(&file, b"12345").unwrap();
+        assert_eq!(read_up_to(&file, 5).unwrap(), b"12345");
+        assert!(read_up_to(&file, 4).is_err());
+        assert!(read_up_to(dir.path(), 5).is_err());
+    }
 }

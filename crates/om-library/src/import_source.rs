@@ -122,11 +122,11 @@ mod tests {
     }
 
     #[test]
-    fn a_huge_binary_file_is_not_read() {
+    fn a_binary_file_is_not_read_as_xml() {
         let (_dir, source) = source("database V2", b"vrsn");
         let file = File::options().write(true).open(source.path()).unwrap();
-        // Sparse: reading 1 TiB into memory would fail, so passing means it was not tried.
-        file.set_len(1 << 40).unwrap();
+        // Small enough to be harmless if read: that shows as an XML error instead of this one.
+        file.set_len(16 << 20).unwrap();
         assert!(source.xml().is_none());
         assert!(matches!(
             source.into_error(),
