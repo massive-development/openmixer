@@ -18,7 +18,7 @@ pub trait LibraryControl {
     /// Changes the time between automatic rescans of the running library. Libraries that cannot
     /// change it ignore the call; the new value then applies at the next start.
     fn set_scan_interval_minutes(&mut self, _minutes: i32) {}
-    /// Imports an iTunes or Rekordbox XML file; returns the one-line outcome for the page.
+    /// Imports an iTunes, Rekordbox, Traktor or VirtualDJ library file; returns the one-line outcome for the page.
     fn import_xml(&mut self, _xml: PathBuf) -> SettingsResult<String> {
         Err(SettingsError::ImportUnavailable)
     }
@@ -72,7 +72,7 @@ impl<'a> LibrarySettingsPage<'a> {
         self.library.rescan()
     }
 
-    /// Imports the iTunes or Rekordbox XML file at `xml` into the library.
+    /// Imports the iTunes, Rekordbox, Traktor or VirtualDJ library file at `xml` into the library.
     pub fn import_xml(&mut self, xml: PathBuf) -> SettingsResult<String> {
         self.require_available()?;
         self.library.import_xml(xml)
