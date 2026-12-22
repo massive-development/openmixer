@@ -257,3 +257,24 @@ impl AutomixLibrary for om_ui::library::hub::LibraryHub {
         (&mut self.services, &mut self.loader)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use om_analysis::{AnalysedBeatGrid, BeatGridModel};
+
+    #[test]
+    fn a_bar_line_reads_as_a_whole_beat_at_any_tempo() {
+        let rate = 44_100.0;
+        for bpm in [87.3, 123.45, 128.0, 173.9] {
+            let grid = AnalysedBeatGrid::new(BeatGridModel::constant(bpm, rate, 1234.5, 4));
+            for bar in 0..200 {
+                let beat = f64::from(bar) * 4.0;
+                let seconds = grid.frame_at_beat(beat) as f64 / rate;
+                assert_eq!(beat_at(seconds, rate, &grid), beat, "{bpm} BPM");
+            }
+            let between = grid.frame_at_beat(10.25) as f64 / rate;
+            assert!((beat_at(between, rate, &grid) - 10.25).abs() < 0.001);
+        }
+    }
+}

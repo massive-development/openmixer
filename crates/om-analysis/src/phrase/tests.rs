@@ -96,3 +96,10 @@ fn binomial_tail_matches_hand_values() {
     assert!((chance_of(4, 4, 0.5) - 0.0625).abs() < 1e-12);
     assert!((chance_of(3, 2, 0.25) - 0.156_25).abs() < 1e-12);
 }
+
+#[test]
+fn a_phrase_must_explain_most_of_the_change() {
+    // Six of ten on one line is no accident, but four strong changes contradict it.
+    let bars = [8, 16, 24, 32, 40, 48, 11, 21, 30, 45];
+    assert_eq!(phrase(&at_bars(&bars)), None);
+}

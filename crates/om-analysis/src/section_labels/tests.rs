@@ -212,3 +212,25 @@ fn one_heavy_part_does_not_turn_the_rest_into_breakdowns() {
         [MAIN, MAIN, MAIN, MAIN, MAIN]
     );
 }
+
+#[test]
+fn only_loud_sections_without_a_step_between_them_merge() {
+    let hop_seconds = 0.5;
+    let merged = |second: f32| {
+        let curve = EnergyCurve {
+            hop_seconds,
+            values: [[0.95; 16], [second; 16]].concat(),
+        };
+        let section = |start_seconds: f64, energy| Section {
+            start_seconds,
+            end_seconds: start_seconds + 8.0,
+            energy,
+            label: MAIN.to_owned(),
+        };
+        let mut sections = vec![section(0.0, 0.95), section(8.0, second)];
+        merge_alike(&mut sections, &curve, &curve);
+        sections.len()
+    };
+    assert_eq!(merged(0.93), 1, "under 1 dB apart");
+    assert_eq!(merged(0.83), 2, "nearly 5 dB apart");
+}

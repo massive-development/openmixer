@@ -330,3 +330,13 @@ fn a_version_one_payload_aligns_from_its_section_boundaries() {
     assert_eq!(arranged.phrase.map(|p| p.beats), Some(32));
     assert_eq!(bars_of(&arranged), [8.0, 24.0, 32.0, 48.0, 56.0]);
 }
+
+#[test]
+fn the_change_point_decides_the_bar_of_a_coarse_boundary() {
+    // The half-second boundary is nearer to bar 11, the change behind it to bar 10.
+    let arranged = on(&made_up(&[0.0, 10.55], &[10.4]), &grid_120());
+    assert_eq!(bars_of(&arranged), [10.0]);
+    // A change over a second away belongs to something else.
+    let arranged = on(&made_up(&[0.0, 10.55], &[9.9]), &grid_120());
+    assert_eq!(bars_of(&arranged), [11.0]);
+}
