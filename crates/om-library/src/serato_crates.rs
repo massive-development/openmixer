@@ -47,7 +47,7 @@ fn reject_crate(report: &mut ImportReport, name: &str, why: &str) {
     report.note(format!("skipped crate {name}: {why}"));
 }
 
-/// Their rule format has no public description, so a guess could give wrong playlists.
+/// No usable description of their rules was found, and a guess could give wrong playlists.
 fn note_smart_crates(folder: &Path, report: &mut ImportReport) {
     let count = files_in(folder, "SmartCrates", "scrate").len();
     if count > 0 {
