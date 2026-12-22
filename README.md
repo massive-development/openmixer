@@ -55,7 +55,7 @@ crates/
 ├── om-plugins/    Plugin API, C-ABI loading and CLAP hosting
 ├── om-ui/         UI logic without a window: themes, preferences, view models
 ├── om-ui-bridge/  Wire formats for the web front end
-├── om-ui-tauri/   Tauri v2 window and Svelte front end (the default window)
+├── om-ui-tauri/   Tauri v2 window and Svelte front end (the only window)
 ├── om-testing/    Shared test helpers
 └── openmixer/     Binary and composition root
 examples/          Example plugins (in-process, C-ABI, CLAP)
@@ -66,7 +66,7 @@ tools/             Packaging, UI drive and benchmark scripts
 
 ## Status
 
-Pre-release. On Linux the audio engine, analysis, library, MIDI mapping, plugins and the Tauri window's decks screen work and are tested headlessly. The interface and stem separation are still in progress, and nothing has yet been confirmed on real hardware or by ear. Built-in themes: Midnight Glass (default), Daylight Frost and Harbour Night.
+Pre-release. On Linux the audio engine, analysis, library, MIDI mapping, plugins and the Tauri window work and are tested headlessly. The interface and stem separation are still in progress, and nothing has yet been confirmed on real hardware or by ear. Built-in themes: Midnight (default), Daylight and Harbour.
 
 What is planned is in [ROADMAP.md](ROADMAP.md). Work that is built but not yet verified is tracked in [Known gaps](https://github.com/massive-development/openmixer/issues/283), and [docs/testing/hardware-checklist.md](docs/testing/hardware-checklist.md) lists what to check on a real device.
 

@@ -2,7 +2,7 @@
 
 This is the short, ordered version of the alpha gate in issue #128. Run it on a native Linux install with a real sound card and headphones or monitors, on the installed package or `cargo run --release -p openmixer`. Tick a box only after you saw or heard it. Write what you saw next to any failure and open an issue per failure. The longer checklist for optional features is [hardware-checklist.md](hardware-checklist.md).
 
-The Tauri window has the decks, mixer and meters, and Load by dialog or drop. It has the Automix bar and the Record button, and the stems and sampler; it has no library browser, MIDI or cue output yet (see "Known limits" in the release notes). The GPUI window that used to cover them was removed, so those gates (items 6 and 7) wait until the features are ported to the Tauri window; the last commit with GPUI is recorded in the Tauri parity notes.
+The Tauri window is the only window (the GPUI window was removed). It has the decks, mixer and meters, Load by dialog or drop, the library browser, the Automix bar and the Record button, the stems and sampler, and the settings pages, including the headphone cue output (Audio) and MIDI and Mapping. The loudness meter is not ported yet.
 
 Use scratch data so your own files stay untouched:
 
@@ -58,7 +58,7 @@ Stems are in each deck's Stems tab and the sampler is in the drawer; Automix and
 
 ## 7. Headphone cue and MIDI (#135, #146)
 
-- [ ] With two devices (once the cue output is in the Tauri window): the cue stream plays on the second device (it failed on WSLg).
+- [ ] With an output that has a second channel pair (Settings, Audio, Headphone cue output): the cue stream plays on that pair (it failed on WSLg).
 - [ ] With a class-compliant MIDI controller: it appears in the input list and the generic map moves the right controls.
 
 ## Report
