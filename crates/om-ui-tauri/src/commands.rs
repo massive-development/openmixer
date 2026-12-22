@@ -13,7 +13,7 @@ use crate::instruments::{Instruments, SamplerDto, StemAction, StemsDto};
 use crate::library::LibraryQueue;
 use crate::settings::{
     with_host, AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage,
-    AutomixChange, AutomixPage, RecordChange, RecordPage,
+    AutomixChange, AutomixPage, RecordChange, RecordPage, SyncChange, SyncPage,
 };
 use crate::stream::{PacketSink, StreamConfig};
 use crate::stream_slot::StreamSlot;
@@ -442,6 +442,18 @@ pub fn record_settings() -> Result<RecordPage, String> {
 #[tauri::command]
 pub fn record_change(change: RecordChange) -> Result<RecordPage, String> {
     with_host(|host| host.change_record(change))?
+}
+
+/// The Sync settings page as it stands.
+#[tauri::command]
+pub fn sync_settings() -> Result<SyncPage, String> {
+    with_host(|host| host.sync())
+}
+
+/// One edit of the Sync page: stored, pushed to the engine and saved.
+#[tauri::command]
+pub fn sync_change(change: SyncChange) -> Result<SyncPage, String> {
+    with_host(|host| host.change_sync(change))?
 }
 
 /// Runs `f` on the app's MIDI, mapping and plugins host.

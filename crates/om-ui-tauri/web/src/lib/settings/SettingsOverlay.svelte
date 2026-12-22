@@ -8,6 +8,7 @@
   import MidiPage from './MidiPage.svelte';
   import PluginsPage from './PluginsPage.svelte';
   import StemsPage from './StemsPage.svelte';
+  import SyncPage from './SyncPage.svelte';
 
   interface Props {
     onclose: () => void;
@@ -20,6 +21,7 @@
   const PAGES = [
     { id: 'audio', label: 'Audio' },
     { id: 'appearance', label: 'Appearance' },
+    { id: 'sync', label: 'Sync' },
     { id: 'automix', label: 'Automix' },
     { id: 'recording', label: 'Recording' },
     { id: 'midi', label: 'MIDI' },
@@ -57,7 +59,7 @@
         {/each}
       </nav>
       <section class="page">
-        {#if page === 'audio'}<AudioPage />{:else if page === 'appearance'}<AppearancePage />{:else if page === 'midi'}<MidiPage />{:else if page === 'mapping'}<MappingPage />{:else if page === 'plugins'}<PluginsPage />{:else if page === 'automix'}<AutomixPage />{:else if page === 'recording'}<RecordingPage />{:else if page === 'stems'}<StemsPage />{/if}
+        {#if page === 'audio'}<AudioPage />{:else if page === 'appearance'}<AppearancePage />{:else if page === 'midi'}<MidiPage />{:else if page === 'mapping'}<MappingPage />{:else if page === 'plugins'}<PluginsPage />{:else if page === 'automix'}<AutomixPage />{:else if page === 'recording'}<RecordingPage />{:else if page === 'stems'}<StemsPage />{:else if page === 'sync'}<SyncPage />{/if}
       </section>
     </div>
   </div>

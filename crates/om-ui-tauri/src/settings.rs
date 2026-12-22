@@ -207,6 +207,38 @@ pub enum RecordChange {
     StopOnLowDisk(bool),
 }
 
+/// One sync mode the Sync page offers: the stored id, its label and what it does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SyncModeChoice {
+    pub id: String,
+    pub label: String,
+    pub note: String,
+}
+
+/// One event sync can stay on across, and whether it does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KeepChoice {
+    pub id: String,
+    pub label: String,
+    pub on: bool,
+}
+
+/// The Sync page: the settings in use, which a MIDI map can change too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SyncPage {
+    pub mode: String,
+    pub modes: Vec<SyncModeChoice>,
+    pub keep: Vec<KeepChoice>,
+}
+
+/// One edit of the Sync page.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "field", content = "value", rename_all = "camelCase")]
+pub enum SyncChange {
+    Mode(String),
+    Keep { id: String, on: bool },
+}
+
 /// What the app offers the settings pages. The app's composition (library, plugins) cannot leave
 /// the thread that built it, so a host is not `Send`: [`run`](crate::run) keeps it on the main
 /// thread, where Tauri runs the synchronous commands, and nothing else reaches it.
@@ -241,6 +273,10 @@ pub trait SettingsHost {
     fn record(&self) -> RecordPage;
     /// Applies one edit (saved, and pushed to the recorder for the next recording).
     fn change_record(&self, change: RecordChange) -> Result<RecordPage, String>;
+    /// The Sync page as it stands.
+    fn sync(&self) -> SyncPage;
+    /// Applies one edit (saved, and pushed to the engine).
+    fn change_sync(&self, change: SyncChange) -> Result<SyncPage, String>;
 }
 
 #[cfg(test)]
@@ -314,6 +350,16 @@ mod tests {
             serde_json::from_str(r#"{"field":"stopOnLowDisk","value":false}"#).unwrap();
         assert_eq!(c, RecordChange::StopOnLowDisk(false));
         assert!(serde_json::from_str::<RecordChange>(r#"{"field":"bogus","value":1}"#).is_err());
+    }
+
+    #[test]
+    fn a_sync_change_reads_its_field_and_value() {
+        let c: SyncChange = serde_json::from_str(r#"{"field":"mode","value":"bar"}"#).unwrap();
+        assert_eq!(c, SyncChange::Mode("bar".into()));
+        let c: SyncChange =
+            serde_json::from_str(r#"{"field":"keep","value":{"id":"jump","on":false}}"#).unwrap();
+        let id = "jump".to_owned();
+        assert_eq!(c, SyncChange::Keep { id, on: false });
     }
 
     #[test]
