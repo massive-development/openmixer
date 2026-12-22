@@ -13,14 +13,17 @@ pub fn caption_text(readout: Readout, value: f64) -> String {
         .to_owned()
 }
 
-/// The name the front end formats `readout` by; `None` for a readout no slice knob uses, which
+/// The name the front end formats `readout` by; `None` for a readout no knob of the window uses, which
 /// the front end does not port.
 pub fn readout_name(readout: Readout) -> Option<&'static str> {
     match readout {
         Readout::Gain => Some("gain"),
         Readout::Decibels => Some("decibels"),
         Readout::Filter => Some("filter"),
-        Readout::Percent | Readout::Whole | Readout::Fixed2 | Readout::Rate => None,
+        Readout::Percent => Some("percent"),
+        Readout::Whole => Some("whole"),
+        Readout::Fixed2 => Some("fixed2"),
+        Readout::Rate => None,
     }
 }
 
@@ -40,10 +43,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_slice_readouts_have_names() {
+    fn only_the_window_knobs_readouts_have_names() {
         assert_eq!(readout_name(Readout::Gain), Some("gain"));
         assert_eq!(readout_name(Readout::Decibels), Some("decibels"));
         assert_eq!(readout_name(Readout::Filter), Some("filter"));
-        assert_eq!(readout_name(Readout::Percent), None);
+        assert_eq!(readout_name(Readout::Percent), Some("percent"));
+        assert_eq!(readout_name(Readout::Whole), Some("whole"));
+        assert_eq!(readout_name(Readout::Fixed2), Some("fixed2"));
+        assert_eq!(readout_name(Readout::Rate), None);
     }
 }

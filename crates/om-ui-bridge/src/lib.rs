@@ -6,6 +6,7 @@
 mod control;
 mod control_law;
 mod control_spec;
+mod fx;
 mod knob_text;
 mod peaks;
 mod snapshot_packet;
@@ -16,6 +17,7 @@ pub use control_law::{
     sampled_law, snap_spec, tick_specs, SnapSpec, TickSpec, TravelLaw, LAW_SAMPLES,
 };
 pub use control_spec::{slice_controls, ControlKind, ControlSpec};
+pub use fx::{fx_controls, fx_racks, FxKnobView, FxRackView, FxUnitView};
 pub use knob_text::{caption_text, readout_name};
 pub use peaks::{
     pack_peaks, peak_levels, PeakBlob, PeakLevel, BYTES_PER_POINT, FILL, MIN_HALF_PX,

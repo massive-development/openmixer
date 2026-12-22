@@ -3,7 +3,7 @@
  * the unit the label names (`om_ui_bridge::caption_text`). The control spec's `readout` says which
  * format a knob uses; `fixtures/ui-bridge/knob-text.txt` pins this port to the Rust one.
  */
-export type KnobReadout = 'gain' | 'decibels' | 'filter';
+export type KnobReadout = 'gain' | 'decibels' | 'filter' | 'percent' | 'whole' | 'fixed2';
 
 // `om_ui::format::EQ_KILL_DB` and its half-decibel margin: at or under this a band reads KILL.
 const KILL_AT_DB = -48 + 0.5;
@@ -14,7 +14,18 @@ const FILTER_OFF = 0.005;
 export function captionText(readout: KnobReadout, value: number): string {
   if (readout === 'gain') return value > 0 ? wholeDb(20 * Math.log10(value)) : '-inf';
   if (readout === 'decibels') return value <= KILL_AT_DB ? 'KILL' : wholeDb(value);
+  if (readout === 'percent') return `${roundHalfAway(value * 100)}%`;
+  if (readout === 'whole') return String(roundHalfAway(value));
+  if (readout === 'fixed2') return fixed2(value);
   return filterText(value);
+}
+
+// Rust's `{:.2}`: an exact half (only odd eighths are one) goes to the even digit, where `toFixed`
+// takes it up.
+function fixed2(value: number): string {
+  if (Math.abs(value * 8) % 2 !== 1) return value.toFixed(2);
+  const below = Math.floor(value * 100);
+  return ((below % 2 === 0 ? below : below + 1) / 100).toFixed(2);
 }
 
 // `format::whole_decibels` without its unit: a sign on positives, never `-0`.
@@ -37,7 +48,9 @@ function filterText(value: number): string {
 export function spokenText(readout: KnobReadout, value: number): string {
   if (readout === 'gain') return value > 0 ? spokenDb(20 * Math.log10(value)) : 'minus infinity';
   if (readout === 'decibels') return value <= KILL_AT_DB ? 'kill' : spokenDb(value);
-  return spokenFilter(value);
+  if (readout === 'filter') return spokenFilter(value);
+  if (readout === 'percent') return `${roundHalfAway(value * 100)} percent`;
+  return captionText(readout, value).replace(/^-/, 'minus ');
 }
 
 // Tenths of a decibel, the sign as a word; a value that rounds to zero carries none.
