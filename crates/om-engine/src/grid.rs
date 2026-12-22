@@ -14,6 +14,23 @@ pub trait BeatGrid: Send + Sync {
     fn frame_at_beat(&self, beat: f64) -> i64;
 }
 
+/// Where phrases fall on a deck's [`BeatGrid`]: one starts at beat `first_beat` and every `beats`
+/// beats before and after it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PhraseGrid {
+    /// Beat index on the deck's grid where a phrase starts.
+    pub first_beat: f64,
+    /// Beats per phrase.
+    pub beats: u32,
+}
+
+impl PhraseGrid {
+    /// False for values nothing can be lined up on (no length, a start that is not a number).
+    pub fn is_usable(&self) -> bool {
+        self.beats > 0 && self.first_beat.is_finite()
+    }
+}
+
 /// Constant-tempo grid. `first_beat_frame` is the source frame of beat 0 (may be negative or
 /// beyond the start of the track).
 #[derive(Debug, Clone, Copy, PartialEq)]

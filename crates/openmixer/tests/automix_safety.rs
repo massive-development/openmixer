@@ -254,3 +254,40 @@ fn the_controller_tick_path_takes_no_engine_or_audio_locks() {
         "the controller sources were not found ({checked} files)"
     );
 }
+
+/// Automatic leader choice must never take the lead from a running transition: automix's claim is an
+/// explicit choice, and the plan ends by handing the lead over.
+#[test]
+fn sync_never_moves_the_leader_during_a_transition() {
+    let mut rig = Rig::new(2, 64.0);
+    rig.load(0, 0);
+    rig.attach_host();
+    // The playing deck has its own sync on, so sync already leads from it by its own choice.
+    rig.set("deck.0.sync", 1.0);
+    rig.set("deck.0.play", 1.0);
+    rig.set("automix.enable", 1.0);
+    until_transitioning(&mut rig);
+    // The first plan steps, the claim among them, go out on the tick after the state changes.
+    rig.tick();
+    let mut ticks = 0;
+    while rig.automix.snapshot().state == AutomixState::Transitioning && ticks < 60 * 30 {
+        let (leader, explicit) = (
+            rig.engine.sync().leader(),
+            rig.engine.sync().is_leader_explicit(),
+        );
+        assert_eq!((leader, explicit), (Some(0), true), "tick {ticks}");
+        rig.tick();
+        ticks += 1;
+    }
+    assert!(ticks > 30, "the transition ran: {ticks} ticks");
+    for _ in 0..30 {
+        rig.tick();
+    }
+    let snap = rig.automix.snapshot();
+    assert!(snap.last_error.is_empty(), "{}", snap.last_error);
+    assert_eq!(
+        rig.engine.sync().leader(),
+        Some(1),
+        "handed to the new deck"
+    );
+}

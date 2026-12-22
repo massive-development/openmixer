@@ -1,14 +1,35 @@
 //! Beat sync: matches a follower deck's tempo to a leader and nudges its phase onto the leader's
-//! beat (or bar). `step` and `apply` run on a control timer (~20-50 Hz); setters may come from any
-//! non-audio thread (MIDI). Rates reach the audio thread through `Deck::set_rate`.
+//! beat, bar or phrase. `step` and `apply` run on a control timer (~20-50 Hz); setters may come
+//! from any non-audio thread (MIDI). Rates reach the audio thread through `Deck::set_rate`.
+//!
+//! Deciding and applying are apart. `state` keeps the books and answers "whom does this deck
+//! follow, at which tempo multiple, lined up on what" ([`SyncDecision`]) from `leader`, `tempo`,
+//! `phase` and `handling`; this file turns a decision into a rate and is the control surface.
+//!
 //! Params (`ParamId::Sync`): `leader` (deck index, <0 or out of range for none), `mode` (0 beat,
-//! 1 bar), `<deck>.sync` (>= 0.5 on).
+//! 1 bar, 2 phrase, 3 tempo only), `keep.pause | keep.jump | keep.load` (>= 0.5 on),
+//! `<deck>.sync` (>= 0.5 on).
 
-use crate::deck::Deck;
-use crate::grid::BeatGrid;
+mod handling;
+mod leader;
+mod phase;
+mod settings;
+mod state;
+mod tempo;
+#[cfg(test)]
+mod tests;
+
+pub use om_core::TempoMatch;
+pub use phase::PhaseLock;
+pub use settings::{KeepSync, SyncMode, SyncSettings};
+pub use state::SyncDecision;
+
+use crate::deck::{Deck, DeckTouches};
+use crate::grid::{BeatGrid, PhraseGrid};
 use om_core::param_id::SyncParam;
 use om_core::sync::LockExt;
 use om_core::{ParamId, ParamTarget, ParameterTarget};
+use state::State;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Fraction of rate used to close phase error.
@@ -36,26 +57,6 @@ impl Default for SyncDeckState {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum SyncMode {
-    #[default]
-    Beat,
-    Bar,
-}
-
-#[derive(Default)]
-struct Slot {
-    grid: Option<Arc<dyn BeatGrid>>,
-    enabled: bool,
-}
-
-#[derive(Default)]
-struct State {
-    slots: Vec<Slot>,
-    leader: Option<usize>,
-    mode: SyncMode,
-}
-
 pub struct Sync {
     state: Mutex<State>,
 }
@@ -63,11 +64,7 @@ pub struct Sync {
 impl Sync {
     pub fn new(num_decks: usize) -> Self {
         Self {
-            state: Mutex::new(State {
-                slots: (0..num_decks).map(|_| Slot::default()).collect(),
-                leader: None,
-                mode: SyncMode::Beat,
-            }),
+            state: Mutex::new(State::new(num_decks)),
         }
     }
 
@@ -75,26 +72,60 @@ impl Sync {
         self.state.lock_unpoisoned()
     }
 
-    /// Grids are shared with the analysis side. `None` removes the grid, so the deck cannot sync.
-    pub fn set_grid(&self, deck: usize, grid: Option<Arc<dyn BeatGrid>>) {
-        let mut st = self.lock();
-        if let Some(slot) = st.slots.get_mut(deck) {
-            slot.grid = grid;
+    /// Watches a deck's touches: without them sync cannot tell a jump or a new track from play.
+    pub(crate) fn watch(&self, deck: usize, touches: Arc<DeckTouches>) {
+        if let Some(slot) = self.lock().slots.get_mut(deck) {
+            slot.watch(touches);
         }
     }
 
-    /// Out-of-range indices clear the leader.
+    /// Grids are shared with the analysis side. `None` removes the grid, so the deck cannot sync.
+    /// Any new grid drops the phrase, which was counted on the old one: set the phrase after it.
+    pub fn set_grid(&self, deck: usize, grid: Option<Arc<dyn BeatGrid>>) {
+        if let Some(slot) = self.lock().slots.get_mut(deck) {
+            slot.set_grid(grid);
+        }
+    }
+
+    /// Where the phrases of `deck` fall on its grid; `None` when unknown (phrase lock then uses the
+    /// bar). Call it after [`Self::set_grid`].
+    pub fn set_phrase(&self, deck: usize, phrase: Option<PhraseGrid>) {
+        if let Some(slot) = self.lock().slots.get_mut(deck) {
+            slot.phrase = phrase;
+        }
+    }
+
+    pub fn phrase(&self, deck: usize) -> Option<PhraseGrid> {
+        self.lock().slots.get(deck).and_then(|s| s.phrase)
+    }
+
+    /// The explicit choice: this deck leads until it is released, another is picked, or its track
+    /// is replaced. `None` or an out-of-range index releases the leader, and the next step chooses
+    /// one if a deck wants sync.
     pub fn set_leader(&self, deck: Option<usize>) {
         let mut st = self.lock();
-        st.leader = deck.filter(|&d| d < st.slots.len());
+        let deck = deck.filter(|&d| d < st.slots.len());
+        if let Some(d) = deck {
+            // A load from just before the press must not end the choice made after it.
+            st.settle(d);
+        }
+        st.leader = deck;
+        st.pinned = deck.is_some();
+    }
+
+    /// Whether the leader was picked explicitly.
+    pub fn is_leader_explicit(&self) -> bool {
+        self.lock().pinned
     }
 
     /// Sets whether `deck` follows the leader. `false` when the engine has no such deck.
     pub fn set_enabled(&self, deck: usize, on: bool) -> bool {
         let mut st = self.lock();
+        // A jump from just before the press must not turn the sync set after it off again.
+        st.settle(deck);
         match st.slots.get_mut(deck) {
             Some(slot) => {
-                slot.enabled = on;
+                slot.set_enabled(on);
                 true
             }
             None => false,
@@ -102,7 +133,26 @@ impl Sync {
     }
 
     pub fn set_mode(&self, mode: SyncMode) {
-        self.lock().mode = mode;
+        self.lock().settings.mode = mode;
+    }
+
+    pub fn settings(&self) -> SyncSettings {
+        self.lock().settings
+    }
+
+    /// Applies stored settings. What happened before is judged by the old ones.
+    pub fn set_settings(&self, settings: SyncSettings) {
+        self.edit_keep(|keep| *keep = settings.keep);
+        self.set_mode(settings.mode);
+    }
+
+    /// Changes the keep-sync settings. What happened before the change is judged by the old ones.
+    pub fn edit_keep(&self, edit: impl FnOnce(&mut KeepSync)) {
+        let mut st = self.lock();
+        for deck in 0..st.slots.len() {
+            st.settle(deck);
+        }
+        edit(&mut st.settings.keep);
     }
 
     pub fn grid(&self, deck: usize) -> Option<Arc<dyn BeatGrid>> {
@@ -118,16 +168,26 @@ impl Sync {
     }
 
     pub fn mode(&self) -> SyncMode {
-        self.lock().mode
+        self.lock().settings.mode
     }
 
-    /// New rate per deck, only for synced followers that need a change.
+    /// Moves the sync clock, which times how long a deck counts as handled or stopped.
+    pub fn advance(&self, elapsed_seconds: f64) {
+        if elapsed_seconds.is_finite() {
+            self.lock().now += elapsed_seconds.max(0.0);
+        }
+    }
+
+    /// New rate per deck, only for synced followers that need a change. Also chooses the leader
+    /// when the user has not.
     pub fn step(&self, decks: &[SyncDeckState]) -> Vec<Option<f64>> {
-        let st = self.lock();
+        let mut st = self.lock();
+        st.observe(decks);
         (0..decks.len())
             .map(|d| {
-                let (leader, lg, fg) = sync_pair(&st, decks, d)?;
-                Some(follower_rate(&st, decks, leader, d, &lg, &fg))
+                let decision = st.decide(decks, d)?;
+                st.hold(d, &decision, decks[d].playing);
+                Some(follower_rate(&decision, decks[d].playing))
             })
             .collect()
     }
@@ -153,112 +213,50 @@ impl Sync {
         }
     }
 
-    /// Follower phase error against the leader, in beats (bar mode: up to half a bar). Zero when
-    /// the follower cannot sync.
+    /// What `follower` should do with the decks as they are; `None` when it cannot sync. Reads
+    /// only: the leader is the one the last step left.
+    pub fn decision(&self, decks: &[SyncDeckState], follower: usize) -> Option<SyncDecision> {
+        self.lock().decide(decks, follower)
+    }
+
+    /// Follower phase error against the leader, in follower beats (up to half the unit of the
+    /// lock). Zero when the follower cannot sync or only matches the tempo.
     pub fn phase_error(&self, decks: &[SyncDeckState], follower: usize) -> f64 {
-        let st = self.lock();
-        match sync_pair(&st, decks, follower) {
-            Some((leader, lg, fg)) => error_beats(&st, decks, leader, follower, &lg, &fg),
-            None => 0.0,
-        }
+        self.decision(decks, follower).map_or(0.0, |d| d.error())
     }
 }
 
-/// Leader index and both grids, when a follower can sync to the leader right now.
-type SyncPair = (usize, Arc<dyn BeatGrid>, Arc<dyn BeatGrid>);
-
-fn sync_pair(st: &State, decks: &[SyncDeckState], follower: usize) -> Option<SyncPair> {
-    let leader = st.leader?;
-    if follower == leader || follower >= st.slots.len() {
-        return None;
-    }
-    let count = decks.len().min(st.slots.len());
-    if follower >= count || leader >= count || !st.slots[follower].enabled {
-        return None;
-    }
-    let lg = st.slots[leader].grid.clone()?;
-    let fg = st.slots[follower].grid.clone()?;
-    let playing = decks[leader].playing;
-    (lg.bpm() > 0.0 && fg.bpm() > 0.0 && playing).then_some((leader, lg, fg))
-}
-
-/// Phase of a deck within the beat (or bar) unit, in [0, 1).
-fn phase_of(grid: &dyn BeatGrid, mode: SyncMode, deck: &SyncDeckState) -> f64 {
-    let unit = unit_for(grid, mode);
-    let beat = grid.beat_at_frame(deck.position) / unit;
-    beat - beat.floor()
-}
-
-fn unit_for(grid: &dyn BeatGrid, mode: SyncMode) -> f64 {
-    match mode {
-        SyncMode::Bar => f64::from(grid.beats_per_bar().max(1)),
-        SyncMode::Beat => 1.0,
-    }
-}
-
-/// Wraps to [-0.5, 0.5).
-fn wrap_half(x: f64) -> f64 {
-    x - (x + 0.5).floor()
-}
-
-fn error_beats(
-    st: &State,
-    decks: &[SyncDeckState],
-    leader: usize,
-    follower: usize,
-    lg: &Arc<dyn BeatGrid>,
-    fg: &Arc<dyn BeatGrid>,
-) -> f64 {
-    let unit = unit_for(fg.as_ref(), st.mode);
-    let lead_phase = phase_of(lg.as_ref(), st.mode, &decks[leader]);
-    let follow_phase = phase_of(fg.as_ref(), st.mode, &decks[follower]);
-    wrap_half(lead_phase - follow_phase) * unit
-}
-
-fn follower_rate(
-    st: &State,
-    decks: &[SyncDeckState],
-    leader: usize,
-    follower: usize,
-    lg: &Arc<dyn BeatGrid>,
-    fg: &Arc<dyn BeatGrid>,
-) -> f64 {
-    let ld = decks[leader];
-    let fd = decks[follower];
-    let base = ld.rate * lg.bpm() / fg.bpm();
-    if !fd.playing {
+/// Applies a decision: the matched tempo, plus a small nudge that closes the phase error.
+fn follower_rate(decision: &SyncDecision, playing: bool) -> f64 {
+    if !playing {
         // Phase is meaningless until the follower plays.
-        return base;
+        return decision.base_rate;
     }
-    let error = error_beats(st, decks, leader, follower, lg, fg);
+    let error = decision.error();
     let nudge = if error.abs() < DEADBAND {
         0.0
     } else {
         (PHASE_GAIN * error).clamp(-MAX_NUDGE, MAX_NUDGE)
     };
-    base * (1.0 + nudge)
+    decision.base_rate * (1.0 + nudge)
 }
 
 impl Sync {
-    /// Applies one sync parameter: `leader` (deck index; negative or out of range for none), `mode`
-    /// (>= 0.5 bar, else beat) and `<deck>.sync` (>= 0.5 on). Returns `false` for anything else.
+    /// Applies one sync parameter (see the module docs). Returns `false` for a deck the engine
+    /// does not have.
     pub fn set_sync_param(&self, p: &SyncParam, value: f64) -> bool {
+        let on = value >= 0.5;
         match p {
             SyncParam::Leader => {
                 let deck = usize::try_from(value as i64).ok();
                 self.set_leader(deck);
             }
-            SyncParam::Mode => {
-                self.set_mode(if value >= 0.5 {
-                    SyncMode::Bar
-                } else {
-                    SyncMode::Beat
-                });
-            }
+            SyncParam::Mode => self.set_mode(SyncMode::from_value(value)),
+            SyncParam::KeepOnPause => self.edit_keep(|k| k.on_pause = on),
+            SyncParam::KeepOnJump => self.edit_keep(|k| k.on_jump = on),
+            SyncParam::KeepOnLoad => self.edit_keep(|k| k.on_load = on),
             // A deck the engine does not have is not handled, as `deck.<d>.*` ids are not.
-            SyncParam::DeckEnabled(deck) => {
-                return self.set_enabled(usize::from(*deck), value >= 0.5)
-            }
+            SyncParam::DeckEnabled(deck) => return self.set_enabled(usize::from(*deck), on),
         }
         true
     }
@@ -274,185 +272,11 @@ impl ParamTarget for Sync {
 }
 
 impl ParameterTarget for Sync {
-    /// The id after `sync.`: "leader", "mode", "<deck>.sync".
+    /// The id after `sync.`: "leader", "mode", "keep.jump", "<deck>.sync".
     fn set_parameter(&self, id: &str, value: f64) -> bool {
         match id.parse::<SyncParam>() {
             Ok(p) => self.set_sync_param(&p, value),
             Err(_) => false,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::grid::FixedTempoGrid;
-
-    const RATE: f64 = 44_100.0;
-
-    /// Stands in for an analysis grid: 3 beats per bar, tempo from a table.
-    struct MockGrid {
-        bpm: f64,
-        origin: i64,
-    }
-
-    impl BeatGrid for MockGrid {
-        fn bpm(&self) -> f64 {
-            self.bpm
-        }
-        fn beats_per_bar(&self) -> i32 {
-            3
-        }
-        fn beat_at_frame(&self, f: i64) -> f64 {
-            (f - self.origin) as f64 * self.bpm / (60.0 * RATE)
-        }
-        fn frame_at_beat(&self, b: f64) -> i64 {
-            self.origin + (b * 60.0 * RATE / self.bpm).round() as i64
-        }
-    }
-
-    /// Advances two virtual decks the way the audio thread would and lets Sync steer the follower.
-    struct Sim {
-        decks: Vec<SyncDeckState>,
-    }
-
-    impl Sim {
-        fn new() -> Self {
-            Self {
-                decks: vec![
-                    SyncDeckState {
-                        position: 0,
-                        rate: 1.0,
-                        playing: true,
-                    },
-                    SyncDeckState {
-                        position: 0,
-                        rate: 1.0,
-                        playing: true,
-                    },
-                ],
-            }
-        }
-
-        fn run(&mut self, sync: &Sync, seconds: f64) {
-            let dt = 0.05;
-            let mut t = 0.0;
-            while t < seconds {
-                let rates = sync.step(&self.decks);
-                for (deck, rate) in self.decks.iter_mut().zip(rates) {
-                    if let Some(r) = rate {
-                        deck.rate = r;
-                    }
-                    deck.position += (deck.rate * RATE * dt) as i64;
-                }
-                t += dt;
-            }
-        }
-    }
-
-    fn grid(bpm: f64, origin: i64) -> Arc<dyn BeatGrid> {
-        Arc::new(MockGrid { bpm, origin })
-    }
-
-    #[test]
-    fn follower_converges_to_the_leaders_tempo_and_beat_phase() {
-        let sync = Sync::new(2);
-        sync.set_grid(0, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
-        sync.set_grid(1, Some(grid(126.0, 9000)));
-        sync.set_leader(Some(0));
-        sync.set_enabled(1, true);
-
-        let mut sim = Sim::new();
-        assert!(sync.phase_error(&sim.decks, 1).abs() > 0.05);
-        sim.run(&sync, 30.0);
-        assert!((sim.decks[1].rate - 120.0 / 126.0).abs() < 0.01);
-        assert!(sync.phase_error(&sim.decks, 1).abs() < 0.02);
-    }
-
-    #[test]
-    fn bar_mode_closes_whole_beat_offsets() {
-        let sync = Sync::new(2);
-        sync.set_grid(0, Some(grid(120.0, 0)));
-        sync.set_grid(1, Some(grid(120.0, 22_050))); // one beat off
-        sync.set_leader(Some(0));
-        sync.set_enabled(1, true);
-        sync.set_mode(SyncMode::Bar);
-
-        let mut sim = Sim::new();
-        assert!((sync.phase_error(&sim.decks, 1).abs() - 1.0).abs() < 1e-6);
-        sim.run(&sync, 40.0);
-        assert!(sync.phase_error(&sim.decks, 1).abs() < 0.03);
-    }
-
-    #[test]
-    fn nothing_changes_when_sync_cannot_apply() {
-        let sync = Sync::new(3);
-        let mut sim = Sim::new();
-        sim.decks.push(SyncDeckState::default());
-        sync.set_grid(0, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
-        sync.set_grid(1, Some(Arc::new(FixedTempoGrid::new(100.0, RATE, 0))));
-        sync.set_leader(Some(0));
-
-        assert!(sync.step(&sim.decks)[1].is_none(), "not enabled");
-        sync.set_enabled(1, true);
-        sync.set_enabled(0, true);
-        assert!(
-            sync.step(&sim.decks)[0].is_none(),
-            "leader never follows itself"
-        );
-        assert!(sync.step(&sim.decks)[1].is_some());
-        sim.decks[0].playing = false;
-        assert!(sync.step(&sim.decks)[1].is_none(), "leader stopped");
-        sim.decks[0].playing = true;
-        sync.set_grid(1, None);
-        assert!(sync.step(&sim.decks)[1].is_none(), "no grid");
-        assert_eq!(sync.phase_error(&sim.decks, 1), 0.0);
-        sync.set_enabled(7, true); // out of range ignored
-        assert!(!sync.is_enabled(7));
-    }
-
-    #[test]
-    fn a_stopped_follower_only_gets_the_tempo_match() {
-        let sync = Sync::new(2);
-        sync.set_grid(0, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
-        sync.set_grid(1, Some(Arc::new(FixedTempoGrid::new(100.0, RATE, 0))));
-        sync.set_leader(Some(0));
-        sync.set_enabled(1, true);
-        let mut sim = Sim::new();
-        sim.decks[1].playing = false;
-        sim.decks[1].position = 5000;
-        let rate = sync.step(&sim.decks)[1].expect("tempo match");
-        assert!((rate - 1.2).abs() < 1e-9);
-    }
-
-    #[test]
-    fn parameter_target_ids() {
-        let sync = Sync::new(2);
-        assert!(sync.set_parameter("leader", 0.0));
-        assert_eq!(sync.leader(), Some(0));
-        assert!(sync.set_parameter("1.sync", 1.0));
-        assert!(sync.is_enabled(1));
-        assert!(sync.set_parameter("1.sync", 0.0));
-        assert!(!sync.is_enabled(1));
-        assert!(sync.set_parameter("mode", 1.0));
-        assert_eq!(sync.mode(), SyncMode::Bar);
-        assert!(!sync.set_parameter("nope", 1.0));
-        assert!(!sync.set_parameter("x.sync", 1.0));
-    }
-
-    #[test]
-    fn deck_integration_sets_follower_rate_through_apply() {
-        let sync = Sync::new(2);
-        assert!(sync.set_parameter("leader", 0.0));
-        sync.set_grid(0, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
-        sync.set_grid(1, Some(Arc::new(FixedTempoGrid::new(96.0, RATE, 0))));
-        sync.set_enabled(1, true);
-        let (leader, _leader_audio) = Deck::new(1 << 12);
-        let (follower, _follower_audio) = Deck::new(1 << 12);
-        leader.play();
-        leader.set_rate(1.0);
-        sync.apply(&[Some(&leader), Some(&follower), None]);
-        assert!((follower.rate() - 1.25).abs() < 1e-9);
-        assert_eq!(leader.rate(), 1.0);
     }
 }

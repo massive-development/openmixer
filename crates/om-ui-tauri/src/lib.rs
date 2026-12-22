@@ -58,8 +58,9 @@ pub use library::{
 pub use live_dto::{reason_id, ChoiceDto, LiveDeckDto, LiveFactsDto, LiveReadyDto};
 pub use settings::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
-    AutomixPage, FormatChoice, LengthChoice, QueueSource, RecordChange, RecordPage, SettingsHost,
-    StemsPrefsChange, StemsPrefsPage, ThemeChoice,
+    AutomixPage, FormatChoice, KeepChoice, LengthChoice, QueueSource, RecordChange, RecordPage,
+    SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage,
+    ThemeChoice,
 };
 pub use smoke::{bench_timeout, SMOKE_TIMEOUT};
 pub use stream::{run_stream, spawn_stream, PacketSink, StreamConfig, STREAM_THREAD};
@@ -452,6 +453,8 @@ fn build_app(
             commands::automix_change,
             commands::record_settings,
             commands::record_change,
+            commands::sync_settings,
+            commands::sync_change,
             header::automix_playlists,
         ])
         .build(tauri::generate_context!())?;

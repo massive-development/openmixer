@@ -31,6 +31,7 @@ pub struct DeckControl {
 impl DeckControl {
     /// `index` is this deck's position in `sync` (its grid and leader slot).
     pub fn new(deck: Arc<Deck>, sync: Arc<Sync>, index: usize) -> Self {
+        sync.watch(index, deck.touches());
         Self {
             deck,
             sync,
@@ -84,7 +85,7 @@ impl DeckControl {
         };
         if let Some(resume) = resume {
             self.deck.exit_loop();
-            self.deck.seek(resume);
+            self.deck.resume_at(resume);
         }
     }
 

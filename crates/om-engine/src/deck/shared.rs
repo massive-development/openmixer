@@ -27,6 +27,7 @@ use super::prefetch::LoopPrefetch;
 use super::source::SourceReader;
 use super::stem_window::StemWindow;
 use super::stems::StemSource;
+use super::touches::DeckTouches;
 use om_core::atomic::AtomicF64;
 use om_core::LiveStemState;
 use om_dsp::StemMixerControl;
@@ -88,6 +89,8 @@ pub(super) struct Shared {
     /// Load id of the reader the last control ack belongs to (loop prefetch slots carry the same id).
     pub ack_load_id: AtomicU32,
 
+    /// What the user did to the deck, for sync. Never touched by the audio thread.
+    pub touches: Arc<DeckTouches>,
     pub loop_state: LoopState,
     pub prefetch: LoopPrefetch,
 
@@ -132,6 +135,7 @@ impl Shared {
             ring_req_base: AtomicU32::new(0),
             ring_req_target: AtomicI64::new(0),
             ack_load_id: AtomicU32::new(0),
+            touches: Arc::default(),
             loop_state: LoopState::default(),
             prefetch: LoopPrefetch::new(prefetch_frames),
             written_samples: AtomicU64::new(0),

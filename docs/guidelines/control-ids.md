@@ -9,6 +9,13 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 
 - Demo flags (`--demo-map`, `--demo-library`, `--demo-automix`, `--demo-record`) are listed in `openmixer::flags::DEMO_FLAGS`; `--demo-scene=NAME` takes a value, so `flags::demo_run` matches it by prefix instead. A demo run never writes the user's files: `composition::prefs_save_target` sends settings saves to `<scratch>/preferences.json` when `flags::demo_run` is true, and the recording and map paths also live in the scratch folder. Any new `--demo-*` flag must be added to `DEMO_FLAGS`, and its state must stay in memory or in the scratch folder. Covered by `openmixer/tests/demo_prefs.rs`.
 
+## Sync ids
+
+- `sync.mode`: 0 beat, 1 bar, 2 phrase, 3 tempo only. Saved maps use 0 and 1, so a new mode is only ever appended.
+- `sync.keep.pause | jump | load`: on from 0.5, on by default. Sync stays on when its deck is paused, jumps (seek or hot cue) or gets a new track.
+- `sync.leader` (deck index, negative for none) and `deck.<d>.sync.master` pick the leader explicitly. Without a pick, sync chooses one; see [sync](../features/sync.md).
+- A MIDI change of `sync.mode` or `sync.keep.*` lasts for the session; only the Sync settings page stores it.
+
 ## Plugin control targets
 
 - A plugin registers its target with the router (`register_target`, a string prefix). The router holds its reentrant gate across every target call, and registration and unregistration wait on the same gate. So a slow or blocking `set_parameter` stalls MIDI and UI dispatch for everything else. Do not block, wait on I/O or take a long lock in `set_parameter`; hand the work to a thread or queue and return `true` at once.

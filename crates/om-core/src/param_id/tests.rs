@@ -88,6 +88,9 @@ const GOLDEN: &[&str] = &[
     // Sync target
     "sync.leader",
     "sync.mode",
+    "sync.keep.pause",
+    "sync.keep.jump",
+    "sync.keep.load",
     "sync.0.sync",
     "sync.1.sync",
     "sync.3.sync",
@@ -184,6 +187,8 @@ const NEGATIVE: &[&str] = &[
     "fx.bus.fx0.mix",
     "sync",
     "sync.2",
+    "sync.keep",
+    "sync.keep.stop",
     "sync.4.sync",
     "sync.x.sync",
     "sync..sync",

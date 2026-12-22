@@ -3,20 +3,23 @@
 //! `apply_changes` does.
 
 use crate::gui_tauri_devices::Devices;
+use om_engine::{SyncMode, SyncSettings};
 use om_ui::preferences::RECORD_FORMATS;
 use om_ui::preferences::{
     valid_live_tier, valid_stem_device, AutomixPrefs, Preferences, MAX_BPM_GAP_PERCENT,
 };
 use om_ui::settings::{
-    length_label, stats_text, AppearanceSettingsPage, AudioSettingsModel, AudioSettingsPage,
-    AutomixSettingsPage, QueueChoice, RecordSettingsPage, SettingsResult, StemsSettingsPage,
-    LENGTH_CHOICES, RECORD_FORMAT_LABELS, STYLE_LABELS,
+    length_label, stats_text, sync_mode_label, sync_mode_note, AppearanceSettingsPage,
+    AudioSettingsModel, AudioSettingsPage, AutomixSettingsPage, KeepEvent, QueueChoice,
+    RecordSettingsPage, SettingsResult, StemsSettingsPage, LENGTH_CHOICES, RECORD_FORMAT_LABELS,
+    STYLE_LABELS, SYNC_MODE_ORDER,
 };
 use om_ui::theme::DensityChoice;
 use om_ui_tauri::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
-    AutomixPage, DevicesHost, FormatChoice, LengthChoice, QueueSource, RecordChange, RecordPage,
-    SettingsHost, StemsPrefsChange, StemsPrefsPage, ThemeChoice,
+    AutomixPage, DevicesHost, FormatChoice, KeepChoice, LengthChoice, QueueSource, RecordChange,
+    RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice,
+    SyncPage, ThemeChoice,
 };
 use openmixer::app_targets::AudioDeviceControl;
 use openmixer::audio_settings::SharedOutput;
@@ -336,6 +339,22 @@ impl SettingsHost for TauriSettings {
         Ok(record_page(&composition.prefs.record))
     }
 
+    fn sync(&self) -> SyncPage {
+        sync_page(&self.composition().engine.sync().settings())
+    }
+
+    fn change_sync(&self, change: SyncChange) -> Result<SyncPage, String> {
+        let mut composition = self.composition();
+        let mut settings = composition.engine.sync().settings();
+        edit_sync(&mut settings, &change)?;
+        composition.engine.sync().set_settings(settings);
+        if composition.prefs.sync != settings {
+            composition.prefs.sync = settings;
+            self.store.save_and_apply(&mut composition);
+        }
+        Ok(sync_page(&settings))
+    }
+
     fn change_audio(&self, change: AudioChange) -> Result<AudioPage, String> {
         self.edit(|page| match change {
             AudioChange::DeviceType(t) => page.set_device_type(&t),
@@ -398,6 +417,45 @@ fn queue_choice(q: &QueueSource) -> Result<QueueChoice, String> {
     }
 }
 
+/// Makes one Sync page edit; an unknown mode or event is refused and changes nothing.
+fn edit_sync(settings: &mut SyncSettings, change: &SyncChange) -> Result<(), String> {
+    match change {
+        SyncChange::Mode(id) => {
+            settings.mode =
+                SyncMode::from_id(id).ok_or_else(|| format!("unknown sync mode '{id}'"))?;
+        }
+        SyncChange::Keep { id, on } => {
+            KeepEvent::from_id(id)
+                .ok_or_else(|| format!("unknown sync setting '{id}'"))?
+                .set(settings, *on);
+        }
+    }
+    Ok(())
+}
+
+/// The Sync page's data for the settings in use.
+fn sync_page(s: &SyncSettings) -> SyncPage {
+    SyncPage {
+        mode: s.mode.id().to_owned(),
+        modes: SYNC_MODE_ORDER
+            .iter()
+            .map(|&mode| SyncModeChoice {
+                id: mode.id().to_owned(),
+                label: sync_mode_label(mode).to_owned(),
+                note: sync_mode_note(mode).to_owned(),
+            })
+            .collect(),
+        keep: KeepEvent::ALL
+            .iter()
+            .map(|event| KeepChoice {
+                id: event.id().to_owned(),
+                label: event.label().to_owned(),
+                on: event.is_kept(s),
+            })
+            .collect(),
+    }
+}
+
 /// The Recording page's data for the stored settings.
 fn record_page(r: &om_ui::preferences::RecordPrefs) -> RecordPage {
     RecordPage {
@@ -457,6 +515,25 @@ mod tests {
         assert_eq!(automix_page(&prefs).queue.kind, "search", "the search wins");
         assert_eq!(page.styles.len(), 6);
         assert_eq!(page.lengths[0].label, "Auto");
+    }
+
+    #[test]
+    fn a_sync_edit_changes_one_setting_and_an_unknown_one_none() {
+        let mut s = SyncSettings::default();
+        let keep = |id: &str| SyncChange::Keep {
+            id: id.to_owned(),
+            on: false,
+        };
+        edit_sync(&mut s, &SyncChange::Mode("phrase".into())).unwrap();
+        edit_sync(&mut s, &keep("jump")).unwrap();
+        let page = sync_page(&s);
+        assert_eq!(page.mode, "phrase");
+        let on: Vec<bool> = page.keep.iter().map(|k| k.on).collect();
+        assert_eq!(on, [true, false, true]);
+        let before = s;
+        assert!(edit_sync(&mut s, &SyncChange::Mode("warp".into())).is_err());
+        assert!(edit_sync(&mut s, &keep("reverse")).is_err());
+        assert_eq!(s, before);
     }
 
     #[test]
