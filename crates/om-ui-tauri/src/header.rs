@@ -1,6 +1,6 @@
-//! The top bar's Automix strip and Record button: what they show and what a press does. The
-//! view-models are om-ui's `AutomixBar` and `RecordBar` (the labels and the rules for which button
-//! is offered, tested there); this module turns them into what the front end draws, and carries
+//! The top bar's Automix strip, latency readout, loudness meter and Record button: what they show
+//! and what a press does. The view-models are om-ui's `AutomixBar`, `RecordBar` and `LoudnessView`
+//! (the labels and the rules for which button is offered, tested there); this module turns them into what the front end draws, and carries
 //! the presses back to the app through a [`HeaderHost`]. The host is built by the binary, which
 //! owns the automix service, the recorder and the preferences; its methods are called from Tauri's
 //! command threads and must not block on the audio thread or the library.
@@ -8,13 +8,15 @@
 use crate::commands::ShellState;
 use crate::settings::{with_host, AutomixChange};
 use om_core::{AutomixSnapshot, RecordSnapshot};
-use om_engine::DjEngine;
+use om_engine::{DjEngine, LoudnessReading};
 use om_ui::automix_bar::AutomixBar;
+use om_ui::labels::latency_text;
 use om_ui::library::hub::{SharedHub, SidebarLine};
 use om_ui::preferences::AutomixPrefs;
 use om_ui::record_bar::RecordBar;
-use om_ui::settings::{length_label, LENGTH_CHOICES};
+use om_ui::settings::{length_label, stats_text, AudioStats, LENGTH_CHOICES};
 use om_ui::sidebar::SidebarKind;
+use om_ui::widgets::loudness::LoudnessView;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use tauri::State;
@@ -40,7 +42,7 @@ impl AutomixAction {
     }
 }
 
-/// What the app gives the header: the two snapshots and the presses. The Off | On switch and the
+/// What the app gives the header: the snapshots and the presses. The Off | On switch and the
 /// length chip are edits of the Automix settings, so they go through the settings host (one copy
 /// of the preferences, whichever part edits it), not through here.
 pub trait HeaderHost: Send + Sync {
@@ -52,6 +54,12 @@ pub trait HeaderHost: Send + Sync {
     fn press_automix(&self, action: AutomixAction);
     /// The Record button and the `r` key: `record.toggle`.
     fn toggle_record(&self);
+    /// Latency and load of the open device; a zero sample rate when none is open.
+    fn audio(&self) -> AudioStats;
+    /// The master's loudness meter.
+    fn loudness(&self) -> LoudnessReading;
+    /// Starts the integrated loudness, the range and the true peak again.
+    fn reset_loudness(&self);
 }
 
 /// The Automix strip as the front end draws it.
@@ -99,12 +107,44 @@ pub struct RecordBarDto {
     pub error: String,
 }
 
-/// Both parts of the header, read together.
+/// The latency readout as the front end draws it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioBarDto {
+    /// `13 ms  0 dropouts`, or `No audio`.
+    pub label: String,
+    /// The full figures, for the tooltip.
+    pub detail: String,
+    /// Dropouts since the device was opened, or no device at all.
+    pub alert: bool,
+}
+
+/// The loudness meter as the front end draws it; levels are printed by the view-model.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoudnessDto {
+    /// 0 to 1 along the bars.
+    pub momentary_fill: f32,
+    pub short_term_fill: f32,
+    pub momentary: String,
+    pub short_term: String,
+    pub integrated: String,
+    pub range: String,
+    pub true_peak: String,
+    /// The true peak passed the EBU R128 limit since the last reset.
+    pub clipping: bool,
+    /// `12 frames dropped`; empty when none were.
+    pub warning: String,
+}
+
+/// The parts of the header, read together.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeaderState {
     pub automix: AutomixBarDto,
     pub record: RecordBarDto,
+    pub audio: AudioBarDto,
+    pub loudness: LoudnessDto,
 }
 
 /// The length a press of the chip steps to: the next larger choice, wrapping to the first.
@@ -153,12 +193,44 @@ pub fn record_dto(snapshot: &RecordSnapshot, error: &str) -> RecordBarDto {
     }
 }
 
+/// The latency readout for `stats`.
+pub fn audio_dto(stats: &AudioStats) -> AudioBarDto {
+    let open = stats.sample_rate > 0.0;
+    AudioBarDto {
+        label: if open {
+            latency_text(stats.output_path_ms(), stats.xrun_count)
+        } else {
+            "No audio".to_owned()
+        },
+        detail: stats_text(stats, ""),
+        alert: !open || stats.xrun_count > 0,
+    }
+}
+
+/// The loudness meter for `reading`.
+pub fn loudness_dto(reading: &LoudnessReading) -> LoudnessDto {
+    let view = LoudnessView::from_reading(reading);
+    LoudnessDto {
+        momentary_fill: view.momentary_fill,
+        short_term_fill: view.short_term_fill,
+        momentary: view.momentary_text,
+        short_term: view.short_term_text,
+        integrated: view.integrated_text,
+        range: view.range_text,
+        true_peak: view.true_peak_text,
+        clipping: view.clipping,
+        warning: view.warning.unwrap_or_default(),
+    }
+}
+
 /// The header as `host` has it now, with the stored Automix settings.
 pub fn state(host: &dyn HeaderHost, prefs: &AutomixPrefs) -> HeaderState {
     let (record, error) = host.record();
     HeaderState {
         automix: automix_dto(&host.automix(), prefs),
         record: record_dto(&record, &error),
+        audio: audio_dto(&host.audio()),
+        loudness: loudness_dto(&host.loudness()),
     }
 }
 
@@ -272,6 +344,13 @@ pub fn automix_press(action: AutomixAction, slot: State<'_, HeaderSlot>) -> Resu
 #[tauri::command]
 pub fn record_toggle(slot: State<'_, HeaderSlot>) -> Result<(), String> {
     slot.host()?.toggle_record();
+    Ok(())
+}
+
+/// The loudness panel's Reset button.
+#[tauri::command]
+pub fn loudness_reset(slot: State<'_, HeaderSlot>) -> Result<(), String> {
+    slot.host()?.reset_loudness();
     Ok(())
 }
 
@@ -411,13 +490,74 @@ mod tests {
     }
 
     #[test]
+    fn the_latency_readout_counts_the_block_and_flags_dropouts() {
+        let mut stats = AudioStats {
+            sample_rate: 48_000.0,
+            buffer_size: 480,
+            output_latency_ms: 3.0,
+            ..AudioStats::default()
+        };
+        let clean = audio_dto(&stats);
+        assert_eq!(clean.label, "13 ms  0 dropouts");
+        assert!(!clean.alert);
+        stats.xrun_count = 1;
+        let dropped = audio_dto(&stats);
+        assert_eq!(dropped.label, "13 ms  1 dropout");
+        assert!(dropped.alert && dropped.detail.contains("dropouts 1"));
+    }
+
+    #[test]
+    fn a_run_without_a_device_says_so() {
+        let dto = audio_dto(&AudioStats::default());
+        assert_eq!(dto.label, "No audio");
+        assert_eq!(dto.detail, "No audio device running");
+        assert!(dto.alert);
+    }
+
+    #[test]
+    fn the_loudness_meter_reads_silent_loud_and_dropped() {
+        let silent = loudness_dto(&LoudnessReading::SILENT);
+        assert_eq!(
+            (silent.momentary.as_str(), silent.momentary_fill),
+            ("—", 0.0)
+        );
+        assert!(!silent.clipping && silent.warning.is_empty());
+        let loud = loudness_dto(&LoudnessReading {
+            momentary_lufs: -9.04,
+            short_term_lufs: -18.0,
+            integrated_lufs: -10.0,
+            loudness_range_lu: 4.26,
+            true_peak_dbtp: [-3.0, 0.4],
+            dropped_frames: 2,
+            frames_measured: 48_000,
+        });
+        assert_eq!(loud.momentary, "-9.0");
+        assert_eq!(
+            (loud.short_term.as_str(), loud.short_term_fill),
+            ("-18.0", 0.5)
+        );
+        assert_eq!(
+            (loud.integrated.as_str(), loud.range.as_str()),
+            ("-10.0", "4.3")
+        );
+        assert_eq!(loud.true_peak, "0.4");
+        assert!(loud.clipping);
+        assert_eq!(loud.warning, "2 frames dropped");
+    }
+
+    #[test]
     fn the_state_serialises_in_camel_case() {
         let json = serde_json::to_string(&HeaderState {
             automix: automix_dto(&running(), &AutomixPrefs::default()),
             record: record_dto(&RecordSnapshot::default(), ""),
+            audio: audio_dto(&AudioStats::default()),
+            loudness: loudness_dto(&LoudnessReading::SILENT),
         })
         .unwrap();
         for key in [
+            "\"alert\"",
+            "\"shortTermFill\"",
+            "\"truePeak\"",
             "\"lengthBeats\"",
             "\"canSkip\"",
             "\"peakLeft\"",

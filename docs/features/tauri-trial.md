@@ -138,7 +138,8 @@ Nothing in the web window runs on the audio thread or waits on a plugin.
 | `sync_change` | `syncChange({ field, value })` | applies one edit (pushed to the engine, saved), returns the page |
 | `record_settings` | `recordSettings()` | the Recording page: folder, default folder, format choices, low-disk stop (`RecordPage`) |
 | `record_change` | `recordChange({ field, value })` | applies one edit (stored, pushed to the recorder for the next recording, saved), returns the page |
-| `header_state` | `headerState()` | the top bar's Automix strip and Record button, 10 Hz |
+| `header_state` | `headerState()` | the top bar's Automix strip, latency readout, loudness meter and Record button, 10 Hz |
+| `loudness_reset` | `loudnessReset()` | nothing; the integrated loudness, the range and the true peak start again |
 | `automix_enable`, `automix_length`, `automix_press`, `record_toggle` | `automixEnable(on)`, `automixLength(beats)`, `automixPress(action)`, `recordToggle()` | the strip's switch, length chip and Start/Skip/Cancel, and Record; the first two edit the Automix settings through the settings host |
 | `load_file` | `loadFile(deck, path)` | nothing (queued for the control thread); an error for an unknown deck |
 | `sampler_state` | `samplerState()` | `SamplerState`: the eight pads, the selected pad's caption and the ranges of its controls |
@@ -170,6 +171,8 @@ The window's capability (`capabilities/default.json`) grants `core:default`, `di
 - **Text only on change.** Read-outs go through `dom.ts` (`setText`, `setStyle`), which write only a changed value. Values that only assistive technology reads are paced: meters at most every 250 ms, the overview position once a second.
 - **Interaction.** Dragging a lane scrubs (sent as `deck<d>.seek`); the wheel zooms between 1 and 64 visible seconds (default 8). Clicking or dragging the overview seeks. Each lane also takes keys (see Accessibility): a key's seek goes through the same scrub hold and send as a drag's, and its zoom changes the same shared view.
 - **Top bar.** The mock-device notice (`run_config().banner`, the text of `om_ui::labels::Notice::Demo`, which points at the Settings button), centred, one line, `role="status"`, cut with an ellipsis; nothing when null. GPUI's rule (the removed `gui.rs`): every run here is on the mock device, and a demo run (`flags::demo_run`: `--demo-library`, `--demo-scene`, `--demo-map`, `--demo-automix`, `--demo-record`) shows none. A frame counter (`NN fps · N.NN ms`, drawn frames and mean work) shows only when `run_config().hud` is true (`--ui-bench` or `--debug-panel`); otherwise the ticker makes no counter window, so nothing is counted, formatted or written. It is hidden from assistive technology.
+- **Latency readout** (`lib/header/LatencyReadout.svelte`): `11 ms  0 dropouts`, the text of `om_ui::labels::latency_text`. The time is the block plus what the device adds (`AudioStats::output_path_ms`), because the device's own figure leaves the block out and can read 0. Dropouts are callbacks that ran over their budget. It turns to the warning colour after a dropout or when no device is open (`No audio`); the full figures are in its tooltip.
+- **Loudness meter** (`lib/header/LoudnessMeter.svelte`): the LUFS button shows the momentary loudness of the master and a lamp that lights when the true peak passed -1 dBTP or the meter lost frames. It opens a panel with the momentary and short-term bars, integrated loudness, range, true peak and Reset. The panel stays open until the button or Escape inside it closes it. The meter runs from the window's start.
 
 ## Front-end map
 

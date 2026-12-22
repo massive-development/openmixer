@@ -288,7 +288,7 @@ fn run_window(
         stage_fx(&engine);
     }
     install_header(HeaderParts {
-        host: Arc::new(header_host(&composition, &router)),
+        host: Arc::new(header_host(&composition, &router, &output)),
         tick: Some(automix_tick(&composition)),
     });
     let theme = shell_theme(&composition, engine.num_decks());
@@ -400,13 +400,18 @@ fn configure_stems(
 
 /// The header's host over the composition's automix and recorder. The stored Automix settings are
 /// pushed into the service first, as every start does.
-fn header_host(composition: &AppComposition, router: &Arc<ParameterRouter>) -> TauriHeader {
+fn header_host(
+    composition: &AppComposition,
+    router: &Arc<ParameterRouter>,
+    output: &SharedOutput,
+) -> TauriHeader {
     apply_automix_prefs(&composition.automix, &composition.prefs.automix, None);
     TauriHeader::new(
         Arc::clone(&composition.engine),
         Arc::clone(router),
         Arc::clone(&composition.automix),
         Arc::clone(&composition.record),
+        output.clone(),
     )
 }
 
