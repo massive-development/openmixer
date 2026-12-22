@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex};
 
 use om_analysis::{
     hash_file_content, make_engine_grid, AnalysisService, Analyzer, AnalyzerRegistry, BpmResult,
-    FileClipSource, ResultCache, SqliteResultCache, WaveformData, LEGACY_FORMAT_VERSION,
-    SPECTRAL_FORMAT_VERSION,
+    FileClipSource, ResultCache, SqliteResultCache, StructureResult, WaveformData,
+    LEGACY_FORMAT_VERSION, LEGACY_STRUCTURE_VERSION, SPECTRAL_FORMAT_VERSION,
 };
 use om_engine::grid::BeatGrid;
 use om_library::{
@@ -398,6 +398,31 @@ impl LibraryServices {
     /// `track`, when the analysis finished with the analyser version that is registered now.
     pub fn cached_analysis(&self, track: &TrackRecord, id: &str) -> Option<String> {
         self.cached(&track_hash(track), id)
+    }
+
+    /// The structure of `track`: the current analysis, else an older one until the track has been
+    /// analysed again. Its sections are not on the grid yet; see [`om_analysis::arrange`].
+    pub fn structure_for(&self, track: &TrackRecord) -> Option<StructureResult> {
+        let hash = track_hash(track);
+        let current = self
+            .cached(&hash, "structure")
+            .and_then(|json| StructureResult::from_json(&json));
+        current.or_else(|| self.legacy_structure(&hash))
+    }
+
+    /// Whether the cache holds only an older structure for `track`, so it should be analysed again.
+    pub fn structure_outdated(&self, track: &TrackRecord) -> bool {
+        let hash = track_hash(track);
+        self.analyzers.find("structure").is_some()
+            && self.cached(&hash, "structure").is_none()
+            && self.legacy_structure(&hash).is_some()
+    }
+
+    /// The structure an older version wrote; storing the current one replaces it.
+    fn legacy_structure(&self, hash: &str) -> Option<StructureResult> {
+        let cache = self.cache.as_ref()?;
+        let json = cache.find(hash, "structure", LEGACY_STRUCTURE_VERSION)?;
+        StructureResult::from_json(&json)
     }
 
     /// An older waveform shown while the current one rebuilds: format 2 with modelled band peaks,

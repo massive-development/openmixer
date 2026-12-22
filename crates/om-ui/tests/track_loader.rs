@@ -768,6 +768,58 @@ fn a_format_one_waveform_shows_a_silhouette_and_rebuilds_with_the_spectrum() {
     );
 }
 
+/// What the structure analyser's first version cached.
+const VERSION_ONE_STRUCTURE: &str = r#"{"version":1,"onsets":[],"energyHop":0.5,"energy":[],
+    "sections":[{"start":0,"end":1,"energy":0.3,"label":"intro"},
+                {"start":1,"end":2,"energy":0.9,"label":"main"}],"mixIn":1,"mixOut":2}"#;
+
+#[test]
+fn a_version_one_structure_serves_until_loading_the_track_renews_it() {
+    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_path = cache_dir.path().join("analysis.db");
+    let mut options = memory_options();
+    options.cache_path = cache_path.to_string_lossy().into_owned();
+    options.analyzers = Some(std::sync::Arc::new(om_analysis::AnalyzerRegistry::builtin()));
+    let mut rig = LoaderRig::with_options(options);
+    let id = rig.add_file("old.wav", "8A", true);
+    let hash = rig.loader_hash(id);
+    let track = rig.services.library().tracks().find_by_id(id);
+    let track = track.unwrap().unwrap();
+    assert!(!rig.services.structure_outdated(&track), "nothing cached");
+
+    // Everything but the structure is current, so only the old structure asks for a new analysis.
+    rig.services.prep_queue_mut().enqueue(id, true).unwrap();
+    assert!(wait_until(Duration::from_secs(20), DEFAULT_POLL, || {
+        !rig.services.pump()
+    }));
+    assert!(!rig.services.structure_outdated(&track), "just analysed");
+    let cache = om_analysis::SqliteResultCache::open(&cache_path.to_string_lossy()).unwrap();
+    assert!(om_analysis::ResultCache::store(
+        &cache,
+        &hash,
+        "structure",
+        om_analysis::LEGACY_STRUCTURE_VERSION,
+        VERSION_ONE_STRUCTURE
+    ));
+
+    assert!(rig.services.structure_outdated(&track));
+    let old = rig.services.structure_for(&track).expect("still readable");
+    assert_eq!(old.sections.len(), 2);
+    assert_eq!((old.mix_in_seconds, old.mix_out_seconds), (1.0, 2.0));
+
+    assert!(rig.load(0, id).is_ok());
+    assert!(
+        wait_until(Duration::from_secs(20), DEFAULT_POLL, || {
+            rig.services.pump();
+            rig.services.cached_analysis(&track, "structure").is_some()
+        }),
+        "loading the track analyses it again"
+    );
+    assert!(!rig.services.structure_outdated(&track));
+    let fresh = rig.services.structure_for(&track).expect("new structure");
+    assert_ne!(fresh, old);
+}
+
 /// Live stems the loader sees: a state the test sets, and every register and unregister.
 struct FakeLive {
     state: std::sync::Mutex<om_ui::stems::LiveStemsState>,

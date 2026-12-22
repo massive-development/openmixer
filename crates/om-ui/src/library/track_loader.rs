@@ -433,7 +433,8 @@ impl TrackLoader {
         slot.stem_note = None;
         apply(engine, slot, deck, track, &found);
         self.auto_load_stems(engine, services.library(), deck, track);
-        if !found.analysed {
+        // An outdated structure still serves automix, so the deck does not wait for the new one.
+        if !found.analysed || services.structure_outdated(track) {
             services.prep_queue_mut().enqueue(track.id, true)?;
         }
         Ok(())
