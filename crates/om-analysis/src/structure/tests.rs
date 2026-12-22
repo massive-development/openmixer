@@ -81,7 +81,7 @@ fn finds_sections_and_mix_points() {
         (0.0, "intro"),
         (16.0, "main"),
         (48.0, "breakdown"),
-        (64.0, "main"),
+        (64.0, "drop"),
         (96.0, "outro"),
     ];
     assert_eq!(result.sections.len(), expected.len());
@@ -131,5 +131,63 @@ fn payload_round_trips() {
     assert_eq!(parsed.sections[2].label, "breakdown");
     assert_eq!(parsed.energy.values.len(), 224);
     assert!((parsed.mix_out_seconds - 96.0).abs() <= 1.0);
+    assert_eq!(parsed.changes.len(), 4, "{:?}", parsed.changes);
+    assert!((parsed.changes[0].seconds - 16.0).abs() <= 0.5);
+    assert!(parsed.changes[0].strength > 0.4);
     assert!(StructureResult::from_json("[]").is_none());
+}
+
+/// What a version 1 analyser wrote.
+const VERSION_ONE: &str = r#"{"version":1,"onsets":[0.5],"energyHop":0.5,"energy":[0.3,0.9],
+    "sections":[{"start":0,"end":16,"energy":0.25,"label":"intro"},
+                {"start":16,"end":48,"energy":0.75,"label":"main"}],
+    "mixIn":16,"mixOut":48}"#;
+
+#[test]
+fn a_version_one_payload_reads_as_it_did() {
+    let old = StructureResult::from_json(VERSION_ONE).expect("version 1 is readable");
+    assert_eq!(old.sections.len(), 2);
+    assert_eq!(old.sections[1].label, "main");
+    assert_eq!(old.sections[1].energy, 0.75);
+    assert_eq!((old.mix_in_seconds, old.mix_out_seconds), (16.0, 48.0));
+    assert!(old.changes.is_empty());
+}
+
+#[test]
+fn unknown_versions_are_refused() {
+    for version in ["0", "3", "-1", "\"2\""] {
+        let json = VERSION_ONE.replacen("1", version, 1);
+        assert!(StructureResult::from_json(&json).is_none(), "{version}");
+    }
+}
+
+#[test]
+fn an_old_cache_entry_is_analysed_again_and_replaced() {
+    use crate::{
+        AnalysisService, AnalyzerRegistry, JobStatus, MemoryClipSource, ResultCache,
+        SqliteResultCache,
+    };
+    use std::sync::Arc;
+    let cache = Arc::new(SqliteResultCache::open(":memory:").expect("cache"));
+    let clip = click_track(BPM, 20.0, 0.0, 0, 4, RATE);
+    let hash = crate::hash_clip(&clip);
+    assert!(cache.store(&hash, "structure", LEGACY_STRUCTURE_VERSION, VERSION_ONE));
+    let service = AnalysisService::new(
+        Arc::new(AnalyzerRegistry::builtin()),
+        Some(cache.clone() as Arc<dyn ResultCache>),
+        1,
+    );
+    let job = service.submit(
+        Some(Box::new(MemoryClipSource::new(clip, "clip"))),
+        vec!["structure".into()],
+        None,
+    );
+    assert!(job.wait_until_finished(std::time::Duration::from_secs(30)));
+    assert_eq!(job.status(), JobStatus::Done);
+    let stored = cache.find(&hash, "structure", FORMAT_VERSION);
+    let fresh = StructureResult::from_json(&stored.expect("re-analysed")).expect("parses");
+    assert_eq!(fresh.sections.len(), 1);
+    assert!(cache
+        .find(&hash, "structure", LEGACY_STRUCTURE_VERSION)
+        .is_none());
 }
