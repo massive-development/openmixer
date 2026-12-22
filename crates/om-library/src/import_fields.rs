@@ -7,6 +7,8 @@ use crate::xml::XmlElement;
 /// One week. Longer than any track, and small enough to stay exact as sample frames.
 const MAX_SECONDS: f64 = 604_800.0;
 const BPM_RANGE: std::ops::RangeInclusive<f64> = 10.0..=1000.0;
+/// 9999-12-31; later timestamps are junk and would overflow date maths elsewhere.
+const MAX_UNIX_SECONDS: i64 = 253_402_300_799;
 const MAX_YEAR: i64 = 9999;
 const MAX_STARS: i64 = 5;
 
@@ -52,6 +54,13 @@ pub fn plausible_year(value: i64) -> i32 {
 
 pub fn clamp_stars(value: i64) -> i32 {
     value.clamp(0, MAX_STARS) as i32
+}
+
+/// Unix seconds as milliseconds; `None` when missing, zero or out of range.
+pub fn unix_ms(e: &XmlElement, name: &str) -> Option<i64> {
+    integer(e, name)
+        .filter(|s| (1..=MAX_UNIX_SECONDS).contains(s))
+        .map(|s| s * 1000)
 }
 
 /// 0-based hotcue pad from a source pad number whose first pad is `first`; -1 (no pad) when it is
@@ -100,6 +109,11 @@ mod tests {
         assert_eq!(count(&with_value("99999999999"), "v"), i32::MAX);
         assert_eq!(plausible_year(-1), 0);
         assert_eq!(plausible_year(2_000_000), 0);
+        assert_eq!(unix_ms(&with_value("9223372036854775807"), "v"), None);
+        assert_eq!(
+            unix_ms(&with_value("1583298367"), "v"),
+            Some(1_583_298_367_000)
+        );
     }
 
     #[test]

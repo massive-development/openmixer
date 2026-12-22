@@ -7,6 +7,7 @@ use crate::import_model::{ImportReport, ImportedLibrary};
 use crate::itunes_importer::ItunesImporter;
 use crate::rekordbox_importer::RekordboxImporter;
 use crate::traktor_importer::TraktorImporter;
+use crate::virtualdj_importer::VirtualDjImporter;
 use crate::xml::XmlElement;
 use std::sync::Arc;
 
@@ -36,12 +37,13 @@ impl LibraryImporterRegistry {
         Self::default()
     }
 
-    /// Registry preloaded with the iTunes/Music, Rekordbox and Traktor importers.
+    /// Registry preloaded with the iTunes/Music, Rekordbox, Traktor and VirtualDJ importers.
     pub fn with_defaults() -> Self {
         let mut registry = Self::new();
         registry.add(Arc::new(ItunesImporter));
         registry.add(Arc::new(RekordboxImporter));
         registry.add(Arc::new(TraktorImporter));
+        registry.add(Arc::new(VirtualDjImporter));
         registry
     }
 

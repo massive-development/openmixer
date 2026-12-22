@@ -1,16 +1,18 @@
-//! Traktor importer: exact field, cue and playlist values, re-import and junk input.
+//! Traktor and VirtualDJ importers: exact field, cue and playlist values, re-import and junk input.
 //! Fixtures are read from fixtures/import at the workspace root.
 
 use om_library::{
     core_migrations, import_library_file, parse_xml, read_xml_file, CueKind, ImportReport,
     ImportWriter, ImportedCue, ImportedLibrary, ItunesImporter, Library, LibraryImporter,
     LibraryImporterRegistry, OpenMode, RekordboxImporter, TrackRecord, TraktorImporter,
-    FIRST_MEMORY_SLOT,
+    VirtualDjImporter, FIRST_MEMORY_SLOT,
 };
 use std::path::{Path, PathBuf};
 
 const TRAKTOR: &str = "traktor_small.nml";
+const VIRTUALDJ: &str = "virtualdj_small.xml";
 const GLASS: &str = "/Users/dj/Music/Glass Harbour.wav";
+const COMET: &str = "/music/Techno/Slow Comet.flac";
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -123,9 +125,18 @@ fn assert_reimport_adds_nothing(name: &str) {
 
 #[test]
 fn each_document_is_claimed_by_exactly_one_importer() {
-    let importers: [&dyn LibraryImporter; 3] =
-        [&ItunesImporter, &RekordboxImporter, &TraktorImporter];
-    let documents = ["itunes_small.xml", "rekordbox_small.xml", TRAKTOR];
+    let importers: [&dyn LibraryImporter; 4] = [
+        &ItunesImporter,
+        &RekordboxImporter,
+        &TraktorImporter,
+        &VirtualDjImporter,
+    ];
+    let documents = [
+        "itunes_small.xml",
+        "rekordbox_small.xml",
+        TRAKTOR,
+        VIRTUALDJ,
+    ];
     for (d, document) in documents.iter().enumerate() {
         let root = read_xml_file(&fixture(document)).unwrap();
         for (i, importer) in importers.iter().enumerate() {
@@ -246,4 +257,86 @@ fn traktor_very_deep_folders_are_cut_and_siblings_survive() {
     let mut written = ImportReport::default();
     ImportWriter::new(&lib, &mut written).write(&data).unwrap();
     assert_eq!(written.playlists_created, 65); // 64 folders and "After"
+}
+
+#[test]
+fn virtualdj_track_fields() {
+    let (data, report) = parse(&VirtualDjImporter, VIRTUALDJ);
+    assert_eq!(data.tracks.len(), 2);
+    assert_eq!(report.tracks_skipped, 3); // stream, drive-relative path, no path
+    let want = TrackRecord {
+        path: native(COMET),
+        title: "Slow Comet".into(),
+        artist: "Fixture Artist".into(),
+        album: "Fixture EP".into(),
+        genre: "Techno".into(),
+        comment: "warm & slow".into(),
+        year: 2021,
+        duration_sec: 300.25,
+        bpm: Some(128.0), // 60 / 0.46875
+        key: "Am".into(),
+        camelot: "8A".into(),
+        rating: 4,
+        play_count: 7,
+        date_added_ms: 1_583_298_367_000,
+        last_played_ms: Some(1_583_384_767_000),
+        ..TrackRecord::default()
+    };
+    assert_eq!(data.tracks[0].record, want);
+    assert!(data.playlists.is_empty());
+}
+
+#[test]
+fn virtualdj_cues_and_loops() {
+    let (data, _) = parse(&VirtualDjImporter, VIRTUALDJ);
+    let want = vec![
+        cue(0, 0.0, "Start", 0), // no Pos means 0
+        cue(2, 32.5, "Drop", 0xffff_0000),
+        cue(-1, 64.0, "Ninth", 0),
+        saved_loop(1, 96.0, 99.75, "Eight Beats", 0xff00_0080), // 8 beats at 128 BPM
+        saved_loop(2, 120.0, 124.5, "", 0),
+    ];
+    assert_eq!(data.tracks[0].cues, want);
+}
+
+#[test]
+fn virtualdj_junk_is_counted_and_the_rest_survives() {
+    let (data, report) = parse(&VirtualDjImporter, VIRTUALDJ);
+    let bad = &data.tracks[1];
+    assert_eq!(bad.record.path, native("D:/Music/Copper Tide.mp3"));
+    assert_eq!(report.errors, 7);
+    assert_eq!(bad.cues, vec![cue(-1, 12.5, "Good", 0)]);
+    assert_eq!(bad.record.key, "Am"); // Scan key 8A, no tag key
+    assert_eq!(bad.record.bpm, None);
+    assert_eq!(bad.record.rating, 5);
+    assert_eq!(bad.record.year, 0);
+    assert_eq!(bad.record.duration_sec, 0.0);
+    assert_eq!(bad.record.play_count, i32::MAX);
+    assert_eq!(bad.record.date_added_ms, 0);
+    assert_eq!(bad.record.last_played_ms, None);
+}
+
+#[test]
+fn virtualdj_import_writes_cues_and_loops() {
+    let lib = memory_library();
+    let report = import(&lib, VIRTUALDJ);
+    assert_eq!(report.tracks_added, 2);
+    assert_eq!(report.cues_imported, 6);
+    let id = stored(&lib, COMET).id;
+    let want = vec![
+        (0, 0, "Start".to_owned(), 0),
+        (2, 1_433_250, "Drop".to_owned(), 0xffff_0000),
+        (FIRST_MEMORY_SLOT, 2_822_400, "Ninth".to_owned(), 0),
+    ];
+    assert_eq!(stored_cues(&lib, id), want);
+    let want = vec![
+        (1, 4_233_600, 4_398_975, "Eight Beats".to_owned()),
+        (2, 5_292_000, 5_490_450, String::new()),
+    ];
+    assert_eq!(stored_loops(&lib, id), want);
+}
+
+#[test]
+fn virtualdj_reimport_adds_nothing() {
+    assert_reimport_adds_nothing(VIRTUALDJ);
 }
