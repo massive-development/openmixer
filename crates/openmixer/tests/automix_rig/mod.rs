@@ -55,6 +55,22 @@ impl Analyzer for FixedAnalyzer {
 /// Analysers that give every track a 120 BPM grid, a key, a waveform and a structure with an
 /// intro, a main part and an outro (mix-in at the start of the main part).
 fn analyzers(seconds: f64) -> Arc<AnalyzerRegistry> {
+    analyzers_with(three_part_structure(seconds))
+}
+
+fn three_part_structure(seconds: f64) -> String {
+    let third = seconds / 3.0;
+    format!(
+        r#"{{"version":1,"onsets":[],"energyHop":0.5,"energy":[],"sections":[
+            {{"start":0,"end":{third},"energy":0.3,"label":"intro"}},
+            {{"start":{third},"end":{two},"energy":0.9,"label":"main"}},
+            {{"start":{two},"end":{seconds},"energy":0.4,"label":"outro"}}],
+            "mixIn":{third},"mixOut":{two}}}"#,
+        two = 2.0 * third
+    )
+}
+
+fn analyzers_with(structure: String) -> Arc<AnalyzerRegistry> {
     let registry = AnalyzerRegistry::new();
     let key = KeyResult {
         key: MusicalKey::new(9, true),
@@ -68,15 +84,6 @@ fn analyzers(seconds: f64) -> Arc<AnalyzerRegistry> {
         grid: BeatGridModel::constant(BPM, f64::from(RATE), 0.0, 4),
     }
     .to_json();
-    let third = seconds / 3.0;
-    let structure = format!(
-        r#"{{"version":1,"onsets":[],"energyHop":0.5,"energy":[],"sections":[
-            {{"start":0,"end":{third},"energy":0.3,"label":"intro"}},
-            {{"start":{third},"end":{two},"energy":0.9,"label":"main"}},
-            {{"start":{two},"end":{seconds},"energy":0.4,"label":"outro"}}],
-            "mixIn":{third},"mixOut":{two}}}"#,
-        two = 2.0 * third
-    );
     let analysers: [(&'static str, String); 4] = [
         ("bpm", bpm),
         ("key", key.to_json()),
@@ -141,9 +148,18 @@ pub struct Rig {
 impl Rig {
     /// A rig with `count` tracks of `seconds` each, all analysed, in a playlist in that order.
     pub fn new(count: usize, seconds: f64) -> Self {
+        Self::with_analyzers(count, seconds, analyzers(seconds))
+    }
+
+    /// [`Rig::new`] with this structure payload for every track.
+    pub fn with_structure(count: usize, seconds: f64, structure: String) -> Self {
+        Self::with_analyzers(count, seconds, analyzers_with(structure))
+    }
+
+    fn with_analyzers(count: usize, seconds: f64, analyzers: Arc<AnalyzerRegistry>) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut options = Options::for_path(":memory:");
-        options.analyzers = Some(analyzers(seconds));
+        options.analyzers = Some(analyzers);
         options.on_error = Some(Box::new(|m| panic!("unexpected library error: {m}")));
         let mut services = LibraryServices::create(options).expect("library opens");
         let loader = TrackLoader::new(&mut services, 2);

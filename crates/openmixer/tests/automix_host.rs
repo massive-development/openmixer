@@ -5,7 +5,7 @@
 mod automix_rig;
 
 use automix_rig::{Rig, BPM};
-use om_automix::AutomixHost;
+use om_automix::{AutomixHost, SectionKind};
 use om_core::AutomixState;
 use om_library::TrackRecord;
 
@@ -96,6 +96,35 @@ fn the_host_describes_a_loaded_track_from_the_cache() {
     assert!(!info.has_stems);
     assert!(host.deck_info(1).is_none(), "an empty deck has no info");
     assert_eq!(host.underruns(), 0);
+}
+
+#[test]
+fn the_planner_gets_sections_on_the_bars_with_the_drop_as_the_loud_part() {
+    // 120 BPM: a bar is 2 s. The cuts are off the bars, as the analyser leaves them.
+    let structure = r#"{"version":2,"onsets":[],"energyHop":0.5,"energy":[],"changes":[],
+        "sections":[{"start":0,"end":15.5,"energy":0.3,"label":"intro"},
+                    {"start":15.5,"end":24.5,"energy":0.5,"label":"build"},
+                    {"start":24.5,"end":47.5,"energy":0.9,"label":"drop"},
+                    {"start":47.5,"end":64,"energy":0.3,"label":"outro"}],
+        "mixIn":24.5,"mixOut":47.5}"#;
+    let mut rig = Rig::with_structure(1, 64.0, structure.to_owned());
+    rig.load(0, 0);
+    let info = rig.host().deck_info(0).expect("deck info");
+    let starts: Vec<f64> = info.sections.iter().map(|s| s.start_beat).collect();
+    assert_eq!(starts, [0.0, 32.0, 48.0, 96.0]);
+    let kinds: Vec<SectionKind> = info.sections.iter().map(|s| s.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            SectionKind::Intro,
+            SectionKind::Main,
+            SectionKind::Main,
+            SectionKind::Outro
+        ]
+    );
+    assert_eq!((info.mix_in, info.mix_out), (Some(48.0), Some(96.0)));
+    // Exactly 32 beats, which is what a long mix asks for.
+    assert_eq!(info.intro_beats(), 32.0);
 }
 
 #[test]
