@@ -8,6 +8,7 @@ use crate::import_fields::{
     clamp_stars, count, duration, integer, number, plausible_bpm, plausible_year, unix_ms,
 };
 use crate::import_model::{ImportReport, ImportedLibrary, ImportedTrack};
+use crate::import_source::ImportSource;
 use crate::library_importer::LibraryImporter;
 use crate::track_key::normalise_key;
 use crate::track_record::TrackRecord;
@@ -23,16 +24,19 @@ impl LibraryImporter for VirtualDjImporter {
         "VirtualDJ database.xml"
     }
 
-    fn recognises(&self, root: &XmlElement) -> bool {
-        root.has_tag_name("VirtualDJ_Database")
+    fn recognises(&self, source: &ImportSource) -> bool {
+        source
+            .xml()
+            .is_some_and(|r| r.has_tag_name("VirtualDJ_Database"))
     }
 
     fn parse(
         &self,
-        root: &XmlElement,
+        source: &ImportSource,
         out: &mut ImportedLibrary,
         report: &mut ImportReport,
     ) -> Result<(), ImportError> {
+        let root = source.require_xml()?;
         for song in root.children_named("Song") {
             read_song(song, out, report);
         }

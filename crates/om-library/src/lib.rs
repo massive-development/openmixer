@@ -33,6 +33,7 @@ mod import_cues;
 mod import_fields;
 mod import_merge;
 mod import_model;
+mod import_source;
 mod import_writer;
 mod ingest;
 mod itunes_importer;
@@ -79,6 +80,7 @@ pub use import_merge::merge_track_record;
 pub use import_model::{
     CueKind, ImportReport, ImportedCue, ImportedLibrary, ImportedPlaylist, ImportedTrack,
 };
+pub use import_source::ImportSource;
 pub use import_writer::ImportWriter;
 pub use ingest::{IngestSummary, Ingestor};
 pub use itunes_importer::ItunesImporter;
