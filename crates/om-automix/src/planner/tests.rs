@@ -644,3 +644,13 @@ proptest! {
         }
     }
 }
+
+/// Sync picks half or double when that changes the deck less, so the plan must say the same rate.
+#[test]
+fn the_planned_rate_is_the_half_or_double_sync_will_set() {
+    let out = info(0, 174.0, "8A", false);
+    let inc = info(1, 86.0, "8A", false);
+    let p = plan(&out, &inc, Style::Cut).unwrap();
+    assert!((p.tempo_plan.follower_rate - 87.0 / 86.0).abs() < 1e-12);
+    assert!(p.tempo_plan.bpm_distance > 1.0, "still judged a wide gap");
+}

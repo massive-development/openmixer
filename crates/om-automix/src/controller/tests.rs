@@ -1488,3 +1488,24 @@ fn with_three_decks_the_partner_is_on_the_opposite_side() {
     snap.decks[1].playing = true;
     assert_eq!(partner_deck(&snap, 0), None, "playing decks are not free");
 }
+
+/// Sync may already lead from the outgoing deck by its own choice. Automix still has to claim it, or
+/// sync could move the leader away in the middle of the transition.
+#[test]
+fn automix_claims_the_leader_even_when_the_deck_already_leads() {
+    let mut sim = Sim::new(380.0, false);
+    sim.snap.decks[0].sync_master = true;
+    sim.run_into_transition();
+    assert_eq!(sim.sent("deck.0.sync.master"), vec![1.0]);
+}
+
+/// A leader that sync chose or changed before the claim is not a move by the user.
+#[test]
+fn a_leader_change_by_sync_before_the_claim_does_not_cancel() {
+    let mut sim = Sim::new(380.0, false);
+    sim.snap.decks[0].sync_master = true;
+    sim.run_until("armed", 600, |s| s.state() == AutomixState::Armed);
+    sim.snap.decks[0].sync_master = false;
+    sim.run_into_transition();
+    assert!(sim.ctrl.snapshot().last_error.is_empty());
+}
