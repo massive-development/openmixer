@@ -40,14 +40,18 @@ mod waveform_demo;
 #[cfg(test)]
 mod test_signals;
 
-pub use analyzer::{AnalysisInput, Analyzer, INTERFACE_VERSION};
+pub use analyzer::{
+    stem_is_aligned, AnalysisInput, Analyzer, INTERFACE_VERSION, MAX_STEM_FRAME_DIFF,
+};
 pub use arrangement::{arrange, Arrangement};
 pub use beat_grid::{make_engine_grid, AnalysedBeatGrid, BeatGridModel, TempoMarker};
 pub use bpm::{BpmAnalyzer, BpmEstimator, BpmOptions, BpmResult};
 pub use change_points::ChangePoint;
 pub use chromagram::{compute_chroma, Chroma, ChromaOptions};
 pub use clip::AudioClip;
-pub use clip_source::{hash_clip, hash_file_content, ClipSource, FileClipSource, MemoryClipSource};
+pub use clip_source::{
+    hash_clip, hash_file_content, ClipSource, FileClipSource, MemoryClipSource, VocalStemFile,
+};
 pub use context::{AnalysisContext, NullAnalysisContext, SubProgressContext};
 pub use job::{AnalysisJob, JobStatus};
 pub use job_runner::run_analysis_job;

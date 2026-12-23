@@ -796,15 +796,9 @@ impl TrackLoader {
     }
 }
 
-/// Marks a stem cache entry as used now, for the LRU order. Mirrors `om_stems::StemCache::touch_entry`
-/// (om-ui does not depend on om-stems): the recency is the modification time of its `meta.json`.
+/// Marks a stem cache entry as used now, for the LRU order.
 fn touch_stem_entry(dir: &Path) {
-    if let Ok(file) = std::fs::File::options()
-        .write(true)
-        .open(dir.join("meta.json"))
-    {
-        let _ = file.set_modified(std::time::SystemTime::now());
-    }
+    om_stems::StemCache::touch_entry(dir);
 }
 
 /// Sets the deck's grid and per-deck metadata from an analysis result. An absent grid or waveform

@@ -7,11 +7,26 @@ use crate::{AnalysisContext, AudioClip};
 /// Interface version every analyser must report; the registry rejects other versions.
 pub const INTERFACE_VERSION: i32 = 1;
 
+/// Length tolerance, in frames, between aligned mix and stem clips.
+pub const MAX_STEM_FRAME_DIFF: usize = 16;
+
 /// Audio handed to an analyser: the decoded full mix, plus an optional separated vocal stem when
-/// the source has one. Both clips are aligned at frame 0 and at the same sample rate.
+/// the source has one. The job runner enforces that any stem passed here is aligned at frame 0,
+/// has the exact same sample rate as the mix, and differs in length by at most
+/// [`MAX_STEM_FRAME_DIFF`] frames.
 pub struct AnalysisInput<'a> {
     pub mix: &'a AudioClip,
     pub vocal_stem: Option<&'a AudioClip>,
+    /// Stable identity of the stem on hand (for example the stem cache directory name), including
+    /// an attempted stem that failed to decode or align. `None` when no stem was offered.
+    pub vocal_stem_id: Option<&'a str>,
+}
+
+/// Whether `stem` is aligned to `mix`: finite equal sample rate and within the frame tolerance.
+pub fn stem_is_aligned(mix: &AudioClip, stem: &AudioClip) -> bool {
+    stem.sample_rate.is_finite()
+        && stem.sample_rate == mix.sample_rate
+        && mix.samples.len().abs_diff(stem.samples.len()) <= MAX_STEM_FRAME_DIFF
 }
 
 pub trait Analyzer: Send + Sync {
@@ -44,8 +59,9 @@ pub trait Analyzer: Send + Sync {
     }
 
     /// Whether a cached payload is still valid for this run. Default is always usable; an
-    /// analyser whose result improves with a vocal stem can invalidate its own fallback entry.
-    fn cached_result_usable(&self, _payload: &str, _has_vocal_stem: bool) -> bool {
+    /// analyser whose result depends on a vocal stem compares the identity of the stem it used
+    /// (or attempted) against `vocal_stem_id` so upgrades happen and failed stems do not loop.
+    fn cached_result_usable(&self, _payload: &str, _vocal_stem_id: Option<&str>) -> bool {
         true
     }
 }

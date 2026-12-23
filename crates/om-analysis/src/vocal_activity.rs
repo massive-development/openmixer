@@ -8,11 +8,13 @@
 //! explicitly marked as a lower-confidence approximation because instruments share that band.
 //!
 //! Stateless and deterministic; runs on analysis worker threads, never on the audio thread. Input
-//! longer than four hours is analysed up to the same cap as the clip decoder. Memory is linear in
-//! the number of 20 ms frames of that capped prefix. [`VocalActivityAnalyzer`] is the job-service
-//! wrapper (id `"vocal-activity"`).
+//! longer than four hours is analysed up to the same cap as the clip decoder. The estimator's own
+//! memory is linear in the number of 20 ms frames of that capped prefix (about 29 MB of `f64`
+//! vectors at four hours); decoded mono `f32` mix and stem clips are the larger cost (about 2.54 GB
+//! each at four hours and 44.1 kHz, more at higher rates). [`VocalActivityAnalyzer`] is the
+//! job-service wrapper (id `"vocal-activity"`).
 
-use crate::{AnalysisContext, AnalysisInput, Analyzer, AudioClip};
+use crate::{stem_is_aligned, AnalysisContext, AnalysisInput, Analyzer, AudioClip};
 use om_dsp::{design_high_pass, design_low_pass, Biquad};
 use serde_json::{json, Value};
 
@@ -53,8 +55,6 @@ const MIN_RATE: f64 = 1_000.0;
 const MAX_RATE: f64 = 768_000.0;
 /// Frames between cancellation checks.
 const CHECK_EVERY: usize = 256;
-/// Longest difference between a stem and the mix that still counts as aligned.
-const MAX_STEM_LENGTH_DIFF: usize = 16;
 
 /// Where the regions came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -117,6 +117,9 @@ pub struct VocalActivityResult {
     pub source: VocalActivitySource,
     /// Sorted, non-overlapping regions above the minimum length.
     pub regions: Vec<VocalRegion>,
+    /// Identity of the stem used or attempted, for cache invalidation; `None` when no stem was
+    /// offered or the payload predates stem ids.
+    pub stem_id: Option<String>,
 }
 
 impl VocalActivityResult {
@@ -124,6 +127,7 @@ impl VocalActivityResult {
         Self {
             source,
             regions: Vec::new(),
+            stem_id: None,
         }
     }
 
@@ -145,6 +149,7 @@ impl VocalActivityResult {
             "source": self.source.as_str(),
             "fallback": self.source.is_fallback(),
             "limitations": self.source.limitations(),
+            "stemId": self.stem_id,
             "regions": regions,
         });
         serde_json::to_string_pretty(&value).unwrap_or_default()
@@ -162,6 +167,7 @@ impl VocalActivityResult {
             return None;
         }
         let source = VocalActivitySource::parse(v.get("source").and_then(Value::as_str)?)?;
+        let stem_id = v.get("stemId").and_then(Value::as_str).map(str::to_owned);
         let list = v.get("regions")?.as_array()?;
         let mut regions = Vec::with_capacity(list.len());
         for item in list {
@@ -185,16 +191,18 @@ impl VocalActivityResult {
                 confidence: confidence.clamp(0.0, 1.0),
             });
         }
-        Some(Self { source, regions })
+        Some(Self {
+            source,
+            regions,
+            stem_id,
+        })
     }
 }
 
 /// `None` when `stem` is absent, at another rate, or not within a few frames of the mix length.
 fn usable_stem<'a>(mix: &AudioClip, stem: Option<&'a AudioClip>) -> Option<&'a AudioClip> {
     let stem = stem?;
-    let rate_ok = stem.sample_rate.is_finite() && (stem.sample_rate - mix.sample_rate).abs() <= 1.0;
-    let length_ok = mix.samples.len().abs_diff(stem.samples.len()) <= MAX_STEM_LENGTH_DIFF;
-    (rate_ok && length_ok).then_some(stem)
+    stem_is_aligned(mix, stem).then_some(stem)
 }
 
 fn to_db(power: f64) -> f64 {
@@ -209,7 +217,26 @@ fn hop_samples(rate: f64) -> usize {
     ((rate * HOP_SECONDS).round().max(1.0)) as usize
 }
 
-/// Mean square of one frame, treating non-finite samples as zero.
+/// Prefix length analysed: the four-hour cap or the available samples, whichever is smaller.
+fn capped_sample_count(rate: f64, available: usize) -> usize {
+    let cap = rate * MAX_ANALYSIS_SECONDS;
+    if !cap.is_finite() || cap <= 0.0 {
+        return 0;
+    }
+    cap.min(available as f64) as usize
+}
+
+/// Clamp to the documented audio range and silence non-finite input so huge finite samples cannot
+/// overflow a filter or poison later frames.
+fn sanitised_sample(sample: f32) -> f32 {
+    if sample.is_finite() {
+        sample.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Mean square of one frame, treating non-finite samples as zero and clamping to [-1, 1].
 fn block_power(samples: &[f32], start: usize, end: usize) -> f64 {
     let Some(slice) = samples.get(start..end.min(samples.len())) else {
         return 0.0;
@@ -220,11 +247,8 @@ fn block_power(samples: &[f32], start: usize, end: usize) -> f64 {
     let sum: f64 = slice
         .iter()
         .map(|&s| {
-            if s.is_finite() {
-                f64::from(s) * f64::from(s)
-            } else {
-                0.0
-            }
+            let x = sanitised_sample(s);
+            f64::from(x) * f64::from(x)
         })
         .sum();
     let power = sum / slice.len() as f64;
@@ -335,10 +359,18 @@ fn fallback_evidence(
         let mut band_sum = 0.0f64;
         let mut full_sum = 0.0f64;
         for &sample in slice {
-            let x = if sample.is_finite() { sample } else { 0.0 };
+            let x = sanitised_sample(sample);
             let filtered = filters
                 .iter_mut()
                 .fold(x, |value, filter| filter.process_sample(0, value));
+            let filtered = if filtered.is_finite() {
+                filtered
+            } else {
+                for filter in &mut filters {
+                    filter.reset();
+                }
+                0.0
+            };
             band_sum += f64::from(filtered) * f64::from(filtered);
             full_sum += f64::from(x) * f64::from(x);
         }
@@ -379,14 +411,18 @@ fn extract_regions(
     abs_floor: f64,
     range_db: f64,
     confidence_cap: f64,
-) -> Vec<VocalRegion> {
+    context: &dyn AnalysisContext,
+) -> Option<Vec<VocalRegion>> {
+    if context.is_cancelled() {
+        return None;
+    }
     let max_power = powers
         .iter()
         .copied()
         .filter(|p| p.is_finite() && *p > 0.0)
         .fold(0.0f64, f64::max);
     if powers.is_empty() || max_power < abs_floor || hop_seconds <= 0.0 || duration <= 0.0 {
-        return Vec::new();
+        return Some(Vec::new());
     }
     let high_db = (to_db(max_power) - range_db).max(to_db(abs_floor));
     let high = 10.0f64.powf(high_db / 10.0);
@@ -395,6 +431,12 @@ fn extract_regions(
     let mut raw: Vec<RawRegion> = Vec::new();
     let mut open: Option<RawRegion> = None;
     for (i, &raw_power) in powers.iter().enumerate() {
+        if i % CHECK_EVERY == 0 {
+            if context.is_cancelled() {
+                return None;
+            }
+            context.set_progress(0.85 + 0.10 * i as f32 / powers.len().max(1) as f32);
+        }
         let power = if raw_power.is_finite() {
             raw_power.max(0.0)
         } else {
@@ -424,7 +466,10 @@ fn extract_regions(
 
     let max_gap_frames = (MERGE_GAP_SECONDS / hop_seconds).ceil() as usize;
     let mut merged: Vec<RawRegion> = Vec::with_capacity(raw.len());
-    for region in raw {
+    for (i, region) in raw.into_iter().enumerate() {
+        if i % CHECK_EVERY == 0 && context.is_cancelled() {
+            return None;
+        }
         if let Some(last) = merged.last_mut() {
             if region.start.saturating_sub(last.end) <= max_gap_frames {
                 last.end = region.end;
@@ -437,26 +482,34 @@ fn extract_regions(
 
     let min_frames = ((MIN_REGION_SECONDS / hop_seconds).ceil() as usize).max(1);
     let span_db = (to_db(max_power).max(high_db) - high_db).max(1.0);
-    merged
-        .into_iter()
-        .filter(|r| r.end.saturating_sub(r.start) >= min_frames)
-        .filter_map(|r| {
-            let start_seconds = (r.start as f64 * hop_seconds).clamp(0.0, duration);
-            let end_seconds = (r.end as f64 * hop_seconds).min(duration);
-            if end_seconds <= start_seconds {
+    let total = merged.len().max(1) as f32;
+    let mut out = Vec::with_capacity(merged.len());
+    for (index, r) in merged.into_iter().enumerate() {
+        if index % CHECK_EVERY == 0 {
+            if context.is_cancelled() {
                 return None;
             }
-            let frames = r.end.saturating_sub(r.start).max(1) as f64;
-            let mean_power = (r.power_sum / frames).max(0.0);
-            let ratio = ((to_db(mean_power) - high_db) / span_db).clamp(0.0, 1.0);
-            let confidence = ((0.35 + 0.65 * ratio) * confidence_cap).clamp(0.0, 1.0);
-            Some(VocalRegion {
-                start_seconds,
-                end_seconds,
-                confidence,
-            })
-        })
-        .collect()
+            context.set_progress(0.95 + 0.05 * index as f32 / total);
+        }
+        if r.end.saturating_sub(r.start) < min_frames {
+            continue;
+        }
+        let start_seconds = (r.start as f64 * hop_seconds).clamp(0.0, duration);
+        let end_seconds = (r.end as f64 * hop_seconds).min(duration);
+        if end_seconds <= start_seconds {
+            continue;
+        }
+        let frames = r.end.saturating_sub(r.start).max(1) as f64;
+        let mean_power = (r.power_sum / frames).max(0.0);
+        let ratio = ((to_db(mean_power) - high_db) / span_db).clamp(0.0, 1.0);
+        let confidence = ((0.35 + 0.65 * ratio) * confidence_cap).clamp(0.0, 1.0);
+        out.push(VocalRegion {
+            start_seconds,
+            end_seconds,
+            confidence,
+        });
+    }
+    Some(out)
 }
 
 /// Vocal-activity estimator over a mix and an optional aligned vocal stem. Stateless.
@@ -490,7 +543,7 @@ impl VocalActivityEstimator {
             context.set_progress(1.0);
             return Some(VocalActivityResult::empty(source));
         }
-        let max_samples = ((rate * MAX_ANALYSIS_SECONDS).min(mix.samples.len() as f64)) as usize;
+        let max_samples = capped_sample_count(rate, mix.samples.len());
         if max_samples == 0 {
             context.set_progress(1.0);
             return Some(VocalActivityResult::empty(source));
@@ -523,9 +576,17 @@ impl VocalActivityEstimator {
             abs_floor,
             range_db,
             confidence_cap,
-        );
+            context,
+        )?;
+        if context.is_cancelled() {
+            return None;
+        }
         context.set_progress(1.0);
-        Some(VocalActivityResult { source, regions })
+        Some(VocalActivityResult {
+            source,
+            regions,
+            stem_id: None,
+        })
     }
 }
 
@@ -549,6 +610,7 @@ impl Analyzer for VocalActivityAnalyzer {
             &AnalysisInput {
                 mix: clip,
                 vocal_stem: None,
+                vocal_stem_id: None,
             },
             context,
         )
@@ -563,22 +625,29 @@ impl Analyzer for VocalActivityAnalyzer {
         input: &AnalysisInput<'_>,
         context: &dyn AnalysisContext,
     ) -> Option<String> {
-        let result = self
+        let mut result = self
             .estimator
             .estimate(input.mix, input.vocal_stem, context)?;
         if context.is_cancelled() {
             return None;
         }
+        // Record the stem identity used, or the one attempted when the stem was unusable, so the
+        // cache can upgrade on a new stem and stop retrying a stem that already fell back.
+        result.stem_id = input.vocal_stem_id.map(str::to_owned);
         Some(result.to_json())
     }
 
-    /// A full-mix fallback cached before stems existed is re-analysed once a vocal stem is on
-    /// hand; a stem result is never replaced by the fallback when the stem is missing.
-    fn cached_result_usable(&self, payload: &str, has_vocal_stem: bool) -> bool {
+    /// A cached result is reusable when no stem is on hand (never downgrade) or when it already
+    /// records the same stem identity, whether that stem produced regions or fell back. A newer
+    /// stem identity makes the cached result stale so it can replace an older separator's output.
+    fn cached_result_usable(&self, payload: &str, vocal_stem_id: Option<&str>) -> bool {
         let Some(result) = VocalActivityResult::from_json(payload) else {
             return false;
         };
-        !has_vocal_stem || result.source == VocalActivitySource::SeparatedVocals
+        match vocal_stem_id {
+            None => true,
+            Some(current) => result.stem_id.as_deref() == Some(current),
+        }
     }
 }
 

@@ -193,9 +193,9 @@ pub trait AudioCallback: Send {
 - **Reuse when:** every analysis feature (key, waveform, structure, stems): pure estimator, then the wrapper, then an adapter for the consumer's trait.
 
 ### Optional auxiliary clip with source-aware cache reuse
-- **Where:** `om-analysis` (`AnalysisInput`, `ClipSource::has_vocal_stem`/`load_vocal_stem`, `Analyzer::analyze_with_input`/`cached_result_usable`) and `om-ui` `LibraryServices`'s prep source factory
+- **Where:** `om-analysis` (`AnalysisInput` with `vocal_stem_id`, `ClipSource::vocal_stem_id`/`load_vocal_stem`, `Analyzer::analyze_with_input`/`cached_result_usable`) and `om-ui` `LibraryServices`'s prep source factory
 - **Why:** an analyser can improve when a separated stem exists, without making every analysis depend on stems or letting a cached full-mix fallback mask the better stem result when it arrives later.
-- **Reuse when:** an analyser has a cheap fallback path and a source-dependent better path whose cache row must upgrade but never downgrade. The source reports availability first, the job runner decodes the auxiliary clip only for analysers that ask, and the analyser decides whether a cached payload is still usable for the current source.
+- **Reuse when:** an analyser has a cheap fallback path and a source-dependent better path whose cache row must upgrade but never downgrade. The source reports a stable stem identity first, the job runner decodes the auxiliary clip only for analysers that ask and enforces its alignment contract, and the analyser compares the identity recorded in its payload with the current one so upgrades happen and a failed stem converges.
 
 ### Pyramid of levels (multi-resolution data)
 - **Where:** `om-analysis` waveform data (`waveform_data.rs`, `WaveformData` with levels built by `WaveformPoint::merge`, the same rule the strip columns use)

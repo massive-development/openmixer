@@ -255,6 +255,168 @@ fn short_silence_and_hostile_inputs_stay_quiet_and_finite() {
 }
 
 #[test]
+fn huge_finite_and_non_finite_stem_samples_stay_finite() {
+    let estimator = VocalActivityEstimator::new();
+    let mut hostile = instrumental_like(RATE, 1.5);
+    for (index, value) in [
+        f32::MAX,
+        f32::MIN,
+        f32::MAX / 2.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = 2_000 + index * 5_000;
+        if let Some(sample) = hostile.samples.get_mut(at) {
+            *sample = value;
+        }
+    }
+    let result = estimator
+        .estimate(&hostile, None, &NullAnalysisContext)
+        .expect("fallback completes");
+    assert!(result.regions.iter().all(|r| {
+        r.start_seconds.is_finite()
+            && r.end_seconds.is_finite()
+            && r.confidence.is_finite()
+            && (0.0..=1.0).contains(&r.confidence)
+    }));
+
+    let stem = vocal_like(RATE, 2.0, &[(0.4, 1.6)]);
+    let mix = mixed(&stem, &instrumental_like(RATE, 2.0));
+    let mut broken_stem = stem;
+    broken_stem.samples[1_000] = f32::MAX;
+    broken_stem.samples[2_000] = f32::NAN;
+    broken_stem.samples[3_000] = f32::INFINITY;
+    let result = estimator
+        .estimate(&mix, Some(&broken_stem), &NullAnalysisContext)
+        .expect("stem completes");
+    assert_eq!(result.source, VocalActivitySource::SeparatedVocals);
+    assert!(result.regions.iter().all(|r| {
+        r.start_seconds.is_finite()
+            && r.end_seconds.is_finite()
+            && r.confidence.is_finite()
+            && r.start_seconds >= 0.0
+            && r.end_seconds <= mix.duration_seconds() + 1e-9
+    }));
+}
+
+#[test]
+fn sample_rates_are_strict_and_other_rates_work() {
+    let estimator = VocalActivityEstimator::new();
+    for rate in [32_000.0, 48_000.0, 96_000.0] {
+        let stem = vocal_like(rate, 2.0, &[(0.5, 1.4)]);
+        let mix = mixed(&stem, &instrumental_like(rate, 2.0));
+        let with_stem = estimator
+            .estimate(&mix, Some(&stem), &NullAnalysisContext)
+            .expect("stem");
+        assert_eq!(
+            with_stem.source,
+            VocalActivitySource::SeparatedVocals,
+            "rate {rate}"
+        );
+        assert_eq!(
+            with_stem.regions.len(),
+            1,
+            "rate {rate}: {:?}",
+            with_stem.regions
+        );
+        assert!((with_stem.regions[0].start_seconds - 0.5).abs() < 0.12);
+        let fallback = estimator
+            .estimate(&mix, None, &NullAnalysisContext)
+            .expect("fallback");
+        assert_eq!(fallback.source, VocalActivitySource::FullMix, "rate {rate}");
+        assert!(!fallback.regions.is_empty(), "rate {rate}");
+    }
+
+    // One hertz off is not the same rate; the stem is ignored rather than accepted loosely.
+    let mix = vocal_like(RATE, 1.5, &[(0.2, 1.0)]);
+    let off_by_one_hz = AudioClip::new(mix.samples.clone(), RATE + 1.0);
+    let result = estimator
+        .estimate(&mix, Some(&off_by_one_hz), &NullAnalysisContext)
+        .expect("fallback");
+    assert_eq!(result.source, VocalActivitySource::FullMix);
+    let exact = AudioClip::new(mix.samples.clone(), RATE);
+    let result = estimator
+        .estimate(&mix, Some(&exact), &NullAnalysisContext)
+        .expect("stem");
+    assert_eq!(result.source, VocalActivitySource::SeparatedVocals);
+}
+
+#[test]
+fn analysis_cap_is_four_hours_without_allocating_past_it() {
+    assert_eq!(
+        capped_sample_count(44_100.0, usize::MAX),
+        (44_100.0 * 4.0 * 3600.0) as usize
+    );
+    assert_eq!(
+        capped_sample_count(48_000.0, usize::MAX),
+        (48_000.0 * 4.0 * 3600.0) as usize
+    );
+    assert_eq!(capped_sample_count(44_100.0, 12_345), 12_345);
+    assert_eq!(capped_sample_count(f64::NAN, 10), 0);
+    assert_eq!(capped_sample_count(0.0, 10), 0);
+}
+
+#[test]
+fn region_hysteresis_merge_and_minimum_boundaries() {
+    let context = NullAnalysisContext;
+    // 20 ms frames: minimum 5 frames, merge gap 10 frames.
+    let make = |frames: &[(usize, f64)]| {
+        let mut powers = vec![0.0f64; 100];
+        for &(start, value) in frames {
+            powers[start] = value;
+        }
+        powers
+    };
+    let contiguous = |frames: &[(usize, usize, f64)]| {
+        let mut powers = vec![0.0f64; 100];
+        for &(start, end, value) in frames {
+            let end = end.min(powers.len());
+            for sample in &mut powers[start..end] {
+                *sample = value;
+            }
+        }
+        powers
+    };
+
+    // Exactly the 0.10 s minimum is kept, one frame short is dropped.
+    let at_min = make(&[(0, 0.1), (1, 0.1), (2, 0.1), (3, 0.1), (4, 0.1)]);
+    let regions = extract_regions(&at_min, 0.02, 2.0, 1e-6, 30.0, 1.0, &context).unwrap();
+    assert_eq!(regions.len(), 1, "{regions:?}");
+    assert!((regions[0].end_seconds - 0.10).abs() < 1e-9);
+    let too_short = make(&[(0, 0.1), (1, 0.1), (2, 0.1), (3, 0.1)]);
+    let regions = extract_regions(&too_short, 0.02, 2.0, 1e-6, 30.0, 1.0, &context).unwrap();
+    assert!(regions.is_empty(), "{regions:?}");
+
+    // Ten-frame gap merges the regions; a longer gap splits them.
+    let merged = contiguous(&[(0, 10, 0.1), (20, 30, 0.1)]);
+    let regions = extract_regions(&merged, 0.02, 2.0, 1e-6, 30.0, 1.0, &context).unwrap();
+    assert_eq!(regions.len(), 1, "{regions:?}");
+    assert!((regions[0].start_seconds - 0.0).abs() < 1e-9);
+    assert!((regions[0].end_seconds - 0.60).abs() < 1e-9);
+    let split = contiguous(&[(0, 10, 0.1), (22, 32, 0.1)]);
+    let regions = extract_regions(&split, 0.02, 2.0, 1e-6, 30.0, 1.0, &context).unwrap();
+    assert_eq!(regions.len(), 2, "{regions:?}");
+
+    // A dip below the high gate but above the low gate (4 dB hysteresis) does not split a
+    // long dip; a dip below the low gate does.
+    let high = 0.1;
+    let high_gate = high * 10.0f64.powf(-30.0 / 10.0);
+    let low_gate = high_gate * 10.0f64.powf(-HYSTERESIS_DB / 10.0);
+    let between = (high_gate * low_gate).sqrt();
+    assert!(between > low_gate && between < high_gate);
+    let dipped = contiguous(&[(0, 10, high), (10, 22, between), (22, 32, high)]);
+    let regions = extract_regions(&dipped, 0.02, 2.0, 1e-6, 30.0, 1.0, &context).unwrap();
+    assert_eq!(regions.len(), 1, "hysteresis keeps one region: {regions:?}");
+    let below = contiguous(&[(0, 10, high), (10, 22, low_gate * 0.5), (22, 32, high)]);
+    let regions = extract_regions(&below, 0.02, 2.0, 1e-6, 30.0, 1.0, &context).unwrap();
+    assert_eq!(regions.len(), 2, "below the low gate splits: {regions:?}");
+}
+
+#[test]
 fn malformed_results_are_rejected_not_panicked_on() {
     for bad in [
         "",
@@ -277,6 +439,56 @@ impl AnalysisContext for Cancelled {
         self.0.load(Ordering::SeqCst)
     }
     fn set_progress(&self, _fraction: f32) {}
+}
+
+/// Cancels on the nth `is_cancelled` check (1-based) and records progress calls.
+struct CancelAt {
+    calls: AtomicBool,
+    checks: std::sync::atomic::AtomicUsize,
+    cancel_on: usize,
+    progress: std::sync::atomic::AtomicUsize,
+}
+
+impl CancelAt {
+    fn new(cancel_on: usize) -> Self {
+        Self {
+            calls: AtomicBool::new(false),
+            checks: std::sync::atomic::AtomicUsize::new(0),
+            cancel_on,
+            progress: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+impl AnalysisContext for CancelAt {
+    fn is_cancelled(&self) -> bool {
+        let count = self.checks.fetch_add(1, Ordering::SeqCst) + 1;
+        if count >= self.cancel_on {
+            self.calls.store(true, Ordering::SeqCst);
+            true
+        } else {
+            false
+        }
+    }
+    fn set_progress(&self, _fraction: f32) {
+        self.progress.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn cancellation_inside_region_extraction_stops_the_run() {
+    let powers = vec![0.1f64; 300];
+    let context = CancelAt::new(3);
+    assert!(
+        extract_regions(&powers, 0.02, 6.0, 1e-6, 30.0, 1.0, &context).is_none(),
+        "the check at frame 256 must cancel region extraction"
+    );
+    assert!(context.progress.load(Ordering::SeqCst) > 0);
+
+    let context = CancelAt::new(usize::MAX);
+    let regions = extract_regions(&powers, 0.02, 6.0, 1e-6, 30.0, 1.0, &context).expect("runs");
+    assert!(!regions.is_empty());
+    assert!(context.progress.load(Ordering::SeqCst) > 0);
 }
 
 #[test]
