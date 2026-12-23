@@ -14,6 +14,7 @@ workspace = true
 om-broadcast.workspace = true
 om-connector.workspace = true
 om-core.workspace = true
+om-discord.workspace = true
 om-dsp.workspace = true
 om-dvs.workspace = true
 om-engine.workspace = true

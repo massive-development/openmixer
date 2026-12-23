@@ -35,8 +35,10 @@ use openmixer::audio_settings::SharedOutput;
 use openmixer::automix_settings::apply_automix_prefs;
 use openmixer::composition::{library_options, prefs_save_target, AppComposition};
 use openmixer::connector_service::{file_token_saver, ConnectorService};
+use openmixer::discord_service::DiscordBotService;
 use openmixer::dvs_service;
 use openmixer::flags::DemoScene;
+use openmixer::secret_store::KeyringStore;
 use openmixer::startup::{
     demo_user_track, ingest_demo_tracks, load_demo_deck_b, open_output, scope_demo_writes,
     start_output,
@@ -378,6 +380,7 @@ fn run_window(
         &library_smoke::scratch_dir(),
     );
     let connector = start_connector(&composition, &prefs_file, unattended);
+    let discord = start_discord(&composition, unattended);
     let store = Rc::new(PrefsStore::new(
         Rc::new(RefCell::new(composition)),
         output.clone(),
@@ -403,6 +406,8 @@ fn run_window(
         // Finishes the WAV headers of the demo recording.
         record_service.stop();
     }
+    // The bot first: it reads from the connector.
+    discord.shutdown();
     connector.shutdown();
     output.lock().stop();
     if result.is_ok() && window.frames.bench_seconds.is_some() {
@@ -532,6 +537,17 @@ fn start_connector(
         connector.start_if_enabled();
     }
     connector
+}
+
+/// Gives the Discord bot the OS keychain and starts it when its setting is on. Checks and demos
+/// keep the in-memory store, so they never touch the user's keychain.
+fn start_discord(composition: &AppComposition, unattended: bool) -> Arc<DiscordBotService> {
+    let discord = Arc::clone(&composition.discord);
+    if !unattended {
+        discord.set_store(Arc::new(KeyringStore::default()));
+        discord.start_if_enabled();
+    }
+    discord
 }
 
 /// The control thread's step: automix, then the track text the connector serves.

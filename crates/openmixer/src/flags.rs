@@ -1,7 +1,7 @@
 //! Start-up flags that need parsing beyond a plain match: `--settings[=TAB]` and `--demo-*`.
 
 /// The tabs `--settings=TAB` accepts, in the Tauri settings overlay's nav order (page ids).
-const TABS: [&str; 14] = [
+const TABS: [&str; 15] = [
     "audio",
     "appearance",
     "library",
@@ -12,6 +12,7 @@ const TABS: [&str; 14] = [
     "dvs",
     "video",
     "connector",
+    "discord",
     "midi",
     "mapping",
     "plugins",
@@ -171,6 +172,10 @@ mod tests {
         assert_eq!(
             settings_tab(&args(&["--settings=Connector"])),
             Ok(Some("connector"))
+        );
+        assert_eq!(
+            settings_tab(&args(&["--settings=Discord"])),
+            Ok(Some("discord"))
         );
         assert!(settings_tab(&args(&["--settings=lighting"])).is_err());
     }

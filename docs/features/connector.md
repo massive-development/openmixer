@@ -13,12 +13,14 @@ settings mapping), `om-ui` `ConnectorSettingsPage`, Settings → Connector
 
 ## Scope decision (owner)
 
-OpenMixer does **not** host or ship a bot, does not log in to any service, and
-never makes an outbound connection from the connector. It provides only the
-local interface. The bot's operator or developer is responsible for any
+The connector does not log in to any service and never makes an outbound
+connection; it provides only the local interface. OpenMixer hosts no bot
+service. It does ship an optional [built-in Discord bot](discord-bot.md) (owner
+decision, 2026-12-23), which is a separate feature that consumes this interface
+and runs under the user's own bot token. The bot's operator or developer is responsible for any
 licences needed to play or broadcast music, and for the terms of service of
 whatever platform their bot runs on (Discord, Twitch, YouTube, Icecast, OBS,
-…). Nothing in the connector or the app is Discord-specific.
+…). Nothing in the connector itself is Discord-specific.
 
 A reference consumer that shows a user-run Discord bot reading events and
 streaming master audio lives in `examples/discord-bot/` (not compiled into the

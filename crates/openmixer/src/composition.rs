@@ -16,6 +16,7 @@ use crate::automix_service::AutomixShared;
 use crate::broadcast_service::BroadcastService;
 use crate::connector_service::{ConnectorService, DeckTracks};
 use crate::control_timer::ControlTimer;
+use crate::discord_service::DiscordBotService;
 use crate::dvs_service::DvsService;
 use crate::engine_state::EngineStateReader;
 use crate::error::AppError;
@@ -157,6 +158,9 @@ pub struct AppComposition {
     /// Local connector: the `connector.*` target is registered with the router. Nothing listens
     /// until the window calls `start_if_enabled`, or `connector.enable` arrives.
     pub connector: Arc<ConnectorService>,
+    /// The built-in Discord bot: the `discord.*` target. It keeps its token in memory until the
+    /// window gives it the OS keychain, and connects nowhere until asked.
+    pub discord: Arc<DiscordBotService>,
     /// Each deck's track text for the connector; the window's control thread refreshes it.
     pub deck_tracks: Arc<DeckTracks>,
     /// DVS: the `dvs.*` target is registered with the router. The window attaches the input.
@@ -222,6 +226,8 @@ impl AppComposition {
             &prefs.connector,
         );
         router.register_typed(Namespace::Connector, connector.clone());
+        let discord = DiscordBotService::in_memory(connector.clone(), &prefs.discord);
+        router.register_typed(Namespace::Discord, discord.clone());
         let automix = AutomixShared::new();
         router.register_typed(Namespace::Automix, automix.control());
         // User input (any control, MIDI, string targets) reaches the controller through the
@@ -249,6 +255,7 @@ impl AppComposition {
             record,
             broadcast,
             connector,
+            discord,
             deck_tracks,
             dvs,
             video,

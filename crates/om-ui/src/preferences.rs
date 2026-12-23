@@ -9,6 +9,7 @@
 use om_broadcast::{BroadcastConfig, DEFAULT_BITRATE_KBPS, MAX_BITRATE_KBPS, MIN_BITRATE_KBPS};
 use om_connector::ConnectorConfig;
 use om_core::sync::LockExt;
+use om_discord::config::is_snowflake;
 use om_engine::{SyncMode, SyncSettings};
 use serde_json::{Map, Value};
 use std::ffi::OsStr;
@@ -27,8 +28,9 @@ use thiserror::Error;
 /// section is old and both keys are optional. `density` and the `sync` section came without a bump
 /// too: a file without them reads with the defaults, and an older build ignores them. 6 adds
 /// `broadcast` (live broadcast). 7 adds `dvs` (digital vinyl system). 8 adds `video` (video
-/// mixing). 9 adds `connector` (the local connector service).
-pub const PREFERENCES_VERSION: i64 = 9;
+/// mixing). 9 adds `connector` (the local connector service). 10 adds `discord` (the built-in bot;
+/// its token is not stored here).
+pub const PREFERENCES_VERSION: i64 = 10;
 
 /// Longest clip offset, in seconds of deck position.
 pub const MAX_VIDEO_OFFSET_SECONDS: f64 = 86_400.0;
@@ -69,6 +71,18 @@ impl Default for VideoPrefs {
             fps: 30,
         }
     }
+}
+
+/// Built-in Discord bot settings. Off until the user turns it on. The bot token is deliberately
+/// not here: it lives only in the OS keychain.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DiscordPrefs {
+    pub enabled: bool,
+    /// The user accepted the music-rights notice; without it the bot does not start.
+    pub consent: bool,
+    /// Discord ids (digits); empty until entered.
+    pub voice_channel_id: String,
+    pub announce_channel_id: String,
 }
 
 /// Most clients the connector setting accepts.
@@ -516,6 +530,7 @@ pub struct Preferences {
     pub dvs: DvsPrefs,
     pub video: VideoPrefs,
     pub connector: ConnectorPrefs,
+    pub discord: DiscordPrefs,
 }
 
 impl Default for Preferences {
@@ -536,6 +551,7 @@ impl Default for Preferences {
             dvs: DvsPrefs::default(),
             video: VideoPrefs::default(),
             connector: ConnectorPrefs::default(),
+            discord: DiscordPrefs::default(),
         }
     }
 }
@@ -696,6 +712,10 @@ impl Preferences {
             "connector".into(),
             Value::Object(write_connector(&self.connector)),
         );
+        root.insert(
+            "discord".into(),
+            Value::Object(write_discord(&self.discord)),
+        );
         Value::Object(root).to_string()
     }
 
@@ -740,6 +760,7 @@ impl Preferences {
         read_dvs(section(root, "dvs"), &mut p.dvs);
         read_video(section(root, "video"), &mut p.video);
         read_connector(section(root, "connector"), &mut p.connector);
+        read_discord(section(root, "discord"), &mut p.discord);
         Ok(p)
     }
 
@@ -850,6 +871,32 @@ fn write_connector(c: &ConnectorPrefs) -> Map<String, Value> {
     m.insert("token".into(), c.token.clone().into());
     m.insert("maxClients".into(), c.max_clients.into());
     m
+}
+
+fn write_discord(d: &DiscordPrefs) -> Map<String, Value> {
+    let mut s = Map::new();
+    s.insert("enabled".into(), d.enabled.into());
+    s.insert("consent".into(), d.consent.into());
+    s.insert("voiceChannelId".into(), d.voice_channel_id.clone().into());
+    s.insert(
+        "announceChannelId".into(),
+        d.announce_channel_id.clone().into(),
+    );
+    s
+}
+
+/// An id that is not a Discord id reads as not entered.
+fn read_discord(s: &Map<String, Value>, d: &mut DiscordPrefs) {
+    let id = |key: &str| {
+        s.get(key)
+            .and_then(Value::as_str)
+            .filter(|v| is_snowflake(v))
+            .map(str::to_owned)
+    };
+    d.enabled = bool_or(s.get("enabled"), d.enabled);
+    d.consent = bool_or(s.get("consent"), d.consent);
+    d.voice_channel_id = id("voiceChannelId").unwrap_or_default();
+    d.announce_channel_id = id("announceChannelId").unwrap_or_default();
 }
 
 /// A value the connector would refuse keeps the default.
@@ -1174,6 +1221,12 @@ mod tests {
                 deck_a_offset_seconds: 2.5,
                 ..VideoPrefs::default()
             },
+            discord: DiscordPrefs {
+                enabled: true,
+                consent: true,
+                voice_channel_id: "123456789012345678".into(),
+                announce_channel_id: "42".into(),
+            },
             connector: ConnectorPrefs {
                 enabled: true,
                 host: "0.0.0.0".into(),
@@ -1281,6 +1334,43 @@ mod tests {
             ..Preferences::default()
         };
         assert_eq!(Preferences::from_json(&p.to_json()).unwrap().dvs, set);
+    }
+
+    #[test]
+    fn discord_section_is_additive_roundtrips_and_hostile_values_fall_back() {
+        let old = Preferences::from_json(r#"{"version":9,"connector":{"enabled":true}}"#).unwrap();
+        assert_eq!(old.discord, DiscordPrefs::default());
+        assert!(!old.discord.enabled && !old.discord.consent);
+        let hostile = Preferences::from_json(
+            r#"{"version":10,"discord":{"enabled":"yes","consent":1,"voiceChannelId":"12a",
+                "announceChannelId":0,"token":"ignored"}}"#,
+        )
+        .unwrap();
+        assert_eq!(hostile.discord, DiscordPrefs::default());
+        let zero = r#"{"version":10,"discord":{"voiceChannelId":"0"}}"#;
+        assert_eq!(
+            Preferences::from_json(zero).unwrap().discord,
+            DiscordPrefs::default()
+        );
+        let set = DiscordPrefs {
+            enabled: true,
+            consent: true,
+            voice_channel_id: "123456789012345678".into(),
+            announce_channel_id: "42".into(),
+        };
+        let p = Preferences {
+            discord: set.clone(),
+            ..Preferences::default()
+        };
+        let text = p.to_json();
+        assert_eq!(Preferences::from_json(&text).unwrap().discord, set);
+        // The token has no place in the file.
+        let root: Value = serde_json::from_str(&text).unwrap();
+        let keys: Vec<&String> = root["discord"].as_object().unwrap().keys().collect();
+        assert_eq!(
+            keys,
+            ["enabled", "consent", "voiceChannelId", "announceChannelId"]
+        );
     }
 
     #[test]
@@ -1618,7 +1708,7 @@ mod tests {
             "[]",
             "{}",
             r#"{"version":0}"#,
-            r#"{"version":10}"#,
+            r#"{"version":11}"#,
             r#"{"version":"1"}"#,
         ] {
             assert!(Preferences::from_json(bad).is_err(), "{bad}");

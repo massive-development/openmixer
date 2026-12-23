@@ -20,10 +20,11 @@
 //! dvs.enable | mode                   enable: >= 0.5 on, below off; mode: 0 absolute, 1 relative, 2 internal, 3 thru
 //! video.enable | reload              enable: >= 0.5 on, below off; reload: >= 0.5 reopens the clips
 //! connector.enable                   >= 0.5 on, below off
+//! discord.enable                     >= 0.5 on, below off
 //! <prefix>.<rest>                                     any other id: Ext, routed by prefix
 //! ```
 //! `<d>` < [`MAX_DECKS`]. Namespaces `deck`, `mixer`, `fx`, `sync`, `stem`, `sampler`, `automix`, `record`,
-//! `broadcast`, `dvs`, `video`, `connector` are reserved: a malformed id in them is an error, never an `Ext`. Plugin prefixes must avoid them.
+//! `broadcast`, `dvs`, `video`, `connector`, `discord` are reserved: a malformed id in them is an error, never an `Ext`. Plugin prefixes must avoid them.
 //!
 //! Threads: pure data and parsing; usable from any thread.
 
@@ -79,6 +80,7 @@ pub enum ParamId {
     Dvs(DvsParam),
     Video(VideoParam),
     Connector(ConnectorParam),
+    Discord(DiscordParam),
     /// An id outside the engine namespaces, routed to a registered prefix with `rest` as its id.
     Ext {
         prefix: String,
@@ -102,10 +104,11 @@ pub enum Namespace {
     Dvs,
     Video,
     Connector,
+    Discord,
 }
 
 impl Namespace {
-    pub const ALL: [Namespace; 12] = [
+    pub const ALL: [Namespace; 13] = [
         Namespace::Deck,
         Namespace::Mixer,
         Namespace::Fx,
@@ -118,6 +121,7 @@ impl Namespace {
         Namespace::Dvs,
         Namespace::Video,
         Namespace::Connector,
+        Namespace::Discord,
     ];
 
     /// The root segment of this namespace's ids.
@@ -135,6 +139,7 @@ impl Namespace {
             Self::Dvs => "dvs",
             Self::Video => "video",
             Self::Connector => "connector",
+            Self::Discord => "discord",
         }
     }
 
@@ -290,6 +295,12 @@ pub enum ConnectorParam {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscordParam {
+    /// A value of 0.5 or more starts the built-in Discord bot; below stops it.
+    Enable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoParam {
     /// A value of 0.5 or more enables video mixing; below disables it.
     Enable,
@@ -322,6 +333,7 @@ impl ParamId {
             Self::Dvs(_) => Some(Namespace::Dvs),
             Self::Video(_) => Some(Namespace::Video),
             Self::Connector(_) => Some(Namespace::Connector),
+            Self::Discord(_) => Some(Namespace::Discord),
             Self::Ext { .. } => None,
         }
     }
@@ -347,6 +359,7 @@ impl fmt::Display for ParamId {
             Self::Dvs(p) => write!(f, "dvs.{p}"),
             Self::Video(p) => write!(f, "video.{p}"),
             Self::Connector(p) => write!(f, "connector.{p}"),
+            Self::Discord(p) => write!(f, "discord.{p}"),
             Self::Ext { prefix, rest } => write!(f, "{prefix}.{rest}"),
         }
     }
@@ -497,6 +510,14 @@ impl fmt::Display for DvsParam {
 }
 
 impl fmt::Display for ConnectorParam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Enable => "enable",
+        })
+    }
+}
+
+impl fmt::Display for DiscordParam {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Enable => "enable",

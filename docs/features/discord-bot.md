@@ -1,0 +1,89 @@
+# Built-in Discord bot (issue #261 follow-up)
+
+An **optional** bot, off by default, that joins one Discord voice channel, plays
+the master mix into it and can post "now playing" messages. It runs under **the
+user's own bot application and token**.
+
+Modules: `om-discord` (the protocol), `openmixer::discord_service` (lifecycle,
+`discord.enable`), `openmixer::secret_store` (keychain), `om-ui`
+`DiscordSettingsPage`, Settings → Discord (`--settings=discord`, commands
+`discord_settings`, `discord_change`, `discord_status`).
+
+## Scope decision (owner, 2026-12-23)
+
+This replaces the earlier "OpenMixer does not ship a bot" decision for Discord
+only. OpenMixer now ships an optional built-in Discord bot that uses the user's
+own bot application and token. OpenMixer still hosts no bot identity and no
+service, and makes no connection to Discord unless the user enables the bot.
+The operator remains responsible for the rights to the music played and for
+Discord's terms of service; the settings page will not enable the bot until a
+checkbox accepting this is ticked, and unticking it switches the bot off.
+
+The [connector](connector.md) stays service-neutral, and `examples/discord-bot/`
+remains an example of a separate consumer.
+
+## Setup
+
+1. In the Discord Developer Portal, create an application, open its **Bot**
+   page and create the bot token.
+2. Paste the token into Settings → Discord, then open the invite link the page
+   builds from the token's bot id (permissions `3148800`: View Channel, Send
+   Messages, Connect, Speak) and add the bot to your server.
+3. Enter the voice channel ID and, for "now playing" messages, a text channel ID
+   (Discord: Developer Mode, then right-click a channel → Copy Channel ID).
+4. Accept the music-rights notice and enable the bot.
+
+Enabling also switches the local connector on for the session, because the bot
+reads the audio and track data from it. The connector's stored setting is not
+changed, and it stays on when the bot is switched off.
+
+## How it works
+
+- `om-discord` is pure Rust on std threads: Discord's REST API, the gateway and
+  voice gateway WebSockets, and UDP RTP encrypted with XChaCha20-Poly1305, with
+  Discord's DAVE end-to-end encryption through the `davey` crate (MLS via
+  OpenMLS).
+- Audio is read from the connector's `/audio.ogg` over loopback, split into
+  20 ms Opus packets and sent on; nothing is re-encoded.
+- Announcements come from polling the connector's `/state` once a second: a
+  deck that is playing a track not yet announced for it posts one message.
+  Titles and artists are escaped, cut to Discord's limit and never ping anyone.
+- A helper thread does all starting, stopping and keychain work, so the window,
+  MIDI and audio threads never wait for Discord. A dropped link is retried; an
+  error that retrying cannot fix (bad token, missing channel) stops the bot and
+  is shown on the page. Enabling it again retries.
+- If the connector stops or restarts (for example after its port is changed or
+  its token rotated) the bot's audio ends and the bot stops with a message.
+- The control id `discord.enable` switches the bot for the session without
+  changing the stored setting ([control ids](../guidelines/control-ids.md)).
+
+## Security
+
+- The token is kept **only in the OS keychain** (Secret Service on Linux,
+  Keychain on macOS, Credential Manager on Windows), under service `openmixer`,
+  account `discord-bot-token`. It is not written to the preferences, sent back
+  to the settings page, or logged. If the keychain refuses it, the token is used
+  for this session only and the page says so.
+- Demo runs and automated checks use an in-memory store and never touch the
+  user's keychain or start the bot on their own.
+- The other settings are in the preferences file's `discord` section
+  (`enabled`, `consent`, `voiceChannelId`, `announceChannelId`).
+- `deny.toml` ignores five advisories in the OpenMLS tree under `davey`, to be
+  removed when `davey` updates it:
+  - RUSTSEC-2026-0207, -0208, -0212: only on the post-quantum path, which DAVE
+    does not use.
+  - RUSTSEC-2026-0620: needs the AVX-512 backend (nightly or explicit cfg).
+  - RUSTSEC-2026-0387: a p256 timing side channel in the voice handshake,
+    accepted as an interim risk.
+
+## Limits
+
+- **Not yet tried against real Discord.** Tests use local mocks; the DAVE MLS
+  exchange is covered by mock tests only.
+- Stage channels work without end-to-end encryption, but the bot joins as
+  audience: a stage moderator has to invite it to speak.
+- No voice session resume (a dropped voice link joins again), and moving the bot
+  to another channel is not handled.
+- One server and one voice channel at a time.
+- The bot needs the View Channel, Connect and Speak permissions in the voice
+  channel, and Send Messages in the announcement channel.
