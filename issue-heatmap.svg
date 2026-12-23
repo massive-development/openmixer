@@ -66,7 +66,7 @@
 <g><title>#148 B6 Mix recording: real device and listening check: Built, unverified</title><rect x="416" y="176" width="54" height="30" rx="4" fill="#0969da"/><text x="443.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B6</text></g>
 <g><title>#149 B7 Reliability: four-deck set with stems: Partial</title><rect x="474" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="501.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B7</text></g>
 <g><title>#151 B9 E2 Waveform shows phrases: bar numbers, cue and loop regions, structure hints, phrase zooms: Partial</title><rect x="532" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="559.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B9</text></g>
-<g><title>#152 B10 E2a Progressive waveform: Not started</title><rect x="590" y="176" width="54" height="30" rx="4" fill="#d0d7de"/><text x="617.0" y="195.0" font-size="10" text-anchor="middle" fill="#57606a">B10</text></g>
+<g><title>#152 B10 E2a Progressive waveform: Partial</title><rect x="590" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="617.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B10</text></g>
 <g><title>#153 B11 E3 Library as a performance tool: artwork column, history view, playlist panel, instant search: Partial</title><rect x="648" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="675.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B11</text></g>
 <g><title>#154 B12 E4 Level meter beside each knob: Partial</title><rect x="706" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="733.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B12</text></g>
 <g><title>#155 B13 E5 Pads: colour-coded, labelled by function: Partial</title><rect x="764" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="791.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B13</text></g>
@@ -99,6 +99,6 @@
 <g><title>#335 Key lock: a deck's published position runs 41 ms ahead of the sound: Verified (closed)</title><rect x="1054" y="224" width="54" height="30" rx="4" fill="#2da44e"/><text x="1081.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">Key</text></g>
 <rect x="126" y="272" width="14" height="14" rx="3" fill="#2da44e"/><text x="146" y="284" font-size="12" fill="#1f2328">Verified (closed) (56)</text>
 <rect x="316" y="272" width="14" height="14" rx="3" fill="#0969da"/><text x="336" y="284" font-size="12" fill="#1f2328">Built, unverified (7)</text>
-<rect x="506" y="272" width="14" height="14" rx="3" fill="#bf8700"/><text x="526" y="284" font-size="12" fill="#1f2328">Partial (17)</text>
-<rect x="696" y="272" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="284" font-size="12" fill="#1f2328">Not started (8)</text>
+<rect x="506" y="272" width="14" height="14" rx="3" fill="#bf8700"/><text x="526" y="284" font-size="12" fill="#1f2328">Partial (18)</text>
+<rect x="696" y="272" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="284" font-size="12" fill="#1f2328">Not started (7)</text>
 </svg>
