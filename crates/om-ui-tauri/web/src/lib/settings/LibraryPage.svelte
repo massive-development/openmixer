@@ -88,8 +88,10 @@
           <button type="button" class="s-btn" disabled={page.scanning || page.folders.length === 0} onclick={() => void change({ field: 'rescan' })}>Scan now</button>
           <span class="s-note" role="status">{page.scanning ? 'Scanning…' : page.scan}</span>
         </div>
+      {:else if page.inMemory}
+        <p class="s-note">This library runs in memory, without a file, so watch folders, scanning and importing need a library stored in a file.</p>
       {:else}
-        <p class="s-note">This library is not stored in a file, so it has no watch folders.</p>
+        <p class="s-note">Watch folders and scanning are not available, but importing another program's library still is (below).</p>
       {/if}
       {#if prefs}
         <label class="s-check">
