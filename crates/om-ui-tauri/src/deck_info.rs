@@ -2,14 +2,71 @@
 //! on Tauri's IPC threads from the shared deck state and the engine's control side.
 
 use crate::decks::{DeckView, Decks};
+use om_analysis::{arrange, StructureResult};
 use om_core::ParameterTarget;
-use om_engine::grid::BeatGrid;
+use om_engine::grid::{BeatGrid, PhraseGrid};
 use om_engine::DjEngine;
 use om_ui::binding::DeckBinding;
+use om_ui::waveform::{ZoomPlan, ZoomSource};
 use om_ui::widgets::deck::TrackHeader;
 use om_ui_bridge::{pack_peaks, peak_levels, PeakLevel};
 use serde::Serialize;
 use std::sync::Arc;
+
+/// One analysed structure section on the deck's track, in source frames.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SectionHintDto {
+    /// Analysis label: "intro", "build", "drop", "main", "breakdown" or "outro".
+    pub label: String,
+    pub start_frame: i64,
+    pub end_frame: i64,
+}
+
+/// One zoom step: its width and the words that name it.
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ZoomLevelDto {
+    pub seconds: f64,
+    pub label: String,
+}
+
+/// A deck's zoom steps: the track's phrases or bars, else fixed seconds.
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ZoomPlanDto {
+    pub levels: Vec<ZoomLevelDto>,
+    pub default_step: usize,
+    /// "phrase", "bar" or "seconds".
+    pub source: String,
+}
+
+impl From<&ZoomPlan> for ZoomPlanDto {
+    fn from(plan: &ZoomPlan) -> Self {
+        Self {
+            levels: plan
+                .levels
+                .iter()
+                .map(|level| ZoomLevelDto {
+                    seconds: level.seconds,
+                    label: level.label.clone(),
+                })
+                .collect(),
+            default_step: plan.default_step,
+            source: match plan.source {
+                ZoomSource::Phrase => "phrase",
+                ZoomSource::Bar => "bar",
+                ZoomSource::Seconds => "seconds",
+            }
+            .to_owned(),
+        }
+    }
+}
+
+/// The fixed-seconds plan a lane uses before a track's grid or phrase is known.
+pub fn fallback_zoom_plan() -> ZoomPlanDto {
+    ZoomPlanDto::from(&ZoomPlan::fallback())
+}
 
 /// A deck's track as the front end shows it; camelCase on the wire.
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
@@ -33,7 +90,12 @@ pub struct DeckInfo {
     pub spectral: bool,
     pub levels: Vec<PeakLevelDto>,
     pub hotcues: Vec<Option<i64>>,
-    /// Counts every change to the deck: track, waveform, hot cues.
+    /// Structure sections on the track, aligned to the deck's grid when it has one; empty when the
+    /// track has no structure or no known sample rate.
+    pub sections: Vec<SectionHintDto>,
+    /// The zoom steps for the track: phrases, bars, else fixed seconds.
+    pub zoom: ZoomPlanDto,
+    /// Counts every change to the deck: track, waveform, hot cues, structure.
     pub generation: u64,
     /// Counts waveform changes only; the peaks need fetching again only when it moves.
     pub peaks_generation: u64,
@@ -67,15 +129,20 @@ pub(crate) fn deck_info(
 ) -> Result<DeckInfo, String> {
     let view = read(decks, engine, deck)?;
     let grid = engine.deck_control(deck).grid();
-    let hotcues = engine
-        .deck_snapshot(deck)
-        .map(|s| s.hotcues.to_vec())
-        .unwrap_or_default();
+    let snapshot = engine.deck_snapshot(deck);
+    let hotcues = snapshot.map(|s| s.hotcues.to_vec()).unwrap_or_default();
+    let phrase = engine.sync().phrase(deck);
+    let file_rate = snapshot.map_or(0.0, |s| s.file_sample_rate);
+    let source_rate = if file_rate > 0.0 {
+        file_rate
+    } else {
+        view.waveform.as_ref().map_or(0.0, |w| w.sample_rate())
+    };
     let words = header_words(engine, deck, &view);
     Ok(DeckInfo {
         title_text: words.0,
         key_text: words.1,
-        ..info_of(view, grid.as_deref(), hotcues)
+        ..info_of(view, grid.as_deref(), hotcues, phrase, source_rate)
     })
 }
 
@@ -121,7 +188,15 @@ fn read(decks: &Decks, engine: &DjEngine, deck: usize) -> Result<DeckView, Strin
 }
 
 // A beat grid on the deck takes precedence for the BPM, as in the GPUI header.
-fn info_of(view: DeckView, grid: Option<&dyn BeatGrid>, hotcues: Vec<Option<i64>>) -> DeckInfo {
+fn info_of(
+    view: DeckView,
+    grid: Option<&dyn BeatGrid>,
+    hotcues: Vec<Option<i64>>,
+    phrase: Option<PhraseGrid>,
+    source_rate: f64,
+) -> DeckInfo {
+    let sections = sections_of(view.structure.as_deref(), grid, source_rate);
+    let zoom = ZoomPlanDto::from(&ZoomPlan::for_track(grid, phrase, source_rate));
     let track = view.track;
     let waveform = view.waveform.as_deref();
     DeckInfo {
@@ -145,9 +220,41 @@ fn info_of(view: DeckView, grid: Option<&dyn BeatGrid>, hotcues: Vec<Option<i64>
             .map(PeakLevelDto::from)
             .collect(),
         hotcues,
+        sections,
+        zoom,
         generation: view.generation,
         peaks_generation: view.peaks_generation,
     }
+}
+
+/// The track's sections in source frames, aligned to `grid` when there is one. Sections stay as
+/// analysed without a grid; without a structure or a usable rate there is nothing to draw.
+fn sections_of(
+    structure: Option<&StructureResult>,
+    grid: Option<&dyn BeatGrid>,
+    source_rate: f64,
+) -> Vec<SectionHintDto> {
+    let usable_rate = source_rate.is_finite() && source_rate > 0.0;
+    let Some(structure) = structure.filter(|_| usable_rate) else {
+        return Vec::new();
+    };
+    arrange(structure, grid, source_rate)
+        .sections
+        .into_iter()
+        .filter_map(|section| {
+            let finite = section.start_seconds.is_finite() && section.end_seconds.is_finite();
+            let start = (section.start_seconds * source_rate).round();
+            let end = (section.end_seconds * source_rate).round();
+            if !(finite && start.is_finite() && end.is_finite() && end > start) {
+                return None;
+            }
+            Some(SectionHintDto {
+                label: section.label,
+                start_frame: start as i64,
+                end_frame: end as i64,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -172,6 +279,7 @@ mod tests {
         let loaded = PublishedDeck {
             track_id: Some(7),
             waveform: Some(waveform),
+            structure: None,
             track: TrackInfo::default(),
         };
         vec![loaded, PublishedDeck::default()]
@@ -206,13 +314,14 @@ mod tests {
                 bpm: 124.0,
             },
             waveform: Some(waveform()),
+            structure: None,
         }
     }
 
     #[test]
     fn a_loaded_deck_reports_track_grid_and_levels() {
         let grid = FixedTempoGrid::new(126.0, 48_000.0, 1_000);
-        let info = info_of(view(), Some(&grid), vec![Some(5), None]);
+        let info = info_of(view(), Some(&grid), vec![Some(5), None], None, 48_000.0);
         assert_eq!((info.title.as_str(), info.artist.as_str()), ("Loop", "Gen"));
         assert_eq!(info.bpm, Some(126.0), "the grid wins");
         assert_eq!(info.key.as_deref(), Some("Am"));
@@ -234,31 +343,107 @@ mod tests {
 
     #[test]
     fn without_a_grid_the_track_bpm_is_used_and_unknowns_are_none() {
-        let info = info_of(view(), None, Vec::new());
+        let info = info_of(view(), None, Vec::new(), None, 48_000.0);
         assert_eq!(info.track_id, Some(7));
         assert_eq!((info.bpm, info.first_beat_frame), (Some(124.0), None));
-        let empty = info_of(DeckView::default(), None, Vec::new());
+        let empty = info_of(DeckView::default(), None, Vec::new(), None, 0.0);
         assert_eq!(
             (empty.track_id, empty.bpm, empty.key, empty.levels.len()),
             (None, None, None, 0)
         );
         assert!(!empty.spectral);
+        assert!(empty.sections.is_empty(), "no structure, no hints");
+        assert_eq!(empty.zoom.source, "seconds");
     }
 
     #[test]
     fn the_wire_names_are_camel_case() {
-        let json = serde_json::to_string(&info_of(view(), None, vec![None])).unwrap();
+        let json =
+            serde_json::to_string(&info_of(view(), None, vec![None], None, 48_000.0)).unwrap();
         for name in [
             "firstBeatFrame",
             "sampleRate",
             "numSamples",
             "samplesPerPoint",
             "hotcues",
+            "sections",
+            "zoom",
+            "defaultStep",
             "peaksGeneration",
             "trackId",
         ] {
             assert!(json.contains(name), "{name} missing from {json}");
         }
+    }
+
+    fn structure() -> Arc<StructureResult> {
+        // 120 BPM at 44.1 kHz: a bar is 88_200 frames (2 s).
+        Arc::new(StructureResult {
+            sections: vec![
+                om_analysis::Section {
+                    start_seconds: 0.0,
+                    end_seconds: 2.1,
+                    energy: 0.3,
+                    label: "intro".into(),
+                },
+                om_analysis::Section {
+                    start_seconds: 2.1,
+                    end_seconds: 4.0,
+                    energy: 0.9,
+                    label: "drop".into(),
+                },
+            ],
+            ..StructureResult::default()
+        })
+    }
+
+    #[test]
+    fn sections_align_to_the_grid_and_zoom_follows_the_phrase() {
+        let grid = FixedTempoGrid::new(120.0, 44_100.0, 0);
+        let mut view = view();
+        view.structure = Some(structure());
+        let phrase = PhraseGrid {
+            first_beat: 0.0,
+            beats: 32,
+        };
+        let info = info_of(view, Some(&grid), Vec::new(), Some(phrase), 44_100.0);
+        assert_eq!(info.sections.len(), 2);
+        assert_eq!(info.sections[0].label, "intro");
+        assert_eq!(info.sections[0].start_frame, 0);
+        assert_eq!(
+            info.sections[0].end_frame, 88_200,
+            "the 2.1 s change snaps to the 2 s bar"
+        );
+        assert_eq!(info.sections[1].start_frame, 88_200);
+        assert_eq!(info.sections[1].end_frame, 176_400);
+        assert_eq!(info.zoom.source, "phrase");
+        assert_eq!(info.zoom.default_step, 1);
+        assert_eq!(info.zoom.levels[1].label, "1 phrase");
+        assert!(
+            (info.zoom.levels[1].seconds - 16.0).abs() < 1e-9,
+            "32 beats at 120 BPM"
+        );
+    }
+
+    #[test]
+    fn without_a_grid_sections_stay_as_analysed_and_zoom_uses_bars_or_seconds() {
+        let mut view = view();
+        view.structure = Some(structure());
+        let gridless = info_of(view, None, Vec::new(), None, 44_100.0);
+        assert_eq!(gridless.sections.len(), 2);
+        assert_eq!(gridless.sections[0].end_frame, 92_610, "2.1 s as analysed");
+        assert_eq!(gridless.zoom.source, "seconds", "no grid, no bar levels");
+        assert_eq!(
+            gridless.zoom.levels[gridless.zoom.default_step].seconds,
+            8.0
+        );
+
+        let mut view = self::view();
+        view.structure = Some(structure());
+        let grid = FixedTempoGrid::new(120.0, 44_100.0, 0);
+        let bars = info_of(view, Some(&grid), Vec::new(), None, 44_100.0);
+        assert_eq!(bars.zoom.source, "bar");
+        assert_eq!(bars.zoom.levels[bars.zoom.default_step].label, "4 bars");
     }
 
     #[test]

@@ -1,0 +1,71 @@
+import { expect, test } from 'vitest';
+import { sectionBands, sectionLabelTop, sectionPlacements, type SectionLayout } from './sections';
+
+const layout = (over: Partial<SectionLayout> = {}): SectionLayout => ({
+  widthPx: 800,
+  heightPx: 120,
+  centreFrame: 0,
+  samplesPerPixel: 100,
+  flagRows: 1,
+  cueFlagHeightPx: 16,
+  labelSizePx: 11,
+  gapPx: 4,
+  barNumberSizePx: 12,
+  barNumberInsetPx: 6,
+  minLabelWidthPx: 64,
+  ...over,
+});
+
+test('empty sections have no bands', () => {
+  expect(sectionBands([], 0, 100, 800)).toEqual([]);
+  expect(sectionBands([{ label: 'intro', startFrame: 0, endFrame: 1000 }], 0, 0, 800)).toEqual([]);
+});
+
+test('bands clip to the view and skip empty or off-screen sections', () => {
+  // frame 0 is x 400; the view covers -40_000..40_000.
+  const bands = sectionBands(
+    [
+      { label: 'before', startFrame: -50_000, endFrame: -10_000 },
+      { label: 'main', startFrame: -10_000, endFrame: 10_000 },
+      { label: 'outro', startFrame: 10_000, endFrame: 90_000 },
+      { label: 'gone', startFrame: 90_000, endFrame: 100_000 },
+      { label: 'empty', startFrame: 0, endFrame: 0 },
+    ],
+    0,
+    100,
+    800,
+  );
+  expect(bands).toEqual([
+    { index: 0, label: 'before', x0: 0, x1: 300, startX: -100 },
+    { index: 1, label: 'main', x0: 300, x1: 500, startX: 300 },
+    { index: 2, label: 'outro', x0: 500, x1: 800, startX: 500 },
+  ]);
+});
+
+test('labels stay clear of cue flags and bar numbers', () => {
+  for (const height of [60, 74, 92, 120, 180]) {
+    for (const rows of [0, 1, 2]) {
+      const top = sectionLabelTop(height, rows, 16, 11, 2, 12, 6);
+      if (top === null) continue;
+      expect(top).toBeGreaterThanOrEqual(rows * 16 + 2);
+      expect(top + 11).toBeLessThanOrEqual(height - 12 - 6 - 2);
+    }
+  }
+  expect(sectionLabelTop(20, 2, 16, 11, 2, 12, 6)).toBeNull();
+});
+
+test('labels sit inside their band and narrow bands keep only their region', () => {
+  const placed = sectionPlacements(
+    [
+      { index: 0, label: 'intro', x0: 0, x1: 50, startX: 0 },
+      { index: 1, label: 'main', x0: 50, x1: 400, startX: 50 },
+    ],
+    layout({ gapPx: 4, minLabelWidthPx: 64 }),
+  );
+  expect(placed[0].label).toBeNull();
+  const label = placed[1].label!;
+  expect(label.x).toBe(54);
+  expect(label.x).toBeGreaterThanOrEqual(placed[1].band.x0);
+  expect(label.x + label.maxWidth).toBeLessThanOrEqual(placed[1].band.x1);
+  expect(placed[0].band.x1).toBeLessThanOrEqual(label.x);
+});

@@ -4,7 +4,7 @@
 use crate::artwork::ArtworkStore;
 use crate::bench::BenchRun;
 use crate::controls::{control_dtos, ControlDto};
-use crate::deck_info::{self, DeckInfo};
+use crate::deck_info::{self, DeckInfo, ZoomPlanDto};
 use crate::decks::Decks;
 use crate::devices::{
     DevicesHost, MappingChange, MappingPage, MidiChange, MidiPage, PluginsChange, PluginsPage, View,
@@ -59,7 +59,7 @@ pub(crate) struct ShellState {
 }
 
 /// The waveform constants the shader shares with the GPUI strip.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WaveformStyle {
     /// Share of the half-height a full-scale column reaches.
@@ -68,6 +68,8 @@ pub struct WaveformStyle {
     pub played_brightness: f32,
     /// A column with any height reaches at least this far from the centre line, in px.
     pub min_half_px: f32,
+    /// The fixed-seconds zoom steps a lane uses before a track's grid or phrase is known.
+    pub zoom: ZoomPlanDto,
 }
 
 /// The active theme as one `:root` block of `--om-*` variables.
@@ -152,6 +154,7 @@ pub fn waveform_style() -> WaveformStyle {
         fill: FILL,
         played_brightness: PLAYED_BRIGHTNESS,
         min_half_px: MIN_HALF_PX,
+        zoom: deck_info::fallback_zoom_plan(),
     }
 }
 
@@ -589,5 +592,17 @@ mod tests {
         assert!(config(None).contains("\"banner\":null"));
         assert!(config(None).contains("\"hud\":true"));
         assert!(config(None).contains("\"drive\":false"));
+    }
+
+    #[test]
+    fn waveform_style_carries_the_fallback_zoom_plan() {
+        let style = waveform_style();
+        assert_eq!(style.fill, FILL);
+        assert_eq!(style.zoom.source, "seconds");
+        assert_eq!(
+            style.zoom.levels[style.zoom.default_step].seconds, 8.0,
+            "no track yet: the fixed 8 s default"
+        );
+        assert_eq!(style.zoom.levels[0].label, "4 s");
     }
 }

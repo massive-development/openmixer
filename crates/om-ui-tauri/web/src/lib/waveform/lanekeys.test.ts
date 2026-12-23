@@ -1,17 +1,29 @@
 import { expect, test } from 'vitest';
+import type { ZoomPlan } from '../ipc';
 import { laneKey, type LaneKeyState } from './lanekeys';
-import { DEFAULT_VISIBLE_SECONDS, zoomBy } from './view';
+import { zoomStepAfterWheel } from './view';
 
 const RATE = 48_000;
 // 120 BPM: a beat is half a second.
 const BEAT = RATE / 2;
+const zoom: ZoomPlan = {
+  levels: [
+    { seconds: 4, label: '4 s' },
+    { seconds: 8, label: '8 s' },
+    { seconds: 16, label: '16 s' },
+    { seconds: 32, label: '32 s' },
+  ],
+  defaultStep: 1,
+  source: 'seconds',
+};
 const gridded: LaneKeyState = {
   frame: 10 * RATE,
   length: 60 * RATE,
   sampleRate: RATE,
   bpm: 120,
   firstBeatFrame: 1_000,
-  seconds: 8,
+  zoom,
+  zoomStep: 1,
 };
 const plain: LaneKeyState = { ...gridded, bpm: null, firstBeatFrame: null };
 
@@ -43,17 +55,19 @@ test('without a track nothing seeks', () => {
   expect(laneKey('ArrowRight', false, { ...plain, sampleRate: 0 })).toBeNull();
 });
 
-test('plus and minus zoom by one wheel notch, inside 1 to 64 s; 0 resets', () => {
-  expect(zoomBy(8, -1)).toBeCloseTo(8 / 1.15);
-  expect(laneKey('+', true, gridded)).toEqual({ kind: 'zoom', seconds: zoomBy(8, -1) });
-  expect(laneKey('=', false, gridded)).toEqual({ kind: 'zoom', seconds: zoomBy(8, -1) });
-  expect(laneKey('-', false, gridded)).toEqual({ kind: 'zoom', seconds: zoomBy(8, 1) });
-  expect(laneKey('+', false, { ...gridded, seconds: 1 })).toEqual({ kind: 'zoom', seconds: 1 });
-  expect(laneKey('-', false, { ...gridded, seconds: 64 })).toEqual({ kind: 'zoom', seconds: 64 });
-  expect(laneKey('0', false, { ...gridded, seconds: 30 })).toEqual({ kind: 'zoom', seconds: DEFAULT_VISIBLE_SECONDS });
-  expect(DEFAULT_VISIBLE_SECONDS).toBe(8);
+test('plus and minus zoom one level and stop at the ends; 0 resets to the plan default', () => {
+  expect(laneKey('+', true, gridded)).toEqual({ kind: 'zoom', step: 0 });
+  expect(laneKey('=', false, gridded)).toEqual({ kind: 'zoom', step: 0 });
+  expect(laneKey('-', false, gridded)).toEqual({ kind: 'zoom', step: 2 });
+  expect(laneKey('+', false, { ...gridded, zoomStep: 0 })).toEqual({ kind: 'zoom', step: 0 });
+  expect(laneKey('-', false, { ...gridded, zoomStep: 3 })).toEqual({ kind: 'zoom', step: 3 });
+  expect(laneKey('0', false, { ...gridded, zoomStep: 3 })).toEqual({ kind: 'zoom', step: zoom.defaultStep });
+  expect(laneKey('-', false, { ...gridded, zoomStep: 1 })).toEqual({
+    kind: 'zoom',
+    step: zoomStepAfterWheel(1, zoom, -1),
+  });
   // Zoom needs no track.
-  expect(laneKey('-', false, { ...plain, length: 0 })).toEqual({ kind: 'zoom', seconds: zoomBy(8, 1) });
+  expect(laneKey('-', false, { ...plain, length: 0 })).toEqual({ kind: 'zoom', step: 2 });
 });
 
 test('every other key is left alone, so Tab moves on', () => {

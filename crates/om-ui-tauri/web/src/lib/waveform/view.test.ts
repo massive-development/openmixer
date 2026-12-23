@@ -1,15 +1,21 @@
 import { expect, test } from 'vitest';
 import {
   barStep,
+  chooseZoomPlan,
+  clampZoomStep,
   firstLabelledBar,
   frameToX,
   laneRect,
+  nearestZoomStep,
   pickLevel,
+  sameZoomPlan,
   scrubFrame,
   seekValue,
   shouldDraw,
   viewScale,
-  zoomBy,
+  zoomLabel,
+  zoomSeconds,
+  zoomStepAfterWheel,
 } from './view';
 
 const levels = [
@@ -77,12 +83,45 @@ test('firstLabelledBar starts at a multiple of the step, never before bar 0', ()
   expect(firstLabelledBar(5600, 500, 1000, 4)).toBe(8);
 });
 
-test('zoomBy steps by 1.15 per notch inside 1..64 s', () => {
-  expect(zoomBy(8, 100)).toBeCloseTo(9.2);
-  expect(zoomBy(8, -100)).toBeCloseTo(8 / 1.15);
-  expect(zoomBy(8, 0)).toBe(8);
-  expect(zoomBy(63, 100)).toBe(64);
-  expect(zoomBy(1.05, -100)).toBe(1);
+test('zoom steps follow the plan: wheel mutates one level, clamps at both ends', () => {
+  const fallback = {
+    levels: [
+      { seconds: 4, label: '4 s' },
+      { seconds: 8, label: '8 s' },
+      { seconds: 16, label: '16 s' },
+      { seconds: 32, label: '32 s' },
+    ],
+    defaultStep: 1,
+    source: 'seconds' as const,
+  };
+  expect(zoomStepAfterWheel(1, fallback, -1)).toBe(2);
+  expect(zoomStepAfterWheel(3, fallback, -1)).toBe(3);
+  expect(zoomStepAfterWheel(1, fallback, 1)).toBe(0);
+  expect(zoomStepAfterWheel(0, fallback, 1)).toBe(0);
+  expect(zoomStepAfterWheel(2, fallback, 0)).toBe(2);
+  expect(zoomSeconds(fallback, 99)).toBe(32);
+  expect(zoomLabel(fallback, 1)).toBe('8 s');
+  expect(clampZoomStep(99, fallback)).toBe(3);
+
+  const phrase = {
+    levels: [
+      { seconds: 7.5, label: '1/2 phrase' },
+      { seconds: 15, label: '1 phrase' },
+      { seconds: 30, label: '2 phrases' },
+      { seconds: 60, label: '4 phrases' },
+      { seconds: 120, label: '8 phrases' },
+    ],
+    defaultStep: 1,
+    source: 'phrase' as const,
+  };
+  // Phrase levels beat bars beat fixed seconds, in deck order within the same rank.
+  expect(chooseZoomPlan([fallback, phrase], fallback)).toBe(phrase);
+  const bar = { ...phrase, source: 'bar' as const };
+  expect(chooseZoomPlan([fallback, bar], fallback)).toBe(bar);
+  expect(chooseZoomPlan([null, fallback], fallback)).toBe(fallback);
+  expect(nearestZoomStep(phrase, 31)).toBe(2);
+  expect(sameZoomPlan(phrase, { ...phrase, levels: [...phrase.levels] })).toBe(true);
+  expect(sameZoomPlan(phrase, bar)).toBe(false);
 });
 
 test('shouldDraw caps the frame rate, with 2 ms of slack', () => {

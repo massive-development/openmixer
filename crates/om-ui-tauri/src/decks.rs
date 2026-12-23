@@ -7,7 +7,7 @@
 //! the control thread, which holds the loader, runs it.
 
 use crate::lock;
-use om_analysis::WaveformData;
+use om_analysis::{StructureResult, WaveformData};
 use om_engine::DjEngine;
 use om_ui::library::{Cues, LibraryServices, TrackLoader};
 use om_ui::widgets::deck::TrackInfo;
@@ -34,6 +34,8 @@ pub(crate) type LoadFile<'a> = dyn FnMut(usize, &Path) -> Result<(), String> + '
 pub struct PublishedDeck {
     pub track_id: Option<i64>,
     pub waveform: Option<Arc<WaveformData>>,
+    /// The cached structure (sections unaligned to the grid), when the track has one.
+    pub structure: Option<Arc<StructureResult>>,
     pub track: TrackInfo,
 }
 
@@ -43,6 +45,7 @@ impl PublishedDeck {
         Self {
             track_id: loader.loaded_track(deck).map(|t| t.id),
             waveform: loader.waveform(deck).cloned(),
+            structure: loader.structure(deck).cloned(),
             track: loader.track_info(deck),
         }
     }
@@ -80,14 +83,17 @@ pub(crate) struct DeckView {
     pub(crate) track_id: Option<i64>,
     pub(crate) track: TrackInfo,
     pub(crate) waveform: Option<Arc<WaveformData>>,
+    pub(crate) structure: Option<Arc<StructureResult>>,
 }
 
-/// What a change is measured against: the track, the waveform's address, the hot cues.
+/// What a change is measured against: the track, the waveform's address, the hot cues and the
+/// structure's address.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct Seen {
     track: Option<i64>,
     waveform: usize,
     hotcues: Cues,
+    structure: usize,
 }
 
 #[derive(Debug, Default)]
@@ -199,6 +205,7 @@ impl Decks {
             track_id: shown.and_then(|d| d.track_id),
             track: shown.map(|d| d.track.clone()).unwrap_or_default(),
             waveform: shown.and_then(|d| d.waveform.clone()),
+            structure: shown.and_then(|d| d.structure.clone()),
         })
     }
 }
@@ -246,6 +253,9 @@ fn seen(state: &DeckState, engine: &DjEngine, deck: usize) -> Seen {
             .deck_snapshot(deck)
             .map(|s| s.hotcues)
             .unwrap_or_default(),
+        structure: shown
+            .and_then(|d| d.structure.as_ref())
+            .map_or(0, |s| Arc::as_ptr(s) as usize),
     }
 }
 
@@ -292,6 +302,7 @@ mod tests {
             track: Some(1),
             waveform,
             hotcues,
+            structure: 0,
         }
     }
 
@@ -309,6 +320,16 @@ mod tests {
         assert_eq!((watch.generation, watch.peaks_generation), (1, 0));
         assert!(!watch.advance(seen_with(0x10, Some(44_100))), "no change");
         assert_eq!((watch.generation, watch.peaks_generation), (1, 0));
+    }
+
+    #[test]
+    fn a_new_structure_bumps_the_generation_but_not_the_peaks() {
+        let mut watch = watching(seen_with(0x10, None));
+        let mut structured = seen_with(0x10, None);
+        structured.structure = 0x20;
+        assert!(watch.advance(structured));
+        assert_eq!((watch.generation, watch.peaks_generation), (1, 0));
+        assert!(!watch.advance(structured), "no change");
     }
 
     #[test]

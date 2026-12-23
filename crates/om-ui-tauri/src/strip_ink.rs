@@ -4,9 +4,9 @@
 
 use om_ui::theme::{Colour, ThemeTokens};
 use om_ui::waveform::{
-    cue_colour, StripInk, WaveStyle, BAR_NUMBER_MIN_SPACING_PX, BAR_NUMBER_SIZE, CUE_FLAG_HEIGHT,
-    CUE_FLAG_WIDTH, CUE_PALETTE, LOW_BAND_HIGH_ALPHA, MAIN_CUE_COLOUR, OVERVIEW_PLAYED_SHADE_ALPHA,
-    PLAYHEAD_HALO,
+    cue_colour, StripInk, WaveStyle, BAR_NUMBER_INSET, BAR_NUMBER_MIN_SPACING_PX, BAR_NUMBER_SIZE,
+    CUE_FLAG_HEIGHT, CUE_FLAG_WIDTH, CUE_PALETTE, LOW_BAND_HIGH_ALPHA, MAIN_CUE_COLOUR,
+    OVERVIEW_PLAYED_SHADE_ALPHA, PLAYHEAD_HALO, SECTION_LABEL_MIN_WIDTH_PX,
 };
 use serde::Serialize;
 
@@ -36,7 +36,19 @@ pub struct StripInkDto {
     pub cue_guide_alpha: f32,
     pub main_cue: String,
     pub cues: Vec<String>,
+    /// Structure section wash and edge, from the strip ink.
+    pub section_fill: String,
+    pub section_fill_alpha: f32,
+    pub section_edge: String,
+    pub section_edge_alpha: f32,
+    /// A section label's text on the well chip behind it.
+    pub section_label: String,
+    pub section_label_bg: String,
+    pub section_label_size: f32,
+    pub section_label_gap: f32,
+    pub section_label_min_width_px: f32,
     pub bar_number_size: f32,
+    pub bar_number_inset: f32,
     pub bar_number_min_spacing_px: f32,
     pub cue_flag_width: f32,
     pub cue_flag_height: f32,
@@ -65,6 +77,15 @@ pub fn strip_ink_dto(tokens: &ThemeTokens, deck: usize) -> StripInkDto {
         cue_guide_alpha: ink.cue_guide().alpha(),
         main_cue: hex(MAIN_CUE_COLOUR),
         cues: (0..CUE_PALETTE.len()).map(|i| hex(cue_colour(i))).collect(),
+        section_fill: hex(ink.section_fill()),
+        section_fill_alpha: ink.section_fill().alpha(),
+        section_edge: hex(ink.section_edge()),
+        section_edge_alpha: ink.section_edge().alpha(),
+        section_label: hex(ink.section_label()),
+        section_label_bg: hex(ink.well),
+        section_label_size: tokens.type_label,
+        section_label_gap: tokens.inset_small,
+        section_label_min_width_px: SECTION_LABEL_MIN_WIDTH_PX,
         ..marker_metrics()
     }
 }
@@ -73,6 +94,7 @@ pub fn strip_ink_dto(tokens: &ThemeTokens, deck: usize) -> StripInkDto {
 fn marker_metrics() -> StripInkDto {
     StripInkDto {
         bar_number_size: BAR_NUMBER_SIZE,
+        bar_number_inset: BAR_NUMBER_INSET,
         bar_number_min_spacing_px: BAR_NUMBER_MIN_SPACING_PX,
         cue_flag_width: CUE_FLAG_WIDTH,
         cue_flag_height: CUE_FLAG_HEIGHT,
@@ -147,11 +169,31 @@ mod tests {
     }
 
     #[test]
+    fn sections_take_the_strip_ink_and_theme_metrics() {
+        let t = ThemeTokens::builtin_dark();
+        let (ink, dto) = dark_deck(0);
+        assert_eq!(dto.section_fill, hex(ink.section_fill()));
+        assert_eq!(dto.section_fill_alpha, ink.section_fill().alpha());
+        assert_eq!(dto.section_edge, hex(ink.section_edge()));
+        assert_eq!(dto.section_edge_alpha, ink.section_edge().alpha());
+        assert_eq!(dto.section_label, hex(ink.section_label()));
+        assert_eq!(dto.section_label_bg, hex(ink.well));
+        assert_eq!(dto.section_label_size, t.type_label);
+        assert_eq!(dto.section_label_gap, t.inset_small);
+        assert_eq!(dto.section_label_min_width_px, SECTION_LABEL_MIN_WIDTH_PX);
+        assert_eq!(dto.bar_number_inset, BAR_NUMBER_INSET);
+        assert!(dto.section_edge_alpha > dto.section_fill_alpha);
+    }
+
+    #[test]
     fn serialises_in_camel_case_with_nulls_for_missing_colours() {
         let (_, dto) = dark_deck(0);
         let json = serde_json::to_value(&dto).unwrap();
         assert_eq!(json["playheadHalo"], serde_json::Value::Null);
         assert!(json["gridBarAlpha"].is_number());
         assert_eq!(json["cues"].as_array().map(Vec::len), Some(8));
+        assert!(json["sectionFill"].is_string());
+        assert_eq!(json["sectionLabelSize"], 11.0);
+        assert_eq!(json["sectionLabelMinWidthPx"], 64.0);
     }
 }

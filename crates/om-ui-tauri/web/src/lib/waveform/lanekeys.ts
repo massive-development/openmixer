@@ -1,4 +1,5 @@
-import { DEFAULT_VISIBLE_SECONDS, zoomBy } from './view';
+import type { ZoomPlan } from '../ipc';
+import { clampZoomStep, zoomStepAfterWheel } from './view';
 
 /** What a focused lane knows when a key arrives. Frames are source frames. */
 export interface LaneKeyState {
@@ -10,12 +11,13 @@ export interface LaneKeyState {
   /** The grid's tempo and its beat 0; either null means no grid. */
   bpm: number | null;
   firstBeatFrame: number | null;
-  /** The view's length now, in seconds. */
-  seconds: number;
+  /** The shared zoom plan (the track's phrases or bars, else fixed seconds) and its current step. */
+  zoom: ZoomPlan;
+  zoomStep: number;
 }
 
-/** A lane key's effect: seek the deck to a frame, or set the view's length. */
-export type LaneAction = { kind: 'seek'; frame: number } | { kind: 'zoom'; seconds: number };
+/** A lane key's effect: seek the deck to a frame, or set the view's zoom step. */
+export type LaneAction = { kind: 'seek'; frame: number } | { kind: 'zoom'; step: number };
 
 // Without a grid an arrow moves this far, in seconds; Shift moves the long step.
 const STEP_SECONDS = 0.5;
@@ -26,18 +28,18 @@ const LONG_STEP_BEATS = 4;
 /**
  * What `key` (with Shift held or not) does to a focused lane: arrows step the playhead (a beat on a
  * grid, else half a second; Shift four beats or 2 s), Home and End go to the track's ends, `+`/`=`
- * and `-` zoom by one wheel notch, `0` resets the zoom. Null for any other key, and for a seek
- * without a track.
+ * and `-` zoom one level in or out, `0` resets to the shell's default level. Null for any other
+ * key, and for a seek without a track.
  */
 export function laneKey(key: string, shift: boolean, s: LaneKeyState): LaneAction | null {
   switch (key) {
     case '+':
     case '=':
-      return { kind: 'zoom', seconds: zoomBy(s.seconds, -1) };
+      return { kind: 'zoom', step: zoomStepAfterWheel(s.zoomStep, s.zoom, 1) };
     case '-':
-      return { kind: 'zoom', seconds: zoomBy(s.seconds, 1) };
+      return { kind: 'zoom', step: zoomStepAfterWheel(s.zoomStep, s.zoom, -1) };
     case '0':
-      return { kind: 'zoom', seconds: DEFAULT_VISIBLE_SECONDS };
+      return { kind: 'zoom', step: clampZoomStep(s.zoom.defaultStep, s.zoom) };
     case 'ArrowLeft':
       return seek(s, s.frame - step(s, shift));
     case 'ArrowRight':
