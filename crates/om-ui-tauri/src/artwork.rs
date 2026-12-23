@@ -300,10 +300,16 @@ mod tests {
         data.extend_from_slice(&4u32.to_be_bytes());
         data.extend_from_slice(&6u32.to_be_bytes());
         let record = ArtworkRecord::new("image/png", data);
-        let runtime = runtime_with_source(Arc::clone(&store), move || Some(Stub(Some(record))));
+        // The gate holds the worker back, so the first pump cannot race its answer.
+        let (open_gate, gate) = std::sync::mpsc::channel::<()>();
+        let runtime = runtime_with_source(Arc::clone(&store), move || {
+            gate.recv().ok()?;
+            Some(Stub(Some(record)))
+        });
 
         assert_eq!(store.request(11).0, 0);
         assert!(runtime.pump().is_empty(), "the request is on its way");
+        open_gate.send(()).unwrap();
         let done = wait_for_changes(&runtime);
         assert_eq!(
             done,
@@ -323,10 +329,15 @@ mod tests {
         let store = Arc::new(ArtworkStore::default());
         let runtime = runtime_with_source(Arc::clone(&store), || Some(Stub(None)));
         assert_eq!(store.request(12), (0, ArtworkView::None));
-        assert!(runtime.pump().is_empty());
+        // The first pump of the wait sends the request and may already see the answer.
         let done = wait_for_changes(&runtime);
-        assert_eq!(done[0].track_id, 12);
-        assert_eq!(done[0].generation, 1);
+        assert_eq!(
+            done,
+            vec![ArtworkChanged {
+                track_id: 12,
+                generation: 1
+            }]
+        );
         assert_eq!(store.request(12), (1, ArtworkView::None));
     }
 
@@ -361,9 +372,14 @@ mod tests {
         let store = Arc::new(ArtworkStore::default());
         let runtime = runtime_for_library(&db_path, Arc::clone(&store));
         assert_eq!(store.request(track_id), (0, ArtworkView::None));
-        assert!(runtime.pump().is_empty());
         let done = wait_for_changes(&runtime);
-        assert_eq!(done[0].track_id, track_id);
+        assert_eq!(
+            done,
+            vec![ArtworkChanged {
+                track_id,
+                generation: 1
+            }]
+        );
         match store.request(track_id) {
             (1, ArtworkView::Image { width, height, .. }) => assert_eq!((width, height), (8, 8)),
             other => panic!("expected the stored cover, got {other:?}"),

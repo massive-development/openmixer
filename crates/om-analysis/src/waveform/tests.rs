@@ -217,6 +217,82 @@ fn format_two_payloads_still_decode_through_the_model() {
 }
 
 #[test]
+fn partials_are_bounded_prefixes_that_finish_at_the_full_waveform() {
+    use std::cell::RefCell;
+    #[derive(Default)]
+    struct Recorder {
+        partials: RefCell<Vec<PartialWaveform>>,
+        progress: RefCell<Vec<f32>>,
+    }
+    impl AnalysisContext for Recorder {
+        fn is_cancelled(&self) -> bool {
+            false
+        }
+        fn set_progress(&self, fraction: f32) {
+            self.progress.borrow_mut().push(fraction);
+        }
+        fn publish_waveform(&self, partial: PartialWaveform) {
+            self.partials.borrow_mut().push(partial);
+        }
+        fn wants_waveform(&self) -> bool {
+            true
+        }
+    }
+    let clip = mix_fixture_clip(MixStyle::Full, 20.0);
+    let recorder = Recorder::default();
+    let full = WaveformBuilder::default()
+        .build(&clip, &recorder)
+        .expect("built");
+    let partials = recorder.partials.borrow();
+    assert!(!partials.is_empty());
+    assert!(
+        partials.len() <= 24,
+        "at most 24 snapshots: {}",
+        partials.len()
+    );
+    let full_points = &full.levels()[0].points;
+    let mut last_coverage = 0.0;
+    let mut last_progress = 0.0;
+    for (i, partial) in partials.iter().enumerate() {
+        assert_eq!(partial.version, PARTIAL_WAVEFORM_VERSION);
+        assert_eq!(partial.revision, i as u64 + 1);
+        assert_eq!(partial.attempt, 0, "the job runner tags the attempt");
+        assert_eq!(partial.data.num_samples(), full.num_samples());
+        assert_eq!(partial.data.sample_rate(), full.sample_rate());
+        assert_eq!(
+            partial.data.levels().len(),
+            full.levels().len(),
+            "partial levels keep the full track's resolutions"
+        );
+        let base = &partial.data.levels()[0];
+        assert_eq!(base.samples_per_point, full.levels()[0].samples_per_point);
+        assert_eq!(base.points.as_slice(), &full_points[..base.points.len()]);
+        assert!(!base.points.is_empty());
+        let coverage = partial.coverage();
+        assert!(
+            coverage >= last_coverage && coverage <= 1.0,
+            "{coverage} after {last_coverage}"
+        );
+        last_coverage = coverage;
+        assert!(
+            partial.progress >= last_progress,
+            "{} after {last_progress}",
+            partial.progress
+        );
+        last_progress = partial.progress;
+    }
+    let last = partials.last().expect("one partial");
+    assert_eq!(last.data.levels()[0].points.len(), full_points.len());
+    assert_eq!(last.coverage(), 1.0);
+    let recorded_progress = recorder.progress.borrow();
+    assert!(
+        recorded_progress.windows(2).all(|w| w[1] >= w[0]),
+        "progress moves on"
+    );
+    assert_eq!(recorded_progress.last(), Some(&1.0));
+}
+
+#[test]
 fn empty_clip_and_analyzer() {
     let empty = build(&AudioClip::new(Vec::new(), RATE));
     assert!(!empty.is_valid());

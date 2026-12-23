@@ -14,10 +14,12 @@ use crate::library::Library;
 use crate::prep_queue_dao::{PrepEntry, PrepStatus};
 use crate::prep_results::apply_prep_results;
 use crate::track_record::TrackRecord;
-use om_analysis::{AnalysisJob, AnalysisService, ClipSource, FileClipSource, JobStatus};
+use om_analysis::{
+    AnalysisJob, AnalysisService, ClipSource, FileClipSource, JobStatus, PartialGate,
+};
 use om_core::sync::LockExt;
 use std::borrow::Borrow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -73,6 +75,47 @@ struct InFlight {
     reported: f32,
 }
 
+type PrepListener = Box<dyn FnOnce(&AnalysisJob) + Send>;
+
+/// Per-track partial-waveform gates shared with running jobs, so a track loaded onto a deck while
+/// background analysis is in flight starts publishing prefixes immediately.
+#[derive(Default)]
+struct WatchedTracks {
+    gates: Mutex<HashMap<i64, PartialGate>>,
+}
+
+impl WatchedTracks {
+    fn gate(&self, track_id: i64) -> PartialGate {
+        self.gates
+            .lock_unpoisoned()
+            .entry(track_id)
+            .or_default()
+            .clone()
+    }
+
+    fn is_watched(&self, track_id: i64) -> bool {
+        self.gates
+            .lock_unpoisoned()
+            .get(&track_id)
+            .is_some_and(PartialGate::is_enabled)
+    }
+
+    fn set(&self, ids: impl IntoIterator<Item = i64>) {
+        let watched: HashSet<i64> = ids.into_iter().collect();
+        let mut gates = self.gates.lock_unpoisoned();
+        for gate in gates.values() {
+            gate.set(false);
+        }
+        for id in watched {
+            gates.entry(id).or_default().set(true);
+        }
+    }
+
+    fn watch(&self, track_id: i64) {
+        self.gate(track_id).set(true);
+    }
+}
+
 pub struct PrepQueue<L: Borrow<Library>, S: Borrow<AnalysisService>> {
     lib: L,
     service: S,
@@ -84,6 +127,8 @@ pub struct PrepQueue<L: Borrow<Library>, S: Borrow<AnalysisService>> {
     /// Cancelled jobs still unwinding; their results are ignored.
     draining: Vec<InFlight>,
     next_generation: i64,
+    /// Track ids currently shown on a deck; only their jobs publish partial waveforms.
+    watched: Arc<WatchedTracks>,
 }
 
 impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
@@ -100,11 +145,28 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
             in_flight: BTreeMap::new(),
             draining: Vec::new(),
             next_generation: 1,
+            watched: Arc::new(WatchedTracks::default()),
         };
         if let Some(e) = reset {
             queue.error(&e.to_string());
         }
         queue
+    }
+
+    /// Replaces the set of tracks a deck is showing. Only jobs for one of these tracks publish
+    /// partial waveform snapshots; gates of running jobs are flipped in place.
+    pub fn set_watched_tracks(&self, ids: impl IntoIterator<Item = i64>) {
+        self.watched.set(ids);
+    }
+
+    /// Marks one track as shown on a deck.
+    pub fn watch_track(&self, track_id: i64) {
+        self.watched.watch(track_id);
+    }
+
+    /// Whether a deck is currently showing `track_id`.
+    pub fn is_watched(&self, track_id: i64) -> bool {
+        self.watched.is_watched(track_id)
     }
 
     /// Queues a track. `urgent` runs it before everything queued.
@@ -223,6 +285,14 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
         Ok(entries)
     }
 
+    /// The active analysis job for `track_id`, when it is running (or queued in flight). The
+    /// caller can read its live progress snapshots without waiting for the job to finish.
+    pub fn running_job(&self, track_id: i64) -> Option<Arc<AnalysisJob>> {
+        self.in_flight
+            .get(&track_id)
+            .map(|in_flight| Arc::clone(&in_flight.job))
+    }
+
     fn cancel_running(&mut self, track_id: i64) {
         if let Some(job) = self.in_flight.remove(&track_id) {
             job.job.cancel();
@@ -336,12 +406,15 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
                 self.next_generation += 1;
                 let source = self.make_source(&track);
                 let inbox = Arc::clone(&self.inbox);
-                let job = self.service.borrow().submit(
+                let gate = self.watched.gate(id);
+                let listener: Option<PrepListener> = Some(Box::new(move |job: &AnalysisJob| {
+                    post(&inbox, id, generation, job)
+                }));
+                let job = self.service.borrow().submit_with_gate(
                     Some(source),
                     self.opts.analyzer_ids.clone(),
-                    Some(Box::new(move |job: &AnalysisJob| {
-                        post(&inbox, id, generation, job)
-                    })),
+                    listener,
+                    gate,
                 );
                 self.in_flight.insert(
                     id,
