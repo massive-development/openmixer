@@ -242,19 +242,26 @@ fn sections_of(
         .sections
         .into_iter()
         .filter_map(|section| {
-            let finite = section.start_seconds.is_finite() && section.end_seconds.is_finite();
-            let start = (section.start_seconds * source_rate).round();
-            let end = (section.end_seconds * source_rate).round();
-            if !(finite && start.is_finite() && end.is_finite() && end > start) {
-                return None;
-            }
-            Some(SectionHintDto {
+            let start = frame_at_seconds(section.start_seconds, source_rate)?;
+            let end = frame_at_seconds(section.end_seconds, source_rate)?;
+            (end > start).then_some(SectionHintDto {
                 label: section.label,
-                start_frame: start as i64,
-                end_frame: end as i64,
+                start_frame: start,
+                end_frame: end,
             })
         })
         .collect()
+}
+
+/// Source frame for `seconds` at `rate`, or `None` when either is unusable or the frame would not
+/// fit in an `i64` (the cast saturates at the bounds, which would invent oversized bands).
+fn frame_at_seconds(seconds: f64, rate: f64) -> Option<i64> {
+    let frame = (seconds * rate).round();
+    const LIMIT: f64 = i64::MAX as f64;
+    if !frame.is_finite() || frame < i64::MIN as f64 || frame >= LIMIT {
+        return None;
+    }
+    Some(frame as i64)
 }
 
 #[cfg(test)]
@@ -444,6 +451,85 @@ mod tests {
         let bars = info_of(view, Some(&grid), Vec::new(), None, 44_100.0);
         assert_eq!(bars.zoom.source, "bar");
         assert_eq!(bars.zoom.levels[bars.zoom.default_step].label, "4 bars");
+    }
+
+    #[test]
+    fn extreme_section_times_are_skipped_before_the_i64_cast() {
+        let extreme = StructureResult {
+            sections: vec![
+                om_analysis::Section {
+                    start_seconds: 0.0,
+                    end_seconds: f64::INFINITY,
+                    energy: 0.3,
+                    label: "infinite".into(),
+                },
+                om_analysis::Section {
+                    start_seconds: 9.3e18,
+                    end_seconds: 9.4e18,
+                    energy: 0.3,
+                    label: "overflow".into(),
+                },
+                om_analysis::Section {
+                    start_seconds: -1.0e19,
+                    end_seconds: 0.0,
+                    energy: 0.3,
+                    label: "negative overflow".into(),
+                },
+                om_analysis::Section {
+                    start_seconds: 1.0,
+                    end_seconds: 2.0,
+                    energy: 0.3,
+                    label: "valid".into(),
+                },
+            ],
+            ..StructureResult::default()
+        };
+        let sections = sections_of(Some(&extreme), None, 1.0);
+        assert_eq!(
+            sections.len(),
+            1,
+            "only the finite in-range section survives"
+        );
+        assert_eq!(sections[0].label, "valid");
+        assert_eq!((sections[0].start_frame, sections[0].end_frame), (1, 2));
+        assert_eq!(frame_at_seconds(f64::NAN, 44_100.0), None);
+        assert_eq!(frame_at_seconds(1.0, 0.0), Some(0));
+        assert_eq!(frame_at_seconds(1.0, f64::MAX), None);
+        assert_eq!(frame_at_seconds(i64::MAX as f64, 1.0), None);
+    }
+
+    #[test]
+    fn grid_and_phrase_corrections_change_the_aligned_sections_and_zoom() {
+        let engine = Arc::new(DjEngine::new(2).0);
+        let decks = Decks::new(&engine);
+        let loaded = PublishedDeck {
+            track_id: Some(7),
+            waveform: Some(waveform()),
+            structure: Some(structure()),
+            track: TrackInfo::default(),
+        };
+        decks.publish(&engine, vec![loaded, PublishedDeck::default()]);
+        let grid = Arc::new(FixedTempoGrid::new(120.0, 44_100.0, 0));
+        engine.set_grid(0, Some(grid));
+        assert_eq!(decks.tick(&engine).len(), 1);
+        let bars = deck_info(&decks, &engine, 0).unwrap();
+        assert_eq!(bars.zoom.source, "bar");
+        assert_eq!(bars.sections[0].end_frame, 88_200);
+        assert!(decks.tick(&engine).is_empty());
+
+        engine.set_phrase(
+            0,
+            Some(PhraseGrid {
+                first_beat: 0.0,
+                beats: 16,
+            }),
+        );
+        assert_eq!(decks.tick(&engine).len(), 1);
+        let phrase = deck_info(&decks, &engine, 0).unwrap();
+        assert_eq!(phrase.zoom.source, "phrase");
+        assert_eq!(phrase.zoom.levels[1].label, "1 phrase");
+        assert!((phrase.zoom.levels[1].seconds - 8.0).abs() < 1e-9);
+        assert!(decks.tick(&engine).is_empty(), "reported once");
     }
 
     #[test]

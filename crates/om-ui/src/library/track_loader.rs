@@ -449,7 +449,7 @@ impl TrackLoader {
         self.plays[deck].reset(Some(track.id));
         let found = services.analysis_for(track);
         let phrase = services.phrase_for(track);
-        let structure = services.structure_for(track).map(Arc::new);
+        let structure = services.structure_for(track);
         let slot = &mut self.slots[deck];
         slot.track = Some(track.clone());
         slot.awaiting_analysis = !found.analysed;
@@ -678,12 +678,12 @@ impl TrackLoader {
         let slot = &mut self.slots[deck];
         let track = slot.track.as_ref();
         let phrase = track.and_then(|t| services.phrase_for(t));
-        let structure = track.and_then(|t| services.structure_for(t)).map(Arc::new);
+        let structure = track.and_then(|t| services.structure_for(t));
         if slot.timing.phrase != phrase {
             slot.timing.phrase = phrase;
             engine.set_phrase(deck, phrase);
         }
-        slot.structure = structure;
+        replace_structure(slot, structure);
     }
 
     /// Re-reads the row (analysis wrote bpm and key back) and the cache, then updates the deck.
@@ -696,7 +696,7 @@ impl TrackLoader {
         };
         let found = services.analysis_for(&fresh);
         let phrase = services.phrase_for(&fresh);
-        let structure = services.structure_for(&fresh).map(Arc::new);
+        let structure = services.structure_for(&fresh);
         let slot = &mut self.slots[deck];
         slot.awaiting_analysis = !found.analysed;
         apply(engine, slot, deck, &fresh, &found, phrase, structure);
@@ -798,7 +798,7 @@ fn apply(
     track: &TrackRecord,
     found: &TrackAnalysis,
     phrase: Option<PhraseGrid>,
-    structure: Option<Arc<StructureResult>>,
+    structure: Option<StructureResult>,
 ) {
     slot.timing = Timing {
         grid: found.grid.clone(),
@@ -806,8 +806,21 @@ fn apply(
     };
     slot.timing.give_to(engine, deck);
     slot.waveform = found.waveform.clone();
-    slot.structure = structure;
+    replace_structure(slot, structure);
     slot.track = Some(track.clone());
+}
+
+/// Keeps the existing `Arc` when a prep refresh reads the same structure again, so the deck's
+/// generation (which compares the address) does not move for identical content.
+fn replace_structure(slot: &mut Slot, structure: Option<StructureResult>) {
+    let unchanged = match (&slot.structure, &structure) {
+        (None, None) => true,
+        (Some(old), Some(new)) => old.as_ref() == new,
+        _ => false,
+    };
+    if !unchanged {
+        slot.structure = structure.map(Arc::new);
+    }
 }
 
 /// The deck's hotcue bank as the engine reports it; empty when the deck is unknown.
@@ -846,4 +859,54 @@ fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use om_analysis::Section;
+
+    fn structure(label: &str) -> StructureResult {
+        StructureResult {
+            sections: vec![Section {
+                start_seconds: 0.0,
+                end_seconds: 4.0,
+                energy: 0.5,
+                label: label.to_owned(),
+            }],
+            ..StructureResult::default()
+        }
+    }
+
+    #[test]
+    fn an_unchanged_structure_keeps_the_same_arc_and_a_changed_one_replaces_it() {
+        let mut slot = Slot::default();
+        replace_structure(&mut slot, Some(structure("intro")));
+        let first = Arc::as_ptr(slot.structure.as_ref().unwrap());
+        replace_structure(&mut slot, Some(structure("intro")));
+        assert_eq!(
+            Arc::as_ptr(slot.structure.as_ref().unwrap()),
+            first,
+            "identical content does not bump the deck generation"
+        );
+        replace_structure(&mut slot, Some(structure("main")));
+        assert_ne!(
+            Arc::as_ptr(slot.structure.as_ref().unwrap()),
+            first,
+            "changed content replaces the structure"
+        );
+        let changed_arc = slot.structure.clone().expect("structure");
+        let changed = Arc::as_ptr(&changed_arc);
+        replace_structure(&mut slot, None);
+        assert!(slot.structure.is_none());
+        replace_structure(&mut slot, None);
+        assert!(slot.structure.is_none(), "none stays none");
+        replace_structure(&mut slot, Some(structure("main")));
+        assert_ne!(
+            Arc::as_ptr(slot.structure.as_ref().unwrap()),
+            changed,
+            "a structure after none is a new allocation"
+        );
+        drop(changed_arc);
+    }
 }

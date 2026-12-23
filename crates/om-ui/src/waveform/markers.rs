@@ -530,16 +530,21 @@ mod tests {
 
     #[test]
     fn section_ink_comes_from_the_strip_ink() {
-        let t = ThemeTokens::builtin_dark();
-        for style in WaveStyle::ALL {
-            let ink = StripInk::new(&t, style, 0);
-            assert_eq!(ink.section_fill(), ink.ink.with_alpha(SECTION_FILL_ALPHA));
-            assert_eq!(ink.section_edge(), ink.ink.with_alpha(SECTION_EDGE_ALPHA));
-            assert_eq!(ink.section_label(), ink.ink);
-            assert!(
-                contrast_ratio(ink.section_label(), ink.well) >= 4.5,
-                "{style:?}: section labels read on the well"
-            );
+        for (name, json) in crate::theme::BUILTIN_THEMES {
+            let t = crate::theme::parse_theme(json).expect("parses").tokens;
+            for style in WaveStyle::ALL {
+                for deck in 0..4 {
+                    let ink = StripInk::new(&t, style, deck);
+                    assert_eq!(ink.section_fill(), ink.ink.with_alpha(SECTION_FILL_ALPHA));
+                    assert_eq!(ink.section_edge(), ink.ink.with_alpha(SECTION_EDGE_ALPHA));
+                    assert_eq!(ink.section_label(), ink.ink);
+                    let contrast = contrast_ratio(ink.section_label(), ink.well);
+                    assert!(
+                        contrast >= 4.5,
+                        "{name} {style:?} deck {deck}: section labels read on the well ({contrast:.2})"
+                    );
+                }
+            }
         }
     }
 

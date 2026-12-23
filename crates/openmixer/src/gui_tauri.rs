@@ -648,7 +648,7 @@ pub(crate) fn shell_theme(composition: &AppComposition, decks: usize) -> ShellTh
     ShellTheme {
         css: om_ui_bridge::theme_css(tokens, density),
         strip_inks: (0..decks)
-            .map(|deck| om_ui_tauri::strip_ink_dto(tokens, deck))
+            .map(|deck| om_ui_tauri::strip_ink_dto_for(tokens, density, deck))
             .collect(),
     }
 }

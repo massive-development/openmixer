@@ -357,6 +357,35 @@ fn zoom_levels_follow_the_deck_phrase_when_it_has_one() {
 }
 
 #[test]
+fn each_decks_plan_clamps_its_own_step_and_labels_its_own_span() {
+    let rig = Rig::new(2);
+    let mut phrase = DeckWidget::new(binding(&rig, 0));
+    let mut plain = DeckWidget::new(binding(&rig, 1));
+    rig.engine.set_grid(0, Some(Rig::grid(120.0)));
+    rig.engine.set_phrase(
+        0,
+        Some(PhraseGrid {
+            first_beat: 0.0,
+            beats: 32,
+        }),
+    );
+    for deck in [&mut phrase, &mut plain] {
+        deck.zoom.set_waveform(Some(WaveformMeta {
+            sample_rate: 44_100.0,
+        }));
+    }
+    // Phrase has five levels (half phrase to eight phrases); no grid falls back to four seconds levels.
+    phrase.zoom.set_zoom_step(4);
+    plain.zoom.set_zoom_step(4);
+    assert_eq!(phrase.zoom.zoom_step(), 4);
+    assert_eq!(plain.zoom.zoom_step(), 3, "fallback plan clamps at 32 s");
+    assert_eq!(phrase.zoom.zoom_seconds(), 128.0, "8 phrases of 4 s each");
+    assert_eq!(plain.zoom.zoom_seconds(), 32.0);
+    assert_eq!(phrase.zoom.zoom_plan().label_at(4), "8 phrases");
+    assert_eq!(plain.zoom.zoom_plan().label_at(3), "32 s");
+}
+
+#[test]
 fn bars_only_when_beats_are_too_dense_to_draw() {
     // 120 BPM at 44.1 kHz is 22050 frames per beat. At 4410 frames per pixel a beat is 5 px apart,
     // closer than the 8 px minimum, so only bars (every four beats) remain.

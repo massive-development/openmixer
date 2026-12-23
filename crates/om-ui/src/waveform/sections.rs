@@ -229,9 +229,29 @@ mod tests {
         let placed = section_placements(&bands, 120.0, 1, 11.0, 4.0, 64.0);
         assert_eq!(placed.len(), 2);
         assert!(placed[0].label.is_none(), "50 px has no room for a label");
+        assert_eq!(placed[1].label.as_ref().map(|l| l.x), Some(54.0));
         let label = placed[1].label.as_ref().expect("main has room");
-        assert_eq!(label.x, 54.0);
         assert!(label.x >= placed[1].band.x0 && label.x + label.max_width <= placed[1].band.x1);
         assert!(placed[0].band.x1 <= label.x, "neighbours do not overlap");
+    }
+
+    #[test]
+    fn right_edge_respects_gap_and_padding_at_both_density_steps() {
+        // Roomy space-1 is 3 px, compact 2 px; the label's padding and right margin are both gap.
+        for gap in [2.0f32, 3.0] {
+            let bands = vec![SectionBand {
+                index: 0,
+                label: "outro".into(),
+                x0: 700.0,
+                x1: 800.0,
+                start_x: 700.0,
+            }];
+            let placed = section_placements(&bands, 120.0, 0, 11.0, gap, 64.0);
+            let label = placed[0].label.as_ref().expect("wide band keeps its label");
+            assert_eq!(label.x, 700.0 + gap);
+            assert_eq!(label.max_width, 800.0 - 2.0 * gap - 700.0);
+            assert!(label.x + label.max_width <= 800.0 - gap);
+            assert!(label.max_width >= 64.0);
+        }
     }
 }

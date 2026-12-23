@@ -1,6 +1,11 @@
 //! Discrete zoom for the zoomed strip. Levels follow the track's phrase when the analysis found
 //! one, else its bars when it has a grid, and fall back to fixed seconds otherwise. Pure.
 
+//! Plans are deck-local: each deck has its own source, spans and labels. The Tauri window shares
+//! one time scale across its lanes by choosing one shared plan (phrase over bars over fixed
+//! seconds, first loaded deck on ties), so it never labels one deck's span with another deck's
+//! phrase or bar count.
+
 use om_engine::grid::{BeatGrid, PhraseGrid};
 
 /// Seconds across the strip at each fallback zoom step, widest last.

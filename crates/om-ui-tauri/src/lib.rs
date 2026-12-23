@@ -75,7 +75,7 @@ pub use settings::{
 };
 pub use smoke::{bench_timeout, SMOKE_TIMEOUT};
 pub use stream::{run_stream, spawn_stream, PacketSink, StreamConfig, STREAM_THREAD};
-pub use strip_ink::{strip_ink_dto, StripInkDto};
+pub use strip_ink::{strip_ink_dto, strip_ink_dto_for, StripInkDto};
 
 use bench::BenchRun;
 use commands::ShellState;

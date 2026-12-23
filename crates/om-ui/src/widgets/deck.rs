@@ -260,12 +260,14 @@ impl ZoomWaveform {
         }
     }
 
-    /// Index into [`waveform::ZOOM_SECONDS`].
+    /// Current step index in this deck's [`ZoomPlan`](waveform::ZoomPlan).
     pub fn zoom_step(&self) -> usize {
         self.zoom_step
     }
 
-    /// The zoom levels for this deck: the track's phrase or bars, or fixed seconds without a grid.
+    /// This deck's zoom levels: its phrase, else its bars, else fixed seconds. The levels belong
+    /// to the deck (one plan per track) and are labelled for that track; a window showing several
+    /// lanes at one time scale chooses a single shared plan instead of mixing deck labels.
     pub fn zoom_plan(&self) -> waveform::ZoomPlan {
         let deck = self.binding.state();
         let rate = if deck.file_sample_rate > 0.0 {
@@ -282,8 +284,8 @@ impl ZoomWaveform {
         self.zoom_plan().seconds_at(self.zoom_step)
     }
 
-    /// Sets the zoom step (clamped). The caller applies the same step to every deck so they share
-    /// one time scale.
+    /// Sets the step for this deck, clamped to its own plan's levels (a deck with cleaner bars may
+    /// have a different step range than another).
     pub fn set_zoom_step(&mut self, step: usize) {
         self.zoom_step = self.zoom_plan().clamp_step(step);
         self.cache = None;
