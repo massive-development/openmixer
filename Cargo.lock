@@ -3375,6 +3375,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-connector"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "assert_no_alloc",
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "om-broadcast",
+ "om-core",
+ "om-testing",
+ "opus-pure",
+ "png",
+ "rtrb",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "om-core"
 version = "0.1.0-alpha.2"
 dependencies = [
@@ -3414,6 +3433,7 @@ dependencies = [
  "divan",
  "ebur128",
  "om-broadcast",
+ "om-connector",
  "om-core",
  "om-dsp",
  "om-stretch",
@@ -3524,6 +3544,7 @@ dependencies = [
  "dirs 5.0.1",
  "om-analysis",
  "om-broadcast",
+ "om-connector",
  "om-core",
  "om-dsp",
  "om-dvs",
@@ -3599,6 +3620,7 @@ dependencies = [
  "om-audio",
  "om-automix",
  "om-broadcast",
+ "om-connector",
  "om-core",
  "om-dvs",
  "om-engine",

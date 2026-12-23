@@ -38,6 +38,11 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 - `video.enable` (0.5 or more enables, below disables) and `video.reload` (0.5 or more reopens the clips; ignored while video is off). `video` is a reserved namespace; the target is `openmixer::video_service::VideoService`.
 - Read-only `video.enabled | frames | ready.a | ready.b`. See [video](../features/video.md).
 
+## Connector ids
+
+- `connector.enable` (0.5 or more starts the local connector, below stops it) for this session; the stored setting is not changed. `connector` is a reserved namespace; the target is `openmixer::connector_service::ConnectorService`.
+- There are no read-only `connector.*` ids: address, client count and drops come from `ConnectorService::status()`, not from `EngineSnapshot`. See [connector](../features/connector.md).
+
 ## Sampler ids
 
 - `sampler.pad<0..7>.trigger`: velocity 0..1 (above 1 clamps; 0 or less releases, which ends gate voices only; on a loop pad a second non-zero trigger stops it). `.gate`: on from 0.5 (velocity 1, gate behaviour whatever the pad mode), off below 0.5. `.volume`: linear gain 0..1.5. `.pitch`: semitones -12..12. `.mode`: 0 one-shot, 1 gate, 2 loop; the value rounds to the nearest mode and clamps. Non-finite values are rejected.

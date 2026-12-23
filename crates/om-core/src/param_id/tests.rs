@@ -133,6 +133,8 @@ const GOLDEN: &[&str] = &[
     // Video
     "video.enable",
     "video.reload",
+    // Connector
+    "connector.enable",
     // Plugin and other prefixes
     "plugin.x",
     "test.knob",
@@ -236,6 +238,10 @@ const NEGATIVE: &[&str] = &[
     "video.enable.x",
     "video.Reload",
     "video.0.enable",
+    "connector",
+    "connector.bogus",
+    "connector.enable.x",
+    "connector.Enable",
 ];
 
 #[test]

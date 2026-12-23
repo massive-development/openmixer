@@ -14,6 +14,7 @@ use crate::app_targets::{
 };
 use crate::automix_service::AutomixShared;
 use crate::broadcast_service::BroadcastService;
+use crate::connector_service::{ConnectorService, DeckTracks};
 use crate::control_timer::ControlTimer;
 use crate::dvs_service::DvsService;
 use crate::engine_state::EngineStateReader;
@@ -153,6 +154,11 @@ pub struct AppComposition {
     pub record: Arc<RecordService>,
     /// Live broadcast: the `broadcast.*` target is registered with the router.
     pub broadcast: Arc<BroadcastService>,
+    /// Local connector: the `connector.*` target is registered with the router. Nothing listens
+    /// until the window calls `start_if_enabled`, or `connector.enable` arrives.
+    pub connector: Arc<ConnectorService>,
+    /// Each deck's track text for the connector; the window's control thread refreshes it.
+    pub deck_tracks: Arc<DeckTracks>,
     /// DVS: the `dvs.*` target is registered with the router. The window attaches the input.
     pub dvs: Arc<DvsService>,
     /// Video mixing: the `video.*` target is registered with the router. The window starts it.
@@ -206,6 +212,16 @@ impl AppComposition {
         // Decodes nothing until the window starts its worker.
         let video = VideoService::new(&engine, &prefs.video);
         router.register_typed(Namespace::Video, video.clone());
+        let deck_tracks = Arc::<DeckTracks>::default();
+        let frames = Arc::clone(&video);
+        let connector = ConnectorService::new(
+            engine.connector_audio(),
+            Arc::clone(&engine),
+            deck_tracks.lookup(),
+            Arc::new(move || frames.frame_raw()),
+            &prefs.connector,
+        );
+        router.register_typed(Namespace::Connector, connector.clone());
         let automix = AutomixShared::new();
         router.register_typed(Namespace::Automix, automix.control());
         // User input (any control, MIDI, string targets) reaches the controller through the
@@ -232,6 +248,8 @@ impl AppComposition {
             automix_sink,
             record,
             broadcast,
+            connector,
+            deck_tracks,
             dvs,
             video,
             sample_slot,

@@ -10,6 +10,7 @@ Dependencies point toward `om-core`: `openmixer` -> `om-ui`/`om-audio` -> `om-li
 - `om-engine`: audio thread (decks, mixer, FX, sync, sampler, recorder, loudness).
 - `om-audio`, `om-dsp`, `om-stretch`: device layer, DSP, key-lock (FFI `unsafe` only in `om-stretch/src/ffi.rs`).
 - `om-broadcast`: live broadcast (lock-free master tap, Ogg Opus, Icecast source client).
+- `om-connector`: opt-in local connector for user-run bots (loopback HTTP server, token auth, SSE events, master audio Ogg Opus stream, mixed video stream, state JSON; engine holds its tap).
 - `om-dvs`: digital vinyl system (OpenMixer timecode codec, calibration, mode controller).
 - `om-video`: video frames, mixing and clip sync (PNG and external ffmpeg); the app runs it off the control loop.
 - `om-analysis`, `om-library`, `om-midi`, `om-plugins`, `om-stems`, `om-automix`: control-side services.

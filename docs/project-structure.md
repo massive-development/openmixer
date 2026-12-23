@@ -4,7 +4,7 @@
 openmixer/
 ├── .github/workflows/        # rust.yml (the Rust CI and the web front end job, every PR; weekly soak), package.yml (installers per OS) and issue-heatmap.yml
 ├── .github/ISSUE_TEMPLATE/    # bug and feature forms; pull_request_template.md beside it
-├── crates/                   # Cargo workspace members (om-core, om-dsp, om-engine, om-broadcast, om-dvs, om-video, om-analysis, om-automix, om-library, om-midi, om-stretch, om-audio, om-plugins, om-stems, om-ui, om-testing, openmixer; see Cargo.toml)
+├── crates/                   # Cargo workspace members (om-core, om-dsp, om-engine, om-broadcast, om-connector, om-dvs, om-video, om-analysis, om-automix, om-library, om-midi, om-stretch, om-audio, om-plugins, om-stems, om-ui, om-testing, openmixer; see Cargo.toml)
 │   ├── om-ui-bridge/         # ADR 0009: snapshot packet, peaks, theme CSS, control specs and dispatch for a web front end
 │   └── om-ui-tauri/          # ADR 0009 web front end: Tauri v2 window (the `gui-tauri` feature, on by default); web/ Svelte front end, icons/
 ├── docs/

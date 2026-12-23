@@ -853,6 +853,48 @@ fn dj_engine_process_does_not_allocate_while_broadcasting() {
     server.join().unwrap();
 }
 
+/// A connector client listening: the engine pushes the master into the connector ring without
+/// allocating, and what it renders reaches the client as Ogg.
+#[test]
+fn dj_engine_process_does_not_allocate_with_a_connector_listener() {
+    use crate::callback::AudioCallback;
+    use crate::dj_engine::DjEngine;
+    use om_connector::{ConnectorConfig, ConnectorServer};
+    use std::io::{Read, Write};
+    use std::time::Duration;
+
+    const TOKEN: &str = "alloc-guard-token-0123";
+    let (engine, mut audio) = DjEngine::new(2);
+    audio.prepare(48_000.0, BLOCK);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let config = ConnectorConfig::new(TOKEN);
+    let source = Box::new(|| None);
+    let server = ConnectorServer::serve(listener, config, source, engine.connector_audio(), None)
+        .expect("connector starts");
+    let mut client = std::net::TcpStream::connect(server.local_addr()).unwrap();
+    let request = format!("GET /audio.ogg?token={TOKEN} HTTP/1.1\r\n\r\n");
+    client.write_all(request.as_bytes()).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_millis(5)))
+        .unwrap();
+
+    let mut pump = [[0.0_f32; BLOCK]; 2];
+    let mut received = Vec::new();
+    // Well past the response head and the two header pages, so rendered audio got through.
+    let heard = wait_until(Duration::from_secs(10), DEFAULT_POLL, || {
+        let [a, b] = &mut pump;
+        let mut outs: [&mut [f32]; 2] = [a, b];
+        assert_no_alloc(|| audio.process(&[], &mut outs));
+        let mut chunk = [0_u8; 4096];
+        if let Ok(n) = client.read(&mut chunk) {
+            received.extend_from_slice(&chunk[..n]);
+        }
+        received.windows(4).filter(|w| w == b"OggS").count() > 5
+    });
+    assert!(heard, "got {} bytes", received.len());
+    server.stop();
+}
+
 #[test]
 fn rubato_varispeed_with_changing_rates_and_a_loop_wrap_does_not_allocate() {
     use crate::quantizer::Loop;

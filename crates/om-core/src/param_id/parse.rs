@@ -1,8 +1,8 @@
 use super::{
-    AutomixParam, BroadcastParam, ChannelParam, DeckParam, DvsParam, EqBand, FxParam, FxRack,
-    FxRackParam, MixerParam, ParamError, ParamId, RecordParam, SamplerParam, StemParam, SyncParam,
-    VideoParam, HOTCUES_PER_DECK, MAX_CHANNELS, MAX_DECKS, MAX_FX_UNIT, MAX_LOOP_BEATS,
-    SAMPLER_PADS, STEMS_PER_DECK,
+    AutomixParam, BroadcastParam, ChannelParam, ConnectorParam, DeckParam, DvsParam, EqBand,
+    FxParam, FxRack, FxRackParam, MixerParam, ParamError, ParamId, RecordParam, SamplerParam,
+    StemParam, SyncParam, VideoParam, HOTCUES_PER_DECK, MAX_CHANNELS, MAX_DECKS, MAX_FX_UNIT,
+    MAX_LOOP_BEATS, SAMPLER_PADS, STEMS_PER_DECK,
 };
 use std::str::FromStr;
 
@@ -24,6 +24,7 @@ impl FromStr for ParamId {
             "broadcast" => parse_broadcast(id, rest),
             "dvs" => parse_dvs(id, rest),
             "video" => parse_video(id, rest),
+            "connector" => parse_connector(id, rest),
             _ => parse_ext(id, &parts),
         }
     }
@@ -350,6 +351,14 @@ fn parse_video(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {
         _ => return Err(unknown(id)),
     };
     Ok(ParamId::Video(p))
+}
+
+fn parse_connector(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {
+    let p = match rest {
+        ["enable"] => ConnectorParam::Enable,
+        _ => return Err(unknown(id)),
+    };
+    Ok(ParamId::Connector(p))
 }
 
 fn parse_automix(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {
