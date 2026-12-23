@@ -107,7 +107,7 @@ mod tests {
             position_frames: 441_000,
             length_frames: 11_025_000,
             rate: 1.02,
-            effective_rate: 1.02,
+            effective_rate: 1.12,
             file_sample_rate: 44_100.0,
             looping: true,
             sync: true,
@@ -174,7 +174,7 @@ mod tests {
         assert_eq!(out[56], 0b0110_1111);
         assert_eq!(i64::from_le_bytes(out[64..72].try_into().unwrap()), 440_000);
         assert_eq!(i64::from_le_bytes(out[72..80].try_into().unwrap()), 450_000);
-        assert_eq!(f64::from_le_bytes(out[80..88].try_into().unwrap()), 1.02);
+        assert_eq!(f64::from_le_bytes(out[80..88].try_into().unwrap()), 1.12);
         assert_eq!(i64::from_le_bytes(out[88..96].try_into().unwrap()), 0); // deck 1
     }
 

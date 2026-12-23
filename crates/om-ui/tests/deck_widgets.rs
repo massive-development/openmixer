@@ -449,6 +449,37 @@ fn header_shows_track_info_and_effective_bpm() {
 }
 
 #[test]
+fn header_bpm_follows_effective_rate_while_pitch_fader_keeps_the_fader() {
+    let rig = Rig::new(2);
+    let mut header = TrackHeader::new(binding(&rig, 1));
+    header.set_track(TrackInfo {
+        title: "Synced".into(),
+        artist: "".into(),
+        key: "".into(),
+        camelot: "".into(),
+        bpm: 100.0,
+    });
+    rig.engine.set_grid(0, Some(Rig::grid(120.0)));
+    rig.engine.set_grid(1, Some(Rig::grid(100.0)));
+    rig.engine.deck(0).play();
+    rig.engine.deck(1).play();
+    rig.engine.deck(1).set_rate(1.02);
+    rig.engine.sync().set_leader(Some(0));
+    rig.engine.sync().set_enabled(1, true);
+    let decks: Vec<Option<&om_engine::deck::Deck>> =
+        (0..2).map(|d| Some(rig.engine.deck(d))).collect();
+    rig.engine.sync().apply(&decks);
+    assert!((rig.engine.deck(1).effective_rate() - 1.2).abs() < 1e-9);
+    assert_eq!(header.text().bpm, "120.0", "BPM uses the sounded rate");
+    let mut pitch = PitchFader::new(binding(&rig, 1));
+    pitch.refresh(false);
+    assert!(
+        (pitch.fader_value() - 1.02).abs() < 1e-9,
+        "fader stays at 1.02"
+    );
+}
+
+#[test]
 fn set_grid_reaches_the_engine() {
     let rig = Rig::new(2);
     let deck = DeckWidget::new(binding(&rig, 0));

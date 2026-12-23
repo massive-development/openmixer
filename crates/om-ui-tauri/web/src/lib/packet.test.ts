@@ -12,7 +12,7 @@ test('decodes the golden packet', () => {
     position: 441000,
     length: 11025000,
     rate: 1.02,
-    effectiveRate: 1.02,
+    effectiveRate: 1.12,
     fileRate: 44100,
     loaded: true,
     playing: true,

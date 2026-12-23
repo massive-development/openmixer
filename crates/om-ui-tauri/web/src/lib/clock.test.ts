@@ -6,9 +6,16 @@ import { decodeSnapshot } from './packet';
 const golden = readFileSync(new URL('../../../../../fixtures/ui-bridge/snapshot-v3.bin', import.meta.url));
 const buf = golden.buffer.slice(golden.byteOffset, golden.byteOffset + golden.byteLength) as ArrayBuffer;
 
-test('interpolates a playing deck', () => {
+test('interpolates a playing deck at its effective rate', () => {
   const s = decodeSnapshot(buf, 1000);
-  expect(interpolate(s.decks[0], s, 1010)).toBeCloseTo(441000 + (12.5 / 1000) * 44100 * 1.02, 3);
+  expect(interpolate(s.decks[0], s, 1010)).toBeCloseTo(441000 + (12.5 / 1000) * 44100 * 1.12, 3);
+});
+
+test('interpolation ignores the tempo fader rate', () => {
+  const s = decodeSnapshot(buf, 1000);
+  const moving = interpolate(s.decks[0], s, 1010);
+  const differentFader = { ...s.decks[0], rate: 0.5 };
+  expect(interpolate(differentFader, s, 1010)).toBeCloseTo(moving, 6);
 });
 
 test('interpolate_clamps', () => {
@@ -23,8 +30,8 @@ test('a paused deck does not advance', () => {
   expect(interpolate({ ...s.decks[0], playing: false }, s, 5000)).toBe(441000);
 });
 
-// Deck 0 of the golden packet plays at 44100 * 1.02 frames a second round 440000..450000 from 441000.
-const RATE = 44100 * 1.02;
+// Deck 0 of the golden packet plays at 44100 * 1.12 frames a second round 440000..450000 from 441000.
+const RATE = 44100 * 1.12;
 
 test('wraps once at the loop end', () => {
   const s = decodeSnapshot(buf, 0);
@@ -60,7 +67,7 @@ test('ignores an invalid loop', () => {
 
 test('reverse play wraps to the loop end, never below the start', () => {
   const s = decodeSnapshot(buf, 0);
-  const deck = { ...s.decks[0], rate: -1.02, effectiveRate: -1.02 };
+  const deck = { ...s.decks[0], rate: -1.02, effectiveRate: -1.12 };
   const at = interpolate(deck, s, 100 - s.ageMs);
   expect(at).toBeCloseTo(450000 - (0.1 * RATE - 1000), 3);
   expect(at).toBeGreaterThanOrEqual(440000);

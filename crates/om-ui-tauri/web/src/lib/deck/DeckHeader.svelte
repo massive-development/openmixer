@@ -4,12 +4,11 @@
   import { deckName, letter } from '../a11y';
   import Button from '../controls/Button.svelte';
   import Icon from '../icons/Icon.svelte';
-  import { interpolate } from '../clock';
   import { setText } from '../dom';
-  import { formatBpm, formatTime } from '../format';
   import type { DeckInfo, StripInk } from '../ipc';
   import type { Snapshot } from '../packet';
   import { ticker } from '../ticker';
+  import { effectiveBpmText, remainingText } from './deckHeader';
   import Overview from './Overview.svelte';
 
   interface Props {
@@ -34,7 +33,7 @@
   const frame = $derived(snapshot?.decks[deck]);
   const loaded = $derived(frame?.loaded ?? false);
   const key = $derived(loaded ? (info?.keyText ?? '--') : '--');
-  const bpm = $derived(loaded && info?.bpm && frame ? formatBpm(info.bpm * frame.effectiveRate) : '--');
+  const bpm = $derived(loaded ? effectiveBpmText(info?.bpm, frame) : '--');
   const artId = $derived(info?.trackId ?? null);
   const artAlt = $derived(artworkAlt(info?.title || info?.titleText || ''));
 
@@ -50,8 +49,7 @@
       setText(remainEl, '--');
       return false;
     }
-    const left = (d.length - interpolate(d, snap, now)) / d.fileRate / (d.effectiveRate > 0 ? d.effectiveRate : 1);
-    setText(remainEl, `-${formatTime(left)}`);
+    setText(remainEl, remainingText(d, snap, now));
     return d.playing;
   }
 </script>
