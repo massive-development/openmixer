@@ -15,24 +15,29 @@ pub const SELECT_COLUMNS: &str =
 
 /// Row mapper for a row selected with [`SELECT_COLUMNS`].
 pub fn read_row(row: &Row<'_>) -> rusqlite::Result<TrackRecord> {
+    read_track(row, 0)
+}
+
+/// A track row whose columns start at `base` in `row`.
+fn read_track(row: &Row<'_>, base: usize) -> rusqlite::Result<TrackRecord> {
     Ok(TrackRecord {
-        id: row.get(0)?,
-        path: row.get(1)?,
-        content_hash: row.get(2)?,
-        title: row.get(3)?,
-        artist: row.get(4)?,
-        album: row.get(5)?,
-        genre: row.get(6)?,
-        year: row.get(7)?,
-        duration_sec: row.get(8)?,
-        bpm: row.get(9)?,
-        key: row.get(10)?,
-        camelot: row.get(11)?,
-        rating: row.get(12)?,
-        play_count: row.get(13)?,
-        date_added_ms: row.get(14)?,
-        last_played_ms: row.get(15)?,
-        comment: row.get(16)?,
+        id: row.get(base)?,
+        path: row.get(base + 1)?,
+        content_hash: row.get(base + 2)?,
+        title: row.get(base + 3)?,
+        artist: row.get(base + 4)?,
+        album: row.get(base + 5)?,
+        genre: row.get(base + 6)?,
+        year: row.get(base + 7)?,
+        duration_sec: row.get(base + 8)?,
+        bpm: row.get(base + 9)?,
+        key: row.get(base + 10)?,
+        camelot: row.get(base + 11)?,
+        rating: row.get(base + 12)?,
+        play_count: row.get(base + 13)?,
+        date_added_ms: row.get(base + 14)?,
+        last_played_ms: row.get(base + 15)?,
+        comment: row.get(base + 16)?,
     })
 }
 
@@ -209,6 +214,21 @@ impl<'a> TrackDao<'a> {
         )
     }
 
+    /// The most recent plays with the track each one names, newest first. One join, so the history
+    /// view needs no per-row lookup.
+    pub fn recent_plays_with_tracks(&self, limit: usize) -> Result<Vec<PlayedTrack>> {
+        self.db.query_rows(
+            "SELECT p.id, p.track_id, p.played_ms, p.deck, \
+             t.id, t.path, t.content_hash, t.title, t.artist, t.album, t.genre, t.year, \
+             t.duration_sec, t.bpm, t.musical_key, t.camelot, t.rating, t.play_count, \
+             t.date_added_ms, t.last_played_ms, t.comment \
+             FROM play_history p JOIN tracks t ON t.id = p.track_id \
+             ORDER BY p.played_ms DESC, p.id DESC LIMIT ?1;",
+            params![i64::try_from(limit).unwrap_or(i64::MAX)],
+            read_played_track,
+        )
+    }
+
     /// Every recorded play of one track, newest first.
     pub fn plays_for(&self, track_id: i64) -> Result<Vec<PlayEntry>> {
         self.db.query_rows(
@@ -264,6 +284,13 @@ pub struct PlayEntry {
     pub deck: Option<u8>,
 }
 
+/// One play with the track row it names, for the history view.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayedTrack {
+    pub play: PlayEntry,
+    pub track: TrackRecord,
+}
+
 fn read_play(row: &Row<'_>) -> rusqlite::Result<PlayEntry> {
     Ok(PlayEntry {
         id: row.get(0)?,
@@ -272,6 +299,20 @@ fn read_play(row: &Row<'_>) -> rusqlite::Result<PlayEntry> {
         deck: row
             .get::<_, Option<i64>>(3)?
             .and_then(|d| u8::try_from(d).ok()),
+    })
+}
+
+fn read_played_track(row: &Row<'_>) -> rusqlite::Result<PlayedTrack> {
+    Ok(PlayedTrack {
+        play: PlayEntry {
+            id: row.get(0)?,
+            track_id: row.get(1)?,
+            played_ms: row.get(2)?,
+            deck: row
+                .get::<_, Option<i64>>(3)?
+                .and_then(|d| u8::try_from(d).ok()),
+        },
+        track: read_track(row, 4)?,
     })
 }
 

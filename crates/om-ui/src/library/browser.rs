@@ -621,6 +621,11 @@ impl LibraryBrowser {
         (self.selected.kind == SidebarKind::Playlist).then_some(self.selected.playlist_id)
     }
 
+    /// Whether the history view is the open sidebar node.
+    pub fn history_shown(&self) -> bool {
+        self.selected.kind == SidebarKind::History
+    }
+
     /// Tells the other subscribers and redraws the sidebar and the table now.
     fn playlists_changed(&mut self, services: &mut LibraryServices) {
         services.notify_library_changed();
@@ -766,8 +771,12 @@ impl LibraryBrowser {
     fn apply_query(&mut self, services: &LibraryServices) {
         self.search_pending = false;
         self.stale = false;
+        let history = self.history_shown();
         let playlist_order = self.playlist_order_shown();
-        let source: Box<dyn TrackSource> = if self.on_queue() {
+        let source: Box<dyn TrackSource> = if history {
+            // The history view draws its own list; the table stays empty behind it.
+            Box::new(PlaylistSource::new(services.library_handle(), Vec::new()))
+        } else if self.on_queue() {
             let entries = services.prep_queue().list().unwrap_or_default();
             Box::new(PrepQueueSource::new(services.library_handle(), entries))
         } else if let Some(entries) =
@@ -793,8 +802,12 @@ impl LibraryBrowser {
         } else if let Some(sidebar_error) = self.sidebar_error.clone() {
             self.set_status(format!("Sidebar unavailable: {sidebar_error}"), true);
         } else {
-            let text = if self.on_queue() {
+            let text = if history {
+                "Recent plays".to_owned()
+            } else if self.on_queue() {
                 format!("{count} in the prep queue")
+            } else if count == 1 {
+                "1 track".to_owned()
             } else {
                 format!("{count} tracks")
             };

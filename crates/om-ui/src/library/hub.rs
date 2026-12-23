@@ -233,6 +233,22 @@ impl NameEntry {
     }
 }
 
+/// One recent play as the history view reads it: the play row, its track, and the live deck state.
+pub struct HistoryRow {
+    pub play_id: i64,
+    pub played_ms: i64,
+    /// The deck the play was recorded on, when known.
+    pub deck: Option<u8>,
+    /// The deck the track is loaded on now, if any.
+    pub on_deck: Option<usize>,
+    /// Why the track would not load, in words, when its last load failed on the file.
+    pub error: Option<&'static str>,
+    pub track: TrackRecord,
+}
+
+/// How many recent plays the history view carries.
+pub const HISTORY_LIMIT: usize = 100;
+
 pub struct LibraryPanel {
     hub: SharedHub,
     engine: Arc<DjEngine>,
@@ -323,6 +339,57 @@ impl LibraryPanel {
         self.browser.model.set_reference_bpm(bpm);
     }
 
+    /// Whether the history view is selected.
+    pub fn is_history(&self) -> bool {
+        self.browser.history_shown()
+    }
+
+    /// The selected track row, if one is.
+    pub fn selected_track(&mut self) -> Option<TrackRecord> {
+        self.browser
+            .selected_row()
+            .and_then(|row| self.browser.model.row_at(row as isize).cloned())
+    }
+
+    /// The recent play history, newest first, with each play's track row and live deck mark.
+    pub fn history_rows(&self, limit: usize) -> Vec<HistoryRow> {
+        if !self.is_history() {
+            return Vec::new();
+        }
+        let h = self.hub.borrow();
+        let Ok(plays) = h
+            .services
+            .library()
+            .tracks()
+            .recent_plays_with_tracks(limit)
+        else {
+            return Vec::new();
+        };
+        let unplayable = self.unplayable.borrow();
+        let num_decks = self.engine.num_decks();
+        plays
+            .into_iter()
+            .map(|played| HistoryRow {
+                play_id: played.play.id,
+                played_ms: played.play.played_ms,
+                deck: played.play.deck,
+                on_deck: (0..num_decks).find(|&deck| {
+                    h.loader
+                        .loaded_track(deck)
+                        .is_some_and(|track| track.id == played.track.id)
+                }),
+                error: unplayable.get(&played.track.id).copied(),
+                track: played.track,
+            })
+            .collect()
+    }
+
+    /// Double-click or Enter in the history view: loads that play's track into the suggested deck.
+    pub fn activate_history_track(&mut self, track_id: i64) -> Result<(), LoadError> {
+        let deck = self.browser.default_deck.as_ref().map_or(0, |f| f());
+        self.load_track_id(deck, track_id)
+    }
+
     /// True while a playlist name is being typed in the search box's place.
     pub fn is_typing(&self) -> bool {
         self.name_entry.is_some()
@@ -331,6 +398,14 @@ impl LibraryPanel {
     /// The search box's text changed: the query runs on the next tick.
     pub fn set_query(&mut self, text: &str) {
         self.browser.type_search(text);
+    }
+
+    /// The search box's text changed and the front end is not waiting for Enter (it already
+    /// debounces keystrokes): apply it now. Kept separately from [`Self::set_query`], which still
+    /// coalesces on the tick for callers that want that.
+    pub fn set_query_now(&mut self, text: &str) {
+        let h = self.hub.borrow();
+        self.browser.set_search_text(&h.services, text);
     }
 
     /// Enter in the search box: the query runs now.

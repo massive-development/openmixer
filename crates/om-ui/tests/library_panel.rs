@@ -10,7 +10,7 @@ use std::sync::Arc;
 use om_engine::DjEngine;
 use om_library::TrackRecord;
 use om_testing::wav::write_pcm16_wav;
-use om_ui::library::hub::{KeyOutcome, LibraryHub, LibraryPanel, SharedHub};
+use om_ui::library::hub::{KeyOutcome, LibraryHub, LibraryPanel, SharedHub, HISTORY_LIMIT};
 use om_ui::library::{describe_track_drag, LibraryServices, Options};
 use om_ui::sidebar::SidebarKind;
 use tempfile::TempDir;
@@ -170,10 +170,84 @@ fn the_search_query_runs_on_the_tick_and_is_applied_or_cleared_by_the_box() {
     panel.commit_query();
     assert_eq!(panel.browser.search_text(), "hous");
 
+    // The wire front end debounces on its side and asks for the answer now.
+    panel.set_query_now("techno");
+    assert_eq!(panel.browser.search_text(), "techno");
+    assert_eq!(
+        panel.row_count(),
+        1,
+        "an immediate search runs without a tick"
+    );
+
     // Escape clears the query.
     panel.clear_query();
     assert_eq!(panel.browser.search_text(), "");
     assert_eq!(panel.row_count(), 3);
+}
+
+#[test]
+fn history_shows_recorded_plays_refreshes_and_loads_them() {
+    let fx = fixture("history");
+    let alpha = add(&fx, "Alpha", "8A", true);
+    let bravo = add(&fx, "Bravo", "9A", true);
+    let (mut panel, _engine) = panel(&fx);
+    panel.tick();
+
+    let history = panel
+        .sidebar_lines()
+        .into_iter()
+        .find(|line| line.node.kind == SidebarKind::History)
+        .expect("history is in the sidebar")
+        .node;
+    assert!(panel.select_sidebar(&history));
+    assert!(panel.is_history());
+    assert_eq!(panel.browser.status(), "Recent plays");
+    assert!(
+        panel.history_rows(HISTORY_LIMIT).is_empty(),
+        "empty history"
+    );
+
+    {
+        let hub = panel.hub().borrow();
+        hub.services
+            .library()
+            .tracks()
+            .record_play(bravo, Some(1), 2_000)
+            .unwrap();
+        hub.services
+            .library()
+            .tracks()
+            .record_play(alpha, Some(0), 3_000)
+            .unwrap();
+    }
+    let rows = panel.history_rows(HISTORY_LIMIT);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].track.title, "Alpha", "newest first");
+    assert_eq!(rows[0].deck, Some(0));
+    assert_eq!(rows[1].track.title, "Bravo");
+    assert_eq!(rows[0].on_deck, None);
+
+    assert!(panel.activate_history_track(alpha).is_ok());
+    let rows = panel.history_rows(HISTORY_LIMIT);
+    let loaded = rows
+        .iter()
+        .find(|row| row.track.id == alpha)
+        .expect("play still listed");
+    assert_eq!(loaded.on_deck, Some(0), "the load marks the deck");
+
+    // A play recorded while the view is open appears on the next read (the poll).
+    {
+        let hub = panel.hub().borrow();
+        hub.services
+            .library()
+            .tracks()
+            .record_play(bravo, Some(1), 4_000)
+            .unwrap();
+    }
+    let rows = panel.history_rows(HISTORY_LIMIT);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].track.id, bravo);
+    assert_eq!(rows[0].played_ms, 4_000);
 }
 
 #[test]

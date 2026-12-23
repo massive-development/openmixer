@@ -806,6 +806,36 @@ mod tests {
             .unwrap();
         assert!(picked.rows.is_empty());
         assert_eq!(picked.analysis.track.map(|t| t.analysed), Some(true));
+        assert_eq!(
+            picked.detail.as_ref().map(|d| d.title.as_str()),
+            Some("High")
+        );
+
+        // History lists what was recorded, with the track row joined in.
+        let history = queue
+            .call(|panel| {
+                let line = panel
+                    .sidebar_lines()
+                    .into_iter()
+                    .find(|l| l.node.kind == om_ui::sidebar::SidebarKind::History)
+                    .expect("history node");
+                panel.select_sidebar(&line.node);
+                {
+                    let hub = panel.hub().borrow();
+                    hub.services
+                        .library()
+                        .tracks()
+                        .record_play(1, Some(1), 1_234)
+                        .unwrap();
+                }
+                crate::library::view(panel, 0, 10)
+            })
+            .unwrap();
+        let history = history.history.expect("history view payload");
+        assert_eq!(history.entries.len(), 1);
+        assert_eq!(history.entries[0].title, "Low");
+        assert_eq!(history.entries[0].played_ms, 1_234);
+        assert_eq!(history.entries[0].deck, Some(1));
         stop.store(true, Ordering::Release);
         handle.join().unwrap();
         // With the control thread gone, a call fails at once instead of waiting.

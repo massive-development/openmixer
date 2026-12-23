@@ -35,19 +35,17 @@ pub fn library_view(window: Window, state: State<'_, ShellState>) -> Result<Libr
     act(&state, window, |_| {})
 }
 
-/// The search box's text changed (`commit` is Enter: the query runs now; else it runs shortly).
+/// The search box's text changed on the wire. The front end debounces keystrokes, so it wants this
+/// query applied now: `commit` is kept for Enter's meaning, but both run the query at once.
 #[tauri::command(async)]
 pub fn library_search(
     text: String,
-    commit: bool,
+    _commit: bool,
     window: Window,
     state: State<'_, ShellState>,
 ) -> Result<LibraryView, String> {
     act(&state, window, move |panel| {
-        panel.set_query(&text);
-        if commit {
-            panel.commit_query();
-        }
+        panel.set_query_now(&text);
     })
 }
 
@@ -140,6 +138,18 @@ pub fn library_load(
 ) -> Result<LibraryView, String> {
     act(&state, window, move |panel| {
         let _ = panel.load_track_id(deck, track_id);
+    })
+}
+
+/// A double-click or Enter on a history play: loads its track into the suggested deck.
+#[tauri::command(async)]
+pub fn library_history_load(
+    track_id: i64,
+    window: Window,
+    state: State<'_, ShellState>,
+) -> Result<LibraryView, String> {
+    act(&state, window, move |panel| {
+        let _ = panel.activate_history_track(track_id);
     })
 }
 

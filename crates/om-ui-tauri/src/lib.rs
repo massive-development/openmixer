@@ -61,8 +61,8 @@ pub use instruments::{
     PadDto, QueuedDto, SamplerDto, StemDto, StemsDto, SAMPLER_EVENT, STEMS_EVENT,
 };
 pub use library::{
-    AnalysisDto, ColumnDto, LibraryView, NamingDto, RowDto, SidebarDto, TrackAnalysisDto,
-    MAX_VIEW_ROWS,
+    AnalysisDto, ColumnDto, HistoryDto, HistoryEntryDto, LibraryView, NamingDto, RowDto,
+    SidebarDto, TrackAnalysisDto, TrackDetailDto, MAX_VIEW_ROWS,
 };
 pub use live_dto::{reason_id, ChoiceDto, LiveDeckDto, LiveFactsDto, LiveReadyDto};
 pub use settings::{
@@ -511,6 +511,7 @@ fn build_app(
             library_commands::library_key,
             library_commands::library_activate,
             library_commands::library_load,
+            library_commands::library_history_load,
             library_commands::library_analyse,
             library_commands::library_stems,
             library_commands::library_name,

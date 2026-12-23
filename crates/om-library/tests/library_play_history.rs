@@ -65,6 +65,27 @@ fn recent_plays_are_newest_first_across_tracks_and_respect_limit() {
 }
 
 #[test]
+fn recent_plays_with_tracks_joins_the_track_row() {
+    let lib = memory_library();
+    let a = add_track(&lib, "/m/a.wav");
+    let b = add_track(&lib, "/m/b.wav");
+    lib.tracks().record_play(a, Some(0), 100).unwrap();
+    lib.tracks().record_play(b, Some(1), 300).unwrap();
+
+    let rows = lib.tracks().recent_plays_with_tracks(10).expect("rows");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].play.track_id, b);
+    assert_eq!(rows[0].play.deck, Some(1));
+    assert_eq!(rows[0].track.title, "/m/b.wav");
+    assert_eq!(rows[1].track.id, a);
+    assert_eq!(rows[1].play.played_ms, 100);
+
+    let one = lib.tracks().recent_plays_with_tracks(1).unwrap();
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].play.track_id, b);
+}
+
+#[test]
 fn plays_for_only_returns_that_track() {
     let lib = memory_library();
     let a = add_track(&lib, "/m/a.wav");

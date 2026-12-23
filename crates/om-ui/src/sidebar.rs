@@ -11,6 +11,7 @@ pub const MAX_DEPTH: usize = 16;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarKind {
     AllTracks,
+    History,
     PlaylistGroup,
     Folder,
     Playlist,
@@ -153,7 +154,10 @@ fn watch_label(path: &str, all: &[String]) -> String {
 /// tree; a failed watch-folder read yields an empty watch group. Either failure is in the result.
 pub fn build_sidebar(lib: &dyn LibraryTree) -> Sidebar {
     let mut error = None;
-    let mut top = vec![SidebarNode::named(SidebarKind::AllTracks, "All tracks")];
+    let mut top = vec![
+        SidebarNode::named(SidebarKind::AllTracks, "All tracks"),
+        SidebarNode::named(SidebarKind::History, "History"),
+    ];
 
     let mut playlists = SidebarNode::named(SidebarKind::PlaylistGroup, "Playlists");
     if !add_playlists(lib, None, &mut playlists.children, 0, &mut error) {
@@ -236,14 +240,20 @@ mod tests {
         let labels: Vec<&str> = top.iter().map(|n| n.label.as_str()).collect();
         assert_eq!(
             labels,
-            ["All tracks", "Playlists", "Watch folders", "Prep queue"]
+            [
+                "All tracks",
+                "History",
+                "Playlists",
+                "Watch folders",
+                "Prep queue"
+            ]
         );
-        let sets = &top[1].children[1];
+        let sets = &top[2].children[1];
         assert_eq!(sets.kind, SidebarKind::Folder);
         assert!(!sets.is_selectable());
         assert_eq!(sets.children[0].playlist_id, 3);
         assert_eq!(sets.children[0].scope_query(), "playlist:#3");
-        assert!(top[1].children[0].is_selectable());
+        assert!(top[2].children[0].is_selectable());
     }
 
     #[test]
@@ -255,7 +265,7 @@ mod tests {
             broken_watch: false,
         };
         let top = build_sidebar(&tree).nodes;
-        assert!(top[1].children.is_empty(), "no partial tree");
+        assert!(top[2].children.is_empty(), "no partial tree");
     }
 
     #[test]
@@ -268,10 +278,10 @@ mod tests {
         };
         let sidebar = build_sidebar(&tree);
         assert!(
-            sidebar.nodes[2].children.is_empty(),
+            sidebar.nodes[3].children.is_empty(),
             "no watch folders shown"
         );
-        assert_eq!(sidebar.nodes[1].children.len(), 1, "playlists still listed");
+        assert_eq!(sidebar.nodes[2].children.len(), 1, "playlists still listed");
         let error = sidebar.error.expect("the failure is reported");
         assert_eq!(error.to_string(), "watch folders unreadable");
     }
@@ -298,7 +308,7 @@ mod tests {
             broken_parent: Some(Some(2)),
             broken_watch: false,
         };
-        assert!(build_sidebar(&tree).nodes[1].children.is_empty());
+        assert!(build_sidebar(&tree).nodes[2].children.is_empty());
     }
 
     #[test]
@@ -315,7 +325,7 @@ mod tests {
             broken_parent: None,
             broken_watch: false,
         };
-        assert!(build_sidebar(&tree).nodes[1].children.is_empty());
+        assert!(build_sidebar(&tree).nodes[2].children.is_empty());
     }
 
     #[test]
@@ -331,10 +341,10 @@ mod tests {
             broken_watch: false,
         };
         let top = build_sidebar(&tree).nodes;
-        let labels: Vec<&str> = top[2].children.iter().map(|n| n.label.as_str()).collect();
+        let labels: Vec<&str> = top[3].children.iter().map(|n| n.label.as_str()).collect();
         assert_eq!(labels, ["House (/music/a)", "House (/music/b)", "Techno"]);
         assert_eq!(
-            top[2].children[2].scope_query(),
+            top[3].children[2].scope_query(),
             "folder:\"/music/c/Techno\""
         );
     }
@@ -349,7 +359,8 @@ mod tests {
         };
         let top = build_sidebar(&tree).nodes;
         assert!(top[0].scope_query().is_empty());
-        assert!(top[3].scope_query().is_empty(), "prep queue has no query");
+        assert!(top[1].scope_query().is_empty(), "history has no query");
+        assert!(top[4].scope_query().is_empty(), "prep queue has no query");
     }
 
     #[test]

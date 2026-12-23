@@ -9,11 +9,12 @@
 
 use crate::lock;
 use om_library::{PrepEntry, PrepStatus, TrackRecord};
-use om_ui::library::hub::{LibraryPanel, RowView};
+use om_ui::library::hub::{HistoryRow, LibraryPanel, RowView, HISTORY_LIMIT};
 use om_ui::library::{columns, Column, MixLevel, SEARCH_PLACEHOLDER, STEMS_COLUMN};
 use om_ui::sidebar::SidebarKind;
 use serde::Serialize;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -72,7 +73,7 @@ pub struct SidebarDto {
     /// Position in the flattened tree; `library_select_sidebar` takes it back.
     pub index: usize,
     pub depth: usize,
-    /// `all`, `playlists`, `folder`, `playlist`, `watches`, `watch` or `prep`.
+    /// `all`, `history`, `playlists`, `folder`, `playlist`, `watches`, `watch` or `prep`.
     pub kind: &'static str,
     pub label: String,
     pub playlist_id: i64,
@@ -150,6 +151,60 @@ pub struct TrackAnalysisDto {
     pub prep: Option<&'static str>,
 }
 
+/// One recent play in the history view.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntryDto {
+    pub play_id: i64,
+    pub track_id: i64,
+    /// Unix milliseconds when the play was recorded.
+    pub played_ms: i64,
+    /// The deck the play was recorded on, when known.
+    pub deck: Option<u8>,
+    pub title: String,
+    pub artist: String,
+    pub bpm: Option<f64>,
+    pub key: String,
+    pub camelot: String,
+    pub duration_sec: f64,
+    /// The deck the track is loaded on now, if any.
+    pub on_deck: Option<usize>,
+    /// Why the track would not load, in words.
+    pub error: Option<&'static str>,
+}
+
+/// The history view: the newest plays, up to `limit`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryDto {
+    pub limit: usize,
+    pub entries: Vec<HistoryEntryDto>,
+}
+
+/// The selected track's full metadata, for the detail pane.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackDetailDto {
+    pub track_id: i64,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub genre: String,
+    pub year: i32,
+    pub duration_sec: f64,
+    pub bpm: Option<f64>,
+    pub key: String,
+    pub camelot: String,
+    pub rating: i32,
+    pub play_count: i32,
+    /// Unix milliseconds added to the library.
+    pub date_added_ms: i64,
+    /// Unix milliseconds last played, when known.
+    pub last_played_ms: Option<i64>,
+    pub comment: String,
+    pub path: String,
+}
+
 /// Everything the browser shows, in one answer.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -172,6 +227,10 @@ pub struct LibraryView {
     pub first: usize,
     pub rows: Vec<RowDto>,
     pub analysis: AnalysisDto,
+    /// Present only while the History node is selected.
+    pub history: Option<HistoryDto>,
+    /// The selected track's metadata, when one is selected in the table.
+    pub detail: Option<TrackDetailDto>,
 }
 
 /// Reads the panel: `count` rows from `first` (at most [`MAX_VIEW_ROWS`]).
@@ -188,6 +247,8 @@ pub(crate) fn view(panel: &mut LibraryPanel, first: usize, count: usize) -> Libr
         .filter_map(|row| panel.row(row))
         .map(|row| row_dto(row, &shown, &prep))
         .collect();
+    let history = history(panel);
+    let detail = panel.selected_track().map(|track| track_detail(&track));
     LibraryView {
         sidebar: sidebar(panel),
         columns: shown.iter().map(|c| column_dto(c)).collect(),
@@ -207,7 +268,74 @@ pub(crate) fn view(panel: &mut LibraryPanel, first: usize, count: usize) -> Libr
         first,
         rows,
         analysis: analysis(panel, &prep),
+        history,
+        detail,
     }
+}
+
+fn history(panel: &LibraryPanel) -> Option<HistoryDto> {
+    if !panel.is_history() {
+        return None;
+    }
+    let entries = panel
+        .history_rows(HISTORY_LIMIT)
+        .into_iter()
+        .map(history_entry)
+        .collect();
+    Some(HistoryDto {
+        limit: HISTORY_LIMIT,
+        entries,
+    })
+}
+
+fn history_entry(row: HistoryRow) -> HistoryEntryDto {
+    HistoryEntryDto {
+        play_id: row.play_id,
+        track_id: row.track.id,
+        played_ms: row.played_ms,
+        deck: row.deck,
+        title: title_of(&row.track),
+        artist: row.track.artist.clone(),
+        bpm: row.track.bpm.filter(|bpm| *bpm > 0.0),
+        key: row.track.key.clone(),
+        camelot: row.track.camelot.clone(),
+        duration_sec: row.track.duration_sec,
+        on_deck: row.on_deck,
+        error: row.error,
+    }
+}
+
+fn track_detail(track: &TrackRecord) -> TrackDetailDto {
+    TrackDetailDto {
+        track_id: track.id,
+        title: title_of(track),
+        artist: track.artist.clone(),
+        album: track.album.clone(),
+        genre: track.genre.clone(),
+        year: track.year,
+        duration_sec: track.duration_sec,
+        bpm: track.bpm.filter(|bpm| *bpm > 0.0),
+        key: track.key.clone(),
+        camelot: track.camelot.clone(),
+        rating: track.rating,
+        play_count: track.play_count,
+        date_added_ms: track.date_added_ms,
+        last_played_ms: track.last_played_ms,
+        comment: track.comment.clone(),
+        path: track.path.clone(),
+    }
+}
+
+/// The track's title, or its file name when the title tag is blank.
+fn title_of(track: &TrackRecord) -> String {
+    let title = track.title.trim();
+    if !title.is_empty() {
+        return track.title.clone();
+    }
+    Path::new(&track.path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// The table's columns; the stems column only when there are stems to show.
@@ -249,6 +377,7 @@ fn sidebar(panel: &LibraryPanel) -> Vec<SidebarDto> {
 fn kind_name(kind: SidebarKind) -> &'static str {
     match kind {
         SidebarKind::AllTracks => "all",
+        SidebarKind::History => "history",
         SidebarKind::PlaylistGroup => "playlists",
         SidebarKind::Folder => "folder",
         SidebarKind::Playlist => "playlist",
@@ -315,9 +444,8 @@ fn analysis(panel: &mut LibraryPanel, prep: &HashMap<i64, PrepEntry>) -> Analysi
         running.iter().sum::<f32>() / running.len() as f32
     };
     let track = panel
-        .browser
-        .selected_row()
-        .and_then(|row| panel.browser.model.row_at(row as isize).cloned())
+        .selected_track()
+        .filter(|_| !panel.is_history())
         .map(|track| track_analysis(&track, prep));
     AnalysisDto {
         queued: count(PrepStatus::Queued),
