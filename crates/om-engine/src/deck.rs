@@ -168,6 +168,7 @@ impl Deck {
         sh.finished.store(false, Relaxed);
         sh.file_sample_rate.store(info.sample_rate);
         sh.length_frames.store(info.length_frames, Relaxed);
+        sh.rate_correction.store(1.0);
         sh.loop_state.store(LoopSnapshot::default());
         sh.hotcues.clear_all();
         sh.stems.reset();
@@ -298,6 +299,7 @@ impl Deck {
         sh.playing.store(false, Relaxed);
         sh.loaded.store(false, Relaxed);
         sh.length_frames.store(0, Relaxed);
+        sh.rate_correction.store(1.0);
         sh.loop_state.store(LoopSnapshot::default());
         sh.hotcues.clear_all();
         sh.stems.reset();
@@ -355,6 +357,8 @@ impl Deck {
         let was_playing = self.shared.playing.swap(playing, Relaxed);
         if was_playing && !playing {
             self.shared.touches.paused();
+        } else if !was_playing && playing {
+            self.shared.touches.played();
         }
     }
 
@@ -438,12 +442,30 @@ impl Deck {
         self.shared.prefetch.is_published()
     }
 
+    /// Sets the user's tempo fader rate. Sync never calls this: it only changes the temporary
+    /// correction in [`Self::effective_rate`].
     pub fn set_rate(&self, rate: f64) {
         self.shared.rate.store(rate.clamp(0.0, MAX_RATE));
     }
 
+    /// The user's tempo fader rate (1.0 = the track's own tempo).
     pub fn rate(&self) -> f64 {
         self.shared.rate.load()
+    }
+
+    /// Sets the temporary multiplier sync applies on top of the tempo fader (`1.0` releases it).
+    pub(crate) fn set_rate_correction(&self, correction: f64) {
+        let correction = if correction.is_finite() {
+            correction.clamp(0.0, MAX_RATE)
+        } else {
+            1.0
+        };
+        self.shared.rate_correction.store(correction);
+    }
+
+    /// What the deck plays at: the tempo fader rate times the temporary sync correction.
+    pub fn effective_rate(&self) -> f64 {
+        self.shared.effective_rate()
     }
 
     /// Counters of what the user did to this deck. Control threads.

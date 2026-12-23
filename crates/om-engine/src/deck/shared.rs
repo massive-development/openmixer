@@ -63,7 +63,10 @@ pub(super) struct Shared {
     /// Set when the decoder thread panicked. The deck renders silence from then on.
     pub errored: AtomicBool,
 
+    /// The user's tempo fader rate. Sync never writes this; see [`Shared::rate_correction`].
     pub rate: AtomicF64,
+    /// Temporary multiplier sync puts on top of `rate`; 1.0 when not following.
+    pub rate_correction: AtomicF64,
     pub device_sample_rate: AtomicF64,
     pub file_sample_rate: AtomicF64,
     pub length_frames: AtomicI64,
@@ -111,6 +114,11 @@ pub(super) struct Shared {
 }
 
 impl Shared {
+    /// What the audio side plays at: the tempo fader times the temporary sync correction.
+    pub(super) fn effective_rate(&self) -> f64 {
+        (self.rate.load() * self.rate_correction.load()).clamp(0.0, super::MAX_RATE)
+    }
+
     /// Initial state of an unloaded deck. Device and file rates default to 44.1 kHz.
     pub fn new(prefetch_frames: i64) -> Self {
         Self {
@@ -122,6 +130,7 @@ impl Shared {
             keylock: AtomicBool::new(false),
             errored: AtomicBool::new(false),
             rate: AtomicF64::new(1.0),
+            rate_correction: AtomicF64::new(1.0),
             device_sample_rate: AtomicF64::new(44_100.0),
             file_sample_rate: AtomicF64::new(44_100.0),
             length_frames: AtomicI64::new(0),

@@ -45,8 +45,8 @@ impl PhaseLock {
         wrap_half((leader - follower) / self.unit) * self.unit
     }
 
-    /// The part of `error` a playing deck may be nudged by. The nudge is small, so sliding whole
-    /// bars to a phrase would leave the deck off the beat for minutes.
+    /// The part of `error` closed by the temporary rate correction. In phrase lock a whole-bar
+    /// difference is closed by a one-step playhead move, so only the part inside the bar is steered.
     pub fn steerable(&self, error: f64) -> f64 {
         wrap_half(error / self.steer_unit) * self.steer_unit
     }

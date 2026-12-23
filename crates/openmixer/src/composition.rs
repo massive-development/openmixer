@@ -495,7 +495,7 @@ pub fn live_rate_source(engine: &Arc<DjEngine>) -> RateSource {
         (0..engine.num_decks())
             .filter_map(|deck| engine.deck_snapshot(deck))
             .filter(|s| s.stems_live != om_core::LiveStemState::Off)
-            .map(|s| s.rate.abs())
+            .map(|s| s.effective_rate.abs())
             .fold(1.0, f64::max)
     })
 }

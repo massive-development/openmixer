@@ -1,5 +1,6 @@
 //! The sync layer end to end on virtual decks: a hand-advanced clock, no audio.
 
+use super::state::DeckAction;
 use super::*;
 use crate::grid::FixedTempoGrid;
 use om_core::param_id::DeckParam;
@@ -40,11 +41,13 @@ impl Sim {
                     position: 0,
                     rate: 1.0,
                     playing: true,
+                    looping: false,
                 },
                 SyncDeckState {
                     position: 0,
                     rate: 1.0,
                     playing: true,
+                    looping: false,
                 },
             ],
         }
@@ -58,6 +61,25 @@ impl Sim {
             for (deck, rate) in self.decks.iter_mut().zip(rates) {
                 if let Some(r) = rate {
                     deck.rate = r;
+                }
+                deck.position += (deck.rate * RATE * dt) as i64;
+            }
+            t += dt;
+        }
+    }
+
+    /// Runs using the full plan, applying one-step playhead realignments too.
+    fn run_planned(&mut self, sync: &Sync, seconds: f64) {
+        let dt = 0.05;
+        let mut t = 0.0;
+        while t < seconds {
+            let actions = sync.plan(&self.decks);
+            for (deck, action) in self.decks.iter_mut().zip(actions) {
+                if let DeckAction::Follow(action) = action {
+                    deck.rate = action.rate;
+                    if let Some(frame) = action.realign_to_frame {
+                        deck.position = frame;
+                    }
                 }
                 deck.position += (deck.rate * RATE * dt) as i64;
             }
@@ -168,8 +190,13 @@ fn deck_integration_sets_follower_rate_through_apply() {
     leader.play();
     leader.set_rate(1.0);
     sync.apply(&[Some(&leader), Some(&follower), None]);
-    assert!((follower.rate() - 1.25).abs() < 1e-9);
+    assert!(
+        (follower.rate() - 1.0).abs() < 1e-9,
+        "the fader is untouched"
+    );
+    assert!((follower.effective_rate() - 1.25).abs() < 1e-9);
     assert_eq!(leader.rate(), 1.0);
+    assert!((leader.effective_rate() - 1.0).abs() < 1e-9);
 }
 
 /// Two 4/4 decks: a leader at `lead` BPM and a follower at `follow`, offset by `origin` frames.
@@ -251,7 +278,7 @@ fn a_ride_through_the_switching_point_never_flips_a_playing_deck() {
 }
 
 #[test]
-fn phrase_mode_measures_the_phrase_and_steers_within_the_bar() {
+fn phrase_mode_moves_a_deck_to_the_phrase_in_one_step() {
     let sync = pair(120.0, 120.0, 0);
     sync.set_mode(SyncMode::Phrase);
     let mut sim = Sim::new();
@@ -266,27 +293,64 @@ fn phrase_mode_measures_the_phrase_and_steers_within_the_bar() {
     sync.set_phrase(1, phrase(4.0));
     assert!((sync.phase_error(&sim.decks, 1).abs() - 4.0).abs() < 1e-9);
     let matched = sim.decks[1].rate;
-    sim.run(&sync, 30.0);
-    assert_eq!(sim.decks[1].rate, matched, "a bar away: no slide");
-    assert!((sync.phase_error(&sim.decks, 1).abs() - 4.0).abs() < 0.03);
-    // Three tenths of a beat off the bar as well: only that part closes.
+
+    let actions = sync.plan(&sim.decks);
+    let DeckAction::Follow(action) = actions[1] else {
+        panic!("expected the follower to act");
+    };
+    assert_eq!(
+        action.rate, matched,
+        "a jump closes the phrase, not a slide"
+    );
+    let target = sim.decks[1].position + 88_200; // four beats at 120 BPM, 44.1 kHz
+    assert_eq!(action.realign_to_frame, Some(target));
+
+    // Applying the pull and letting the control timer see it locks the phrase.
+    sim.decks[1].position = target;
+    sim.run_planned(&sync, 0.05);
+    assert!(sync.phase_error(&sim.decks, 1).abs() < LOCK_TOLERANCE);
+    assert_eq!(sync.sync_state(&sim.decks, 1), SyncState::Locked);
+
+    // A sub-beat error within the bar is closed by the quick temporary correction.
     sim.decks[1].position += (0.3 * 60.0 / 120.0 * RATE) as i64;
-    sim.run(&sync, 60.0);
-    assert!((sync.phase_error(&sim.decks, 1).abs() - 4.0).abs() < 0.03);
+    assert!(sync.phase_error(&sim.decks, 1).abs() > 0.05);
+    sim.run_planned(&sync, 2.0);
+    assert!(sync.phase_error(&sim.decks, 1).abs() < LOCK_TOLERANCE);
+
+    // A deck in a loop cannot be jumped outside it to reach the phrase.
+    sync.set_phrase(1, phrase(4.0));
+    sim.decks[1].looping = true;
+    sim.decks[1].position = 0;
+    let actions = sync.plan(&sim.decks);
+    let DeckAction::Follow(action) = actions[1] else {
+        panic!("expected the follower to act");
+    };
+    assert_eq!(action.realign_to_frame, None, "no playhead jump in a loop");
+    assert_eq!(sync.sync_state(&sim.decks, 1), SyncState::TempoMatched);
+
     sync.set_grid(1, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
     assert_eq!(sync.phrase(1), None, "a new grid drops the old phrase");
 }
 
 /// Two real decks under watch, both with a grid and both playing.
-fn watched() -> (Sync, [Deck; 2]) {
+fn watched_with(leader_origin: i64, follower_origin: i64) -> (Sync, [Deck; 2]) {
     let sync = Sync::new(2);
     let decks = [Deck::new(1 << 12).0, Deck::new(1 << 12).0];
     for (d, deck) in decks.iter().enumerate() {
         sync.watch(d, deck.touches());
-        sync.set_grid(d, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
+        let origin = if d == 0 {
+            leader_origin
+        } else {
+            follower_origin
+        };
+        sync.set_grid(d, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, origin))));
         deck.play();
     }
     (sync, decks)
+}
+
+fn watched() -> (Sync, [Deck; 2]) {
+    watched_with(0, 0)
 }
 
 fn tick(sync: &Sync, decks: &[Deck; 2], seconds: f64) {
@@ -365,7 +429,8 @@ fn a_deck_in_hand_is_not_chosen_until_it_is_let_go() {
     decks[0].set_deck_param(&DeckParam::Rate, 1.04);
     tick(&sync, &decks, 0.03);
     assert_eq!(sync.leader(), Some(0), "riding the leader's tempo keeps it");
-    assert!((decks[1].rate() - 1.04).abs() < 1e-9);
+    assert!((decks[1].rate() - 1.0).abs() < 1e-9, "follower fader kept");
+    assert!((decks[1].effective_rate() - 1.04).abs() < 1e-9);
 }
 
 #[test]
@@ -394,12 +459,214 @@ fn a_chosen_leader_that_stops_hands_over_once() {
     assert_eq!(sync.leader(), Some(0), "a cue stutter");
     tick(&sync, &decks, 1.0);
     assert_eq!(sync.leader(), Some(1));
-    let on_air = decks[1].rate();
+    let on_air = decks[1].effective_rate();
     decks[0].set_rate(1.3);
     decks[0].play();
     for _ in 0..100 {
         tick(&sync, &decks, 0.03);
         assert_eq!(sync.leader(), Some(1));
     }
-    assert_eq!(decks[1].rate(), on_air, "a restarted deck moves nobody");
+    assert_eq!(
+        decks[1].effective_rate(),
+        on_air,
+        "a restarted deck moves nobody"
+    );
+}
+
+#[test]
+fn phase_lock_closes_a_beat_in_seconds_with_more_than_the_old_five_percent() {
+    let sync = pair(120.0, 120.0, 22_050); // follower one beat behind
+    sync.set_mode(SyncMode::Bar);
+    let mut sim = Sim::new();
+    let dt = 0.05;
+    let mut max_nudge = 0.0_f64;
+    let mut ticks = 0;
+    while ticks < 100 {
+        let rates = sync.step(&sim.decks);
+        if let Some(rate) = rates[1] {
+            max_nudge = max_nudge.max((rate - 1.0).abs());
+            sim.decks[1].rate = rate;
+        }
+        for deck in &mut sim.decks {
+            deck.position += (deck.rate * RATE * dt) as i64;
+        }
+        ticks += 1;
+        if sync.phase_error(&sim.decks, 1).abs() < LOCK_TOLERANCE {
+            break;
+        }
+    }
+    assert!(max_nudge > 0.05, "a quicker correction than the old 5% cap");
+    assert!(max_nudge <= MAX_NUDGE + 1e-12);
+    assert!(ticks < 80, "closed within 4 s, took {} ticks", ticks);
+    assert!(sync.phase_error(&sim.decks, 1).abs() < LOCK_TOLERANCE);
+    assert_eq!(sync.sync_state(&sim.decks, 1), SyncState::Locked);
+}
+
+#[test]
+fn apply_keeps_the_tempo_fader_and_releases_the_correction_when_sync_turns_off() {
+    let sync = Sync::new(2);
+    sync.set_grid(0, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
+    sync.set_grid(1, Some(Arc::new(FixedTempoGrid::new(126.0, RATE, 0))));
+    sync.set_leader(Some(0));
+    sync.set_enabled(1, true);
+    let (leader, _leader_audio) = Deck::new(1 << 12);
+    let (follower, _follower_audio) = Deck::new(1 << 12);
+    leader.play();
+    follower.play();
+    follower.set_rate(1.05);
+    sync.apply(&[Some(&leader), Some(&follower)]);
+    assert!((follower.rate() - 1.05).abs() < 1e-12);
+    assert!((follower.effective_rate() - 120.0 / 126.0).abs() < 1e-9);
+
+    leader.set_rate(1.04);
+    sync.apply(&[Some(&leader), Some(&follower)]);
+    assert!((follower.rate() - 1.05).abs() < 1e-12, "fader still kept");
+    assert!((follower.effective_rate() - 1.04 * 120.0 / 126.0).abs() < 1e-9);
+
+    sync.set_enabled(1, false);
+    sync.apply(&[Some(&leader), Some(&follower)]);
+    assert!((follower.effective_rate() - 1.05).abs() < 1e-12);
+}
+
+#[test]
+fn sync_state_moves_from_off_and_armed_to_locked_and_tempo_matched() {
+    let sync = Sync::new(2);
+    let mut sim = Sim::new();
+    assert_eq!(sync.sync_state(&sim.decks, 1), SyncState::Off);
+    sync.set_leader(Some(0));
+    sync.set_enabled(1, true);
+    assert_eq!(
+        sync.sync_state(&sim.decks, 1),
+        SyncState::Armed,
+        "no grids yet"
+    );
+    sync.set_grid(0, Some(grid(120.0, 0)));
+    sync.set_grid(1, Some(grid(126.0, 9000)));
+    assert_eq!(sync.sync_state(&sim.decks, 1), SyncState::TempoMatched);
+    sim.run(&sync, 5.0);
+    assert!(sync.phase_error(&sim.decks, 1).abs() < LOCK_TOLERANCE);
+    assert_eq!(sync.sync_state(&sim.decks, 1), SyncState::Locked);
+    sync.set_mode(SyncMode::Tempo);
+    assert_eq!(
+        sync.sync_state(&sim.decks, 1),
+        SyncState::TempoMatched,
+        "tempo-only never locks phase"
+    );
+    sync.set_enabled(1, false);
+    assert_eq!(sync.sync_state(&sim.decks, 1), SyncState::Off);
+}
+
+#[test]
+fn a_jump_waits_for_the_handling_hold_then_aligns_quickly() {
+    let (sync, decks) = watched_with(0, 22_050); // one beat behind on the bar
+    sync.set_mode(SyncMode::Tempo);
+    sync.set_enabled(1, true);
+    tick(&sync, &decks, 0.03); // consumes the enable trigger in tempo-only mode
+    sync.set_mode(SyncMode::Bar);
+
+    decks[1].seek(1000);
+    tick(&sync, &decks, 0.03);
+    assert!(
+        (decks[1].effective_rate() - 1.0).abs() < 1e-9,
+        "phase is held while the deck is in the user's hands"
+    );
+    tick(&sync, &decks, 1.1);
+    assert!(
+        decks[1].effective_rate() > 1.0,
+        "after the handling hold the follower is nudged quickly"
+    );
+}
+
+#[test]
+fn a_grid_arriving_or_play_being_pressed_aligns_without_waiting_out_handling() {
+    // A grid arriving on a handled deck triggers the alignment.
+    let (sync, decks) = watched_with(0, 0);
+    sync.set_mode(SyncMode::Tempo);
+    sync.set_enabled(1, true);
+    tick(&sync, &decks, 0.03);
+    sync.set_mode(SyncMode::Bar);
+    sync.set_grid(1, None);
+    decks[1].seek(1000);
+    sync.set_grid(1, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 22_050))));
+    tick(&sync, &decks, 0.03);
+    assert!(
+        decks[1].effective_rate() > 1.0,
+        "grid ready on load aligns despite handling"
+    );
+
+    // Pressing play on a handled deck triggers the alignment too.
+    let (sync, decks) = watched_with(0, 22_050);
+    sync.set_mode(SyncMode::Tempo);
+    sync.set_enabled(1, true);
+    tick(&sync, &decks, 0.03); // consume the enable trigger
+    sync.set_mode(SyncMode::Bar);
+    decks[1].pause();
+    decks[1].seek(1000);
+    tick(&sync, &decks, 0.03); // the jump is now handled, deck stopped
+    assert!((decks[1].effective_rate() - 1.0).abs() < 1e-9);
+    decks[1].play();
+    tick(&sync, &decks, 0.03);
+    assert!(
+        decks[1].effective_rate() > 1.0,
+        "pressing play aligns despite the fresh handling hold"
+    );
+}
+
+#[test]
+fn a_loop_wrap_off_the_beat_is_pulled_back_quickly() {
+    let sync = pair(120.0, 120.0, 0);
+    sync.set_mode(SyncMode::Beat);
+    let mut sim = Sim::new();
+    sim.run(&sync, 1.0);
+    assert!(sync.phase_error(&sim.decks, 1).abs() < LOCK_TOLERANCE);
+    let beat_frames = (60.0 / 120.0 * RATE) as i64;
+    sim.decks[1].position += (0.3 * beat_frames as f64) as i64;
+    assert!(sync.phase_error(&sim.decks, 1).abs() > 0.1);
+    sim.run(&sync, 2.0);
+    assert!(sync.phase_error(&sim.decks, 1).abs() < LOCK_TOLERANCE);
+}
+
+#[test]
+fn a_leader_jump_holds_followers_until_the_leader_is_let_go() {
+    let (sync, decks) = watched_with(0, 22_050);
+    sync.set_mode(SyncMode::Tempo);
+    sync.set_enabled(1, true);
+    tick(&sync, &decks, 0.03);
+    sync.set_mode(SyncMode::Bar);
+
+    decks[0].seek(1000);
+    tick(&sync, &decks, 0.03);
+    assert!(
+        (decks[1].effective_rate() - 1.0).abs() < 1e-9,
+        "followers do not chase a leader whose playhead is moving"
+    );
+    tick(&sync, &decks, 1.1);
+    assert!(decks[1].effective_rate() > 1.0);
+}
+
+#[test]
+fn a_new_leader_replaces_the_correction_without_touching_the_fader() {
+    let sync = Sync::new(3);
+    sync.set_grid(0, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
+    sync.set_grid(1, Some(Arc::new(FixedTempoGrid::new(100.0, RATE, 0))));
+    sync.set_grid(2, Some(Arc::new(FixedTempoGrid::new(90.0, RATE, 0))));
+    let decks = [
+        Deck::new(1 << 12).0,
+        Deck::new(1 << 12).0,
+        Deck::new(1 << 12).0,
+    ];
+    for deck in &decks {
+        deck.play();
+    }
+    decks[1].set_rate(1.03);
+    sync.set_enabled(1, true);
+    sync.set_leader(Some(0));
+    sync.apply(&[Some(&decks[0]), Some(&decks[1]), Some(&decks[2])]);
+    assert!((decks[1].rate() - 1.03).abs() < 1e-12);
+    assert!((decks[1].effective_rate() - 1.2).abs() < 1e-9);
+
+    sync.set_leader(Some(2));
+    sync.apply(&[Some(&decks[0]), Some(&decks[1]), Some(&decks[2])]);
+    assert!((decks[1].rate() - 1.03).abs() < 1e-12);
+    assert!((decks[1].effective_rate() - 0.9).abs() < 1e-9);
 }

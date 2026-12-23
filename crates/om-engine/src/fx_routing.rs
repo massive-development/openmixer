@@ -129,7 +129,7 @@ fn follow_deck(rack: &FxRackControl, index: Option<usize>, decks: &[Option<&Deck
     let Some((d, grid, deck)) = followed else {
         return rack.follow_beats(None);
     };
-    rack.set_tempo_from_grid(grid.as_ref(), deck.rate());
+    rack.set_tempo_from_grid(grid.as_ref(), deck.effective_rate());
     let loop_start = deck.is_looping().then(|| deck.loop_state().start);
     let piece = GridPiece::around(d, grid.as_ref(), deck.position_frames(), loop_start);
     rack.follow_beats(Some(&piece));

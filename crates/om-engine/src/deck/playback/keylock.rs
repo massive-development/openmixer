@@ -110,7 +110,7 @@ impl Playback {
 
     /// Key-lock render for one block. Only called when the flag is set and the stretcher is prepared.
     pub(super) fn render_keylocked(&mut self, sh: &Shared, left: &mut [f32], right: &mut [f32]) {
-        let rate = sh.rate.load();
+        let rate = sh.effective_rate();
         if rate < MIN_KEYLOCK_RATE {
             clear_tail(left, right, 0);
             return;
