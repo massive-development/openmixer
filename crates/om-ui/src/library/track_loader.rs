@@ -21,7 +21,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use om_analysis::WaveformData;
+use om_analysis::{StructureResult, WaveformData};
 use om_core::param_id::HOTCUES_PER_DECK;
 use om_core::{Command, CommandSink, StemSetRef};
 use om_engine::deck::STEM_FILES;
@@ -109,6 +109,8 @@ struct Slot {
     /// Queued for analysis; refreshed when the queue reports it done.
     awaiting_analysis: bool,
     waveform: Option<Arc<WaveformData>>,
+    /// The cached structure for `track`, unaligned to the grid; refreshed when analysis finishes.
+    structure: Option<Arc<StructureResult>>,
     /// What the deck was given for `track`; put back if a later load fails.
     timing: Timing,
     /// Why the track's stems did not load after the last load, for the status line.
@@ -446,18 +448,13 @@ impl TrackLoader {
         self.cues.bind(deck, track.id, saved);
         self.plays[deck].reset(Some(track.id));
         let found = services.analysis_for(track);
+        let phrase = services.phrase_for(track);
+        let structure = services.structure_for(track).map(Arc::new);
         let slot = &mut self.slots[deck];
         slot.track = Some(track.clone());
         slot.awaiting_analysis = !found.analysed;
         slot.stem_note = None;
-        apply(
-            engine,
-            slot,
-            deck,
-            track,
-            &found,
-            services.phrase_for(track),
-        );
+        apply(engine, slot, deck, track, &found, phrase, structure);
         self.auto_load_stems(engine, services.library(), deck, track);
         // An outdated structure still serves automix, so the deck does not wait for the new one.
         if !found.analysed || services.structure_outdated(track) {
@@ -675,15 +672,18 @@ impl TrackLoader {
         }
     }
 
-    /// A renewed structure changes only the phrase. The grid stays as it is, because setting it
-    /// again would make sync choose the tempo multiple of a playing deck anew.
+    /// A renewed structure changes the phrase and the cached sections. The grid stays as it is,
+    /// because setting it again would make sync choose the tempo multiple of a playing deck anew.
     fn refresh_phrase(&mut self, engine: &DjEngine, services: &LibraryServices, deck: usize) {
         let slot = &mut self.slots[deck];
-        let phrase = slot.track.as_ref().and_then(|t| services.phrase_for(t));
+        let track = slot.track.as_ref();
+        let phrase = track.and_then(|t| services.phrase_for(t));
+        let structure = track.and_then(|t| services.structure_for(t)).map(Arc::new);
         if slot.timing.phrase != phrase {
             slot.timing.phrase = phrase;
             engine.set_phrase(deck, phrase);
         }
+        slot.structure = structure;
     }
 
     /// Re-reads the row (analysis wrote bpm and key back) and the cache, then updates the deck.
@@ -695,16 +695,11 @@ impl TrackLoader {
             return;
         };
         let found = services.analysis_for(&fresh);
+        let phrase = services.phrase_for(&fresh);
+        let structure = services.structure_for(&fresh).map(Arc::new);
         let slot = &mut self.slots[deck];
         slot.awaiting_analysis = !found.analysed;
-        apply(
-            engine,
-            slot,
-            deck,
-            &fresh,
-            &found,
-            services.phrase_for(&fresh),
-        );
+        apply(engine, slot, deck, &fresh, &found, phrase, structure);
         slot.track = Some(fresh);
     }
 
@@ -716,6 +711,11 @@ impl TrackLoader {
     /// The cached waveform of the track in `deck`, once it is known.
     pub fn waveform(&self, deck: usize) -> Option<&Arc<WaveformData>> {
         self.slots.get(deck)?.waveform.as_ref()
+    }
+
+    /// The cached structure of the track in `deck`, once it is known.
+    pub fn structure(&self, deck: usize) -> Option<&Arc<StructureResult>> {
+        self.slots.get(deck)?.structure.as_ref()
     }
 
     /// Header metadata for `deck`; empty when nothing is loaded.
@@ -798,6 +798,7 @@ fn apply(
     track: &TrackRecord,
     found: &TrackAnalysis,
     phrase: Option<PhraseGrid>,
+    structure: Option<Arc<StructureResult>>,
 ) {
     slot.timing = Timing {
         grid: found.grid.clone(),
@@ -805,6 +806,7 @@ fn apply(
     };
     slot.timing.give_to(engine, deck);
     slot.waveform = found.waveform.clone();
+    slot.structure = structure;
     slot.track = Some(track.clone());
 }
 
