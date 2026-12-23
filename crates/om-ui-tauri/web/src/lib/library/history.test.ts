@@ -6,6 +6,7 @@ import {
   historySummary,
   keyLabel,
   LoadGate,
+  PageGuard,
   playedLabel,
   ratingStars,
 } from './history';
@@ -80,4 +81,31 @@ test('metadata labels fall back to a dash and ratings speak their value', () => 
   expect(keyLabel(' ', '')).toBe('—');
   expect(ratingStars(3)).toEqual({ glyph: '★★★☆☆', label: '3 of 5 stars' });
   expect(ratingStars(9).glyph).toBe('★★★★★');
+});
+
+test('rapid Older/Newer clicks queue only one page request and disable the buttons', async () => {
+  const busy: boolean[] = [];
+  let calls = 0;
+  let finish: (() => void) | null = null;
+  const guard = new PageGuard((state) => busy.push(state));
+  const request = (): Promise<void> => {
+    calls++;
+    return new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+  };
+  const first = guard.run(request);
+  const second = guard.run(request);
+  expect(calls).toBe(1);
+  expect(guard.busy).toBe(true);
+  expect(busy).toEqual([true]);
+  finish!();
+  await first;
+  await second;
+  expect(guard.busy).toBe(false);
+  expect(busy).toEqual([true, false]);
+  await guard.run(async () => {
+    calls++;
+  });
+  expect(calls).toBe(2);
 });

@@ -101,3 +101,31 @@ export class LoadGate {
     return true;
   }
 }
+
+/**
+ * Keeps one history page request in flight: a rapid second Older/Newer click returns `undefined`
+ * instead of queuing another page step, and reports busy so the paging buttons disable.
+ */
+export class PageGuard {
+  private active = false;
+
+  constructor(private readonly onChange: (busy: boolean) => void = () => {}) {}
+
+  /** True while a page request is in flight. */
+  get busy(): boolean {
+    return this.active;
+  }
+
+  /** Runs `action` unless a page request is already in flight; returns its answer when it ran. */
+  async run<T>(action: () => Promise<T>): Promise<T | undefined> {
+    if (this.active) return undefined;
+    this.active = true;
+    this.onChange(true);
+    try {
+      return await action();
+    } finally {
+      this.active = false;
+      this.onChange(false);
+    }
+  }
+}

@@ -139,6 +139,22 @@
     background: var(--om-focus-ring);
   }
 
+  /* Busy (search pending): still readable and zeroes every hover/selection tone. */
+  .line:disabled,
+  .line:disabled:hover,
+  .line.folder:disabled,
+  .line.folder:disabled:hover {
+    background: none;
+    color: var(--om-text-muted);
+    cursor: default;
+  }
+
+  .line.selected:disabled,
+  .line.selected:disabled:hover {
+    background: var(--om-surface-hover);
+    color: var(--om-text-primary);
+  }
+
   .label {
     display: block;
     overflow: hidden;

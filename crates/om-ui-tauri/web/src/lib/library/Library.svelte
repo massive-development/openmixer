@@ -30,6 +30,7 @@
     type SidebarLine,
   } from './ipc';
   import { clock, detailFits, prepSummary } from './rows';
+  import { PageGuard } from './history';
   import { boxAfterNaming, SEARCH_DEBOUNCE_MS, SearchSession } from './search';
   import Sidebar from './Sidebar.svelte';
   import TrackDetail from './TrackDetail.svelte';
@@ -38,6 +39,10 @@
   const browser = new LibraryBrowser();
   const view = $derived(browser.view);
   let searching = $state(false);
+  let paging = $state(false);
+  const pageGuard = new PageGuard((busy) => {
+    paging = busy;
+  });
 
   // Typing is debounced here; the shell runs the query when asked and answers with its rows.
   const searchSession = new SearchSession(
@@ -188,11 +193,13 @@
   }
 
   function historyOlder(): void {
-    searchSession.whenIdle(() => void browser.run((w) => libraryHistoryMore(w)));
+    if (!searchSession.idle) return;
+    void pageGuard.run(() => browser.run((w) => libraryHistoryMore(w)));
   }
 
   function historyNewer(): void {
-    searchSession.whenIdle(() => void browser.run((w) => libraryHistoryNewer(w)));
+    if (!searchSession.idle) return;
+    void pageGuard.run(() => browser.run((w) => libraryHistoryNewer(w)));
   }
 
   // Keys for the table while no control or text box has the keyboard.
@@ -304,7 +311,7 @@
         <History
           history={view.history}
           {drag}
-          busy={searching}
+          busy={searching || paging}
           onload={historyLoad}
           onolder={historyOlder}
           onnewer={historyNewer}

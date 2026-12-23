@@ -82,7 +82,7 @@
   const template = $derived(widths.map((w) => `${w}px`).join(' '));
 </script>
 
-<div class="table" role="grid" aria-label="Tracks" aria-rowcount={view.rowCount}>
+<div class="table" role="grid" aria-label="Tracks" aria-rowcount={view.rowCount} aria-busy={busy}>
   <div class="head" role="row" style:grid-template-columns={template} style:width="{listWidth}px">
     {#each shown as column, at (column.id)}
       {#if column.sortable}
@@ -197,6 +197,13 @@
 
   .th:hover:not(.plain) {
     color: var(--om-text-primary);
+  }
+
+  /* Busy (search pending): sortable headers stay readable but do not look clickable. */
+  .th:disabled,
+  .th:disabled:hover {
+    color: var(--om-text-muted);
+    cursor: default;
   }
 
   .numeric {

@@ -2,9 +2,10 @@ import { render } from 'svelte/server';
 import { expect, test } from 'vitest';
 import type { Drag } from './dragger.svelte';
 import History from './History.svelte';
-import type { HistoryEntry, HistoryView } from './ipc';
+import type { HistoryEntry, HistoryView, LibraryView, Row } from './ipc';
 import Sidebar from './Sidebar.svelte';
 import TrackDetail from './TrackDetail.svelte';
+import TrackTable from './TrackTable.svelte';
 
 const drag = { press: () => {}, justDragged: () => false } as unknown as Drag;
 const noop = (): void => {};
@@ -45,7 +46,7 @@ test('History renders its empty state and no table', () => {
 test('History renders a table with cell roles, row Load buttons and no row tab stops', () => {
   const { body } = render(History, {
     props: {
-      history: view({ total: 3, entries: [entry(1, 'Alpha'), entry(2, 'Bravo')] }),
+      history: view({ limit: 2, total: 3, entries: [entry(1, 'Alpha'), entry(2, 'Bravo')] }),
       drag,
       onload: noop,
       onolder: noop,
@@ -60,9 +61,14 @@ test('History renders a table with cell roles, row Load buttons and no row tab s
   expect(body).toContain('Load Bravo by Tester to deck');
   expect(body).toContain('Older');
   expect(body).toContain('Showing 1-2 of 3 plays');
+  expect(body.match(/Showing 1-2 of 3 plays/g) ?? []).toHaveLength(1);
+  expect(body).toContain('Page 1 of 2');
+  expect(body).toContain('aria-rowindex="1"');
+  expect(body).toContain('aria-rowindex="2"');
+  expect(body).toContain('aria-rowcount="3"');
 });
 
-test('History offers Newer on a later page and disables paging and Load while busy', () => {
+test('History offers Newer on a later page with offset row indices and disables paging and Load while busy', () => {
   const { body } = render(History, {
     props: {
       history: view({
@@ -80,6 +86,12 @@ test('History offers Newer on a later page and disables paging and Load while bu
   expect(body).toContain('Newer');
   expect(body).toContain('Older');
   expect(body).toContain('Showing 101-102 of 205 plays');
+  expect(body).toContain('Page 2 of 3');
+  expect(body).toContain('aria-rowindex="101"');
+  expect(body).toContain('aria-rowindex="102"');
+  expect(body).toContain('aria-rowcount="205"');
+  expect(body).toContain('aria-busy="true"');
+  expect(body.match(/Showing 101-102 of 205 plays/g) ?? []).toHaveLength(1);
   const disabled = body.match(/disabled/g) ?? [];
   expect(disabled.length).toBeGreaterThanOrEqual(4);
 });
@@ -184,4 +196,58 @@ test('Sidebar disables selectable lines while a search is busy', () => {
     },
   });
   expect(body).toContain('disabled');
+});
+
+const row = (index: number): Row => ({
+  row: index,
+  trackId: index + 1,
+  cells: [`Track ${index + 1}`, 'Tester', '124.0', '8A', '2:00', '***--', ''],
+  compatible: false,
+  mix: 'none',
+  selected: false,
+  onDeck: null,
+  error: null,
+  preparing: null,
+});
+
+const tableView = (overrides: Partial<LibraryView> = {}): LibraryView => ({
+  sidebar: [],
+  columns: [
+    { id: 1, title: 'Title', sortable: true, width: 0, numeric: false, minWindowW: 0 },
+    { id: 2, title: 'Artist', sortable: true, width: 0, numeric: false, minWindowW: 0 },
+  ],
+  search: '',
+  placeholder: 'Search',
+  naming: null,
+  status: '1 track',
+  statusIsError: false,
+  rowCount: 1,
+  selected: [],
+  sort: null,
+  stemsAvailable: false,
+  stemsInFlight: 0,
+  first: 0,
+  rows: [row(0)],
+  analysis: { queued: 0, running: 0, failed: 0, progress: 0, track: null },
+  history: null,
+  detail: null,
+  ...overrides,
+});
+
+test('TrackTable disables sortable headers while a search is busy', () => {
+  const { body } = render(TrackTable, {
+    props: {
+      view: tableView(),
+      drag,
+      busy: true,
+      onwindow: noop,
+      onsort: noop,
+      onselect: noop,
+      onactivate: noop,
+      follow: null,
+    },
+  });
+  expect(body).toContain('aria-busy="true"');
+  expect(body).toMatch(/<button[^>]*disabled[^>]*>Title/);
+  expect(body).toMatch(/<button[^>]*disabled[^>]*>Artist/);
 });

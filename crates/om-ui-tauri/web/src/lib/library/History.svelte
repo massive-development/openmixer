@@ -45,7 +45,7 @@
   }
 </script>
 
-<section class="history" aria-label="Recent plays">
+<section class="history" aria-label="Recent plays" aria-busy={busy}>
   <div class="summary-row">
     <h2 class="summary" role="status">{summary}</h2>
     {#if !history.error}
@@ -57,7 +57,7 @@
   {:else if entries.length === 0}
     <p class="empty" role="status">{HISTORY_EMPTY}</p>
   {:else}
-    <div class="table" role="table" aria-label="Recent plays" aria-rowcount={history.total}>
+    <div class="table" role="table" aria-label="Recent plays" aria-rowcount={history.total} aria-colcount={8}>
       <div class="head" role="row">
         <span class="th" role="columnheader">Played</span>
         <span class="th" role="columnheader">Title</span>
@@ -76,6 +76,7 @@
             class="row"
             class:broken={entry.error !== null}
             role="row"
+            aria-rowindex={history.offset + row + 1}
             onpointerdown={(e) => press(e, entry, row)}
             ondblclick={(e) => doubleClick(e, entry)}
           >
@@ -119,7 +120,7 @@
         {#if history.offset + entries.length < history.total}
           <Button disabled={busy} onpress={onolder}>Older</Button>
         {/if}
-        <span class="note" role="status">Showing {history.offset + 1}-{history.offset + entries.length} of {history.total} plays</span>
+        <span class="note">Page {Math.floor(history.offset / history.limit) + 1} of {Math.ceil(history.total / history.limit)}</span>
       </div>
     {/if}
   {/if}
