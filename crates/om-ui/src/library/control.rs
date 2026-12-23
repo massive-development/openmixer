@@ -97,8 +97,9 @@ impl LibraryControl for LibraryServices {
         // An in-memory library has no second connection for a background merge, and importing
         // here would run the whole merge on the caller's (control) thread; refuse it instead.
         // The settings page already refuses unavailable libraries; this guards the commands
-        // that call the trait directly.
-        if self.watch_folders().is_none() {
+        // that call the trait directly. A missing watcher is not the test: a file library
+        // whose watch setup failed still imports on its background thread.
+        if self.is_in_memory() {
             return Err(LibraryError::Rejected(
                 "importing needs a library stored in a file; this library is in memory only",
             )

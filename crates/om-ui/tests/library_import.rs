@@ -607,6 +607,29 @@ fn an_in_memory_library_refuses_an_import_from_the_settings_path() {
     assert_eq!(services.library().tracks().count().unwrap(), 0);
 }
 
+/// A file-backed library whose watch setup is absent is not an in-memory library: the
+/// settings path must not refuse its import (the background merge runs on its own thread).
+#[test]
+fn a_file_library_without_watchers_still_imports_from_the_settings_path() {
+    use om_ui::settings::LibraryControl;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut options = Options::for_path(db_path(dir.path()).to_string_lossy());
+    options.analyzers = Some(fake_analyzers());
+    options.watch_folders = false;
+    options.scan_on_start = false;
+    let mut services = make_services(options);
+    assert!(!services.is_in_memory());
+    assert!(services.watch_folders().is_none());
+
+    <LibraryServices as LibraryControl>::start_import(
+        &mut services,
+        dir.path().join("missing.xml"),
+    )
+    .expect("a persistent library imports in the background");
+    assert_eq!(*services.import_status(), ImportStatus::Reading);
+}
+
 #[test]
 fn closing_the_library_lets_a_running_merge_finish() {
     let mut rig = Rig::new();

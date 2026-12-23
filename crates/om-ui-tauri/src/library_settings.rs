@@ -139,18 +139,32 @@ fn push_interval(library: &LibraryQueue, minutes: i32) -> Result<(), String> {
     Ok(())
 }
 
+/// Pushes the just-saved interval to the running library when the edit changed it (`Some`).
+/// A scan-on-start-only edit passes `None` and never touches the control queue, so a busy
+/// library cannot make that preference look like a failed update. When the push fails the
+/// preference stays saved; the error says so.
+fn push_saved_interval(library: &LibraryQueue, saved_minutes: Option<i32>) -> Result<(), String> {
+    let Some(minutes) = saved_minutes else {
+        return Ok(());
+    };
+    push_interval(library, minutes).map_err(|error| {
+        format!("saved, but the running library did not get the new scan interval: {error}")
+    })
+}
+
 /// One edit of the scan preferences: saved, and a new interval pushed to the running library.
 /// Async like the source commands beside it, so the wait for the control thread never holds
-/// the main thread. The preference stays saved even when the push fails; the error says so.
+/// the main thread.
 #[tauri::command(async)]
 pub fn library_prefs_change(
     change: LibraryPrefsChange,
     state: State<'_, ShellState>,
 ) -> Result<LibraryPrefsPage, String> {
+    let interval_edited = matches!(change, LibraryPrefsChange::ScanIntervalMinutes(_));
     let prefs = with_host(|host| host.change_library_prefs(change))?;
-    push_interval(&state.library, prefs.scan_interval_minutes).map_err(|error| {
-        format!("saved, but the running library did not get the new scan interval: {error}")
-    })?;
+    // The stored (clamped) value is the one the running library must get.
+    let saved = interval_edited.then_some(prefs.scan_interval_minutes);
+    push_saved_interval(&state.library, saved)?;
     Ok(prefs)
 }
 
@@ -199,12 +213,27 @@ mod tests {
         // the caller must hear that it failed instead of reporting the interval applied.
         let queue = std::sync::Arc::new(LibraryQueue::default());
         let waiting = std::sync::Arc::clone(&queue);
-        let call = std::thread::spawn(move || push_interval(&waiting, 7));
+        let call = std::thread::spawn(move || push_saved_interval(&waiting, Some(7)));
         while !call.is_finished() {
             queue.discard();
             std::thread::yield_now();
         }
-        assert_eq!(call.join().unwrap(), Err("no library is open".to_owned()));
+        assert_eq!(
+            call.join().unwrap(),
+            Err(
+                "saved, but the running library did not get the new scan interval: \
+                 no library is open"
+                    .to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn a_scan_on_start_edit_needs_no_control_queue() {
+        // The queue is never serviced, so any push would fail (after a wait); a
+        // scan-on-start-only edit must succeed without touching it.
+        let queue = LibraryQueue::default();
+        assert_eq!(push_saved_interval(&queue, None), Ok(()));
     }
 
     #[test]

@@ -309,6 +309,12 @@ impl LibraryServices {
         &self.db_path
     }
 
+    /// Whether this library runs from `:memory:`: no file behind it, so no second connection
+    /// can run a background merge into it.
+    pub fn is_in_memory(&self) -> bool {
+        self.db_path == MEMORY_PATH
+    }
+
     /// A search engine over this library, owning its own handle to the database.
     pub fn search(&self) -> SearchEngine<Arc<Database>> {
         SearchEngine::new(self.library.shared_database())
@@ -381,7 +387,7 @@ impl LibraryServices {
         if self.import.is_some() {
             return Err(LibraryError::Rejected("an import is already running"));
         }
-        if self.db_path == MEMORY_PATH {
+        if self.is_in_memory() {
             // A library in memory has one connection, so a second thread could not write to it.
             let mut report = ImportReport::default();
             let result =
