@@ -3368,9 +3368,10 @@ dependencies = [
  "opus-pure",
  "rtrb",
  "rubato",
- "tempfile",
+ "rustls",
  "thiserror 2.0.21",
  "tracing",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
