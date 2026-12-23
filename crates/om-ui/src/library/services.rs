@@ -192,6 +192,8 @@ pub struct LibraryServices {
     watch_paused_for_import: bool,
     /// Tracks to analyse (and whether first) once an import stops writing.
     held_analysis: Vec<(i64, bool)>,
+    /// Tracks whose vocal activity needs a focused refresh once an import stops writing.
+    held_refresh: Vec<i64>,
     /// Counts library-change notifications, so cached cue presentation also refreshes after a
     /// worker connection (import, scan) wrote the database.
     revision: u64,
@@ -336,6 +338,7 @@ impl LibraryServices {
             import_status: ImportStatus::Idle,
             watch_paused_for_import: false,
             held_analysis: Vec::new(),
+            held_refresh: Vec::new(),
             revision: 0,
             analyzers,
             cache,
@@ -606,11 +609,40 @@ impl LibraryServices {
         };
     }
 
+    /// Queues a focused vocal-activity refresh for `track_id` when its cached result is stale
+    /// (for example after a stem job cached a vocal stem). Only the `vocal-activity` analyser
+    /// runs; an up-to-date result queues nothing, so repeated calls converge without looping.
+    /// Returns whether a refresh was queued.
+    pub fn refresh_vocal_activity(&mut self, track_id: i64) -> Result<bool, LibraryError> {
+        if self.writes_held() {
+            if !self.held_refresh.contains(&track_id) {
+                self.held_refresh.push(track_id);
+            }
+            return Ok(false);
+        }
+        let Some(track) = self.library.tracks().find_by_id(track_id)? else {
+            return Ok(false);
+        };
+        if !self.vocal_activity_outdated(&track) {
+            return Ok(false);
+        }
+        self.prep
+            .enqueue_analyzers(track_id, vec!["vocal-activity".to_owned()], true)?;
+        Ok(true)
+    }
+
     /// Queues the tracks [`Self::analyse`] kept back.
     fn queue_held_analysis(&mut self) {
         for (track_id, urgent) in std::mem::take(&mut self.held_analysis) {
             let queued = self.prep.enqueue(track_id, urgent);
             self.report_failure("could not queue a track for analysis", queued);
+        }
+        for track_id in std::mem::take(&mut self.held_refresh) {
+            if let Err(error) = self.refresh_vocal_activity(track_id) {
+                self.report(&format!(
+                    "could not queue a vocal-activity refresh: {error}"
+                ));
+            }
         }
     }
 

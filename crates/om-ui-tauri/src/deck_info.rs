@@ -2,7 +2,7 @@
 //! on Tauri's IPC threads from the shared deck state and the engine's control side.
 
 use crate::decks::{DeckView, Decks, HotcueMeta};
-use om_analysis::{arrange, StructureResult};
+use om_analysis::{arrange, StructureResult, VocalActivityResult};
 use om_core::ParameterTarget;
 use om_engine::grid::{BeatGrid, PhraseGrid};
 use om_engine::DjEngine;
@@ -22,6 +22,18 @@ pub struct SectionHintDto {
     pub label: String,
     pub start_frame: i64,
     pub end_frame: i64,
+}
+
+/// One vocal-activity region on the deck's track, in source frames; camelCase on the wire.
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct VocalRegionDto {
+    pub start_frame: i64,
+    pub end_frame: i64,
+    /// 0..1 confidence from the analyser.
+    pub confidence: f32,
+    /// True when the region is a full-mix estimate rather than a separated-stem detection.
+    pub fallback: bool,
 }
 
 /// One zoom step: its width and the words that name it.
@@ -144,6 +156,9 @@ pub struct DeckInfo {
     /// Structure sections on the track, aligned to the deck's grid when it has one; empty when the
     /// track has no structure or no known sample rate.
     pub sections: Vec<SectionHintDto>,
+    /// Vocal-activity regions on the track in source frames; empty when none are cached or the
+    /// sample rate is unknown.
+    pub vocal_regions: Vec<VocalRegionDto>,
     /// The zoom steps for the track: phrases, bars, else fixed seconds.
     pub zoom: ZoomPlanDto,
     /// Counts every change to the deck: track, waveform, hot and main cues, stored cue
@@ -290,6 +305,7 @@ fn info_of(
     source_rate: f64,
 ) -> DeckInfo {
     let sections = sections_of(view.structure.as_deref(), grid, source_rate);
+    let vocal_regions = vocal_regions_of(view.vocal_activity.as_deref(), source_rate);
     let zoom = ZoomPlanDto::from(&ZoomPlan::for_track(grid, phrase, source_rate));
     let track = view.track;
     let waveform = view.waveform.as_deref();
@@ -325,6 +341,7 @@ fn info_of(
         main_cue,
         hotcue_meta,
         sections,
+        vocal_regions,
         zoom,
         generation: view.generation,
         peaks_generation: view.peaks_generation,
@@ -353,6 +370,33 @@ fn sections_of(
                 label: section.label,
                 start_frame: start,
                 end_frame: end,
+            })
+        })
+        .collect()
+}
+
+/// The track's vocal regions in source frames. Without a usable rate there is nothing to draw;
+/// inverted or out-of-range spans are dropped rather than inventing bodies.
+fn vocal_regions_of(
+    activity: Option<&VocalActivityResult>,
+    source_rate: f64,
+) -> Vec<VocalRegionDto> {
+    let usable_rate = source_rate.is_finite() && source_rate > 0.0;
+    let Some(activity) = activity.filter(|_| usable_rate) else {
+        return Vec::new();
+    };
+    let fallback = activity.source.is_fallback();
+    activity
+        .regions
+        .iter()
+        .filter_map(|region| {
+            let start = frame_at_seconds(region.start_seconds, source_rate)?;
+            let end = frame_at_seconds(region.end_seconds, source_rate)?;
+            (end > start).then_some(VocalRegionDto {
+                start_frame: start,
+                end_frame: end,
+                confidence: region.confidence.clamp(0.0, 1.0) as f32,
+                fallback,
             })
         })
         .collect()
@@ -393,6 +437,7 @@ mod tests {
             waveform: Some(waveform),
             waveform_progress: WaveformProgress::default(),
             structure: None,
+            vocal_activity: None,
             track: TrackInfo::default(),
             hotcue_meta: Arc::new(Vec::new()),
         };
@@ -420,6 +465,7 @@ mod tests {
             generation: 3,
             peaks_generation: 2,
             track_id: Some(7),
+            vocal_activity: None,
             track: TrackInfo {
                 title: "Loop".into(),
                 artist: "Gen".into(),
@@ -540,6 +586,7 @@ mod tests {
             "colour",
             "label",
             "sections",
+            "vocalRegions",
             "zoom",
             "defaultStep",
             "peaksGeneration",
@@ -593,6 +640,61 @@ mod tests {
             ],
             ..StructureResult::default()
         })
+    }
+
+    #[test]
+    fn vocal_regions_convert_to_frames_and_serialise_camel_case() {
+        use om_analysis::{VocalActivitySource, VocalRegion as AnalysisVocalRegion};
+        let region = |start, end, confidence| AnalysisVocalRegion {
+            start_seconds: start,
+            end_seconds: end,
+            confidence,
+        };
+        let stem = VocalActivityResult {
+            source: VocalActivitySource::SeparatedVocals,
+            regions: vec![region(0.5, 1.5, 0.82)],
+            stem_id: Some("stem-v1".into()),
+        };
+        let regions = vocal_regions_of(Some(&stem), 48_000.0);
+        assert_eq!(
+            regions,
+            vec![VocalRegionDto {
+                start_frame: 24_000,
+                end_frame: 72_000,
+                confidence: 0.82,
+                fallback: false,
+            }]
+        );
+        let json = serde_json::to_string(&regions).unwrap();
+        for name in ["startFrame", "endFrame", "confidence", "fallback"] {
+            assert!(json.contains(name), "{name} missing from {json}");
+        }
+        let fallback = VocalActivityResult {
+            source: VocalActivitySource::FullMix,
+            regions: vec![region(2.0, 3.0, 0.65)],
+            stem_id: None,
+        };
+        let converted = vocal_regions_of(Some(&fallback), 48_000.0);
+        assert!(converted[0].fallback);
+        assert_eq!(converted[0].start_frame, 96_000);
+        // No usable rate, no activity, or a zero-length span paints nothing.
+        assert!(vocal_regions_of(Some(&stem), 0.0).is_empty());
+        assert!(vocal_regions_of(None, 48_000.0).is_empty());
+        let empty = VocalActivityResult {
+            regions: vec![region(1.0, 1.0, 1.0)],
+            ..stem
+        };
+        assert!(vocal_regions_of(Some(&empty), 48_000.0).is_empty());
+
+        let mut view = view();
+        view.vocal_activity = Some(Arc::new(VocalActivityResult {
+            source: VocalActivitySource::SeparatedVocals,
+            regions: vec![region(0.5, 1.5, 0.82)],
+            stem_id: None,
+        }));
+        let info = info_of(view, None, Vec::new(), None, None, 48_000.0);
+        assert_eq!(info.vocal_regions.len(), 1);
+        assert_eq!(info.vocal_regions[0].start_frame, 24_000);
     }
 
     #[test]
@@ -698,6 +800,7 @@ mod tests {
             waveform: Some(waveform()),
             waveform_progress: WaveformProgress::default(),
             structure: Some(structure()),
+            vocal_activity: None,
             track: TrackInfo::default(),
             hotcue_meta: Arc::new(Vec::new()),
         };

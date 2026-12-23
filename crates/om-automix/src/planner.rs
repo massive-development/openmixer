@@ -149,7 +149,7 @@ impl TransitionPlanner for DefaultPlanner {
             });
         }
 
-        let moves = build_moves(resolved, out, inc, start, length, opts);
+        let moves = build_moves(resolved, out, inc, start, length, in_cue_beat, opts);
         Ok(TransitionPlan {
             style: resolved,
             out_deck: out.deck,

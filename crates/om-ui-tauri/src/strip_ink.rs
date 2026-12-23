@@ -7,7 +7,7 @@ use om_ui::theme::{Colour, Density, ThemeTokens};
 use om_ui::waveform::{
     cue_colour, StripInk, WaveStyle, BAR_NUMBER_MIN_SPACING_PX, BAR_NUMBER_SIZE, CUE_FLAG_HEIGHT,
     CUE_FLAG_WIDTH, CUE_PALETTE, LOW_BAND_HIGH_ALPHA, OVERVIEW_PLAYED_SHADE_ALPHA, PENDING_ALPHA,
-    PLAYHEAD_HALO, SECTION_LABEL_MIN_WIDTH_PX,
+    PLAYHEAD_HALO, SECTION_LABEL_MIN_WIDTH_PX, VOCAL_REGION_EDGE_ALPHA, VOCAL_REGION_FILL_ALPHA,
 };
 use serde::Serialize;
 
@@ -54,6 +54,10 @@ pub struct StripInkDto {
     pub section_label_size: f32,
     pub section_label_gap: f32,
     pub section_label_min_width_px: f32,
+    /// Vocal-activity overlay wash and edge, from the strip ink.
+    pub vocal_region: String,
+    pub vocal_region_fill_alpha: f32,
+    pub vocal_region_edge_alpha: f32,
     pub bar_number_size: f32,
     pub bar_number_inset: f32,
     pub bar_number_min_spacing_px: f32,
@@ -116,6 +120,9 @@ fn strip_ink_dto_style(
         section_label_size: tokens.type_label,
         section_label_gap: space[0],
         section_label_min_width_px: SECTION_LABEL_MIN_WIDTH_PX,
+        vocal_region: hex(ink.vocal_region_fill()),
+        vocal_region_fill_alpha: VOCAL_REGION_FILL_ALPHA,
+        vocal_region_edge_alpha: VOCAL_REGION_EDGE_ALPHA,
         ..marker_metrics(space[1])
     }
 }
@@ -249,6 +256,22 @@ mod tests {
             "the GPUI strip's own constant is unchanged"
         );
         assert!(dto.section_edge_alpha > dto.section_fill_alpha);
+    }
+
+    #[test]
+    fn vocal_region_ink_takes_the_theme_token_and_alpha_separately() {
+        for (name, json) in om_ui::theme::BUILTIN_THEMES {
+            let t = om_ui::theme::parse_theme(json).expect("parses").tokens;
+            let ink = StripInk::new(&t, WaveStyle::LowBand, 0);
+            let dto = strip_ink_dto(&t, 0);
+            assert_eq!(dto.vocal_region, hex(ink.vocal_region_fill()), "{name}");
+            assert_eq!(dto.vocal_region_fill_alpha, VOCAL_REGION_FILL_ALPHA);
+            assert_eq!(dto.vocal_region_edge_alpha, VOCAL_REGION_EDGE_ALPHA);
+            assert!(dto.vocal_region_fill_alpha > 0.0);
+            assert!(dto.vocal_region_edge_alpha > dto.vocal_region_fill_alpha);
+            let contrast = om_ui::style::contrast_ratio(ink.vocal_region, ink.well);
+            assert!(contrast >= 3.0, "{name}: overlay contrast {contrast:.2}");
+        }
     }
 
     #[test]

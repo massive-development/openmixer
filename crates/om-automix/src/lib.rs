@@ -25,6 +25,7 @@ pub mod queue;
 pub mod readback;
 pub mod stem_fade;
 pub mod types;
+pub mod vocal;
 
 pub use controller::{
     AutomixConfig, AutomixControl, AutomixController, AutomixHost, LoadPoll, NextTrack,
@@ -32,4 +33,7 @@ pub use controller::{
 pub use plan::{PlanError, PlanOptions, Step, Style, TempoPlan, TransitionPlan};
 pub use planner::{DefaultPlanner, TransitionPlanner};
 pub use readback::{blank_snapshot, read_param};
-pub use types::{Camelot, DeckInfo, FixedGrid, GridView, Section, SectionKind};
+pub use types::{
+    Camelot, DeckInfo, FixedGrid, GridView, Section, SectionKind, VocalRegion,
+    VOCAL_OVERLAP_MIN_CONFIDENCE,
+};

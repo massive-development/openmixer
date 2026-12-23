@@ -142,6 +142,30 @@ impl Section {
     }
 }
 
+/// A confidence floor for letting a vocal region drive a stem move: near the detector's gate
+/// confidence is low, so a marginal blip does not fade a deck's vocals.
+pub const VOCAL_OVERLAP_MIN_CONFIDENCE: f32 = 0.5;
+
+/// One span where vocals are present, in beats on the deck's own grid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VocalRegion {
+    pub start_beat: f64,
+    pub end_beat: f64,
+    /// 0 to 1 confidence from the analyser.
+    pub confidence: f32,
+    /// True when detected on a separated vocal stem; full-mix fallback regions are estimates.
+    pub stem_derived: bool,
+}
+
+impl VocalRegion {
+    /// A vocal span that is sure enough and stem-derived to avoid two vocals with stems.
+    pub fn eligible_for_stem_move(&self) -> bool {
+        self.stem_derived
+            && self.confidence >= VOCAL_OVERLAP_MIN_CONFIDENCE
+            && self.end_beat > self.start_beat
+    }
+}
+
 /// Everything the planner needs to know about one loaded track.
 #[derive(Clone)]
 pub struct DeckInfo {
@@ -152,6 +176,8 @@ pub struct DeckInfo {
     /// Camelot code (`"8A"`); empty or unparsable means unknown.
     pub camelot: String,
     pub sections: Vec<Section>,
+    /// Vocal-activity regions on the track, in beats on its own grid.
+    pub vocal_regions: Vec<VocalRegion>,
     /// Suggested mix-out point (start of the outro), in beats.
     pub mix_out: Option<f64>,
     /// Suggested mix-in point (where the track is cued when it is the incoming one), in beats.
@@ -174,6 +200,7 @@ impl std::fmt::Debug for DeckInfo {
             .field("has_grid", &self.grid.is_some())
             .field("camelot", &self.camelot)
             .field("sections", &self.sections.len())
+            .field("vocal_regions", &self.vocal_regions.len())
             .field("mix_out", &self.mix_out)
             .field("mix_in", &self.mix_in)
             .field("has_stems", &self.has_stems)

@@ -15,6 +15,7 @@ use crate::stem_fade::{
     BASS,
 };
 use crate::types::DeckInfo;
+use crate::vocal::vocal_overlap_fade;
 use om_core::param_id::{ChannelParam, DeckParam, EqBand, FxParam, FxRack, MixerParam, StemParam};
 use om_core::ParamId;
 
@@ -51,6 +52,7 @@ pub(crate) fn build_moves(
     inc: &DeckInfo,
     start: f64,
     length: f64,
+    in_cue: f64,
     opts: &PlanOptions<'_>,
 ) -> Moves {
     let get = |id: &ParamId, default: f64| {
@@ -197,6 +199,21 @@ pub(crate) fn build_moves(
             );
             stem_plan = Some(plan);
         }
+    }
+
+    // Both track vocal regions overlap in this transition and both sides have stems: fade the
+    // outgoing vocals with the existing `vocals_out` plan. The fade is restored when the outgoing
+    // deck stops, even on styles that have no other stem moves.
+    if let Some(vocal) = vocal_overlap_fade(out, inc, start, length, in_cue, opts) {
+        for (id, value) in vocal.restore_values() {
+            if !cleanup.contains(&(id.clone(), value)) {
+                cleanup.push((id, value));
+            }
+        }
+        stem_plan = Some(match stem_plan {
+            Some(plan) => plan.with(vocal),
+            None => vocal,
+        });
     }
 
     steps.sort_by(|a, b| a.at_beat.total_cmp(&b.at_beat));

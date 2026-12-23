@@ -168,6 +168,12 @@ impl StemFadePlan {
     pub fn restore_values(&self) -> Vec<(ParamId, f64)> {
         first_values(self.fades.iter())
     }
+
+    /// Appends `other`'s fades after this plan's own.
+    pub fn with(mut self, other: Self) -> Self {
+        self.fades.extend(other.fades);
+        self
+    }
 }
 
 /// `(id, from)` once per id, taking the first fade in order that names it.

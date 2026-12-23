@@ -283,6 +283,8 @@ pub struct StemQueue {
     watermark: i64,
     /// Jobs whose final status has not been reported by [`Self::take_finished`].
     unreported: Vec<JobHandle>,
+    /// Track ids whose finished jobs still need the vocal-activity staleness check.
+    unreported_refresh: Vec<(i64, JobHandle)>,
 }
 
 impl StemQueue {
@@ -292,6 +294,7 @@ impl StemQueue {
             jobs: BTreeMap::new(),
             watermark,
             unreported: Vec::new(),
+            unreported_refresh: Vec::new(),
         }
     }
 
@@ -346,6 +349,8 @@ impl StemQueue {
             }
             let handle = host.submit(track.clone())?;
             self.unreported.push(handle.clone());
+            self.unreported_refresh
+                .push((track.track_id, handle.clone()));
             self.jobs.insert(track.track_id, handle);
             queued += 1;
         }
@@ -384,6 +389,22 @@ impl StemQueue {
             }
         }
         self.unreported = pending;
+        finished
+    }
+
+    /// Final statuses of finished stem jobs once each, with their track ids, for the vocal-activity
+    /// refresh hook. Independent of [`Self::take_finished`], which feeds the user announcement.
+    pub fn take_finished_for_refresh(&mut self) -> Vec<(i64, JobStatus)> {
+        let mut pending = Vec::new();
+        let mut finished = Vec::new();
+        for (track_id, job) in std::mem::take(&mut self.unreported_refresh) {
+            if job.is_finished() {
+                finished.push((track_id, job.status()));
+            } else {
+                pending.push((track_id, job));
+            }
+        }
+        self.unreported_refresh = pending;
         finished
     }
 
@@ -586,6 +607,14 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         assert_eq!(queue.in_flight(), 0);
+        assert_eq!(
+            queue.take_finished_for_refresh(),
+            vec![(id, JobStatus::Done)]
+        );
+        assert!(
+            queue.take_finished_for_refresh().is_empty(),
+            "vocal refresh hook reports once"
+        );
         assert_eq!(queue.take_finished(), vec![JobStatus::Done]);
         assert!(queue.take_finished().is_empty(), "reported once");
         assert_eq!(

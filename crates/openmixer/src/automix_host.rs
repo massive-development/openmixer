@@ -12,10 +12,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use om_analysis::{arrange, Section as AnalysisSection};
+use om_analysis::{arrange, Section as AnalysisSection, VocalActivityResult};
 use om_automix::queue::{AutomixQueue, QueueTrack};
 use om_automix::{
     AutomixHost, Camelot, DeckInfo, GridView, LoadPoll, NextTrack, Section, SectionKind,
+    VocalRegion,
 };
 use om_engine::grid::BeatGrid;
 use om_engine::DjEngine;
@@ -62,6 +63,30 @@ fn beat_at(seconds: f64, rate: f64, grid: &dyn BeatGrid) -> f64 {
     }
 }
 
+/// Vocal regions in beats on the deck's grid. Fallback regions stay marked as estimates so the
+/// planner never lets one move a stem.
+fn vocal_regions_of(
+    activity: &VocalActivityResult,
+    rate: f64,
+    grid: &dyn BeatGrid,
+) -> Vec<VocalRegion> {
+    let stem_derived = !activity.source.is_fallback();
+    activity
+        .regions
+        .iter()
+        .filter_map(|region| {
+            let start = beat_at(region.start_seconds, rate, grid);
+            let end = beat_at(region.end_seconds, rate, grid);
+            (start.is_finite() && end.is_finite() && end > start).then_some(VocalRegion {
+                start_beat: start,
+                end_beat: end,
+                confidence: region.confidence as f32,
+                stem_derived,
+            })
+        })
+        .collect()
+}
+
 /// `DeckInfo` for the track on a deck, from the library's cache and the engine's deck state.
 /// Returns `None` when the deck is empty.
 fn deck_info_for<L: AutomixLibrary>(library: &L, engine: &DjEngine, deck: u8) -> Option<DeckInfo> {
@@ -73,13 +98,15 @@ fn deck_info_for<L: AutomixLibrary>(library: &L, engine: &DjEngine, deck: u8) ->
     } else {
         44_100.0
     };
-    let grid = services.analysis_for(track).grid;
+    let analysis = services.analysis_for(track);
+    let grid = analysis.grid;
+    let vocal_activity = analysis.vocal_activity;
     // Aligned here, to the grid read just above, so a corrected grid needs no re-analysis.
     let structure = services
         .structure_for(track)
         .map(|s| arrange(&s, grid.as_deref(), rate));
     let to_beat = |seconds: f64, grid: &dyn BeatGrid| beat_at(seconds, rate, grid);
-    let (bpm, length_beats, sections, mix_in, mix_out) = match &grid {
+    let (bpm, length_beats, sections, vocal_regions, mix_in, mix_out) = match &grid {
         Some(g) => {
             let sections = structure
                 .as_ref()
@@ -95,6 +122,10 @@ fn deck_info_for<L: AutomixLibrary>(library: &L, engine: &DjEngine, deck: u8) ->
                         .collect()
                 })
                 .unwrap_or_default();
+            let vocal_regions = vocal_activity
+                .as_deref()
+                .map(|activity| vocal_regions_of(activity, rate, g.as_ref()))
+                .unwrap_or_default();
             let (mix_in, mix_out) = structure.as_ref().map_or((None, None), |s| {
                 (
                     Some(to_beat(s.mix_in_seconds, g.as_ref())),
@@ -105,11 +136,19 @@ fn deck_info_for<L: AutomixLibrary>(library: &L, engine: &DjEngine, deck: u8) ->
                 g.bpm(),
                 g.beat_at_frame(snap.length_frames),
                 sections,
+                vocal_regions,
                 mix_in,
                 mix_out,
             )
         }
-        None => (track.bpm.unwrap_or(0.0), 0.0, Vec::new(), None, None),
+        None => (
+            track.bpm.unwrap_or(0.0),
+            0.0,
+            Vec::new(),
+            Vec::new(),
+            None,
+            None,
+        ),
     };
     Some(DeckInfo {
         deck,
@@ -121,6 +160,7 @@ fn deck_info_for<L: AutomixLibrary>(library: &L, engine: &DjEngine, deck: u8) ->
             String::new()
         },
         sections,
+        vocal_regions,
         mix_out,
         mix_in,
         has_stems: engine.deck(usize::from(deck)).has_stems(),
@@ -261,7 +301,9 @@ impl AutomixLibrary for om_ui::library::hub::LibraryHub {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_analysis::{AnalysedBeatGrid, BeatGridModel};
+    use om_analysis::{
+        AnalysedBeatGrid, BeatGridModel, VocalActivitySource, VocalRegion as AnalysisVocalRegion,
+    };
 
     #[test]
     fn a_bar_line_reads_as_a_whole_beat_at_any_tempo() {
@@ -276,5 +318,31 @@ mod tests {
             let between = grid.frame_at_beat(10.25) as f64 / rate;
             assert!((beat_at(between, rate, &grid) - 10.25).abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn vocal_regions_convert_to_beats_and_keep_their_source() {
+        let rate = 44_100.0;
+        let grid = AnalysedBeatGrid::new(BeatGridModel::constant(120.0, rate, 0.0, 4));
+        let activity = |source| VocalActivityResult {
+            source,
+            regions: vec![AnalysisVocalRegion {
+                start_seconds: 2.0,
+                end_seconds: 4.0,
+                confidence: 0.8,
+            }],
+            stem_id: None,
+        };
+        let stem = vocal_regions_of(&activity(VocalActivitySource::SeparatedVocals), rate, &grid);
+        assert_eq!(stem.len(), 1);
+        // 120 BPM, 2 s per beat: 2 s is beat 4 and 4 s is beat 8.
+        assert_eq!((stem[0].start_beat, stem[0].end_beat), (4.0, 8.0));
+        assert!((stem[0].confidence - 0.8).abs() < 1e-6);
+        assert!(stem[0].stem_derived && stem[0].eligible_for_stem_move());
+
+        let fallback = vocal_regions_of(&activity(VocalActivitySource::FullMix), rate, &grid);
+        assert_eq!(fallback.len(), 1);
+        assert!(!fallback[0].stem_derived);
+        assert!(!fallback[0].eligible_for_stem_move());
     }
 }

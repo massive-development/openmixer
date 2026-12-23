@@ -14,11 +14,17 @@ use om_analysis::{
     hash_file_content, ResultCache, SqliteResultCache, VocalActivityAnalyzer, VocalActivityResult,
     VocalActivitySource,
 };
+use om_core::jobs::{JobHandle, WorkerPool};
 use om_engine::DjEngine;
 use om_library::{Library, PrepStatus, TrackRecord, TrackStemsRecord};
 use om_stems::{StemKey, StemMeta};
+use om_testing::wait::{wait_until, DEFAULT_POLL};
 use om_testing::wav::write_pcm16_wav;
+use om_ui::library::hub::{LibraryHub, LibraryPanel};
 use om_ui::library::{LibraryServices, Options, TrackLoader};
+use om_ui::settings::SettingsResult;
+use om_ui::stems::{ModelState, StemHost, StemJob};
+use std::rc::Rc;
 
 const RATE: u32 = 44_100;
 
@@ -522,4 +528,167 @@ fn the_track_loader_requeues_and_refreshes_when_a_stem_arrives() {
     assert_eq!(result.regions.len(), 1, "{:?}", result.regions);
     assert!((result.regions[0].start_seconds - 0.8).abs() < 0.15);
     assert!(!rig.services.vocal_activity_outdated(&rig.track(id)));
+}
+
+/// A stem host whose jobs finish at once (nothing to separate: the test has pre-written the stem).
+struct DoneStemHost {
+    pool: WorkerPool<()>,
+}
+
+impl StemHost for DoneStemHost {
+    fn model_state(&self) -> ModelState {
+        ModelState::Installed(1)
+    }
+    fn licence(&self) -> Option<(String, String)> {
+        None
+    }
+    fn accept_and_download(&mut self) -> SettingsResult<()> {
+        Ok(())
+    }
+    fn cancel_download(&mut self) {}
+    fn separator(&self) -> (String, i32) {
+        ("mock".into(), 1)
+    }
+    fn cache_bytes(&self) -> u64 {
+        0
+    }
+    fn clear_cache(&mut self) -> SettingsResult<usize> {
+        Ok(0)
+    }
+    fn set_max_cache_bytes(&mut self, _bytes: u64) {}
+    fn auto_prepare(&self) -> bool {
+        false
+    }
+    fn set_auto_prepare(&mut self, _on: bool) {}
+    fn submit(&mut self, _job: StemJob) -> SettingsResult<JobHandle> {
+        Ok(self.pool.submit(()))
+    }
+}
+
+#[test]
+fn a_finished_stem_job_refreshes_stale_vocal_activity_without_a_load() {
+    let mut rig = Rig::new();
+    let (id, hash) = rig.add_track("stem-finish.wav", &tone(2.0, &[(0.4, 1.6)]));
+    rig.analyse(id);
+    assert_eq!(
+        rig.services
+            .vocal_activity_for(&rig.track(id))
+            .map(|r| r.source),
+        Some(VocalActivitySource::FullMix)
+    );
+    // The stem job's completion leaves this cache entry on disk; the job itself is made done.
+    let stem_dir = write_stem_entry(
+        rig.dir.path(),
+        &hash,
+        "mock",
+        1,
+        1,
+        RATE,
+        &tone(2.0, &[(0.8, 1.2)]),
+    );
+    let Rig {
+        dir: _scratch,
+        services,
+    } = rig;
+    let engine = Arc::new(DjEngine::new(2).0);
+    let hub = LibraryHub::shared(services, 2);
+    hub.borrow_mut().stem_host = Some(Box::new(DoneStemHost {
+        pool: WorkerPool::new(1, "done-stems", |_, _| {}),
+    }));
+    {
+        let mut h = hub.borrow_mut();
+        let LibraryHub {
+            stems,
+            stem_host,
+            services,
+            ..
+        } = &mut *h;
+        let track = services.library().tracks().find_by_id(id).unwrap().unwrap();
+        let job = StemJob {
+            track_id: id,
+            path: PathBuf::from(&track.path),
+            content_hash: hash,
+        };
+        assert_eq!(
+            stems
+                .prepare(
+                    stem_host.as_deref_mut().unwrap(),
+                    services.library(),
+                    &[job]
+                )
+                .unwrap(),
+            1
+        );
+    }
+    // The finished job's cache row is now readable, so the staleness check sees the vocal stem.
+    hub.borrow()
+        .services
+        .library()
+        .track_stems()
+        .set(&TrackStemsRecord {
+            track_id: id,
+            sep_id: "mock".into(),
+            version: 1,
+            dir: stem_dir.clone(),
+            bytes: 0,
+            created_ms: 1,
+        })
+        .unwrap();
+    assert!(wait_until(Duration::from_secs(10), DEFAULT_POLL, || {
+        hub.borrow().stems.in_flight() == 0
+    }));
+    let mut panel = LibraryPanel::new(Rc::clone(&hub), Arc::clone(&engine));
+    let upgraded = wait_until(Duration::from_secs(10), DEFAULT_POLL, || {
+        panel.tick();
+        let h = hub.borrow();
+        let Ok(Some(track)) = h.services.library().tracks().find_by_id(id) else {
+            return false;
+        };
+        h.services
+            .vocal_activity_for(&track)
+            .is_some_and(|r| r.source == VocalActivitySource::SeparatedVocals)
+    });
+    assert!(
+        upgraded,
+        "the finished stem job queued the stale vocal-activity refresh"
+    );
+    let h = hub.borrow();
+    let track = h
+        .services
+        .library()
+        .tracks()
+        .find_by_id(id)
+        .unwrap()
+        .unwrap();
+    let result = h.services.vocal_activity_for(&track).unwrap();
+    assert_eq!(result.stem_id.as_deref(), Some(stem_dir.as_str()));
+    assert!(!h.services.vocal_activity_outdated(&track));
+    assert_eq!(
+        h.services
+            .prep_queue()
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|e| e.track_id == id)
+            .map(|e| e.status),
+        Some(PrepStatus::Done)
+    );
+    // Converged: further ticks do not queue the track again.
+    drop(h);
+    for _ in 0..5 {
+        panel.tick();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let h = hub.borrow();
+    assert!(h.services.prep_queue().running_job(id).is_none());
+    assert_eq!(
+        h.services
+            .prep_queue()
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|e| e.track_id == id)
+            .map(|e| e.status),
+        Some(PrepStatus::Done)
+    );
 }
