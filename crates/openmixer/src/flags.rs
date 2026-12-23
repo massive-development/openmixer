@@ -1,19 +1,22 @@
-//! Start-up flags that need parsing beyond a plain match: `--settings[=TAB]`.
+//! Start-up flags that need parsing beyond a plain match: `--settings[=TAB]` and `--demo-*`.
 
-/// The tabs `--settings=TAB` accepts, as the overlay titles them.
-const TABS: [&str; 8] = [
-    "Audio",
-    "MIDI",
-    "Library",
-    "Automix",
-    "Appearance",
-    "Plugins",
-    "Recording",
-    "Mapping",
+/// The tabs `--settings=TAB` accepts, in the Tauri settings overlay's nav order (page ids).
+const TABS: [&str; 10] = [
+    "audio",
+    "appearance",
+    "library",
+    "sync",
+    "automix",
+    "recording",
+    "midi",
+    "mapping",
+    "plugins",
+    "stems",
 ];
 
 /// `--settings` opens the overlay on the first tab, `--settings=midi` on the named one (case is
-/// ignored). `Ok(None)` when the flag is absent; `Err` names an unknown tab.
+/// ignored); the returned id names a Tauri settings page. `Ok(None)` when the flag is absent;
+/// `Err` names an unknown tab.
 pub fn settings_tab(args: &[String]) -> Result<Option<&'static str>, String> {
     for arg in args {
         if arg == "--settings" {
@@ -22,13 +25,9 @@ pub fn settings_tab(args: &[String]) -> Result<Option<&'static str>, String> {
         if let Some(name) = arg.strip_prefix("--settings=") {
             return TABS
                 .iter()
-                .find(|t| t.eq_ignore_ascii_case(name))
-                .map(|t| Some(*t))
-                .ok_or_else(|| {
-                    format!(
-                        "unknown settings tab {name:?} (audio, midi, library, automix, appearance, plugins, recording, mapping)"
-                    )
-                });
+                .find(|tab| tab.eq_ignore_ascii_case(name))
+                .map(|tab| Some(*tab))
+                .ok_or_else(|| format!("unknown settings tab {name:?} ({})", TABS.join(", ")));
         }
     }
     Ok(None)
@@ -37,7 +36,26 @@ pub fn settings_tab(args: &[String]) -> Result<Option<&'static str>, String> {
 /// `--demo-map` attaches the mock MIDI backend and loads the demo controller map (see `demo_map`)
 /// into a temporary map file, so the mapping editor has bindings to show.
 pub fn demo_map(args: &[String]) -> bool {
-    args.iter().any(|a| a == "--demo-map")
+    has(args, "--demo-map")
+}
+
+/// `--demo-library`: the scratch library of generated tracks.
+pub fn demo_library(args: &[String]) -> bool {
+    has(args, "--demo-library")
+}
+
+/// `--demo-automix`: click tracks, automix on and deck A playing.
+pub fn demo_automix(args: &[String]) -> bool {
+    has(args, "--demo-automix")
+}
+
+/// `--demo-record`: a recording started into the scratch folder.
+pub fn demo_record(args: &[String]) -> bool {
+    has(args, "--demo-record")
+}
+
+fn has(args: &[String], flag: &str) -> bool {
+    args.iter().any(|a| a == flag)
 }
 
 /// The `--demo-*` flags. Each points some state at a temporary folder (the map file, the library,
@@ -52,7 +70,7 @@ pub const DEMO_FLAGS: [&str; 4] = [
 /// True when any demo flag is on the command line.
 pub fn demo_run(args: &[String]) -> bool {
     args.iter()
-        .any(|a| DEMO_FLAGS.contains(&a.as_str()) || a.starts_with("--demo-scene"))
+        .any(|a| DEMO_FLAGS.contains(&a.as_str()) || a.starts_with("--demo-scene="))
 }
 
 /// DEMO / TEST ONLY. A staged state of the window for screenshots (`--demo-scene=NAME`): states
@@ -129,14 +147,18 @@ mod tests {
     #[test]
     fn settings_flag_parses_bare_named_and_absent() {
         assert_eq!(settings_tab(&args(&["--mock-device"])), Ok(None));
-        assert_eq!(settings_tab(&args(&["--settings"])), Ok(Some("Audio")));
+        assert_eq!(settings_tab(&args(&["--settings"])), Ok(Some("audio")));
         assert_eq!(
             settings_tab(&args(&["--mock-device", "--settings=MIDI"])),
-            Ok(Some("MIDI"))
+            Ok(Some("midi"))
         );
         assert_eq!(
             settings_tab(&args(&["--settings=appearance"])),
-            Ok(Some("Appearance"))
+            Ok(Some("appearance"))
+        );
+        assert_eq!(
+            settings_tab(&args(&["--settings=stems"])),
+            Ok(Some("stems"))
         );
         assert!(settings_tab(&args(&["--settings=video"])).is_err());
     }
@@ -145,7 +167,7 @@ mod tests {
     fn mapping_tab_and_demo_map_flags_parse() {
         assert_eq!(
             settings_tab(&args(&["--settings=mapping"])),
-            Ok(Some("Mapping"))
+            Ok(Some("mapping"))
         );
         assert_eq!(
             settings_tab(&args(&[
@@ -153,14 +175,20 @@ mod tests {
                 "--settings=MAPPING",
                 "--demo-map"
             ])),
-            Ok(Some("Mapping"))
+            Ok(Some("mapping"))
         );
         assert!(demo_map(&args(&["--mock-device", "--demo-map"])));
         assert!(!demo_map(&args(&["--mock-device", "--settings=mapping"])));
         assert!(!demo_map(&args(&["--demo-map-extra"])));
-        assert!(demo_run(&args(&["--demo-record"])));
+        assert!(demo_library(&args(&["--demo-library"])));
+        assert!(demo_automix(&args(&["--demo-automix"])));
+        assert!(demo_record(&args(&["--demo-record"])));
+        for flag in DEMO_FLAGS {
+            assert!(demo_run(&args(&[flag])), "{flag}");
+        }
         assert!(demo_run(&args(&["--demo-map"])));
         assert!(!demo_run(&args(&["--demo-map-extra", "--mock-device"])));
+        assert!(!demo_run(&args(&["--demo-scene-extra"])));
     }
 
     #[test]
