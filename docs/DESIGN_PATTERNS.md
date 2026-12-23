@@ -308,6 +308,12 @@ pub trait AudioCallback: Send {
 - **Reuse when:** adding another library format (register an importer) or another bulk write that must be all-or-nothing and re-runnable.
 - **Notes:** merge policy (local data wins, imports fill gaps) is documented in the merge module. Re-import is idempotent. A failed lookup aborts the import rather than counting as "new". `recognises` and `parse` take an `ImportSource`: the chosen file or folder, plus `xml()`, which sniffs the start of the file and parses the document at most once, on first use. A format that is not XML checks `path()` and never triggers the parse. When no importer takes the source, `into_error()` reports its read or XML error before "not recognised".
 
+### Two-phase library import with owner-granted writes
+- **Where:** `om-ui` library services (`library/import_job.rs`, `library/services.rs`)
+- **Why:** large foreign-library reads must not block the 30 Hz control loop, but the atomic merge must coordinate with writes from that loop.
+- **Reuse when:** a long import can be parsed independently, then committed through a connection owned by another thread.
+- **Notes:** one worker reads through its own connection while the control thread continues normally. At the write boundary the owner pauses scan starts under the watcher's state mutex and waits for an active pass to finish. It then holds watched-folder edits, defers replayable owner writes and makes other edits fail fast. On completion it restores writes and resumes the watcher, preserving any queued scan. Keep the merge in one transaction so errors roll it back as a unit.
+
 ### Owner-thread pump over a background service (PrepQueue)
 - **Where:** `om-library` prep queue (`prep_queue.rs` `PrepQueue` with `pump()`, `prep_queue_dao.rs`)
 - **Why:** analysis workers must not touch the database connection, so their listeners only copy the final job snapshot into a mutex-guarded inbox (or send it over a channel); the thread that owns the connection calls `pump()` to apply results, update rows, notify observers and submit more.

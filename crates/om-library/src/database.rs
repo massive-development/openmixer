@@ -20,6 +20,9 @@ pub struct Database {
 }
 
 impl Database {
+    /// How long a write waits for another connection's write to finish.
+    pub const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
+
     /// Opens `path` (`":memory:"` for a private in-memory database). WAL is enabled for writable
     /// files only; the in-memory and read-only cases skip it.
     pub fn open(path: &str, mode: OpenMode) -> Result<Self> {
@@ -35,7 +38,7 @@ impl Database {
             savepoints: Cell::new(0),
         };
         // Reader and writer connections may briefly contend for the write lock.
-        db.conn.busy_timeout(Duration::from_millis(5000))?;
+        db.set_busy_timeout(Self::BUSY_TIMEOUT)?;
         // Cascading deletes (cues, playlist entries) depend on this; it is off by default in SQLite.
         db.exec("PRAGMA foreign_keys = ON;")?;
         if mode == OpenMode::ReadWrite && path != ":memory:" {
@@ -58,6 +61,12 @@ impl Database {
         } else {
             Err(LibraryError::Setup(format!("WAL unavailable: {mode}")))
         }
+    }
+
+    /// Changes how long writes on this connection wait; with zero they fail at once with
+    /// [`LibraryError::Busy`].
+    pub fn set_busy_timeout(&self, wait: Duration) -> Result<()> {
+        Ok(self.conn.busy_timeout(wait)?)
     }
 
     /// The underlying connection, for reads that the DAOs do not cover.

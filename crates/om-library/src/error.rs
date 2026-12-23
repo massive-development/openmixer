@@ -3,9 +3,12 @@
 /// Why a library operation failed.
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {
-    /// A statement failed to prepare, step or commit (busy, constraint, missing table, read-only).
+    /// A statement failed to prepare, step or commit (constraint, missing table, read-only).
     #[error(transparent)]
-    Sqlite(#[from] rusqlite::Error),
+    Sqlite(rusqlite::Error),
+    /// Another connection held the write lock for longer than this one waits.
+    #[error("the library is busy; try again in a moment")]
+    Busy,
     /// The addressed row does not exist.
     #[error("{0}")]
     NotFound(&'static str),
@@ -40,6 +43,15 @@ pub enum LibraryError {
          module, so writes to it would fail. Open the library with a build that includes FTS5."
     )]
     Fts5Required,
+}
+
+impl From<rusqlite::Error> for LibraryError {
+    fn from(error: rusqlite::Error) -> Self {
+        match error.sqlite_error_code() {
+            Some(rusqlite::ErrorCode::DatabaseBusy) => Self::Busy,
+            _ => Self::Sqlite(error),
+        }
+    }
 }
 
 /// Why an import file was rejected. Its display text is the message shown in the UI status line.

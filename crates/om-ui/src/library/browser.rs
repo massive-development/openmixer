@@ -1,16 +1,15 @@
 //! The library browser's logic: the track table, the sidebar selection, the search box (applied on
-//! the next tick, not per keystroke), the status line, load requests to the decks, prep queueing and
-//! XML import. The browser does not own the services: each action takes them, so the owner keeps the
+//! the next tick, not per keystroke), the status line, load requests to the decks and prep
+//! queueing. The browser does not own the services: each action takes them, so the owner keeps the
 //! one mutable handle. Logic only; the view is in gpui.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use om_library::{ImportReport, LibraryError, PrepStatus, TrackRecord};
+use om_library::{PrepStatus, TrackRecord};
 use std::path::PathBuf;
 
-use super::control::import_summary;
 use super::services::{LibraryEvent, LibraryServices};
 use super::track_loader::LoadError;
 use super::track_source::{PlaylistSource, PrepQueueSource, SearchTrackSource, TrackSource};
@@ -278,7 +277,7 @@ impl LibraryBrowser {
             let Some(track) = self.model.row_at(row as isize).cloned() else {
                 continue;
             };
-            if services.prep_queue_mut().enqueue(track.id, false).is_ok() {
+            if services.analyse(track.id, false).is_ok() {
                 queued += 1;
             }
         }
@@ -684,24 +683,6 @@ impl LibraryBrowser {
             self.set_status(format!("Cancelled stems for {} track(s)", ids.len()), false);
         }
         ids.len()
-    }
-
-    /// Imports another program's library file or folder and reports the outcome in the status line.
-    pub fn import_from(
-        &mut self,
-        services: &mut LibraryServices,
-        xml: &Path,
-    ) -> Result<ImportReport, LibraryError> {
-        match services.import_file(xml) {
-            Ok(report) => {
-                self.set_status(import_summary(&report), report.errors > 0);
-                Ok(report)
-            }
-            Err(error) => {
-                self.set_status(format!("Import failed: {error}"), true);
-                Err(error)
-            }
-        }
     }
 
     /// The browser's tick: pumps the services, applies what changed since the last tick (sidebar

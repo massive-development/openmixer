@@ -7,8 +7,8 @@
 //! watch folders. Shutdown is the reverse, which the field order gives.
 //!
 //! Threading: the owner thread (the one that built the services) calls every method except the
-//! watch-folder scan, which runs on its own thread. Scan results and prep events reach the owner
-//! through an outbox that [`LibraryServices::pump`] drains, so listeners and error callbacks always
+//! watch-folder scan and the library import, which run on their own threads. Scan results and prep
+//! events reach the owner through an outbox that [`LibraryServices::pump`] drains, so listeners and error callbacks always
 //! run on the owner thread. Listeners get a channel
 //! ([`LibraryServices::subscribe`]); dropping the receiver unsubscribes.
 
@@ -18,18 +18,22 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use om_analysis::{
     arrange, hash_file_content, make_engine_grid, AnalysisService, Analyzer, AnalyzerRegistry,
     BpmResult, FileClipSource, ResultCache, SqliteResultCache, StructureResult, WaveformData,
     LEGACY_FORMAT_VERSION, LEGACY_STRUCTURE_VERSION, SPECTRAL_FORMAT_VERSION,
 };
+use om_core::sync::LockExt;
 use om_engine::grid::{BeatGrid, PhraseGrid};
 use om_library::{
-    core_migrations, Database, ImportReport, Library, LibraryError, LibraryImporterRegistry,
-    MetadataReaderRegistry, OpenMode, PrepEntry, PrepOptions, PrepQueue, SearchEngine, TrackRecord,
-    WatchFolderOptions, WatchFolders,
+    core_migrations, Database, ImportReport, IngestSummary, Library, LibraryError,
+    LibraryImporterRegistry, MetadataReaderRegistry, OpenMode, PrepEntry, PrepOptions, PrepQueue,
+    SearchEngine, TrackRecord, WatchFolderOptions, WatchFolders,
 };
+
+use super::import_job::{ImportJob, ImportStatus, ImportStep};
 
 /// Library path that runs without a file, watch folders or a cache file.
 pub const MEMORY_PATH: &str = ":memory:";
@@ -141,8 +145,14 @@ pub struct LibraryServices {
     scan_errors: Arc<Mutex<Vec<String>>>,
     finished_scans: Arc<AtomicUsize>,
     seen_scans: usize,
+    last_scan: Arc<Mutex<Option<IngestSummary>>>,
     listeners: Vec<Sender<LibraryEvent>>,
-    importers: LibraryImporterRegistry,
+    importers: Arc<LibraryImporterRegistry>,
+    import: Option<ImportJob>,
+    import_status: ImportStatus,
+    watch_paused_for_import: bool,
+    /// Tracks to analyse (and whether first) once an import stops writing.
+    held_analysis: Vec<(i64, bool)>,
     analyzers: Arc<AnalyzerRegistry>,
     cache: Option<Arc<dyn ResultCache>>,
     library: Arc<Library>,
@@ -220,14 +230,17 @@ impl LibraryServices {
 
         let finished_scans = Arc::new(AtomicUsize::new(0));
         let scan_errors = Arc::new(Mutex::new(Vec::new()));
+        let last_scan = Arc::new(Mutex::new(None));
         let mut watch = None;
         if options.watch_folders && !in_memory {
             let scans = Arc::clone(&finished_scans);
             let errors = Arc::clone(&scan_errors);
+            let last = Arc::clone(&last_scan);
             let watch_options = WatchFolderOptions {
                 interval_ms: options.scan_interval_ms,
                 scan_on_start: options.scan_on_start,
-                on_scan_done: Some(Arc::new(move |_| {
+                on_scan_done: Some(Arc::new(move |summary| {
+                    *last.lock_unpoisoned() = Some(*summary);
                     scans.fetch_add(1, Ordering::SeqCst);
                 })),
                 on_error: Some(Arc::new(move |message: &str| {
@@ -254,8 +267,13 @@ impl LibraryServices {
             scan_errors,
             finished_scans,
             seen_scans: 0,
+            last_scan,
             listeners: Vec::new(),
-            importers: LibraryImporterRegistry::with_defaults(),
+            importers: Arc::new(LibraryImporterRegistry::with_defaults()),
+            import: None,
+            import_status: ImportStatus::Idle,
+            watch_paused_for_import: false,
+            held_analysis: Vec::new(),
             analyzers,
             cache,
             library,
@@ -291,6 +309,12 @@ impl LibraryServices {
         &self.db_path
     }
 
+    /// Whether this library runs from `:memory:`: no file behind it, so no second connection
+    /// can run a background merge into it.
+    pub fn is_in_memory(&self) -> bool {
+        self.db_path == MEMORY_PATH
+    }
+
     /// A search engine over this library, owning its own handle to the database.
     pub fn search(&self) -> SearchEngine<Arc<Database>> {
         SearchEngine::new(self.library.shared_database())
@@ -309,9 +333,24 @@ impl LibraryServices {
         &mut self.prep
     }
 
+    /// Queues `track_id` for analysis, before everything else when `urgent`. While an import writes,
+    /// the track waits here and joins the queue afterwards.
+    pub fn analyse(&mut self, track_id: i64, urgent: bool) -> Result<(), LibraryError> {
+        if self.writes_held() {
+            self.held_analysis.push((track_id, urgent));
+            return Ok(());
+        }
+        self.prep.enqueue(track_id, urgent)
+    }
+
     /// `None` for an in-memory library.
     pub fn watch_folders(&self) -> Option<&WatchFolders> {
         self.watch.as_ref()
+    }
+
+    /// What the last finished watch-folder scan found.
+    pub fn last_scan(&self) -> Option<IngestSummary> {
+        *self.last_scan.lock_unpoisoned()
     }
 
     pub fn importers(&self) -> &LibraryImporterRegistry {
@@ -341,21 +380,128 @@ impl LibraryServices {
         out
     }
 
-    /// Imports an iTunes, Rekordbox, Traktor or VirtualDJ library file, or a Serato or Engine DJ
-    /// folder. Subscribers hear about it on success.
-    pub fn import_file(&mut self, xml: &Path) -> Result<ImportReport, LibraryError> {
-        let mut report = ImportReport::default();
-        om_library::import_library_file(&self.library, &self.importers, xml, &mut report)?;
-        self.notify_library_changed();
-        Ok(report)
+    /// Starts importing another program's library: an iTunes, Rekordbox, Traktor or VirtualDJ file,
+    /// or a Serato or Engine DJ folder. [`Self::pump`] carries it on, [`Self::import_status`] says
+    /// where it stands, and subscribers hear of the new tracks. Fails while another import runs.
+    pub fn start_import(&mut self, path: PathBuf) -> Result<(), LibraryError> {
+        if self.import.is_some() {
+            return Err(LibraryError::Rejected("an import is already running"));
+        }
+        if self.is_in_memory() {
+            // A library in memory has one connection, so a second thread could not write to it.
+            let mut report = ImportReport::default();
+            let result =
+                om_library::import_library_file(&self.library, &self.importers, &path, &mut report);
+            self.finish_import(result.map(|()| report));
+            return Ok(());
+        }
+        let importers = Arc::clone(&self.importers);
+        self.import = Some(ImportJob::start(self.db_path.clone(), importers, path)?);
+        self.import_status = ImportStatus::Reading;
+        Ok(())
     }
 
-    /// One tick: applies finished analysis, finished scans and queued errors, and delivers the
-    /// events they produced. Returns whether the prep queue did anything.
+    pub fn import_status(&self) -> &ImportStatus {
+        &self.import_status
+    }
+
+    /// Whether an import holds the write lock. The owner thread keeps back what it can write later
+    /// (cue edits, plays, analysis); any other write fails at once with [`LibraryError::Busy`], so
+    /// it never waits.
+    pub fn writes_held(&self) -> bool {
+        self.import.as_ref().is_some_and(ImportJob::is_writing)
+    }
+
+    fn step_import(&mut self) {
+        let step = self.import.as_mut().and_then(ImportJob::poll);
+        match step {
+            None => {}
+            Some(ImportStep::AskToWrite) => {
+                if let Some(watch) = self.watch.as_ref() {
+                    if !self.watch_paused_for_import {
+                        watch.pause();
+                        self.watch_paused_for_import = true;
+                    }
+                    if watch.is_scan_running() {
+                        self.import_status = ImportStatus::WaitingForScan;
+                        return;
+                    }
+                    watch.hold_writes();
+                }
+                // Before the leave, so no write of this thread can wait on the merge.
+                if let Err(error) = self.library.database().set_busy_timeout(Duration::ZERO) {
+                    self.import = None;
+                    let release = self
+                        .library
+                        .database()
+                        .set_busy_timeout(Database::BUSY_TIMEOUT);
+                    self.report_failure("could not restore the write wait", release);
+                    self.resume_watch_after_import();
+                    self.finish_import(Err(error));
+                    return;
+                }
+                if let Some(job) = self.import.as_mut() {
+                    job.allow_writing();
+                }
+                self.import_status = ImportStatus::Writing;
+            }
+            Some(ImportStep::Finished(result)) => {
+                self.import = None;
+                let database = self.library.database();
+                let release = database.set_busy_timeout(Database::BUSY_TIMEOUT);
+                self.report_failure("could not restore the write wait", release);
+                self.resume_watch_after_import();
+                self.finish_import(result);
+            }
+        }
+    }
+
+    fn resume_watch_after_import(&mut self) {
+        if self.watch_paused_for_import {
+            if let Some(watch) = self.watch.as_ref() {
+                watch.release_writes();
+                watch.resume();
+            }
+            self.watch_paused_for_import = false;
+        }
+    }
+
+    fn finish_import(&mut self, result: Result<ImportReport, LibraryError>) {
+        self.import_status = match result {
+            Ok(report) => {
+                self.notify_library_changed();
+                ImportStatus::Done(report)
+            }
+            Err(error) => ImportStatus::Failed(error.to_string()),
+        };
+    }
+
+    /// Queues the tracks [`Self::analyse`] kept back.
+    fn queue_held_analysis(&mut self) {
+        for (track_id, urgent) in std::mem::take(&mut self.held_analysis) {
+            let queued = self.prep.enqueue(track_id, urgent);
+            self.report_failure("could not queue a track for analysis", queued);
+        }
+    }
+
+    fn report_failure(&self, what: &str, result: Result<(), LibraryError>) {
+        if let Err(error) = result {
+            self.report(&format!("{what}: {error}"));
+        }
+    }
+
+    /// One tick: moves an import on, applies finished analysis, finished scans and queued errors,
+    /// and delivers the events they produced. Analysis and scans wait while an import writes.
+    /// Returns whether the prep queue did anything.
     pub fn pump(&mut self) -> bool {
-        let worked = self.prep.pump();
+        self.step_import();
+        let held = self.writes_held();
+        let worked = !held && {
+            self.queue_held_analysis();
+            self.prep.pump()
+        };
         let scans = self.finished_scans.load(Ordering::SeqCst);
-        if scans != self.seen_scans {
+        if !held && scans != self.seen_scans {
             self.seen_scans = scans;
             // Tracks the scan found are analysed in the background, behind anything queued.
             if let Err(error) = self.prep.enqueue_unanalysed() {

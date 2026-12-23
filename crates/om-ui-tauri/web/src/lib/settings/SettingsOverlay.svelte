@@ -3,6 +3,7 @@
   import AppearancePage from './AppearancePage.svelte';
   import AudioPage from './AudioPage.svelte';
   import AutomixPage from './AutomixPage.svelte';
+  import LibraryPage from './LibraryPage.svelte';
   import RecordingPage from './RecordingPage.svelte';
   import MappingPage from './MappingPage.svelte';
   import MidiPage from './MidiPage.svelte';
@@ -21,6 +22,7 @@
   const PAGES = [
     { id: 'audio', label: 'Audio' },
     { id: 'appearance', label: 'Appearance' },
+    { id: 'library', label: 'Library' },
     { id: 'sync', label: 'Sync' },
     { id: 'automix', label: 'Automix' },
     { id: 'recording', label: 'Recording' },
@@ -59,7 +61,7 @@
         {/each}
       </nav>
       <section class="page">
-        {#if page === 'audio'}<AudioPage />{:else if page === 'appearance'}<AppearancePage />{:else if page === 'midi'}<MidiPage />{:else if page === 'mapping'}<MappingPage />{:else if page === 'plugins'}<PluginsPage />{:else if page === 'automix'}<AutomixPage />{:else if page === 'recording'}<RecordingPage />{:else if page === 'stems'}<StemsPage />{:else if page === 'sync'}<SyncPage />{/if}
+        {#if page === 'audio'}<AudioPage />{:else if page === 'appearance'}<AppearancePage />{:else if page === 'library'}<LibraryPage />{:else if page === 'midi'}<MidiPage />{:else if page === 'mapping'}<MappingPage />{:else if page === 'plugins'}<PluginsPage />{:else if page === 'automix'}<AutomixPage />{:else if page === 'recording'}<RecordingPage />{:else if page === 'stems'}<StemsPage />{:else if page === 'sync'}<SyncPage />{/if}
       </section>
     </div>
   </div>

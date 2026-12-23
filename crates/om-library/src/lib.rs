@@ -104,7 +104,7 @@ pub use import_writer::ImportWriter;
 pub use ingest::{IngestSummary, Ingestor};
 pub use itunes_importer::ItunesImporter;
 pub use library::Library;
-pub use library_import::import_library_file;
+pub use library_import::{import_library_file, read_library_file, write_library};
 pub use library_importer::{LibraryImporter, LibraryImporterRegistry};
 pub use metadata::{
     Artwork, LoftyMetadataReader, MetadataReader, MetadataReaderRegistry, TrackMetadata,
