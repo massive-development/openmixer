@@ -33,7 +33,18 @@ pub struct Column {
     pub min_window_w: i32,
 }
 
-const COLUMNS: [Column; 9] = [
+/// The artwork column: no text; the window fills it from the track's cover.
+pub const ARTWORK_COLUMN: i32 = 10;
+
+const COLUMNS: [Column; 10] = [
+    Column {
+        id: ARTWORK_COLUMN,
+        title: "Art",
+        sort_field: None,
+        width: 44,
+        numeric: false,
+        min_window_w: 0,
+    },
     Column {
         id: 1,
         title: "Title",
@@ -303,6 +314,7 @@ impl TrackTableModel {
             6 => rating_stars(track.rating),
             7 => track.genre,
             8 => format_added(track.date_added_ms),
+            ARTWORK_COLUMN => String::new(),
             _ => String::new(),
         }
     }
@@ -388,6 +400,11 @@ mod tests {
         assert_eq!(
             ["BPM", "Key", "Length", "Rating", "Genre", "Added"].map(|t| by_title(t).width),
             [64, 56, 64, 80, 120, 96]
+        );
+        let art = by_title("Art");
+        assert_eq!(
+            (art.id, art.width, art.sort_field),
+            (ARTWORK_COLUMN, 44, None)
         );
         assert_eq!((by_title("Title").width, by_title("Artist").width), (0, 0));
         assert!(by_title("BPM").numeric && by_title("Length").numeric);

@@ -211,9 +211,13 @@ fn compatible_keys_are_tinted_against_the_loaded_reference() {
     panel.tick();
 
     let mut tints = Vec::new();
+    let title_at = om_ui::library::columns()
+        .iter()
+        .position(|c| c.sort_field == Some("title"))
+        .expect("title is a column");
     for row in 0..panel.row_count() {
         let view = panel.row(row).unwrap();
-        tints.push((view.cells[0].clone(), view.compatible));
+        tints.push((view.cells[title_at].clone(), view.compatible));
     }
     let tint_of = |title: &str| {
         tints
