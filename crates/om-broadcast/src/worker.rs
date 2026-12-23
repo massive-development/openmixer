@@ -1,9 +1,8 @@
 //! The worker thread: connect, then drain the ring through the encoder into the socket.
 
 use crate::cancel::Cancel;
-use crate::encode::OpusStream;
 use crate::endpoint::Endpoint;
-use crate::resample::{Converter, OUTPUT_RATE};
+use crate::pipeline::OpusPipeline;
 use crate::status::Shared;
 use crate::transport::Connection;
 use crate::{http, BroadcastConfig, BroadcastError, BroadcastState};
@@ -80,7 +79,9 @@ fn stream(job: &Job, sink: Counted) -> Result<Counted, BroadcastError> {
     let mut rx = job.rx.lock_unpoisoned();
     // Frames queued for an earlier broadcast are stale.
     discard(&mut rx);
-    let mut pipeline = Pipeline::new(sink, job)?;
+    let bitrate = job.config.effective_bitrate_kbps();
+    let rate = job.shared.rate.load() as u32;
+    let mut pipeline = OpusPipeline::new(sink, bitrate, rate)?;
     let started = Instant::now();
     job.shared.enabled.store(true, Relaxed);
     job.shared.set_state(BroadcastState::Streaming);
@@ -91,7 +92,7 @@ fn stream(job: &Job, sink: Counted) -> Result<Counted, BroadcastError> {
 fn pump(
     job: &Job,
     rx: &mut rtrb::Consumer<f32>,
-    pipeline: &mut Pipeline,
+    pipeline: &mut OpusPipeline<Counted>,
     started: Instant,
 ) -> Result<(), BroadcastError> {
     let mut scratch = Vec::with_capacity(SCRATCH);
@@ -135,63 +136,5 @@ fn discard(rx: &mut rtrb::Consumer<f32>) {
     let stale = rx.slots();
     if let Ok(chunk) = rx.read_chunk(stale) {
         chunk.commit_all();
-    }
-}
-
-/// Resampler (when the device is not at 48 kHz) followed by the encoder.
-struct Pipeline {
-    rate: u32,
-    converter: Option<Converter>,
-    converted: Vec<f32>,
-    opus: OpusStream<Counted>,
-}
-
-fn converter_for(rate: u32) -> Result<Option<Converter>, BroadcastError> {
-    (rate != OUTPUT_RATE)
-        .then(|| Converter::new(rate))
-        .transpose()
-}
-
-impl Pipeline {
-    fn new(sink: Counted, job: &Job) -> Result<Self, BroadcastError> {
-        let rate = job.shared.rate.load() as u32;
-        let bitrate = job.config.effective_bitrate_kbps();
-        Ok(Self {
-            rate,
-            converter: converter_for(rate)?,
-            converted: Vec::new(),
-            opus: OpusStream::new(sink, bitrate, rate)?,
-        })
-    }
-
-    /// The device may be reopened at another rate while streaming.
-    fn push(&mut self, samples: &[f32], rate: u32) -> Result<(), BroadcastError> {
-        if rate != self.rate {
-            self.flush_converter()?;
-            self.converter = converter_for(rate)?;
-            self.rate = rate;
-        }
-        match &mut self.converter {
-            Some(converter) => {
-                self.converted.clear();
-                converter.convert(samples, &mut self.converted)?;
-                self.opus.push(&self.converted)
-            }
-            None => self.opus.push(samples),
-        }
-    }
-
-    fn flush_converter(&mut self) -> Result<(), BroadcastError> {
-        if let Some(converter) = &mut self.converter {
-            self.converted.clear();
-            converter.flush(&mut self.converted)?;
-            self.opus.push(&self.converted)?;
-        }
-        Ok(())
-    }
-
-    fn finish(mut self) -> Result<Counted, BroadcastError> {
-        self.flush_converter()?;
-        self.opus.finish()
     }
 }

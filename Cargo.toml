@@ -14,6 +14,7 @@ members = [
     "crates/om-plugins",
     "crates/om-stems",
     "crates/om-broadcast",
+    "crates/om-connector",
     "crates/om-dvs",
     "crates/om-video",
     "crates/om-ui-bridge",
@@ -45,6 +46,7 @@ om-plugins = { path = "crates/om-plugins" }
 om-stems = { path = "crates/om-stems" }
 om-automix = { path = "crates/om-automix" }
 om-broadcast = { path = "crates/om-broadcast" }
+om-connector = { path = "crates/om-connector" }
 om-dvs = { path = "crates/om-dvs" }
 om-video = { path = "crates/om-video" }
 om-stretch = { path = "crates/om-stretch" }

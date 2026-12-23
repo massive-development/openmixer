@@ -445,6 +445,12 @@ pub trait AudioCallback: Send {
 - **Reuse when:** a feature has to observe the audio the callback produces (meters, recording, analysis of the live output) without touching the render path's real-time rules.
 - **Notes:** off by default (one relaxed load per block, no thread until `enable()`); results come back through atomics (`LoudnessControl::reading`) or a status call, never a lock the callback takes. `assert_no_alloc` tests cover the tap (`om-engine/tests/loudness_alloc.rs`, the recorder tests).
 
+### Encode once, fan out through bounded queues (connector)
+- **Where:** `om-connector` (`ConnectorTap` and `AudioFeed`, `pump.rs`, `hub.rs`), over `om-broadcast`'s `OpusPipeline`.
+- **Why:** several local clients want the same live stream, and a slow one must not delay the others or the audio thread.
+- **Reuse when:** one expensive producer serves many consumers that may stall (video frames next).
+- **Notes:** one pump thread owns the ring and the encoder and only encodes while someone listens. Each listener has a bounded queue; a full queue loses the new page and is counted. Pages carry the stream's epoch, so a retired Ogg writer's last page (written on drop) cannot become the next stream's header. The host supplies state through a `SnapshotSource` closure, so the crate has no engine dependency.
+
 ### Front-end bridge (ADR 0009)
 - **Where:** `om-ui-bridge` (toolkit-free) and `om-ui-tauri` (the Tauri v2 window and its Svelte front end in `web/`), behind the `gui-tauri` feature of `openmixer`. The binary's `gui_tauri.rs` composes the window from the start-up steps in `openmixer::startup`. Full description: `docs/features/tauri-trial.md`.
 - **Why:** a web front end must not reach into the engine or restate what Rust already knows. `om-ui-bridge` turns engine state into wire formats (`pack_snapshot`, `pack_peaks`, `theme_css`), lists the front end's controls with ids and ranges read off the `om-ui` widget models (`slice_controls`, `fx_controls`), and turns (id, value) into one `ParamId` dispatch (`dispatch_control`). `om-ui-tauri` is a thin shell: the window, the Tauri commands, the stream thread, the control and library-import threads, the artwork worker, and the detached media and notification workers.
