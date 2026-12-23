@@ -3358,6 +3358,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-broadcast"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "assert_no_alloc",
+ "base64 0.22.1",
+ "om-core",
+ "om-testing",
+ "opus-pure",
+ "rtrb",
+ "rubato",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "om-core"
 version = "0.1.0-alpha.2"
 dependencies = [
@@ -3372,6 +3388,19 @@ version = "0.1.0-alpha.2"
 dependencies = [
  "om-core",
  "om-testing",
+]
+
+[[package]]
+name = "om-dvs"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "assert_no_alloc",
+ "om-core",
+ "om-testing",
+ "rtrb",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -3540,6 +3569,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-video"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "om-core",
+ "om-testing",
+ "png",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3576,6 +3617,12 @@ name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
+
+[[package]]
+name = "opus-pure"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5698f600b1e6ade6b0122e8de6f94c30cb2d15cd74df2e0e34ebaeca3c6ba7f7"
 
 [[package]]
 name = "ordered-stream"

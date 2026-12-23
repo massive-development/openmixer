@@ -1,0 +1,21 @@
+[package]
+name = "om-video"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+om-core.workspace = true
+png.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+om-testing.workspace = true
+tempfile.workspace = true
