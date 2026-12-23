@@ -55,17 +55,19 @@ impl<'a> ImportWriter<'a> {
 
     fn write_track(&mut self, track: &ImportedTrack) -> Result<()> {
         let mut record = track.record.clone();
-        record.beat_grid = track
-            .beat_grid
-            .as_ref()
-            .and_then(|grid| build_beat_grid(grid, track.sample_rate));
-        // Why: the grid's tempo is authoritative for a track imported with one.
-        if record.bpm.is_none() {
-            record.bpm = record
-                .beat_grid
-                .as_ref()
-                .map(om_analysis::BeatGridModel::bpm)
-                .filter(|bpm| *bpm > 0.0);
+        if let Some(imported) = track.beat_grid.as_ref() {
+            match build_beat_grid(imported, track.sample_rate) {
+                Some(grid) => {
+                    // Why: a stored grid wins for playback, so its tempo is the row's BPM too.
+                    record.bpm = Some(grid.bpm());
+                    record.beat_grid = Some(grid);
+                }
+                None => {
+                    self.report.errors += 1;
+                    self.report
+                        .note(format!("unusable beat grid in {}", track.record.path));
+                }
+            }
         }
         let tracks = self.library.tracks();
         // A failed lookup propagates; it must not be read as "new".

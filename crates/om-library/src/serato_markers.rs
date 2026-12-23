@@ -306,4 +306,14 @@ mod tests {
         overlay(&mut base, vec![marker(2.0, "", 0)]);
         assert_eq!(base, vec![marker(2.0, "Drop", 7)]);
     }
+
+    #[test]
+    fn colour_entry_uses_rgb_order_after_a_zero_byte() {
+        assert_eq!(parse_colour(&[0, 0x12, 0x34, 0x56]), Some(0xff12_3456));
+        assert_eq!(parse_colour(&[0, 0x00, 0x00, 0x00]), Some(0xff00_0000));
+        assert_eq!(parse_colour(&[0, 1, 2]), None);
+        assert_eq!(parse_colour(&[0, 1, 2, 3, 4]), None);
+        // The first byte is ignored; some writers document it as unused rather than fixed zero.
+        assert_eq!(parse_colour(&[9, 0x12, 0x34, 0x56]), Some(0xff12_3456));
+    }
 }

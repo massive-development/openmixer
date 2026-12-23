@@ -400,3 +400,85 @@ fn cues_use_the_sample_rate_of_the_audio_file() {
 fn virtualdj_reimport_adds_nothing() {
     assert_reimport_adds_nothing(VIRTUALDJ);
 }
+
+#[test]
+fn virtualdj_grid_falls_back_to_tags_bpm_and_keeps_a_negative_anchor() {
+    let xml = r#"<VirtualDJ_Database Version="8.2">
+      <Song FilePath="/music/a.wav">
+        <Scan Bpm="0"/>
+        <Tags Bpm="0.5"/>
+        <Poi Type="beatgrid" Pos="-0.05"/>
+      </Song>
+    </VirtualDJ_Database>"#;
+    let (data, report) = parse_text(&VirtualDjImporter, xml);
+    assert_eq!(report.errors, 0, "{report:?}");
+    let grid = data.tracks[0].beat_grid.as_ref().expect("grid");
+    assert_eq!(grid.markers.len(), 1);
+    assert!((grid.markers[0].start_sec + 0.05).abs() < 1e-9);
+    assert!((grid.markers[0].bpm - 120.0).abs() < 1e-9);
+}
+
+#[test]
+fn multiple_grid_markers_use_the_audio_files_sample_rate_end_to_end() {
+    let dir = TempDir::new().unwrap();
+    let wav = write_wav(&dir.path().join("a.wav"), 1.0, &Tags::default(), 440.0);
+    let path = wav.to_string_lossy().into_owned();
+
+    let vdj = format!(
+        r#"<VirtualDJ_Database><Song FilePath="{path}">
+          <Scan Bpm="0.5"/>
+          <Poi Type="beatgrid" Pos="-0.05"/>
+          <Poi Type="beatgrid" Pos="1.5" Bpm="90"/>
+        </Song></VirtualDJ_Database>"#
+    );
+    let vdj_path = dir.path().join("database.xml");
+    std::fs::write(&vdj_path, vdj).unwrap();
+    let lib = memory_library();
+    let mut report = ImportReport::default();
+    import_library_file(
+        &lib,
+        &LibraryImporterRegistry::with_defaults(),
+        &vdj_path,
+        &mut report,
+    )
+    .unwrap();
+    let row = stored(&lib, &path);
+    let grid = row.beat_grid.expect("grid");
+    assert_eq!(grid.markers().len(), 2);
+    assert!((grid.markers()[0].frame + 0.05 * RATE as f64).abs() < 0.01);
+    assert!((grid.markers()[1].frame - 1.5 * RATE as f64).abs() < 0.01);
+    assert!((grid.bpm_at_frame(0.0) - 120.0).abs() < 1e-9);
+    assert!((grid.bpm_at_frame(2.0 * RATE as f64) - 90.0).abs() < 1e-9);
+    assert_eq!(row.bpm, Some(120.0));
+
+    let parent = wav.parent().unwrap().to_string_lossy().into_owned();
+    let dir_body = parent.trim_matches('/').replace('/', "/:");
+    let dir_traktor = format!("/:{dir_body}/:");
+    let nml = format!(
+        r#"<NML><COLLECTION><ENTRY TITLE="X">
+          <LOCATION DIR="{dir_traktor}" FILE="a.wav" VOLUME=""></LOCATION>
+          <TEMPO BPM="125"/>
+          <CUE_V2 TYPE="4" START="-100" HOTCUE="-1"/>
+          <CUE_V2 TYPE="4" START="2000" HOTCUE="-1"><GRID BPM="130"/></CUE_V2>
+        </ENTRY></COLLECTION></NML>"#
+    );
+    let nml_path = dir.path().join("collection.nml");
+    std::fs::write(&nml_path, nml).unwrap();
+    let lib = memory_library();
+    let mut report = ImportReport::default();
+    import_library_file(
+        &lib,
+        &LibraryImporterRegistry::with_defaults(),
+        &nml_path,
+        &mut report,
+    )
+    .unwrap();
+    let row = stored(&lib, &path);
+    let grid = row.beat_grid.expect("grid");
+    assert_eq!(grid.markers().len(), 2);
+    assert!((grid.markers()[0].frame + 0.1 * RATE as f64).abs() < 0.01);
+    assert!((grid.markers()[1].frame - 2.0 * RATE as f64).abs() < 0.01);
+    assert!((grid.bpm_at_frame(0.0) - 125.0).abs() < 1e-9);
+    assert!((grid.bpm_at_frame(3.0 * RATE as f64) - 130.0).abs() < 1e-9);
+    assert_eq!(row.bpm, Some(125.0));
+}

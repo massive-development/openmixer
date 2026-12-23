@@ -3,7 +3,7 @@
 //! integer beats until the next marker; the last marker gives its position and BPM. The first
 //! marker anchors the downbeat.
 
-use crate::import_fields::{plausible_bpm, plausible_seconds};
+use crate::import_fields::{plausible_bpm, plausible_grid_seconds};
 use crate::import_model::{ImportedBeatGrid, ImportedBeatMarker};
 
 const HEADER: [u8; 2] = [1, 0];
@@ -32,7 +32,7 @@ pub fn read_beatgrid(data: &[u8]) -> Option<ImportedBeatGrid> {
     for i in 0..count {
         let at = HEADER_BYTES + i * MARKER_BYTES;
         let position = f32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?) as f64;
-        plausible_seconds(position)?;
+        plausible_grid_seconds(position)?;
         let tail = u32::from_be_bytes(data.get(at + 4..at + 8)?.try_into().ok()?);
         positions.push(position);
         tails.push(tail);
@@ -116,9 +116,29 @@ mod tests {
         let mut short = tag(&[(0.0, 120.0f32.to_bits())]);
         short.pop();
         assert!(read_beatgrid(&short).is_none());
+        let mut trailing = tag(&[(0.0, 120.0f32.to_bits())]);
+        trailing.push(0);
+        assert!(read_beatgrid(&trailing).is_none());
         assert!(read_beatgrid(&tag(&[(0.0, 0)])).is_none());
         assert!(read_beatgrid(&tag(&[(2.0, 4), (2.0, 120.0f32.to_bits())])).is_none());
         assert!(read_beatgrid(&tag(&[(0.0, 0), (2.0, 120.0f32.to_bits())])).is_none());
-        assert!(read_beatgrid(&tag(&[(-1.0, 120.0f32.to_bits())])).is_none());
+        assert!(read_beatgrid(&tag(&[(f32::NAN, 120.0f32.to_bits())])).is_none());
+        assert!(read_beatgrid(&tag(&[(f32::INFINITY, 120.0f32.to_bits())])).is_none());
+        assert!(read_beatgrid(&tag(&[(0.0, f32::NAN.to_bits())])).is_none());
+    }
+
+    #[test]
+    fn negative_anchor_is_kept_and_huge_counts_are_refused() {
+        let grid = read_beatgrid(&tag(&[(-0.05, 120.0f32.to_bits())])).expect("negative anchor");
+        assert!((grid.markers[0].start_sec + 0.05).abs() < 1e-9);
+        let mut too_many = vec![1, 0];
+        too_many.extend_from_slice(&(super::MAX_MARKERS as u32 + 1).to_be_bytes());
+        assert!(read_beatgrid(&too_many).is_none());
+        let mut max_allowed = vec![1, 0];
+        max_allowed.extend_from_slice(&(super::MAX_MARKERS as u32).to_be_bytes());
+        assert!(
+            read_beatgrid(&max_allowed).is_none(),
+            "header alone is short"
+        );
     }
 }

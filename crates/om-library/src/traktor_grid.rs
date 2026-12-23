@@ -2,7 +2,7 @@
 //! milliseconds; a `GRID` child may carry a segment's `BPM`, else the entry's `TEMPO BPM` applies.
 //! The first anchor is the downbeat; further anchors mark tempo changes and keep beats continuous.
 
-use crate::import_fields::{integer, number, plausible_bpm, plausible_seconds};
+use crate::import_fields::{integer, number, plausible_bpm, plausible_grid_seconds};
 use crate::import_model::{ImportedBeatGrid, ImportedBeatMarker};
 use crate::xml::XmlElement;
 
@@ -23,7 +23,7 @@ pub fn read_grid(entry: &XmlElement) -> Option<ImportedBeatGrid> {
         }
         let Some(start_sec) = number(mark, "START")
             .map(|ms| ms / MS_PER_SECOND)
-            .and_then(plausible_seconds)
+            .and_then(plausible_grid_seconds)
         else {
             continue;
         };

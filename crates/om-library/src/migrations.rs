@@ -11,8 +11,9 @@ pub struct Migration {
     pub name: &'static str,
     /// One or more statements.
     pub sql: &'static str,
-    /// The SQL creates FTS5 objects. On a SQLite build without FTS5 the migration is left unapplied
-    /// (and so is every later one, to keep the order); the library then searches with LIKE.
+    /// The SQL creates FTS5 objects. On a SQLite build without FTS5 the migration is left
+    /// unapplied and retried when an FTS5 build opens the database; later migrations that do not
+    /// need FTS5 still apply, and the library searches with LIKE meanwhile.
     pub needs_fts5: bool,
 }
 
@@ -147,9 +148,9 @@ CREATE TABLE artwork (
 /// fast. Existing rows are indexed by the final `rebuild`. Forward-only.
 ///
 /// Caveat: the triggers write to `tracks_fts`, so a SQLite build without FTS5 cannot write to a
-/// database at this version. `Library::open` refuses such a database with `Fts5Required` (see the
-/// crate docs). A build without FTS5 can still migrate a database below this version: the step is
-/// skipped there and the database stays at the previous version.
+/// database that has this migration applied. `Library::open` refuses such a database with
+/// `Fts5Required` (see the crate docs). A build without FTS5 still migrates newer steps that do
+/// not need FTS5; this step stays unapplied and is retried when an FTS5 build opens the file.
 const SCHEMA_V7: &str = r#"
 CREATE VIRTUAL TABLE tracks_fts USING fts5(
   title, artist, album, genre, comment,
@@ -263,10 +264,15 @@ pub fn core_migrations() -> &'static [Migration] {
     CORE_MIGRATIONS
 }
 
-/// Applies every migration newer than the database's schema version, each in its own savepoint.
-/// Fails if the list is not strictly increasing or the database is newer than the list (no
-/// downgrades).
+/// Applies every migration not yet applied, each in its own savepoint. Fails if the list is not
+/// strictly increasing or the database is newer than the list (no downgrades).
 pub fn migrate(db: &Database, migrations: &[Migration]) -> Result<()> {
+    migrate_with(db, migrations, fts5_module_available(db))
+}
+
+/// [`migrate`] with the SQLite FTS5 availability supplied, so the library open path and tests use
+/// the same decision for `needs_fts5` steps.
+pub(crate) fn migrate_with(db: &Database, migrations: &[Migration], fts5: bool) -> Result<()> {
     if !is_strictly_increasing(migrations) {
         return Err(LibraryError::Migration(
             "migration versions must be strictly increasing".into(),
@@ -281,19 +287,32 @@ pub fn migrate(db: &Database, migrations: &[Migration]) -> Result<()> {
         }
     }
     for m in migrations {
-        if i64::from(m.version) > current {
-            if m.needs_fts5 && !fts5_module_available(db) {
-                tracing::warn!(
-                    "SQLite has no FTS5: migration {} ({}) is not applied; search uses LIKE",
-                    m.version,
-                    m.name
-                );
-                break;
-            }
-            apply(db, m)?;
+        if migration_applied(db, m.version)? {
+            continue;
         }
+        if m.needs_fts5 && !fts5 {
+            tracing::warn!(
+                "SQLite has no FTS5: migration {} ({}) is not applied yet; search uses LIKE",
+                m.version,
+                m.name
+            );
+            continue;
+        }
+        apply(db, m)?;
     }
     Ok(())
+}
+
+/// True when this numbered step is recorded in `schema_version`. Later non-FTS5 steps can be
+/// applied while an FTS5 step is skipped, so checking the highest version alone is not enough.
+fn migration_applied(db: &Database, version: i32) -> Result<bool> {
+    Ok(db
+        .query_optional(
+            "SELECT 1 FROM schema_version WHERE version = ?1;",
+            rusqlite::params![version],
+            |_| Ok(()),
+        )?
+        .is_some())
 }
 
 /// 0 for a database that has never been migrated.

@@ -4,7 +4,7 @@
 use crate::database::{Database, Transaction};
 use crate::error::{LibraryError, Result};
 use crate::track_key::set_key;
-use crate::track_record::TrackRecord;
+use crate::track_record::{grid_bpm, TrackRecord};
 use om_analysis::{BeatGridModel, MusicalKey};
 use rusqlite::{params, Params, Row};
 
@@ -51,9 +51,12 @@ impl<'a> TrackDao<'a> {
         Self { db }
     }
 
-    /// Fails if the path already exists. Fills `date_added_ms` with now when it is 0.
+    /// Fails if the path already exists. Fills `date_added_ms` with now when it is 0. A stored
+    /// beat grid's tempo becomes the row's BPM.
     pub fn insert(&self, track: &TrackRecord) -> Result<i64> {
-        let grid = track.beat_grid.as_ref().map(format_grid);
+        let grid_model = track.beat_grid.as_ref().filter(|g| g.is_valid());
+        let grid = grid_model.map(format_grid);
+        let bpm = grid_model.and_then(grid_bpm).or(track.bpm);
         self.db.connection().execute(
             "INSERT INTO tracks (path, content_hash, title, artist, album, genre, year, duration_sec, bpm, \
              musical_key, camelot, rating, play_count, date_added_ms, last_played_ms, comment, \
@@ -68,7 +71,7 @@ impl<'a> TrackDao<'a> {
                 track.genre,
                 track.year,
                 track.duration_sec,
-                track.bpm,
+                bpm,
                 track.key,
                 track.camelot,
                 track.rating,
@@ -84,7 +87,8 @@ impl<'a> TrackDao<'a> {
     }
 
     /// Insert or refresh by path. File-derived fields are overwritten; id, rating, play count, last
-    /// played, date added, colour and the library beat grid are kept. Returns the row id.
+    /// played, date added, colour and the library beat grid are kept. A kept grid supplies the
+    /// BPM. Returns the row id.
     pub fn upsert_by_path(&self, track: &TrackRecord) -> Result<i64> {
         let tx = Transaction::begin(self.db)?;
         // A failed lookup propagates before anything is written.
@@ -103,8 +107,19 @@ impl<'a> TrackDao<'a> {
         Ok(id)
     }
 
-    /// Rewrites the file-derived fields of an existing row (by `id`).
+    /// Rewrites the file-derived fields of an existing row (by `id`). Column BPM follows a stored
+    /// beat grid, kept across scans, rather than the incoming tag value.
     pub fn update(&self, t: &TrackRecord) -> Result<()> {
+        let bpm = match t.beat_grid.as_ref().and_then(grid_bpm) {
+            Some(bpm) => Some(bpm),
+            None => {
+                let stored = self.find_by_id(t.id)?;
+                stored
+                    .and_then(|row| row.beat_grid)
+                    .and_then(|grid| grid_bpm(&grid))
+                    .or(t.bpm)
+            }
+        };
         self.run_checked(
             "UPDATE tracks SET content_hash=?2, title=?3, artist=?4, album=?5, genre=?6, year=?7, \
              duration_sec=?8, bpm=?9, musical_key=?10, camelot=?11, comment=?12 WHERE id=?1;",
@@ -117,7 +132,7 @@ impl<'a> TrackDao<'a> {
                 t.genre,
                 t.year,
                 t.duration_sec,
-                t.bpm,
+                bpm,
                 t.key,
                 t.camelot,
                 t.comment,
@@ -154,8 +169,9 @@ impl<'a> TrackDao<'a> {
             .query_row("SELECT COUNT(*) FROM tracks;", [], |row| row.get(0))?)
     }
 
-    /// Narrow writer so analysis does not rewrite whole rows.
+    /// Narrow writer so analysis does not rewrite whole rows. A stored beat grid keeps its BPM.
     pub fn set_analysis(&self, id: i64, bpm: f64, key: &str, camelot: &str) -> Result<()> {
+        let bpm = self.stored_grid_bpm(id)?.unwrap_or(bpm);
         self.run_checked(
             "UPDATE tracks SET bpm=?2, musical_key=?3, camelot=?4 WHERE id=?1;",
             params![id, bpm, key, camelot],
@@ -163,7 +179,7 @@ impl<'a> TrackDao<'a> {
     }
 
     /// Writes only the values that are set, leaving the rest of the row alone. `COALESCE` keeps an
-    /// unset column's value in one atomic statement.
+    /// unset column's value in one atomic statement. A stored beat grid keeps its BPM.
     pub fn update_analysis(
         &self,
         id: i64,
@@ -177,6 +193,11 @@ impl<'a> TrackDao<'a> {
                 (Some(scratch.key), Some(scratch.camelot))
             }
             None => (None, None),
+        };
+        let bpm = if self.stored_grid_bpm(id)?.is_some() {
+            None
+        } else {
+            bpm
         };
         self.run_checked(
             "UPDATE tracks SET bpm=COALESCE(?2, bpm), musical_key=COALESCE(?3, musical_key), \
@@ -193,18 +214,35 @@ impl<'a> TrackDao<'a> {
     }
 
     /// Writes the fields that are neither file tags nor analysis: colour and library beat grid.
-    /// Kept separate from [`Self::update`] so a folder scan never clears imported data.
+    /// Kept separate from [`Self::update`] so a folder scan never clears imported data. Setting a
+    /// grid also stores its tempo in the BPM column; clearing the grid leaves BPM alone.
     pub fn set_colour_and_grid(
         &self,
         id: i64,
         colour_argb: u32,
         beat_grid: Option<&BeatGridModel>,
     ) -> Result<()> {
-        let grid = beat_grid.map(format_grid);
+        let grid_model = beat_grid.filter(|g| g.is_valid());
+        let grid = grid_model.map(format_grid);
+        let bpm = grid_model.and_then(grid_bpm);
         self.run_checked(
-            "UPDATE tracks SET colour_argb=?2, beat_grid=?3 WHERE id=?1;",
-            params![id, i64::from(colour_argb), grid],
+            "UPDATE tracks SET colour_argb=?2, beat_grid=?3, \
+             bpm=CASE WHEN ?3 IS NULL THEN bpm ELSE ?4 END WHERE id=?1;",
+            params![id, i64::from(colour_argb), grid, bpm],
         )
+    }
+
+    fn stored_grid_bpm(&self, id: i64) -> Result<Option<f64>> {
+        let grid = self.db.query_optional(
+            "SELECT beat_grid FROM tracks WHERE id = ?1;",
+            params![id],
+            |row| row.get::<_, Option<String>>(0),
+        )?;
+        Ok(grid
+            .flatten()
+            .as_deref()
+            .and_then(parse_grid)
+            .and_then(|grid| grid_bpm(&grid)))
     }
 
     /// Records one play: appends a `play_history` row and bumps the play count and last-played

@@ -4,7 +4,7 @@
 //! phase decorates them. Imported grids are marked manual so re-analysis leaves them alone.
 
 use crate::import_cues::ASSUMED_SAMPLE_RATE;
-use crate::import_fields::plausible_bpm;
+use crate::import_fields::{plausible_bpm, plausible_grid_seconds};
 use crate::import_model::{ImportedBeatGrid, ImportedBeatMarker};
 use om_analysis::{BeatGridModel, TempoMarker};
 
@@ -20,7 +20,7 @@ pub fn build_beat_grid(grid: &ImportedBeatGrid, sample_rate: f64) -> Option<Beat
     let mut markers: Vec<&ImportedBeatMarker> = grid
         .markers
         .iter()
-        .filter(|m| plausible_bpm(m.bpm).is_some() && m.start_sec.is_finite() && m.start_sec >= 0.0)
+        .filter(|m| plausible_bpm(m.bpm).is_some() && plausible_grid_seconds(m.start_sec).is_some())
         .collect();
     markers.sort_by(|a, b| a.start_sec.total_cmp(&b.start_sec));
     markers.dedup_by(|a, b| a.start_sec == b.start_sec);
@@ -118,7 +118,7 @@ mod tests {
         let grid = ImportedBeatGrid {
             beats_per_bar: 0,
             markers: vec![
-                marker(-1.0, 120.0, None),
+                marker(-1e9, 120.0, None),
                 marker(f64::NAN, 120.0, None),
                 marker(1.0, 0.0, None),
                 marker(0.0, 128.0, None),

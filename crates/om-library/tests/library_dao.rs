@@ -129,7 +129,11 @@ mod library_tracks {
         t.bpm = None;
         lib.tracks().update(&t).expect("update");
         assert_eq!(lib.tracks().find_by_id(id).unwrap().unwrap().title, "New");
-        assert!(lib.tracks().find_by_id(id).unwrap().unwrap().bpm.is_none());
+        assert_eq!(
+            lib.tracks().find_by_id(id).unwrap().unwrap().bpm,
+            Some(124.0),
+            "a kept stored grid supplies BPM"
+        );
 
         lib.tracks()
             .set_analysis(id, 128.0, "C", "8B")
@@ -139,7 +143,11 @@ mod library_tracks {
             .record_play(id, None, 9999)
             .expect("record_play");
         let got = lib.tracks().find_by_id(id).unwrap().unwrap();
-        assert_eq!(got.bpm.unwrap(), 128.0);
+        assert_eq!(
+            got.bpm.unwrap(),
+            124.0,
+            "stored grid wins over analysis BPM"
+        );
         assert_eq!(got.camelot, "8B");
         assert_eq!(got.rating, 5);
         assert_eq!(got.play_count, 4);
@@ -155,7 +163,66 @@ mod library_tracks {
         let got = lib.tracks().find_by_id(id).unwrap().unwrap();
         assert_eq!(got.colour_argb, 0xff00_ff00);
         assert_eq!(got.beat_grid, Some(replaced));
+        assert_eq!(got.bpm, Some(126.0));
+
+        let invalid = BeatGridModel::default();
+        lib.tracks()
+            .set_colour_and_grid(id, 0xff00_ff00, Some(&invalid))
+            .unwrap();
+        let got = lib.tracks().find_by_id(id).unwrap().unwrap();
+        assert!(got.beat_grid.is_none(), "invalid grid is not stored");
+        assert_eq!(got.bpm, Some(126.0), "clearing a grid keeps BPM");
         assert!(lib.tracks().set_colour_and_grid(id + 100, 0, None).is_err());
+    }
+
+    #[test]
+    fn upsert_without_a_grid_keeps_stored_grid_bpm_and_colour() {
+        let lib = memory_library();
+        let id = add_track(&lib, "/m/a.wav");
+        let mut incoming = TrackRecord {
+            path: "/m/a.wav".into(),
+            title: "Retagged".into(),
+            bpm: None,
+            colour_argb: 0,
+            beat_grid: None,
+            ..Default::default()
+        };
+        assert_eq!(lib.tracks().upsert_by_path(&incoming).unwrap(), id);
+        let got = lib.tracks().find_by_id(id).unwrap().unwrap();
+        assert_eq!(got.bpm, Some(124.0));
+        assert_eq!(got.colour_argb, 0xffff_007f);
+        assert!(got.beat_grid.is_some());
+
+        incoming.bpm = Some(90.0);
+        lib.tracks().upsert_by_path(&incoming).unwrap();
+        let got = lib.tracks().find_by_id(id).unwrap().unwrap();
+        assert_eq!(got.bpm, Some(124.0), "stored grid still wins");
+    }
+
+    #[test]
+    fn update_analysis_ignores_bpm_when_a_grid_is_stored() {
+        let lib = memory_library();
+        let id = add_track(&lib, "/m/a.wav");
+        lib.tracks()
+            .update_analysis(id, Some(128.0), None)
+            .expect("update_analysis");
+        let got = lib.tracks().find_by_id(id).unwrap().unwrap();
+        assert_eq!(got.bpm, Some(124.0));
+
+        let plain = lib
+            .tracks()
+            .insert(&TrackRecord {
+                path: "/m/plain.wav".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        lib.tracks()
+            .update_analysis(plain, Some(128.0), None)
+            .unwrap();
+        assert_eq!(
+            lib.tracks().find_by_id(plain).unwrap().unwrap().bpm,
+            Some(128.0)
+        );
     }
 
     #[test]

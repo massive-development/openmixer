@@ -9,6 +9,10 @@ use std::sync::Arc;
 /// Version written to and required from the JSON form.
 const FORMAT_VERSION: f64 = 1.0;
 
+/// Range accepted for a grid tempo, inclusive at both ends. Shared with import validation.
+pub const MIN_GRID_BPM: f64 = 10.0;
+pub const MAX_GRID_BPM: f64 = 1000.0;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TempoMarker {
     pub frame: f64,
@@ -17,7 +21,7 @@ pub struct TempoMarker {
 }
 
 fn valid_bpm(bpm: f64) -> bool {
-    bpm.is_finite() && bpm > 1.0 && bpm < 1000.0
+    bpm.is_finite() && (MIN_GRID_BPM..=MAX_GRID_BPM).contains(&bpm)
 }
 
 /// Value type; not thread-safe in the sense that edits need `&mut`. Copy it, or hand an

@@ -103,7 +103,7 @@ fn beatgrid(markers: &[(f32, u32)]) -> Vec<u8> {
 /// The markers every container test uses: cue at 1.5 s, unnamed cue at 0, loop from 2 s to 4 s.
 fn sample_markers() -> Vec<u8> {
     markers2(&[
-        entry("COLOR", &[0, 0x99, 0xff, 0x99]),
+        entry("COLOR", &[0, 0x12, 0x34, 0x56]),
         cue(0, 1500, [0xcc, 0, 0], "Drop \u{e4}\u{df}"),
         cue(3, 0, [0, 0xcc, 0], ""),
         saved_loop(1, 2000, 4000, "Break"),
@@ -271,7 +271,7 @@ fn assert_sample_markers(lib: &Library, path: &Path, rate: i64) {
         (1, rate * 2, rate * 4)
     );
     assert_eq!((l.colour_argb, l.label.as_str()), (0xff27_aae1, "Break"));
-    assert_eq!(stored(lib, path).colour_argb, 0xff99_ff99, "{path:?}");
+    assert_eq!(stored(lib, path).colour_argb, 0xff12_3456, "{path:?}");
 }
 
 // ---- Tracks ----
@@ -438,7 +438,7 @@ fn beatgrid_tag_imports_from_id3_and_flac() {
     assert_eq!(report.errors, 0, "{report:?}");
     for (name, rate) in [("a.mp3", OTHER_RATE as f64), ("b.flac", OTHER_RATE as f64)] {
         let track = stored(&lib, &drive.music(name));
-        assert_eq!(track.colour_argb, 0xff99_ff99, "{name}");
+        assert_eq!(track.colour_argb, 0xff12_3456, "{name}");
         let built = track.beat_grid.expect("grid");
         assert_eq!(built.markers().len(), 2, "{name}");
         assert!((built.markers()[0].frame - 0.5 * rate).abs() < 0.01);

@@ -20,7 +20,10 @@
 //! A build of SQLite without FTS5 cannot run those triggers, so every insert, update or delete of a
 //! track fails on it. Such a build therefore refuses to open a database that has the triggers
 //! ([`LibraryError::Fts5Required`]), for read-only opens too, rather than failing later on a write.
-//! Use a build with FTS5 (the bundled SQLite has it) for any library a no-FTS5 build might open.
+//! Migration 7 is skipped on a no-FTS5 build, while later migrations that do not need FTS5 still
+//! apply, so a fresh no-FTS5 library has every column and works with LIKE search; opening it again
+//! with an FTS5 build applies the skipped index step. Use a build with FTS5 (the bundled SQLite has
+//! it) for any library a no-FTS5 build might open.
 
 #![forbid(unsafe_code)]
 

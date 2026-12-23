@@ -2,6 +2,11 @@
 
 use om_analysis::BeatGridModel;
 
+/// The BPM a stored grid makes authoritative: its first marker's tempo when the grid is valid.
+pub(crate) fn grid_bpm(grid: &BeatGridModel) -> Option<f64> {
+    (grid.is_valid() && grid.bpm() > 0.0).then(|| grid.bpm())
+}
+
 /// One row of the `tracks` table.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TrackRecord {

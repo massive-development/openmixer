@@ -195,6 +195,22 @@ fn imported_markers_build_a_grid_and_reject_bad_order() {
 }
 
 #[test]
+fn bpm_bounds_are_inclusive_at_ten_and_one_thousand() {
+    assert!(BeatGridModel::constant(10.0, RATE, 0.0, 4).is_valid());
+    assert!(BeatGridModel::constant(1000.0, RATE, 0.0, 4).is_valid());
+    assert!(!BeatGridModel::constant(9.999, RATE, 0.0, 4).is_valid());
+    assert!(!BeatGridModel::constant(1000.001, RATE, 0.0, 4).is_valid());
+    let marker = |bpm| TempoMarker {
+        frame: 0.0,
+        beat: 0.0,
+        bpm,
+    };
+    assert!(BeatGridModel::from_tempo_markers(RATE, 4, vec![marker(1000.0)], false).is_some());
+    assert!(BeatGridModel::from_tempo_markers(RATE, 4, vec![marker(1000.001)], false).is_none());
+    assert!(BeatGridModel::from_tempo_markers(RATE, 4, vec![marker(10.0)], false).is_some());
+}
+
+#[test]
 fn manual_corrections() {
     let mut grid = BeatGridModel::constant(120.0, RATE, 0.0, 4);
     grid.shift(441.0);

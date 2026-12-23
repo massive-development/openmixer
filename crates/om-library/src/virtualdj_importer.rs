@@ -6,7 +6,7 @@ use crate::error::ImportError;
 use crate::file_url::local_path;
 use crate::import_fields::{
     clamp_stars, count, decimal_colour_argb, duration, integer, number, plausible_bpm,
-    plausible_seconds, plausible_year, unix_ms,
+    plausible_grid_seconds, plausible_year, unix_ms,
 };
 use crate::import_model::{
     ImportReport, ImportedBeatGrid, ImportedBeatMarker, ImportedLibrary, ImportedTrack,
@@ -108,7 +108,10 @@ fn fill_infos(infos: &XmlElement, r: &mut TrackRecord) {
 /// Grid anchors are `Poi Type="beatgrid"` points at `Pos` seconds. A point may carry its own
 /// `Bpm`; otherwise the `Scan Bpm` (seconds per beat) applies.
 fn read_grid(song: &XmlElement) -> Option<ImportedBeatGrid> {
-    let scan_bpm = song.child_by_name("Scan").and_then(bpm_of);
+    let scan_bpm = song
+        .child_by_name("Scan")
+        .and_then(bpm_of)
+        .or_else(|| song.child_by_name("Tags").and_then(bpm_of));
     let mut markers = Vec::new();
     for poi in song.children_named("Poi") {
         if poi.string_attribute("Type") != "beatgrid" {
@@ -140,7 +143,7 @@ fn grid_position(poi: &XmlElement) -> Option<f64> {
     if !poi.has_attribute("Pos") {
         return Some(0.0);
     }
-    number(poi, "Pos").and_then(plausible_seconds)
+    number(poi, "Pos").and_then(plausible_grid_seconds)
 }
 
 /// The attribute named `Bpm` is the time in seconds between two beats.
