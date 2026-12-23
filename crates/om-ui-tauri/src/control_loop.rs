@@ -47,6 +47,8 @@ pub(crate) struct ControlLoop {
     pub(crate) instruments: Arc<Instruments>,
     /// OS media controls, when the window enabled them.
     pub(crate) media: Option<MediaSession>,
+    /// The last deck the media controls followed, so Pause then Play resumes it.
+    pub(crate) media_lead: Option<usize>,
 }
 
 impl ControlLoop {
@@ -158,9 +160,10 @@ impl ControlLoop {
         if self.media.is_none() {
             return;
         }
-        let Some(deck) = lead_deck(&self.engine) else {
+        let Some(deck) = lead_deck(&self.engine, self.media_lead) else {
             return;
         };
+        self.media_lead = Some(deck);
         let Some(media) = self.media.as_mut() else {
             return;
         };
@@ -201,12 +204,13 @@ fn published(panel: &LibraryPanel, num_decks: usize) -> Vec<PublishedDeck> {
 }
 
 /// The deck the media keys and now-playing widget follow: the sync leader's, else the first
-/// playing deck, else deck 1.
-fn lead_deck(engine: &DjEngine) -> Option<usize> {
+/// playing deck, else the remembered deck while loaded, else the first loaded deck, else deck A.
+fn lead_deck(engine: &DjEngine, remembered: Option<usize>) -> Option<usize> {
     let decks = engine.num_decks();
     if decks == 0 {
         return None;
     }
+    let loaded = |deck: usize| engine.deck_snapshot(deck).is_some_and(|deck| deck.loaded);
     engine
         .sync()
         .leader()
@@ -214,6 +218,8 @@ fn lead_deck(engine: &DjEngine) -> Option<usize> {
         .or_else(|| {
             (0..decks).find(|&deck| engine.deck_snapshot(deck).is_some_and(|deck| deck.playing))
         })
+        .or_else(|| remembered.filter(|&deck| deck < decks && loaded(deck)))
+        .or_else(|| (0..decks).find(|&deck| loaded(deck)))
         .or(Some(0))
 }
 
@@ -223,12 +229,19 @@ fn apply_media_command(
     deck: usize,
     command: MediaCommand,
 ) {
-    let playing = engine.deck_snapshot(deck).is_some_and(|deck| deck.playing);
+    let Some(state) = engine.deck_snapshot(deck) else {
+        return;
+    };
+    let playing = state.playing;
     let wanted = match command {
         MediaCommand::Play => true,
         MediaCommand::Pause => false,
         MediaCommand::PlayPause => !playing,
     };
+    // Starting an empty deck would mark it playing, block its load and leave it stuck.
+    if wanted && !state.loaded {
+        return;
+    }
     if wanted == playing {
         return;
     }
@@ -260,24 +273,45 @@ mod tests {
             drive_state: None,
             instruments: Arc::new(Instruments::new(None, Vec::new())),
             media: None,
+            media_lead: None,
         }
     }
 
+    fn loaded_engine() -> (
+        Arc<DjEngine>,
+        om_engine::DjEngineAudio,
+        om_testing::fs::TempDir,
+    ) {
+        let dir = om_testing::fs::TempDir::new("om-ui-media-keys");
+        let wav = dir.file("tone.wav");
+        let samples = om_testing::signals::stereo_sine(220.0, 0.3, 44_100.0, 44_100);
+        om_testing::wav::write_float_wav(&wav, 2, 44_100, &samples);
+        let (engine, audio) = DjEngine::new(2);
+        engine.deck(0).load(&wav).unwrap();
+        engine.deck(1).load(&wav).unwrap();
+        (Arc::new(engine), audio, dir)
+    }
+
     #[test]
-    fn the_lead_deck_is_the_sync_leader_then_the_first_playing_then_deck_one() {
-        let engine = DjEngine::new(2).0;
-        assert_eq!(lead_deck(&engine), Some(0));
+    fn the_lead_deck_prefers_the_leader_then_playing_then_a_remembered_loaded_deck() {
+        let (engine, _audio, _dir) = loaded_engine();
+        assert_eq!(lead_deck(&engine, None), Some(0));
+        assert_eq!(
+            lead_deck(&engine, Some(1)),
+            Some(1),
+            "remembered loaded deck"
+        );
         engine.deck(1).set_playing(true);
-        assert_eq!(lead_deck(&engine), Some(1));
+        assert_eq!(lead_deck(&engine, Some(0)), Some(1));
         engine.deck(0).set_playing(true);
-        assert_eq!(lead_deck(&engine), Some(0), "first playing deck");
+        assert_eq!(lead_deck(&engine, Some(1)), Some(0), "first playing deck");
         engine.sync().set_leader(Some(1));
-        assert_eq!(lead_deck(&engine), Some(1), "leader wins");
+        assert_eq!(lead_deck(&engine, Some(0)), Some(1), "leader wins");
     }
 
     #[test]
     fn media_keys_drive_the_lead_deck_through_the_control_ids() {
-        let engine = Arc::new(DjEngine::new(2).0);
+        let (engine, _audio, _dir) = loaded_engine();
         let mut control = control(&engine, None);
         let (session, worker) = MediaSession::split();
         control.media = Some(session);
@@ -315,6 +349,50 @@ mod tests {
         control.step_media(None);
         assert!(!engine.deck(1).is_playing());
         assert!(!worker.requests.try_recv().unwrap().playing);
+    }
+
+    #[test]
+    fn media_play_pause_ignores_an_empty_deck() {
+        let engine = Arc::new(DjEngine::new(2).0);
+        let mut control = control(&engine, None);
+        let (session, worker) = MediaSession::split();
+        control.media = Some(session);
+        control.step_media(None);
+        assert!(!worker.requests.try_recv().unwrap().playing);
+
+        for command in [MediaCommand::PlayPause, MediaCommand::Play] {
+            worker.commands.send(command).unwrap();
+            control.step_media(None);
+            assert!(!engine.deck(0).is_playing(), "an empty deck stays stopped");
+            assert!(matches!(
+                worker.requests.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Empty)
+            ));
+        }
+    }
+
+    #[test]
+    fn pause_then_play_resumes_the_same_lead_deck() {
+        let (engine, _audio, _dir) = loaded_engine();
+        let mut control = control(&engine, None);
+        let (session, worker) = MediaSession::split();
+        control.media = Some(session);
+
+        // Deck B is playing while deck A is loaded too; the widget follows deck B.
+        engine.deck(1).set_playing(true);
+        control.step_media(None);
+        assert!(worker.requests.try_recv().unwrap().playing);
+
+        worker.commands.send(MediaCommand::Pause).unwrap();
+        control.step_media(None);
+        assert!(!engine.deck(1).is_playing());
+        assert!(!worker.requests.try_recv().unwrap().playing);
+
+        worker.commands.send(MediaCommand::PlayPause).unwrap();
+        control.step_media(None);
+        assert!(engine.deck(1).is_playing(), "resumes deck B, not deck A");
+        assert!(!engine.deck(0).is_playing());
+        assert!(worker.requests.try_recv().unwrap().playing);
     }
 
     #[test]

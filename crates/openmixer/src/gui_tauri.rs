@@ -156,6 +156,11 @@ fn hud_of(args: &[String], frames: Frames) -> bool {
     frames.bench_seconds.is_some() || args.iter().any(|a| a == "--debug-panel")
 }
 
+/// Media controls attach only to a plain interactive run, never to smoke, bench or drive runs.
+fn media_keys_enabled(smoke: bool, bench_seconds: Option<u32>, drive: bool) -> bool {
+    !smoke && bench_seconds.is_none() && !drive
+}
+
 /// The bench and frame-cap flags; a bench cannot share a run with `--smoke`.
 fn frames_of(args: &[String], smoke: bool) -> Result<Frames, String> {
     let bench_seconds = int_flag(args, "--ui-bench=", 1, 600)?;
@@ -271,6 +276,11 @@ fn run_window(
         None if window.user_library => Some(user_library(prefs, Arc::clone(&engine), stems)),
         None => None,
     };
+    let media_keys = media_keys_enabled(
+        window.smoke,
+        window.frames.bench_seconds,
+        window.drive.is_some(),
+    );
     let options = RunOptions {
         smoke: window.smoke,
         banner,
@@ -282,7 +292,7 @@ fn run_window(
         sampler_open: scene == Some(DemoScene::Sampler),
         fx_open: scene == Some(DemoScene::Fx),
         stems_tab: scene == Some(DemoScene::Stems),
-        media_keys: !window.smoke,
+        media_keys,
     };
     let router = Arc::clone(&composition.router);
     if scene == Some(DemoScene::Fx) {
@@ -709,6 +719,14 @@ mod tests {
                 fps_cap: 60
             }
         );
+    }
+
+    #[test]
+    fn media_keys_are_off_for_smoke_bench_and_drive_runs() {
+        assert!(media_keys_enabled(false, None, false));
+        assert!(!media_keys_enabled(true, None, false));
+        assert!(!media_keys_enabled(false, Some(5), false));
+        assert!(!media_keys_enabled(false, None, true));
     }
 
     #[test]

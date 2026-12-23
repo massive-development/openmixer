@@ -5,7 +5,8 @@
 //! The OS backend lives on its own thread ([`MEDIA_THREAD`]): creating or calling it can block on
 //! the desktop service, so the control loop only drains queued key commands and hands over the
 //! latest now-playing state over channels. Starting is fail-soft: with no session bus (a container,
-//! `--smoke`, a bare window manager) the worker logs why and the app runs without media keys.
+//! `--smoke`, a bare window manager) the worker logs why and the app runs without media keys; on
+//! Linux a late bus loss or name race after the probe can still panic in souvlaki's service thread.
 
 use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, PlatformConfig};
 #[cfg(windows)]
@@ -25,7 +26,8 @@ pub(crate) enum MediaCommand {
 }
 
 /// The command a media event means, or `None` for the ones a DJ deck has no use for (next and
-/// previous track would load without asking, seeking is the platter's job).
+/// previous track would load without asking, seeking is the platter's job). `souvlaki` advertises
+/// those controls with no API to disable them, so the events arrive and are ignored here.
 pub(crate) fn command_for(event: &MediaControlEvent) -> Option<MediaCommand> {
     match event {
         MediaControlEvent::Play => Some(MediaCommand::Play),
@@ -34,6 +36,13 @@ pub(crate) fn command_for(event: &MediaControlEvent) -> Option<MediaCommand> {
         _ => None,
     }
 }
+
+/// The MPRIS well-known name `souvlaki` requests from `PlatformConfig::dbus_name`.
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+const MPRIS_BUS_NAME: &str = "org.mpris.MediaPlayer2.openmixer";
 
 /// What the OS widget is showing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +55,8 @@ pub(crate) struct NowPlaying {
 /// The control-loop end of the media session: commands from the OS, and the last state sent.
 pub(crate) struct MediaSession {
     commands: Receiver<MediaCommand>,
+    /// States whose OS publish failed, so their dedupe entry is cleared for a retry.
+    failures: Receiver<NowPlaying>,
     /// `None` once the worker has gone (no desktop service, or the app is closing).
     requests: Option<Sender<NowPlaying>>,
     shown: Option<NowPlaying>,
@@ -55,6 +66,7 @@ pub(crate) struct MediaSession {
 pub(crate) struct MediaWorker {
     pub(crate) requests: Receiver<NowPlaying>,
     pub(crate) commands: Sender<MediaCommand>,
+    pub(crate) failures: Sender<NowPlaying>,
 }
 
 impl MediaSession {
@@ -62,15 +74,18 @@ impl MediaSession {
     pub(crate) fn split() -> (Self, MediaWorker) {
         let (command_sender, commands) = mpsc::channel();
         let (requests, request_receiver) = mpsc::channel();
+        let (failures_sender, failures) = mpsc::channel();
         (
             Self {
                 commands,
+                failures,
                 requests: Some(requests),
                 shown: None,
             },
             MediaWorker {
                 requests: request_receiver,
                 commands: command_sender,
+                failures: failures_sender,
             },
         )
     }
@@ -80,8 +95,14 @@ impl MediaSession {
         self.commands.try_iter().collect()
     }
 
-    /// Tells the OS widget what is loaded and whether it plays. Sends only on a change.
+    /// Tells the OS widget what is loaded and whether it plays. Sends only on a change; a failed
+    /// publish clears its dedupe entry so the next tick tries again.
     pub(crate) fn publish(&mut self, title: &str, artist: &str, playing: bool) {
+        while let Ok(failed) = self.failures.try_recv() {
+            if self.shown.as_ref() == Some(&failed) {
+                self.shown = None;
+            }
+        }
         let unchanged = self.shown.as_ref().is_some_and(|shown| {
             shown.title == title && shown.artist == artist && shown.playing == playing
         });
@@ -129,13 +150,13 @@ impl MediaWorker {
                 return;
             }
         };
-        serve(SouvlakiBackend { controls }, self.requests);
+        serve(SouvlakiBackend { controls }, self.requests, self.failures);
     }
 }
 
 /// The one platform call the worker makes; hidden behind a trait so tests can record it.
 trait Backend: Send {
-    fn publish(&mut self, now: &NowPlaying);
+    fn publish(&mut self, now: &NowPlaying) -> Result<(), String>;
 }
 
 struct SouvlakiBackend {
@@ -143,39 +164,70 @@ struct SouvlakiBackend {
 }
 
 impl Backend for SouvlakiBackend {
-    fn publish(&mut self, now: &NowPlaying) {
-        let metadata = MediaMetadata {
-            title: (!now.title.is_empty()).then_some(now.title.as_str()),
-            artist: (!now.artist.is_empty()).then_some(now.artist.as_str()),
-            ..MediaMetadata::default()
-        };
+    fn publish(&mut self, now: &NowPlaying) -> Result<(), String> {
+        let metadata = metadata_for(now, cfg!(windows));
         let playback = if now.playing {
             MediaPlayback::Playing { progress: None }
         } else {
             MediaPlayback::Paused { progress: None }
         };
-        // A failure here costs a stale widget, not the show.
+        let mut failure = None;
         if let Err(error) = self.controls.set_metadata(metadata) {
             tracing::debug!(%error, "media metadata not updated");
+            failure = Some(format!("metadata: {error}"));
         }
         if let Err(error) = self.controls.set_playback(playback) {
             tracing::debug!(%error, "media playback not updated");
+            if failure.is_none() {
+                failure = Some(format!("playback: {error}"));
+            }
         }
+        failure.map_or(Ok(()), Err)
+    }
+}
+
+/// The metadata to hand `souvlaki`. Windows leaves an omitted title or artist unchanged, so an
+/// empty value must be sent as `Some("")` there to clear the previous track.
+fn metadata_for(now: &NowPlaying, clear_empty: bool) -> MediaMetadata<'_> {
+    let title = (!now.title.is_empty() || clear_empty).then_some(now.title.as_str());
+    let artist = (!now.artist.is_empty() || clear_empty).then_some(now.artist.as_str());
+    MediaMetadata {
+        title,
+        artist,
+        ..MediaMetadata::default()
     }
 }
 
 /// Applies only the latest queued state, so a slow desktop service never replays stale tracks.
-fn serve<B: Backend>(mut backend: B, requests: Receiver<NowPlaying>) {
+fn serve<B: Backend>(mut backend: B, requests: Receiver<NowPlaying>, failures: Sender<NowPlaying>) {
+    let mut was_failing = false;
     while let Ok(mut now) = requests.recv() {
         while let Ok(newer) = requests.try_recv() {
             now = newer;
         }
-        backend.publish(&now);
+        match backend.publish(&now) {
+            Ok(()) => {
+                if was_failing {
+                    tracing::info!("media controls recovered");
+                    was_failing = false;
+                }
+            }
+            Err(error) => {
+                if was_failing {
+                    tracing::debug!(%error, "media controls still unavailable");
+                } else {
+                    tracing::warn!(%error, "media controls not updated; retrying");
+                    was_failing = true;
+                }
+                // The control loop clears its dedupe entry for this state and retries it.
+                let _ = failures.send(now);
+            }
+        }
     }
 }
 
 fn attach(hwnd: Option<usize>, commands: Sender<MediaCommand>) -> Result<MediaControls, String> {
-    session_bus_ready()?;
+    media_service_ready()?;
     let config = platform_config(hwnd)?;
     let mut controls = MediaControls::new(config).map_err(|error| format!("{error:?}"))?;
     controls
@@ -207,23 +259,40 @@ fn platform_config(hwnd: Option<usize>) -> Result<PlatformConfig<'static>, Strin
     })
 }
 
-/// `souvlaki`'s zbus backend panics inside its own service thread when the session bus cannot be
-/// reached; probe it here so headless runs and Xvfb fail softly instead.
+/// The Linux media service must exist and have no other `org.mpris.MediaPlayer2.openmixer` owner.
+/// `souvlaki`'s zbus backend panics inside its own service thread on either failure, so probe both
+/// before attaching. A name race or bus loss after the probe can still hit that upstream panic.
 #[cfg(all(
     unix,
     not(any(target_os = "macos", target_os = "ios", target_os = "android"))
 ))]
-fn session_bus_ready() -> Result<(), String> {
-    zbus::blocking::Connection::session()
-        .map(drop)
-        .map_err(|error| format!("no session bus: {error}"))
+fn media_service_ready() -> Result<(), String> {
+    let connection = zbus::blocking::Connection::session()
+        .map_err(|error| format!("no session bus: {error}"))?;
+    let reply = connection
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "NameHasOwner",
+            &MPRIS_BUS_NAME,
+        )
+        .map_err(|error| format!("could not check {MPRIS_BUS_NAME}: {error}"))?;
+    let owned: bool = reply
+        .body()
+        .deserialize()
+        .map_err(|error| format!("bad {MPRIS_BUS_NAME} owner reply: {error}"))?;
+    if owned {
+        return Err(format!("{MPRIS_BUS_NAME} is already owned"));
+    }
+    Ok(())
 }
 
 #[cfg(not(all(
     unix,
     not(any(target_os = "macos", target_os = "ios", target_os = "android"))
 )))]
-fn session_bus_ready() -> Result<(), String> {
+fn media_service_ready() -> Result<(), String> {
     Ok(())
 }
 
@@ -255,8 +324,23 @@ mod tests {
     struct Recorded(Arc<Mutex<Vec<NowPlaying>>>);
 
     impl Backend for Recorded {
-        fn publish(&mut self, now: &NowPlaying) {
+        fn publish(&mut self, now: &NowPlaying) -> Result<(), String> {
             self.0.lock().unwrap().push(now.clone());
+            Ok(())
+        }
+    }
+
+    struct FailOnce(Arc<Mutex<usize>>);
+
+    impl Backend for FailOnce {
+        fn publish(&mut self, _now: &NowPlaying) -> Result<(), String> {
+            let mut calls = self.0.lock().unwrap();
+            *calls += 1;
+            if *calls == 1 {
+                Err("busy".to_owned())
+            } else {
+                Ok(())
+            }
         }
     }
 
@@ -298,7 +382,11 @@ mod tests {
         session.publish("Second", "Artist", true);
         drop(session);
         let seen = Arc::new(Mutex::new(Vec::new()));
-        serve(Recorded(Arc::clone(&seen)), worker.requests);
+        serve(
+            Recorded(Arc::clone(&seen)),
+            worker.requests,
+            worker.failures,
+        );
         assert_eq!(
             *seen.lock().unwrap(),
             vec![NowPlaying {
@@ -307,6 +395,79 @@ mod tests {
                 playing: true,
             }]
         );
+    }
+
+    #[test]
+    fn empty_metadata_is_cleared_with_empty_strings_on_windows() {
+        let empty = NowPlaying {
+            title: String::new(),
+            artist: String::new(),
+            playing: false,
+        };
+        let generic = metadata_for(&empty, false);
+        assert_eq!((generic.title, generic.artist), (None, None));
+        let windows = metadata_for(&empty, true);
+        assert_eq!(
+            (windows.title, windows.artist),
+            (Some(""), Some("")),
+            "Windows leaves omitted fields unchanged"
+        );
+        let full = NowPlaying {
+            title: "Title".to_owned(),
+            artist: "Artist".to_owned(),
+            playing: true,
+        };
+        let windows = metadata_for(&full, true);
+        assert_eq!(
+            (windows.title, windows.artist),
+            (Some("Title"), Some("Artist"))
+        );
+    }
+
+    #[test]
+    fn a_failed_publish_clears_dedupe_and_is_retried() {
+        let (mut session, worker) = MediaSession::split();
+        session.publish("Title", "Artist", true);
+        let expected = NowPlaying {
+            title: "Title".to_owned(),
+            artist: "Artist".to_owned(),
+            playing: true,
+        };
+        assert_eq!(worker.requests.try_recv().unwrap(), expected);
+
+        worker.failures.send(expected.clone()).unwrap();
+        session.publish("Title", "Artist", true);
+        assert_eq!(worker.requests.try_recv().unwrap(), expected);
+
+        worker
+            .failures
+            .send(NowPlaying {
+                title: "Old".to_owned(),
+                ..expected
+            })
+            .unwrap();
+        session.publish("Title", "Artist", true);
+        assert!(matches!(
+            worker.requests.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+    }
+
+    #[test]
+    fn the_worker_reports_a_publish_failure_for_retry() {
+        let (requests_tx, requests) = std::sync::mpsc::channel();
+        let (failures, failures_rx) = std::sync::mpsc::channel();
+        let state = NowPlaying {
+            title: "Title".to_owned(),
+            artist: "Artist".to_owned(),
+            playing: true,
+        };
+        requests_tx.send(state.clone()).unwrap();
+        drop(requests_tx);
+        let calls = Arc::new(Mutex::new(0));
+        serve(FailOnce(Arc::clone(&calls)), requests, failures);
+        assert_eq!(*calls.lock().unwrap(), 1);
+        assert_eq!(failures_rx.try_recv().unwrap(), state);
     }
 
     #[test]
@@ -328,8 +489,12 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    ))]
     fn a_worker_without_a_session_bus_exits_without_panicking() {
-        if session_bus_ready().is_ok() {
+        if zbus::blocking::Connection::session().is_ok() {
             return; // a desktop session bus is present; the no-service path cannot be checked here
         }
         let (session, worker) = MediaSession::split();

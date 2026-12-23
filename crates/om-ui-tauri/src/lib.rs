@@ -123,7 +123,8 @@ pub struct RunOptions {
     pub fx_open: bool,
     /// Start deck A on its stems tab (`--demo-scene=stems`).
     pub stems_tab: bool,
-    /// Registers with the OS media controls (media keys, now-playing). Off for `--smoke`.
+    /// Registers with the OS media controls (media keys, now-playing). Off for `--smoke`, bench
+    /// and drive runs.
     pub media_keys: bool,
 }
 
@@ -341,6 +342,7 @@ impl Shared {
             drive_state,
             instruments: Arc::clone(&self.instruments),
             media,
+            media_lead: None,
         };
         let handle = app.handle().clone();
         let emit = move |change: DeckChanged| {
