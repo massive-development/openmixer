@@ -1,8 +1,9 @@
 //! The control thread (`om-ui-control`): builds the library hub when there is one (the services,
 //! the track loader and the browser's [`LibraryPanel`]), then at 30 Hz runs the library calls and
 //! the loads the front end queued, ticks the panel (which pumps the library and the track loader),
-//! publishes what the decks show and reports the decks that changed and the loads that failed; in
-//! a `--ui-drive-out` run it also rewrites the engine's state file every third tick (10 Hz). The
+//! publishes what the decks show and reports the decks that changed and the loads that failed; it
+//! also announces a stopped recording and an emptied stem queue through [`crate::notifications`];
+//! in a `--ui-drive-out` run it rewrites the engine's state file every third tick (10 Hz). The
 //! hub is not `Send`, so it lives on this thread alone; nothing here runs on the audio thread or
 //! waits on a plugin.
 
@@ -11,6 +12,7 @@ use crate::drive::{drive_state, write_json_atomic};
 use crate::header::{TickSetup, Ticker};
 use crate::instruments::{InstrumentEvent, Instruments, Reported};
 use crate::library::LibraryQueue;
+use crate::notifications::{recording_notice, FinishedWatcher, Notifier};
 use crate::pacer::Pacer;
 use om_engine::DjEngine;
 use om_ui::library::hub::{LibraryHub, LibraryPanel};
@@ -41,6 +43,8 @@ pub(crate) struct ControlLoop {
     pub(crate) drive_state: Option<PathBuf>,
     /// The sampler and stems the front end drives; reported through `instrument`.
     pub(crate) instruments: Arc<Instruments>,
+    /// Desktop notifications for a stopped recording and an emptied stem queue; disabled in checks.
+    pub(crate) notifier: Notifier,
 }
 
 impl ControlLoop {
@@ -71,12 +75,14 @@ impl ControlLoop {
             .map(|(panel, setup)| setup(panel.hub()));
         let started = Instant::now();
         let mut pacer = Pacer::new(CONTROL_HZ);
+        let mut watcher = FinishedWatcher::default();
         let mut ticks: u64 = 0;
         while !self.stop.load(Ordering::Acquire) {
             let now = started.elapsed().as_secs_f64();
             let (failures, changes) = self.step(panel.as_mut(), ticker.as_mut(), now);
             failures.into_iter().for_each(&failed);
             changes.into_iter().for_each(&emit);
+            self.report_finished(panel.as_ref(), &mut watcher);
             let events = self.instruments.tick(panel.as_mut(), &mut reported);
             events.into_iter().for_each(&instrument);
             if ticks.is_multiple_of(STATE_EVERY) {
@@ -111,6 +117,21 @@ impl ControlLoop {
         }
         let shown = published(panel, self.engine.num_decks());
         (failures, self.decks.publish(&self.engine, shown))
+    }
+
+    // A recording that stopped or a stem queue that emptied is announced once, off this thread.
+    fn report_finished(&self, panel: Option<&LibraryPanel>, watcher: &mut FinishedWatcher) {
+        if watcher.recording_stopped(&self.engine.recorder().snapshot()) {
+            let status = self.engine.recorder().status();
+            self.notifier.notify(recording_notice(&status));
+        }
+        let finished = panel
+            .map(LibraryPanel::take_finished_stems)
+            .unwrap_or_default();
+        let in_flight = panel.map_or(0, LibraryPanel::stems_in_flight);
+        if let Some(notice) = watcher.stems_finished(in_flight, finished) {
+            self.notifier.notify(notice);
+        }
     }
 
     // A file the front end chose goes into the library first (so it is analysed like any track),
@@ -185,6 +206,7 @@ mod tests {
             stop: Arc::new(AtomicBool::new(false)),
             drive_state: None,
             instruments: Arc::new(Instruments::new(None, Vec::new())),
+            notifier: Notifier::disabled(),
         }
     }
 
@@ -218,6 +240,54 @@ mod tests {
             }
         );
         assert_eq!(thread.as_deref(), Some(CONTROL_THREAD));
+    }
+
+    #[test]
+    fn a_stopped_recording_sends_one_notification_from_the_control_thread() {
+        struct Capture(Arc<Mutex<Vec<crate::notifications::Notice>>>);
+        impl crate::notifications::NotificationBackend for Capture {
+            fn show(&self, notice: &crate::notifications::Notice) -> Result<(), String> {
+                self.0.lock().unwrap().push(notice.clone());
+                Ok(())
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!("om-ui-control-notify-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (engine, mut audio) = DjEngine::new(2);
+        om_engine::AudioCallback::prepare(&mut audio, 48_000.0, 256);
+        let engine = Arc::new(engine);
+        let settings = om_engine::RecordSettings::new(dir.join("rec"));
+        engine.recorder().start(&settings).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let notifier = Notifier::with_backend(Box::new(Capture(Arc::clone(&seen))));
+        let drive = dir.join("drive.json.state");
+        let mut control = control(&engine, None);
+        control.notifier = notifier;
+        control.drive_state = Some(drive.clone());
+        let stop = Arc::clone(&control.stop);
+        let handle = control.spawn(|_| {}, |_| {}, |_| {}).unwrap();
+        assert!(wait_until(
+            Duration::from_secs(5),
+            Duration::from_millis(2),
+            || drive.exists()
+        ));
+        assert!(engine.recorder().stop().is_ok());
+        assert!(wait_until(
+            Duration::from_secs(5),
+            Duration::from_millis(2),
+            || !seen.lock().unwrap().is_empty()
+        ));
+        std::thread::sleep(Duration::from_millis(100));
+        stop.store(true, Ordering::Release);
+        handle.join().unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].title, "Recording saved");
+        assert!(seen[0].body.contains("rec"));
+        drop(seen);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
