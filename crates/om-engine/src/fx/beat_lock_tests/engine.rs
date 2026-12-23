@@ -2,8 +2,10 @@
 //! right channel is constant and its left one is a ramp, so left over right names the source frame
 //! heard at each output sample, whatever the gate does to both.
 
-use super::{GateWatch, TwoTempoGrid};
+use super::{opening_distances, GateWatch, TwoTempoGrid};
 use crate::callback::AudioCallback;
+use crate::deck::tests::pump_until_buffered;
+use crate::deck::{Deck, DeckAudio, Heard};
 use crate::dj_engine::{DjEngine, DjEngineAudio};
 use crate::grid::{BeatGrid, FixedTempoGrid};
 use crate::quantizer::Loop;
@@ -241,68 +243,196 @@ fn the_master_rack_follows_the_leader_when_it_changes() {
     );
 }
 
+/// A new track without a grid, at another speed: following on would show the old grid's beats at
+/// the new speed, running free keeps the last tempo.
+#[test]
+fn a_deck_that_loses_its_grid_no_longer_drives_its_racks() {
+    for rack in ["ch0", "master"] {
+        let mut decks = Decks::new(44_100.0, 512, fixed(120.0, 0));
+        decks.enable(rack, "gate", 1.0);
+        decks.engine.deck(0).play();
+        decks.run(30_000, |_, _| {});
+        decks.engine.set_grid(0, None);
+        decks.engine.deck(0).set_rate(1.2);
+        // One control tick to take the change up.
+        decks.run(4_096, |_, _| {});
+        let mut levels = Vec::new();
+        decks.run(150_000, |_, r| levels.push(r / LEVEL));
+        let periods = opening_distances(&levels);
+        assert!(periods.len() >= 4, "{rack}: {periods:?}");
+        assert!(
+            periods.iter().all(|p| p.abs_diff(22_050) <= 2),
+            "{rack}: {periods:?}"
+        );
+    }
+}
+
+/// The loop leads back over the tempo change and is not a whole number of cycles, so the gate has
+/// to find its place again at every wrap, before the next control tick.
+#[test]
+fn a_loop_back_over_a_tempo_change_is_on_the_beat_from_the_wrap() {
+    let grid = Arc::new(TwoTempoGrid {
+        first: FixedTempoGrid::new(120.0, FILE_RATE, 0),
+        second_bpm: 150.0,
+        change: 130_000,
+    });
+    let mut decks = Decks::new(44_100.0, 512, grid.clone());
+    decks.enable("ch0", "gate", 1.0);
+    decks.engine.deck(0).seek(110_250);
+    // Beat 5 to beat 6.6.
+    assert!(decks.engine.deck(0).set_loop(Loop {
+        start: 110_250,
+        end: 142_424
+    }));
+    decks.settle();
+    assert!(wait_until(Duration::from_secs(10), DEFAULT_POLL, || {
+        decks.engine.deck(0).is_loop_prefetched()
+    }));
+    decks.engine.deck(0).play();
+    let watch = decks.watch(400_000, grid.as_ref(), GateWatch::new(1.0, 120.0, 2048));
+    assert!(watch.openings > 20, "{} openings", watch.openings);
+    assert!(watch.worst_ms < 0.1, "{} ms", watch.worst_ms);
+    assert_eq!(watch.wrong, 0);
+}
+
+const BEAT: usize = 22_050;
+const BURST: usize = 2_205;
+
+/// A key-locked deck, playing a track with a short tone on every beat.
+struct Bursts {
+    deck: Deck,
+    audio: DeckAudio,
+    /// Energy and energy-weighted frame of the burst nearest each beat.
+    heard: [(f64, f64); 24],
+    _dir: TempDir,
+}
+
+impl Bursts {
+    fn new(device_rate: f64) -> Self {
+        let dir = TempDir::new("om_engine");
+        let path = dir.file("bursts.wav");
+        let samples: Vec<f32> = (0..BEAT * 24)
+            .flat_map(|n| {
+                let t = n % BEAT;
+                let v = if t < BURST {
+                    0.8 * (t as f32 * 0.3).sin()
+                } else {
+                    0.0
+                };
+                [v, v]
+            })
+            .collect();
+        write_float_wav(&path, 2, FILE_RATE as u32, &samples);
+        let (deck, mut audio) = Deck::new(1 << 16);
+        audio.prepare(device_rate, 256);
+        deck.load(&path).expect("fixture loads");
+        assert!(pump_until_buffered(&deck, &mut audio, 8192, 0));
+        deck.set_keylock(true);
+        deck.play();
+        Self {
+            deck,
+            audio,
+            heard: Default::default(),
+            _dir: dir,
+        }
+    }
+
+    /// Renders one block and returns what the deck says it played.
+    fn step(&mut self) -> Heard {
+        let (mut l, mut r) = ([0.0_f32; 256], [0.0_f32; 256]);
+        assert!(wait_until(Duration::from_secs(10), DEFAULT_POLL, || {
+            self.deck.buffered_frames() >= 4096
+        }));
+        self.audio.render_stereo(&mut l, &mut r);
+        let heard = self.deck.clock().heard().expect("the deck is playing");
+        for (i, v) in l.iter().enumerate() {
+            let frame = heard.frame - (255 - i) as f64 * heard.step;
+            let beat = ((frame - BURST as f64 / 2.0) / BEAT as f64)
+                .round()
+                .max(0.0);
+            let energy = f64::from(v * v);
+            let burst = &mut self.heard[beat as usize];
+            burst.0 += energy;
+            burst.1 += energy * (frame - beat * BEAT as f64);
+        }
+        heard
+    }
+
+    /// How far, in ms, the centre of a beat's burst was heard from where it is in the track.
+    fn error_ms(&self, beat: usize) -> f64 {
+        let (energy, moment) = self.heard[beat];
+        (moment / energy - BURST as f64 / 2.0) / FILE_RATE * 1000.0
+    }
+}
+
 /// Key-lock: bursts one beat apart must be heard where the deck says those beats are. The stretcher
 /// smears an onset but not a burst's centre of energy, so the centres are compared.
 #[test]
 fn the_key_locked_deck_reports_the_frame_being_heard() {
-    let dir = TempDir::new("om_engine");
-    let path = dir.file("bursts.wav");
-    const BEAT: usize = 22_050;
-    const BURST: usize = 2_205;
-    let samples: Vec<f32> = (0..BEAT * 24)
-        .flat_map(|n| {
-            let t = n % BEAT;
-            let v = if t < BURST {
-                0.8 * (t as f32 * 0.3).sin()
-            } else {
-                0.0
-            };
-            [v, v]
-        })
-        .collect();
-    write_float_wav(&path, 2, FILE_RATE as u32, &samples);
     for (rate, bend, device) in RATES {
-        let (deck, mut audio) = crate::deck::Deck::new(1 << 16);
-        audio.prepare(device, 256);
-        deck.load(&path).expect("fixture loads");
-        assert!(crate::deck::tests::pump_until_buffered(
-            &deck, &mut audio, 8192, 0
-        ));
-        deck.set_keylock(true);
-        deck.play();
-        let (mut l, mut r) = ([0.0_f32; 256], [0.0_f32; 256]);
-        // Energy and energy-weighted frame of the burst nearest each beat.
-        let mut bursts = [(0.0_f64, 0.0_f64); 24];
+        let mut bursts = Bursts::new(device);
         for block in 0..1100 {
-            assert!(wait_until(Duration::from_secs(10), DEFAULT_POLL, || {
-                deck.buffered_frames() >= 4096
-            }));
-            deck.set_rate(rate + bend * (f64::from(block) * 0.03).sin());
-            audio.render_stereo(&mut l, &mut r);
-            let heard = deck.clock().heard().expect("the deck is playing");
-            for (i, v) in l.iter().enumerate() {
-                let frame = heard.frame - (255 - i) as f64 * heard.step;
-                let beat = ((frame - BURST as f64 / 2.0) / BEAT as f64)
-                    .round()
-                    .max(0.0);
-                let energy = f64::from(v * v);
-                let burst = &mut bursts[beat as usize];
-                burst.0 += energy;
-                burst.1 += energy * (frame - beat * BEAT as f64);
-            }
+            let swing = bend * (f64::from(block) * 0.03).sin();
+            bursts.deck.set_rate(rate + swing);
+            bursts.step();
         }
         // Skips the first beats (priming) and the last, which may be cut off.
-        let done = bursts.iter().take_while(|b| b.0 > 0.0).count() - 1;
-        let errors = bursts[2..done]
-            .iter()
-            .map(|(energy, moment)| (moment / energy - BURST as f64 / 2.0) / FILE_RATE * 1000.0);
-        let errors: Vec<f64> = errors.collect();
+        let done = bursts.heard.iter().take_while(|b| b.0 > 0.0).count() - 1;
+        let errors: Vec<f64> = (2..done).map(|beat| bursts.error_ms(beat)).collect();
         println!("key-lock at rate {rate} +- {bend}, device {device}: off by {errors:.2?} ms");
         assert!(errors.len() >= 3);
         assert!(
             errors.iter().all(|ms| ms.abs() < 5.0),
             "rate {rate}: {errors:?}"
         );
+    }
+}
+
+/// The stretcher works in hops, so what it holds jumps about from block to block. The sound does
+/// not, and a gate edge must not flutter.
+#[test]
+fn the_key_locked_position_advances_steadily() {
+    for rate in [0.9, 1.25, 1.6] {
+        let mut bursts = Bursts::new(FILE_RATE);
+        bursts.deck.set_rate(rate);
+        // Priming, and the first measure to settle.
+        let mut last = (0..200).map(|_| bursts.step().frame).last();
+        let mut worst = 0.0_f64;
+        for _ in 0..600 {
+            let frame = bursts.step().frame;
+            let advance = frame - last.replace(frame).unwrap_or(frame);
+            worst = worst.max((advance - 256.0 * rate).abs());
+        }
+        let ms = worst / FILE_RATE * 1000.0;
+        println!("key-lock at rate {rate}: a block is up to {ms:.3} ms long or short");
+        assert!(ms < 0.5, "rate {rate}: {ms} ms");
+    }
+}
+
+/// While the stretcher already takes in the loop's start, its end is still being heard.
+#[test]
+fn a_key_locked_loop_reports_frames_inside_the_loop() {
+    let (start, end) = (40_000, 73_075); // a beat and a half, around the bursts of beats 2 and 3
+    let mut bursts = Bursts::new(FILE_RATE);
+    assert!(bursts.deck.set_loop(Loop { start, end }));
+    assert!(wait_until(Duration::from_secs(10), DEFAULT_POLL, || {
+        bursts.deck.is_loop_prefetched()
+    }));
+    let mut last = bursts.step().frame;
+    while last < start as f64 + 4_096.0 {
+        last = bursts.step().frame;
+    }
+    let mut wraps = 0;
+    for _ in 0..1000 {
+        let frame = bursts.step().frame;
+        assert!((start as f64..end as f64).contains(&frame), "frame {frame}");
+        wraps += usize::from(frame < last);
+        last = frame;
+    }
+    assert!(wraps >= 6, "{wraps} wraps");
+    for beat in [2, 3] {
+        let ms = bursts.error_ms(beat);
+        assert!(ms.abs() < 5.0, "beat {beat}: {ms} ms");
     }
 }
 

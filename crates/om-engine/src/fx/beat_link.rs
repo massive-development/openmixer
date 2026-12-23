@@ -185,9 +185,9 @@ impl BlockBeats {
             beat: segment.beat_at(frame),
             per_sample: segment.beats_per_frame * self.heard.step,
         };
-        let followable = position.beat.is_finite()
-            && position.per_sample.is_finite()
-            && position.per_sample.abs() >= self.min_per_sample;
+        // A broken grid gives a beat that is no number, or a speed that fails the comparison.
+        let followable =
+            position.beat.is_finite() && position.per_sample.abs() >= self.min_per_sample;
         followable.then_some(position)
     }
 }

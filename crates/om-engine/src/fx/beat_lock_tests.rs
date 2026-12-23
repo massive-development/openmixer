@@ -435,19 +435,22 @@ fn gate_is_on_the_grid_from_the_first_block_after_a_seek_time_or_source_change()
 
 /// Runs free for `samples` and returns the distances between openings.
 fn free_periods(rig: &mut Rig, samples: usize) -> Vec<usize> {
-    let (mut at, mut previous, mut rising) = (0, 1.0_f32, false);
+    let mut levels = Vec::with_capacity(samples + rig.block);
+    rig.run(samples, |_| 1.0, |o| levels.push(o.left));
+    opening_distances(&levels)
+}
+
+/// Samples between the openings of a gated constant, 1 when open.
+fn opening_distances(levels: &[f32]) -> Vec<usize> {
+    let (mut previous, mut rising) = (1.0_f32, false);
     let mut openings = Vec::new();
-    rig.run(
-        samples,
-        |_| 1.0,
-        |o| {
-            let up = o.left > previous * 1.001 + 1e-6;
-            if up && !rising && previous < 0.5 {
-                openings.push(at);
-            }
-            (rising, previous, at) = (up, o.left, at + 1);
-        },
-    );
+    for (at, &level) in levels.iter().enumerate() {
+        let up = level > previous * 1.001 + 1e-6;
+        if up && !rising && previous < 0.5 {
+            openings.push(at);
+        }
+        (rising, previous) = (up, level);
+    }
     openings.windows(2).map(|w| w[1] - w[0]).collect()
 }
 
@@ -478,6 +481,25 @@ fn without_a_beat_to_follow_the_gate_runs_on_at_the_last_tempo() {
         rig.decks[0].step = step;
         rig.run(60_000, |_| 1.0, |_| {});
         expect_free(&mut rig, 52_920, &format!("rate {step}"));
+    }
+}
+
+/// Grids can come from outside the engine, so nonsense in one must not stop the effect.
+#[test]
+fn a_grid_of_broken_numbers_leaves_the_gate_running() {
+    for bpm in [f64::NAN, f64::INFINITY, 0.0] {
+        let grid = FixedTempoGrid::new(bpm, SR, 0);
+        let mut rig = Rig::new("gate", 512, vec![Some(Box::new(grid))]);
+        rig.rack.set_tempo(120.0);
+        rig.set("time", 1.0);
+        // The rack clamps a tempo of 0 to 50 BPM.
+        let period: usize = if bpm == 0.0 { 52_920 } else { 22_050 };
+        let periods = free_periods(&mut rig, 300_000);
+        assert!(periods.len() >= 4, "{bpm}: {} periods", periods.len());
+        assert!(
+            periods[1..].iter().all(|p| p.abs_diff(period) <= 2),
+            "{bpm}: {periods:?}"
+        );
     }
 }
 
@@ -558,6 +580,20 @@ fn flanger_glides_back_to_the_grid_within_half_a_second() {
     rig.decks[0].frame += 44_100.0; // half a cycle, the longest way back
     let out = rig.collect(100_000, |n| n as f32);
     for (n, o) in out.iter().enumerate().take(100_000).skip(22_050) {
+        let off = flanger_delay(o, n) - expected_delay(o.beat, 4.0);
+        assert!(off.abs() < 0.5, "sample {n}: {off} samples off");
+    }
+}
+
+/// From 0.9 of a cycle to 0.1: a fifth of a cycle on, not four fifths back.
+#[test]
+fn flanger_glides_the_short_way_across_the_start_of_a_cycle() {
+    let mut rig = flanger_rig(4.0);
+    rig.decks[0].frame = 79_380.0;
+    rig.run(512, |n| n as f32, |_| {});
+    rig.decks[0].frame += 17_640.0;
+    let out = rig.collect(44_100, |n| n as f32);
+    for (n, o) in out.iter().enumerate().skip(11_025) {
         let off = flanger_delay(o, n) - expected_delay(o.beat, 4.0);
         assert!(off.abs() < 0.5, "sample {n}: {off} samples off");
     }
