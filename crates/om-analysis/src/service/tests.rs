@@ -502,3 +502,188 @@ fn a_panicking_listener_does_not_stop_the_worker() {
         JobStatus::Done
     );
 }
+
+fn vocal_tone(seconds: f64, from: f64, to: f64) -> AudioClip {
+    let rate = 44_100.0;
+    let frames = (seconds * rate) as usize;
+    let mut samples = vec![0.0f32; frames];
+    let start = (from * rate) as usize;
+    let end = ((to * rate) as usize).min(frames);
+    for (i, sample) in samples.iter_mut().enumerate().take(end).skip(start) {
+        let t = i as f64 / rate;
+        let wave = (2.0 * std::f64::consts::PI * 440.0 * t).sin()
+            + 0.5 * (2.0 * std::f64::consts::PI * 880.0 * t).sin();
+        *sample = (0.35 * wave) as f32;
+    }
+    AudioClip::new(samples, rate)
+}
+
+#[test]
+fn vocal_activity_prefers_a_stem_and_upgrades_a_cached_fallback() {
+    use crate::{AnalysisInput, VocalActivityAnalyzer, VocalActivityResult, VocalActivitySource};
+
+    let cache = Arc::new(SqliteResultCache::open(":memory:").expect("cache"));
+    let registry = AnalyzerRegistry::new();
+    registry
+        .add(Arc::new(VocalActivityAnalyzer::default()))
+        .expect("register");
+    let service = AnalysisService::new(
+        Arc::new(registry),
+        Some(cache.clone() as Arc<dyn ResultCache>),
+        1,
+    );
+    let mix = vocal_tone(2.0, 0.4, 1.6);
+    let hash = crate::hash_clip(&mix);
+    let stem = mix.clone();
+
+    // No stem yet: the fallback is stored and marked.
+    let first = service.submit(
+        Some(Box::new(MemoryClipSource::new(mix.clone(), "mix"))),
+        ids(&["vocal-activity"]),
+        None,
+    );
+    assert!(first.wait_until_finished(WAIT));
+    assert_eq!(first.status(), JobStatus::Done);
+    let fallback = VocalActivityResult::from_json(&first.results()["vocal-activity"])
+        .expect("fallback payload");
+    assert_eq!(fallback.source, VocalActivitySource::FullMix);
+    assert!(!fallback.regions.is_empty());
+    assert_eq!(fallback.stem_id, None);
+    assert!(first.cached_ids().is_empty());
+
+    // Now the stem is on hand: the cached fallback is stale and gets replaced.
+    let stem_id = format!("memory:{}", crate::hash_clip(&stem));
+    let second = service.submit(
+        Some(Box::new(
+            MemoryClipSource::new(mix.clone(), "mix").with_vocal_stem(stem.clone()),
+        )),
+        ids(&["vocal-activity"]),
+        None,
+    );
+    assert!(second.wait_until_finished(WAIT));
+    assert_eq!(second.status(), JobStatus::Done);
+    let upgraded =
+        VocalActivityResult::from_json(&second.results()["vocal-activity"]).expect("stem payload");
+    assert_eq!(upgraded.source, VocalActivitySource::SeparatedVocals);
+    assert!(!upgraded.regions.is_empty());
+    assert_eq!(upgraded.stem_id.as_deref(), Some(stem_id.as_str()));
+    assert!(
+        second.cached_ids().is_empty(),
+        "the fallback entry was not served"
+    );
+    let stored = cache
+        .find(
+            &hash,
+            "vocal-activity",
+            crate::VOCAL_ACTIVITY_FORMAT_VERSION,
+        )
+        .expect("stored");
+    assert_eq!(
+        VocalActivityResult::from_json(&stored).map(|r| r.source),
+        Some(VocalActivitySource::SeparatedVocals)
+    );
+
+    // Later runs without the stem keep the better stem result from the cache.
+    let third = service.submit(
+        Some(Box::new(MemoryClipSource::new(mix, "mix"))),
+        ids(&["vocal-activity"]),
+        None,
+    );
+    assert!(third.wait_until_finished(WAIT));
+    assert_eq!(third.cached_ids(), vec!["vocal-activity".to_owned()]);
+    assert_eq!(
+        VocalActivityResult::from_json(&third.results()["vocal-activity"]).map(|r| r.source),
+        Some(VocalActivitySource::SeparatedVocals)
+    );
+
+    // Direct analysis without the input type is the documented full-mix path.
+    let short = vocal_tone(1.0, 0.2, 0.8);
+    let direct = VocalActivityAnalyzer::default()
+        .analyze(&short, &crate::NullAnalysisContext)
+        .expect("direct");
+    assert_eq!(
+        VocalActivityResult::from_json(&direct).map(|r| r.source),
+        Some(VocalActivitySource::FullMix)
+    );
+    let input = AnalysisInput {
+        mix: &short,
+        vocal_stem: None,
+        vocal_stem_id: None,
+    };
+    assert!(VocalActivityAnalyzer::default()
+        .analyze_with_input(&input, &crate::NullAnalysisContext)
+        .is_some());
+}
+
+#[test]
+fn vocal_activity_refreshes_for_a_new_stem_and_converges_after_a_bad_stem() {
+    use crate::{VocalActivityAnalyzer, VocalActivityResult, VocalActivitySource};
+
+    let cache = Arc::new(SqliteResultCache::open(":memory:").expect("cache"));
+    let registry = AnalyzerRegistry::new();
+    registry
+        .add(Arc::new(VocalActivityAnalyzer::default()))
+        .expect("register");
+    let service = AnalysisService::new(
+        Arc::new(registry),
+        Some(cache.clone() as Arc<dyn ResultCache>),
+        1,
+    );
+    let mix = vocal_tone(2.0, 0.4, 1.6);
+    let stem = mix.clone();
+
+    let first = service.submit(
+        Some(Box::new(
+            MemoryClipSource::new(mix.clone(), "mix").with_vocal_stem_id(stem.clone(), "sep-v1"),
+        )),
+        ids(&["vocal-activity"]),
+        None,
+    );
+    assert!(first.wait_until_finished(WAIT));
+    let one = VocalActivityResult::from_json(&first.results()["vocal-activity"]).expect("one");
+    assert_eq!(one.source, VocalActivitySource::SeparatedVocals);
+    assert_eq!(one.stem_id.as_deref(), Some("sep-v1"));
+
+    // A newer separator's stem replaces the older stem result in the same cache row.
+    let second = service.submit(
+        Some(Box::new(
+            MemoryClipSource::new(mix.clone(), "mix").with_vocal_stem_id(stem.clone(), "sep-v2"),
+        )),
+        ids(&["vocal-activity"]),
+        None,
+    );
+    assert!(second.wait_until_finished(WAIT));
+    assert!(second.cached_ids().is_empty());
+    let two = VocalActivityResult::from_json(&second.results()["vocal-activity"]).expect("two");
+    assert_eq!(two.source, VocalActivitySource::SeparatedVocals);
+    assert_eq!(two.stem_id.as_deref(), Some("sep-v2"));
+
+    // A misaligned stem is dropped by the runner; the fallback records the attempted id so the
+    // same broken stem is not retried on every run.
+    let bad_stem = AudioClip::new(stem.samples.clone(), 48_000.0);
+    let third = service.submit(
+        Some(Box::new(
+            MemoryClipSource::new(mix.clone(), "mix")
+                .with_vocal_stem_id(bad_stem.clone(), "sep-bad"),
+        )),
+        ids(&["vocal-activity"]),
+        None,
+    );
+    assert!(third.wait_until_finished(WAIT));
+    assert!(third.cached_ids().is_empty());
+    let three = VocalActivityResult::from_json(&third.results()["vocal-activity"]).expect("three");
+    assert_eq!(three.source, VocalActivitySource::FullMix);
+    assert_eq!(three.stem_id.as_deref(), Some("sep-bad"));
+
+    let fourth = service.submit(
+        Some(Box::new(
+            MemoryClipSource::new(mix, "mix").with_vocal_stem_id(bad_stem, "sep-bad"),
+        )),
+        ids(&["vocal-activity"]),
+        None,
+    );
+    assert!(fourth.wait_until_finished(WAIT));
+    assert_eq!(fourth.cached_ids(), vec!["vocal-activity".to_owned()]);
+    let four = VocalActivityResult::from_json(&fourth.results()["vocal-activity"]).expect("four");
+    assert_eq!(four.source, VocalActivitySource::FullMix);
+}

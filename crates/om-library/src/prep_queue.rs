@@ -1,5 +1,6 @@
 //! Track prep queue: feeds the persisted queue (`PrepQueueDao`) to the shared `AnalysisService`
-//! and writes BPM and key results back into the library.
+//! and writes BPM and key results back into the library. Other analysers (waveform, structure,
+//! vocal activity) are cached by the analysis service.
 //!
 //! Threading: owned by the thread that owns the read-write `Library` (the owner thread). Every
 //! method, every library access and every observer call happens on that thread. Analysis worker
@@ -42,7 +43,7 @@ pub struct PrepOptions {
 impl Default for PrepOptions {
     fn default() -> Self {
         Self {
-            analyzer_ids: ["bpm", "key", "waveform", "structure"]
+            analyzer_ids: ["bpm", "key", "waveform", "structure", "vocal-activity"]
                 .map(str::to_owned)
                 .to_vec(),
             max_in_flight: 2,

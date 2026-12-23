@@ -3497,6 +3497,7 @@ dependencies = [
  "om-engine",
  "om-library",
  "om-midi",
+ "om-stems",
  "om-testing",
  "serde_json",
  "tempfile",

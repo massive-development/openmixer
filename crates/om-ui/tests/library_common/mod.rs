@@ -102,11 +102,16 @@ pub fn registry_with(real: Option<Arc<dyn Analyzer>>) -> Arc<AnalyzerRegistry> {
         chroma: [0.0; 12],
         tonal: true,
     };
-    let analyzers: [(&str, String); 4] = [
+    let analyzers: [(&str, String); 5] = [
         ("bpm", bpm_json(128.0)),
         ("key", key.to_json()),
         ("waveform", waveform_json()),
         ("structure", "{}".to_owned()),
+        (
+            "vocal-activity",
+            r#"{"version":1,"source":"full-mix","fallback":true,"limitations":[],"regions":[]}"#
+                .to_owned(),
+        ),
     ];
     for (id, payload) in analyzers {
         if let Some(real) = real.as_ref().filter(|r| r.id() == id) {

@@ -59,7 +59,10 @@ fn rejects_duplicates_empty_ids_and_wrong_interface() {
 }
 
 #[test]
-fn builtin_registry_holds_the_four_analysers() {
+fn builtin_registry_holds_the_built_in_analysers() {
     let registry = AnalyzerRegistry::builtin();
-    assert_eq!(registry.ids(), vec!["bpm", "key", "structure", "waveform"]);
+    assert_eq!(
+        registry.ids(),
+        vec!["bpm", "key", "structure", "vocal-activity", "waveform"]
+    );
 }

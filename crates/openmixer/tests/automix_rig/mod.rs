@@ -84,11 +84,16 @@ fn analyzers_with(structure: String) -> Arc<AnalyzerRegistry> {
         grid: BeatGridModel::constant(BPM, f64::from(RATE), 0.0, 4),
     }
     .to_json();
-    let analysers: [(&'static str, String); 4] = [
+    let analysers: [(&'static str, String); 5] = [
         ("bpm", bpm),
         ("key", key.to_json()),
         ("waveform", waveform_json()),
         ("structure", structure),
+        (
+            "vocal-activity",
+            r#"{"version":1,"source":"full-mix","fallback":true,"limitations":[],"regions":[]}"#
+                .to_owned(),
+        ),
     ];
     for (id, payload) in analysers {
         registry

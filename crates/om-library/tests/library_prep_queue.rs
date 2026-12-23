@@ -158,6 +158,13 @@ impl Fixture {
         registry
             .add(Arc::new(FakeAnalyzer::new("structure", "{}".into())))
             .unwrap();
+        registry
+            .add(Arc::new(FakeAnalyzer::new(
+                "vocal-activity",
+                r#"{"version":1,"source":"full-mix","fallback":true,"limitations":[],"regions":[]}"#
+                    .into(),
+            )))
+            .unwrap();
         let lib = Library::open(path, OpenMode::ReadWrite, core_migrations()).unwrap();
         let service = AnalysisService::new(Arc::clone(&registry), None, workers);
         Self {

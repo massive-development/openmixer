@@ -40,6 +40,58 @@ fn file_source_decodes_mono_and_hashes_bytes_not_name() {
     assert!(missing.load(&NullAnalysisContext).is_none());
 }
 
+#[test]
+fn decode_cap_arithmetic_stays_within_four_hours_and_handles_bad_rates() {
+    assert_eq!(
+        cap_frames(44_100.0, MAX_LOAD_SECONDS),
+        Some((44_100.0 * 4.0 * 3600.0) as usize)
+    );
+    assert_eq!(
+        cap_frames(96_000.0, MAX_LOAD_SECONDS),
+        Some((96_000.0 * 4.0 * 3600.0) as usize)
+    );
+    assert_eq!(cap_frames(0.0, MAX_LOAD_SECONDS), None);
+    assert_eq!(cap_frames(-1.0, MAX_LOAD_SECONDS), None);
+    assert_eq!(cap_frames(f64::NAN, MAX_LOAD_SECONDS), None);
+    assert_eq!(cap_frames(f64::INFINITY, MAX_LOAD_SECONDS), None);
+    assert_eq!(cap_frames(44_100.0, f64::INFINITY), None);
+}
+
+#[test]
+fn file_source_vocal_stem_id_requires_a_readable_file() {
+    let stereo: Vec<f32> = (0..1000).flat_map(|_| [0.25f32, -0.25]).collect();
+    let main = TempFile::new("wav");
+    let good = TempFile::new("wav");
+    let bad = TempFile::new("wav");
+    write_float_wav(main.path(), 2, 48_000, &stereo);
+    write_float_wav(good.path(), 2, 48_000, &stereo);
+    std::fs::write(bad.path(), b"not audio").expect("bad file");
+
+    let stem = VocalStemFile::new(good.path(), "sep-v1");
+    let mut source = FileClipSource::with_vocal_stem(main.path(), Some(stem.clone()));
+    assert_eq!(source.vocal_stem_id().as_deref(), Some("sep-v1"));
+    let loaded = source
+        .load_vocal_stem(&NullAnalysisContext)
+        .expect("stem decodes");
+    assert_eq!(loaded.samples.len(), 1000);
+
+    let mut corrupt = FileClipSource::with_vocal_stem(
+        main.path(),
+        Some(VocalStemFile::new(bad.path(), "sep-v1")),
+    );
+    assert_eq!(corrupt.vocal_stem_id(), None);
+    assert!(corrupt.load_vocal_stem(&NullAnalysisContext).is_none());
+    assert_eq!(
+        FileClipSource::new(main.path()).vocal_stem_id(),
+        None,
+        "no stem offered"
+    );
+    assert_eq!(
+        FileClipSource::with_vocal_stem(main.path(), None).vocal_stem_id(),
+        None
+    );
+}
+
 /// A 32-bit float mono WAV whose `data` chunk declares `declared_bytes` but holds only `samples`.
 fn write_lying_wav(path: &Path, declared_bytes: u32, samples: &[f32]) {
     let mut bytes = Vec::new();

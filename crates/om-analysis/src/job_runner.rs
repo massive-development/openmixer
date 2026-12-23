@@ -5,8 +5,8 @@
 
 use crate::job::JobOutput;
 use crate::{
-    AnalysisContext, Analyzer, AnalyzerRegistry, AudioClip, ClipSource, PartialGate,
-    PartialWaveform, ResultCache,
+    stem_is_aligned, AnalysisContext, AnalysisInput, Analyzer, AnalyzerRegistry, AudioClip,
+    ClipSource, PartialGate, PartialWaveform, ResultCache,
 };
 use om_core::jobs::JobCtx;
 use std::sync::Arc;
@@ -153,9 +153,18 @@ fn process(
     run.set_content_hash(hash.clone());
     run.set_progress(HASH_END);
 
-    let missing = take_cached(run, analyzers, cache, &hash);
+    let needs_vocal_stem = analyzers.iter().any(|a| a.uses_vocal_stem());
+    let vocal_stem_id = needs_vocal_stem.then(|| source.vocal_stem_id()).flatten();
+    let missing = take_cached(run, analyzers, cache, &hash, vocal_stem_id.as_deref());
     if !missing.is_empty() {
-        analyse_missing(run, source, &missing, cache, &hash);
+        analyse_missing(
+            run,
+            source,
+            &missing,
+            cache,
+            &hash,
+            vocal_stem_id.as_deref(),
+        );
     }
 }
 
@@ -165,6 +174,7 @@ fn take_cached(
     analyzers: &[Arc<dyn Analyzer>],
     cache: Option<&dyn ResultCache>,
     hash: &str,
+    vocal_stem_id: Option<&str>,
 ) -> Vec<Arc<dyn Analyzer>> {
     let Some(cache) = cache else {
         return analyzers.to_vec();
@@ -172,11 +182,11 @@ fn take_cached(
     analyzers
         .iter()
         .filter(|a| match cache.find(hash, a.id(), a.version()) {
-            Some(hit) => {
+            Some(hit) if a.cached_result_usable(&hit, vocal_stem_id) => {
                 run.add_result(a.id(), hit, true);
                 false
             }
-            None => true,
+            _ => true,
         })
         .cloned()
         .collect()
@@ -188,6 +198,7 @@ fn analyse_missing(
     missing: &[Arc<dyn Analyzer>],
     cache: Option<&dyn ResultCache>,
     hash: &str,
+    vocal_stem_id: Option<&str>,
 ) {
     let load_step = StepContext {
         ctx: run.ctx,
@@ -205,13 +216,34 @@ fn analyse_missing(
         run.fail(format!("cannot decode {}", source.describe()));
         return;
     };
-    run_analyzers(run, &clip, missing, cache, hash);
+    let vocal_stem = if vocal_stem_id.is_some() && missing.iter().any(|a| a.uses_vocal_stem()) {
+        let stem = source.load_vocal_stem(&load_step);
+        if run.is_cancelled() {
+            return;
+        }
+        // The runner enforces the AnalysisInput alignment contract; a misaligned stem is dropped
+        // (the analyser sees the attempted id and can cache a fallback for that same stem).
+        stem.filter(|stem| stem_is_aligned(&clip, stem))
+    } else {
+        None
+    };
+    run_analyzers(
+        run,
+        &clip,
+        vocal_stem.as_ref(),
+        vocal_stem_id,
+        missing,
+        cache,
+        hash,
+    );
 }
 
 /// Stops early when cancelled or when an analyser fails (the job is then marked accordingly).
 fn run_analyzers(
     run: &Run,
     clip: &AudioClip,
+    vocal_stem: Option<&AudioClip>,
+    vocal_stem_id: Option<&str>,
     analyzers: &[Arc<dyn Analyzer>],
     cache: Option<&dyn ResultCache>,
     hash: &str,
@@ -226,7 +258,12 @@ fn run_analyzers(
             base: LOAD_END + span * index as f32,
             span,
         };
-        let payload = analyzer.analyze(clip, &step);
+        let input = AnalysisInput {
+            mix: clip,
+            vocal_stem,
+            vocal_stem_id,
+        };
+        let payload = analyzer.analyze_with_input(&input, &step);
         if run.is_cancelled() {
             return;
         }

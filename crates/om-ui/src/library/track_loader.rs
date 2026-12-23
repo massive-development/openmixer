@@ -21,7 +21,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use om_analysis::{StructureResult, WaveformData};
+use om_analysis::{StructureResult, VocalActivityResult, WaveformData};
 use om_core::param_id::HOTCUES_PER_DECK;
 use om_core::{Command, CommandSink, StemSetRef};
 use om_engine::deck::STEM_FILES;
@@ -112,6 +112,7 @@ struct Slot {
     awaiting_analysis: bool,
     /// The cached waveform or the running analyser's prefix, with its progress state.
     waveform: WaveformDisplay,
+    vocal_activity: Option<Arc<VocalActivityResult>>,
     /// The cached structure for `track`, unaligned to the grid; refreshed when analysis finishes.
     structure: Option<Arc<StructureResult>>,
     /// What the deck was given for `track`; put back if a later load fails.
@@ -461,7 +462,10 @@ impl TrackLoader {
         self.sync_watched(services);
         self.auto_load_stems(engine, services.library(), deck, track);
         // An outdated structure still serves automix, so the deck does not wait for the new one.
-        if !found.analysed || services.structure_outdated(track) {
+        if !found.analysed
+            || services.structure_outdated(track)
+            || services.vocal_activity_outdated(track)
+        {
             services.analyse(track.id, true)?;
         }
         Ok(())
@@ -731,13 +735,18 @@ impl TrackLoader {
         }
     }
 
-    /// A renewed structure changes the phrase and the cached sections. The grid stays as it is,
-    /// because setting it again would make sync choose the tempo multiple of a playing deck anew.
+    /// A renewed analysis changes the phrase, the cached sections and the vocal activity. The grid
+    /// stays as it is, because setting it again would make sync choose the tempo multiple of a
+    /// playing deck anew.
     fn refresh_phrase(&mut self, engine: &DjEngine, services: &LibraryServices, deck: usize) {
         let slot = &mut self.slots[deck];
         let track = slot.track.as_ref();
         let phrase = track.and_then(|t| services.phrase_for(t));
         let structure = track.and_then(|t| services.structure_for(t));
+        let vocal_activity = track
+            .and_then(|t| services.vocal_activity_for(t))
+            .map(Arc::new);
+        slot.vocal_activity = vocal_activity;
         if slot.timing.phrase != phrase {
             slot.timing.phrase = phrase;
             engine.set_phrase(deck, phrase);
@@ -779,6 +788,11 @@ impl TrackLoader {
             .get(deck)
             .map(|slot| slot.waveform.progress)
             .unwrap_or_default()
+    }
+
+    /// The cached vocal-activity regions of the track in `deck`, for cues, Automix and overlays.
+    pub fn vocal_activity(&self, deck: usize) -> Option<&Arc<VocalActivityResult>> {
+        self.slots.get(deck)?.vocal_activity.as_ref()
     }
 
     /// The cached structure of the track in `deck`, once it is known.
@@ -846,15 +860,9 @@ impl TrackLoader {
     }
 }
 
-/// Marks a stem cache entry as used now, for the LRU order. Mirrors `om_stems::StemCache::touch_entry`
-/// (om-ui does not depend on om-stems): the recency is the modification time of its `meta.json`.
+/// Marks a stem cache entry as used now, for the LRU order.
 fn touch_stem_entry(dir: &Path) {
-    if let Ok(file) = std::fs::File::options()
-        .write(true)
-        .open(dir.join("meta.json"))
-    {
-        let _ = file.set_modified(std::time::SystemTime::now());
-    }
+    om_stems::StemCache::touch_entry(dir);
 }
 
 /// Sets the deck's grid and per-deck metadata from an analysis result. An absent grid or waveform
@@ -880,6 +888,7 @@ fn apply(
         found.analysed,
         awaiting,
     );
+    slot.vocal_activity = found.vocal_activity.clone();
     replace_structure(slot, structure);
     slot.track = Some(track.clone());
 }

@@ -32,6 +32,7 @@ mod sqlite_cache;
 mod stft;
 mod structure;
 mod tempo;
+mod vocal_activity;
 mod waveform;
 mod waveform_codec;
 mod waveform_data;
@@ -40,7 +41,9 @@ mod waveform_demo;
 #[cfg(test)]
 mod test_signals;
 
-pub use analyzer::{Analyzer, INTERFACE_VERSION};
+pub use analyzer::{
+    stem_is_aligned, AnalysisInput, Analyzer, INTERFACE_VERSION, MAX_STEM_FRAME_DIFF,
+};
 pub use arrangement::{arrange, Arrangement};
 pub use beat_grid::{
     make_engine_grid, AnalysedBeatGrid, BeatGridModel, TempoMarker, MAX_GRID_BPM, MIN_GRID_BPM,
@@ -49,7 +52,9 @@ pub use bpm::{BpmAnalyzer, BpmEstimator, BpmOptions, BpmResult};
 pub use change_points::ChangePoint;
 pub use chromagram::{compute_chroma, Chroma, ChromaOptions};
 pub use clip::AudioClip;
-pub use clip_source::{hash_clip, hash_file_content, ClipSource, FileClipSource, MemoryClipSource};
+pub use clip_source::{
+    hash_clip, hash_file_content, ClipSource, FileClipSource, MemoryClipSource, VocalStemFile,
+};
 pub use context::{AnalysisContext, NullAnalysisContext, SubProgressContext};
 pub use job::{AnalysisJob, JobStatus};
 pub use job_runner::run_analysis_job;
@@ -76,6 +81,10 @@ pub use structure::{
 pub use tempo::{
     estimate_coarse_bpm, find_downbeat_offset, fit_to_onsets, period_frames, refine_beat_phase,
     resolve_half_beat, BeatPhase,
+};
+pub use vocal_activity::{
+    VocalActivityAnalyzer, VocalActivityEstimator, VocalActivityResult, VocalActivitySource,
+    VocalRegion, VOCAL_ACTIVITY_ANALYZER_ID, VOCAL_ACTIVITY_FORMAT_VERSION,
 };
 pub use waveform::{WaveformAnalyzer, WaveformBuilder, WaveformOptions};
 pub use waveform_data::{
