@@ -302,14 +302,8 @@ pub struct LibraryView {
     pub detail: Option<TrackDetailDto>,
 }
 
-/// Reads the panel: `count` rows from `first` (at most [`MAX_VIEW_ROWS`]). Used by tests; the
-/// commands go through [`view_cached`].
-#[cfg(test)]
-pub(crate) fn view(panel: &mut LibraryPanel, first: usize, count: usize) -> LibraryView {
-    view_inner(panel, first, count, None)
-}
-
-/// Like [`view`], reusing the history DTO from `cache` while the panel's cached view is unchanged.
+/// Reads the panel: `count` rows from `first` (at most [`MAX_VIEW_ROWS`]), reusing the history DTO
+/// from `cache` while the panel's cached view is unchanged.
 pub(crate) fn view_cached(
     panel: &mut LibraryPanel,
     cache: &Arc<Mutex<ViewCache>>,
@@ -374,6 +368,8 @@ fn history(
     cache: Option<&Arc<Mutex<ViewCache>>>,
 ) -> (Option<SharedHistory>, bool) {
     if !panel.is_history() {
+        // Leaving History clears its page/cache even when no other poll calls history_read().
+        panel.reset_history_view();
         return (None, false);
     }
     let instance = panel.instance_id();

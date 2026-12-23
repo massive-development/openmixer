@@ -197,6 +197,29 @@ const SCHEMA_V9: &str = r#"
 CREATE INDEX idx_play_history_recent ON play_history (played_ms DESC, id DESC);
 "#;
 
+/// A single-row counter bumped by triggers on `tracks` and `play_history`. The history cache keys
+/// off it so track metadata/analysis edits and play changes invalidate, while unrelated writes
+/// (playlists, cues, ...) leave the cached history rows alone.
+const SCHEMA_V10: &str = r#"
+CREATE TABLE history_revision (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  revision INTEGER NOT NULL
+);
+INSERT INTO history_revision (id, revision) VALUES (1, 0);
+CREATE TRIGGER history_revision_tracks_insert AFTER INSERT ON tracks
+BEGIN UPDATE history_revision SET revision = revision + 1 WHERE id = 1; END;
+CREATE TRIGGER history_revision_tracks_update AFTER UPDATE ON tracks
+BEGIN UPDATE history_revision SET revision = revision + 1 WHERE id = 1; END;
+CREATE TRIGGER history_revision_tracks_delete AFTER DELETE ON tracks
+BEGIN UPDATE history_revision SET revision = revision + 1 WHERE id = 1; END;
+CREATE TRIGGER history_revision_plays_insert AFTER INSERT ON play_history
+BEGIN UPDATE history_revision SET revision = revision + 1 WHERE id = 1; END;
+CREATE TRIGGER history_revision_plays_update AFTER UPDATE ON play_history
+BEGIN UPDATE history_revision SET revision = revision + 1 WHERE id = 1; END;
+CREATE TRIGGER history_revision_plays_delete AFTER DELETE ON play_history
+BEGIN UPDATE history_revision SET revision = revision + 1 WHERE id = 1; END;
+"#;
+
 const CORE_MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -250,6 +273,12 @@ const CORE_MIGRATIONS: &[Migration] = &[
         version: 9,
         name: "recent play history index",
         sql: SCHEMA_V9,
+        needs_fts5: false,
+    },
+    Migration {
+        version: 10,
+        name: "history revision triggers",
+        sql: SCHEMA_V10,
         needs_fts5: false,
     },
 ];

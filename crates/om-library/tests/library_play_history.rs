@@ -122,6 +122,10 @@ fn history_revision_is_lightweight_and_changes_on_plays_and_metadata_only() {
     lib.tracks().update(&track).unwrap();
     let after_title = lib.tracks().history_revision().unwrap();
     assert_ne!(after_title, after_analysis);
+
+    // Unrelated library writes (playlists) do not invalidate the history cache.
+    lib.playlists().create("Unrelated", None, false).unwrap();
+    assert_eq!(lib.tracks().history_revision().unwrap(), after_title);
 }
 
 #[test]
@@ -134,11 +138,37 @@ fn history_revision_notices_another_connection_commit() {
     let second = Library::open(&path, OpenMode::ReadWrite, core_migrations()).unwrap();
     add_track(&second, "/m/other.wav");
     let after = first.tracks().history_revision().unwrap();
-    assert_ne!(after.data_version, before.data_version);
+    assert_ne!(after.revision, before.revision);
+    assert_eq!(after.schema_version, before.schema_version);
+}
+
+#[test]
+fn history_count_and_pages_ignore_orphan_play_rows() {
+    let lib = memory_library();
+    let id = add_track(&lib, "/m/a.wav");
+    lib.tracks().record_play(id, Some(0), 1_000).unwrap();
+    lib.database()
+        .connection()
+        .execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             INSERT INTO play_history (track_id, played_ms, deck) VALUES (9999, 2_000, 0);
+             PRAGMA foreign_keys = ON;",
+        )
+        .unwrap();
     assert_eq!(
-        after.changes, before.changes,
-        "first connection wrote nothing"
+        count(&lib, "SELECT COUNT(*) FROM play_history;"),
+        2,
+        "the orphan row is really in the table"
     );
+    assert_eq!(lib.tracks().play_history_count().unwrap(), 1);
+    let rows = lib.tracks().recent_plays_with_tracks_page(100, 0).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].track.id, id);
+    assert!(lib
+        .tracks()
+        .recent_plays_with_tracks_page(100, 100)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]

@@ -13,14 +13,12 @@ pub const SELECT_COLUMNS: &str =
     "id, path, content_hash, title, artist, album, genre, year, duration_sec, \
      bpm, musical_key, camelot, rating, play_count, date_added_ms, last_played_ms, comment";
 
-/// A lightweight fingerprint of the library's visible history data. `changes` counts row writes on
-/// this connection (plays, track metadata/analysis); `data_version` changes when another
-/// connection commits (for example an import merge); `schema_version` changes on schema edits.
-/// None needs a scan of `play_history`.
+/// A lightweight fingerprint of the library's visible history data: the trigger-maintained
+/// revision (tracks and play_history only) plus the schema version for schema edits. Neither
+/// needs a scan of `play_history`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HistoryRevision {
-    pub changes: i64,
-    pub data_version: i64,
+    pub revision: i64,
     pub schema_version: i64,
 }
 
@@ -253,28 +251,31 @@ impl<'a> TrackDao<'a> {
         )
     }
 
-    /// How many plays the history holds, for the history view's total and paging. Run only when
-    /// the revision changes, never on every poll.
+    /// How many plays the history view can show: only rows joined to an existing track, matching the
+    /// joined page query so an orphan play row cannot make `total` exceed the rows reachable.
     pub fn play_history_count(&self) -> Result<usize> {
-        let count: i64 =
-            self.db
-                .connection()
-                .query_row("SELECT COUNT(*) FROM play_history;", [], |row| row.get(0))?;
+        let count: i64 = self.db.connection().query_row(
+            "SELECT COUNT(*) FROM play_history p JOIN tracks t ON t.id = p.track_id;",
+            [],
+            |row| row.get(0),
+        )?;
         Ok(usize::try_from(count).unwrap_or(0))
     }
 
-    /// A cheap fingerprint of all data the history rows show: play rows and joined track metadata.
-    /// `total_changes()` is O(1) on this connection and covers track updates (title, artist, BPM,
-    /// key, rating, analysis) as well as play inserts/deletes; `PRAGMA data_version` covers other
-    /// connections such as the import worker; `PRAGMA schema_version` covers schema edits.
+    /// A cheap fingerprint of the data the history rows show: the trigger-maintained revision
+    /// covers track inserts/updates/deletes (title, artist, BPM, key, rating, analysis, play count)
+    /// and `play_history` changes on any connection; `PRAGMA schema_version` covers schema edits.
+    /// Unrelated writes (playlists, cues, ...) do not bump it.
     pub fn history_revision(&self) -> Result<HistoryRevision> {
         let conn = self.db.connection();
-        let changes = conn.query_row("SELECT total_changes();", [], |row| row.get(0))?;
-        let data_version = conn.query_row("PRAGMA data_version;", [], |row| row.get(0))?;
+        let revision = conn.query_row(
+            "SELECT revision FROM history_revision WHERE id = 1;",
+            [],
+            |row| row.get(0),
+        )?;
         let schema_version = conn.query_row("PRAGMA schema_version;", [], |row| row.get(0))?;
         Ok(HistoryRevision {
-            changes,
-            data_version,
+            revision,
             schema_version,
         })
     }

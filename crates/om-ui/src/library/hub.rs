@@ -427,9 +427,7 @@ impl LibraryPanel {
     pub fn history_read(&mut self) -> &HistoryRead {
         let limit = HISTORY_PAGE_SIZE;
         if !self.is_history() {
-            self.history_offset = 0;
-            self.history_key = None;
-            self.history_read = HistoryRead::empty(limit);
+            self.reset_history_view();
             return &self.history_read;
         }
         let revision = {
@@ -847,9 +845,22 @@ impl LibraryPanel {
     /// Selects a sidebar node by its stable identity (kind, playlist/folder id, path), not by its
     /// position in the flattened tree, so a tree change between render and click cannot retarget it.
     pub fn select_sidebar_kind(&mut self, kind: SidebarKind, playlist_id: i64, path: &str) -> bool {
-        let h = self.hub.borrow();
-        self.browser
-            .select_sidebar(&h.services, kind, playlist_id, path)
+        let selected = {
+            let h = self.hub.borrow();
+            self.browser
+                .select_sidebar(&h.services, kind, playlist_id, path)
+        };
+        if selected && kind != SidebarKind::History {
+            self.reset_history_view();
+        }
+        selected
+    }
+
+    /// Clears the history page and cache so the next visit starts at the newest page.
+    pub fn reset_history_view(&mut self) {
+        self.history_offset = 0;
+        self.history_key = None;
+        self.history_read = HistoryRead::empty(HISTORY_PAGE_SIZE);
     }
 
     pub fn select_row(&mut self, row: usize) {

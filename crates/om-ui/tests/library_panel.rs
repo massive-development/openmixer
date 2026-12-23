@@ -346,6 +346,17 @@ fn history_pages_stay_bounded_and_navigate_newer_and_older() {
     assert_eq!(newest.offset, 0);
     assert_eq!(newest.rows[0].played_ms, total as i64);
     assert!(!panel.newer_history(), "nothing newer than the first page");
+
+    // Leaving History and coming back reopens page 0 (newest plays).
+    assert!(panel.load_more_history());
+    assert_eq!(panel.history_read().offset, HISTORY_PAGE_SIZE);
+    assert!(panel.select_sidebar_kind(SidebarKind::AllTracks, 0, ""));
+    assert!(!panel.is_history());
+    assert!(panel.select_sidebar_kind(SidebarKind::History, 0, ""));
+    let reopened = panel.history_read();
+    assert_eq!(reopened.offset, 0);
+    assert_eq!(reopened.rows[0].played_ms, total as i64);
+    assert!(!panel.newer_history());
 }
 
 #[test]
