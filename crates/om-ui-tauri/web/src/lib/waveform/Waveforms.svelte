@@ -17,6 +17,8 @@
     type StripInk,
     type ZoomPlan,
   } from '../ipc';
+  import { hotcueTint } from '../deck/pads';
+  import { readableInk } from '../contrast';
   import { PeakSync } from '../peaks';
   import type { DeckFrame, Snapshot } from '../packet';
   import { WaveGl, laneInk, type LaneInk, type LanePaint, type PeakTexture } from './gl';
@@ -126,6 +128,7 @@
       : `Scrolling waveforms of ${boxes.map((_, i) => deckName(i)).join(' and ')}, top to bottom, zoom ${zoomLabel(zoomPlan, zoomStep)}`,
   );
   let inks: (StripInk | null)[] = $state.raw([]);
+  let infos: (DeckInfo | null)[] = $state.raw([]);
 
   let wgl: WaveGl | null = null;
   let latest: Snapshot | null = null;
@@ -210,6 +213,7 @@
     for (let i = first; i < count; i++) lanes[i] = newLane(i);
     positions = new Float64Array(count);
     inks = lanes.map((lane) => lane.dto);
+    infos = lanes.map((lane) => lane.info);
     sectionLists = lanes.map(() => []);
     sliders.values = lanes.map((_, i) => sliders.values[i] ?? { seconds: 0, total: 0 });
     for (let i = first; i < count; i++) {
@@ -229,6 +233,7 @@
       if (request !== lane.request || lanes[deck] !== lane) return;
       const previous = lane.info;
       lane.info = info;
+      infos = lanes.map((lane) => lane.info);
       // Never clear the section element arrays: Svelte reuses index-keyed DOM nodes on a count-
       // preserving refresh and bind:this does not run again, which would leave the arrays empty.
       lane.sectionLayer.setSections(info.sections);
@@ -734,11 +739,14 @@
         ></span>
       {/each}
       {#each CUE_SLOTS as j (j)}
+        {@const colour = hotcueTint(infos[i]?.hotcueMeta?.[j]?.colour, inks[i]?.cues[j])}
+        {@const ink = readableInk(colour, inks[i]?.textPrimary, inks[i]?.onAccent)}
         <div class="flag" bind:this={lanes[i].flags[j]}>
           <div class="guide" style:background={inks[i]?.cueGuide} style:opacity={inks[i]?.cueGuideAlpha}></div>
           <span
             class="tab num"
-            style:background={inks[i]?.cues[j]}
+            style:background={colour}
+            style:color={ink}
             style:width={inks[i] ? `${inks[i]?.cueFlagWidth}px` : null}
             style:height={inks[i] ? `${inks[i]?.cueFlagHeight}px` : null}>{j + 1}</span
           >

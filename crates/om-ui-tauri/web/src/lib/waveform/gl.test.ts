@@ -25,6 +25,8 @@ const ink: StripInk = {
   cueGuideAlpha: 0.45,
   mainCue: '#ff9c78',
   cues: [],
+  textPrimary: '#ece8df',
+  onAccent: '#121211',
   sectionFill: '#ffffff',
   sectionFillAlpha: 0.06,
   sectionEdge: '#ffffff',

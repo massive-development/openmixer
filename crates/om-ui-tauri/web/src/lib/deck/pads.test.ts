@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { hotcueKeys, loopButtons, loopBeats } from './pads';
+import { hotcueKeys, hotcueLabel, hotcueMetaFor, hotcueTint, loopButtons, loopBeats } from './pads';
 
 const spec = {
   id: '',
@@ -42,4 +42,34 @@ test('a loop length in beats on a constant grid', () => {
   expect(loopBeats(0, 0, 120, 44100)).toBe(0);
   expect(loopBeats(0, 44100, null, 44100)).toBe(0);
   expect(loopBeats(0, 44100, 120, 0)).toBe(0);
+});
+
+test('a hot cue pad prefers its stored colour and falls back to the palette slot', () => {
+  expect(hotcueTint('#28e214', '#ff98aa')).toBe('#28e214');
+  expect(hotcueTint(null, '#ff98aa')).toBe('#ff98aa');
+  expect(hotcueTint('  ', '#ff98aa')).toBe('#ff98aa');
+  expect(hotcueTint(undefined, null)).toBeNull();
+});
+
+test('a hot cue label is trimmed and its whitespace runs collapsed', () => {
+  expect(hotcueLabel('  Intro\n  drop ')).toBe('Intro drop');
+  expect(hotcueLabel('   ')).toBe('');
+  expect(hotcueLabel(null)).toBe('');
+  expect(hotcueLabel('a very long cue name stays intact for the CSS to clip')).toBe(
+    'a very long cue name stays intact for the CSS to clip',
+  );
+});
+
+test('empty pads ignore stale stored metadata while set pads keep it', () => {
+  const info = {
+    hotcueMeta: [
+      { colour: '#ff0000', label: '  Stale\nname ' },
+      { colour: '#28e214', label: ' Drop ' },
+    ],
+  } as unknown as import('../ipc').DeckInfo;
+  expect(hotcueMetaFor(info, 0, false)).toBeNull();
+  expect(hotcueMetaFor(info, 0, true)).toEqual({ colour: '#ff0000', label: 'Stale name' });
+  expect(hotcueMetaFor(info, 1, true)).toEqual({ colour: '#28e214', label: 'Drop' });
+  expect(hotcueMetaFor(info, 5, true)).toBeNull();
+  expect(hotcueMetaFor(null, 0, true)).toBeNull();
 });

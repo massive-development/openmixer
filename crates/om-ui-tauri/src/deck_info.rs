@@ -1,7 +1,7 @@
 //! The deck data the front end asks for: a deck's track info and its packed waveform peaks. Built
 //! on Tauri's IPC threads from the shared deck state and the engine's control side.
 
-use crate::decks::{DeckView, Decks};
+use crate::decks::{DeckView, Decks, HotcueMeta};
 use om_analysis::{arrange, StructureResult};
 use om_core::ParameterTarget;
 use om_engine::grid::{BeatGrid, PhraseGrid};
@@ -137,17 +137,44 @@ pub struct DeckInfo {
     pub spectral: bool,
     pub levels: Vec<PeakLevelDto>,
     pub hotcues: Vec<Option<i64>>,
+    /// Stored colour and label per hot cue slot, aligned with `hotcues`.
+    pub hotcue_meta: Vec<HotcueMetaDto>,
     /// Structure sections on the track, aligned to the deck's grid when it has one; empty when the
     /// track has no structure or no known sample rate.
     pub sections: Vec<SectionHintDto>,
     /// The zoom steps for the track: phrases, bars, else fixed seconds.
     pub zoom: ZoomPlanDto,
-    /// Counts every change to the deck: track, waveform, hot cues, structure.
+    /// Counts every change to the deck: track, waveform, hot cues, stored cue label/colour,
+    /// structure, grid, phrase.
     pub generation: u64,
     /// Counts waveform changes only; the peaks need fetching again only when it moves.
     pub peaks_generation: u64,
     /// Whether the waveform is complete, filling in, pending, failed or absent.
     pub waveform_progress: WaveformProgressDto,
+}
+
+/// A hot cue's stored presentation; camelCase on the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotcueMetaDto {
+    /// The stored colour as `#rrggbb`; `None` keeps the pad on its palette slot.
+    pub colour: Option<String>,
+    /// The stored label; empty when the cue has none.
+    pub label: String,
+}
+
+impl From<&HotcueMeta> for HotcueMetaDto {
+    fn from(meta: &HotcueMeta) -> Self {
+        Self {
+            colour: stored_colour(meta.colour_argb),
+            label: meta.label.clone(),
+        }
+    }
+}
+
+/// `#rrggbb` for an ARGB colour; `None` when the cue has no visible stored colour (no alpha).
+fn stored_colour(argb: u32) -> Option<String> {
+    (argb & 0xFF00_0000 != 0).then(|| format!("#{:06x}", argb & 0x00FF_FFFF))
 }
 
 /// Bytes before the peaks in a `deck_peaks` answer: the peaks generation, u64 little-endian.
@@ -255,6 +282,14 @@ fn info_of(
     let zoom = ZoomPlanDto::from(&ZoomPlan::for_track(grid, phrase, source_rate));
     let track = view.track;
     let waveform = view.waveform.as_deref();
+    let hotcue_meta = (0..hotcues.len())
+        .map(|slot| {
+            view.hotcue_meta
+                .get(slot)
+                .map(HotcueMetaDto::from)
+                .unwrap_or_default()
+        })
+        .collect();
     DeckInfo {
         bpm: grid
             .map(BeatGrid::bpm)
@@ -276,6 +311,7 @@ fn info_of(
             .map(PeakLevelDto::from)
             .collect(),
         hotcues,
+        hotcue_meta,
         sections,
         zoom,
         generation: view.generation,
@@ -324,7 +360,7 @@ fn frame_at_seconds(seconds: f64, rate: f64) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decks::PublishedDeck;
+    use crate::decks::{HotcueMeta, PublishedDeck};
     use om_analysis::{WaveformData, WaveformLevel, WaveformPoint};
     use om_engine::grid::FixedTempoGrid;
     use om_ui::widgets::deck::TrackInfo;
@@ -346,6 +382,7 @@ mod tests {
             waveform_progress: WaveformProgress::default(),
             structure: None,
             track: TrackInfo::default(),
+            hotcue_meta: Arc::new(Vec::new()),
         };
         vec![loaded, PublishedDeck::default()]
     }
@@ -381,6 +418,7 @@ mod tests {
             waveform: Some(waveform()),
             waveform_progress: WaveformProgress::default(),
             structure: None,
+            hotcue_meta: Arc::new(Vec::new()),
         }
     }
 
@@ -404,7 +442,43 @@ mod tests {
             }]
         );
         assert_eq!((info.hotcues, info.generation), (vec![Some(5), None], 3));
+        assert_eq!(info.hotcue_meta, vec![HotcueMetaDto::default(); 2]);
         assert_eq!(info.peaks_generation, 2);
+    }
+
+    #[test]
+    fn a_deck_reports_stored_cue_colours_and_labels_with_palette_fallback() {
+        let mut view = view();
+        view.hotcue_meta = Arc::new(vec![
+            HotcueMeta {
+                colour_argb: 0xFF28_E214,
+                label: "Drop".into(),
+            },
+            HotcueMeta::default(),
+        ]);
+        let info = info_of(view, None, vec![Some(5), Some(9), None], None, 48_000.0);
+        assert_eq!(
+            info.hotcue_meta,
+            vec![
+                HotcueMetaDto {
+                    colour: Some("#28e214".into()),
+                    label: "Drop".into(),
+                },
+                HotcueMetaDto::default(),
+                HotcueMetaDto::default(),
+            ]
+        );
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["hotcueMeta"][0]["colour"], "#28e214");
+        assert_eq!(json["hotcueMeta"][0]["label"], "Drop");
+        assert_eq!(json["hotcueMeta"][1]["colour"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn stored_black_is_a_colour_while_transparent_or_zero_is_none() {
+        assert_eq!(stored_colour(0xFF00_0000).as_deref(), Some("#000000"));
+        assert_eq!(stored_colour(0x00FF_0000), None, "alpha 0 is invisible");
+        assert_eq!(stored_colour(0), None);
     }
 
     #[test]
@@ -432,6 +506,9 @@ mod tests {
             "numSamples",
             "samplesPerPoint",
             "hotcues",
+            "hotcueMeta",
+            "colour",
+            "label",
             "sections",
             "zoom",
             "defaultStep",
@@ -592,6 +669,7 @@ mod tests {
             waveform_progress: WaveformProgress::default(),
             structure: Some(structure()),
             track: TrackInfo::default(),
+            hotcue_meta: Arc::new(Vec::new()),
         };
         decks.publish(&engine, vec![loaded, PublishedDeck::default()]);
         let grid = Arc::new(FixedTempoGrid::new(120.0, 44_100.0, 0));

@@ -40,6 +40,9 @@ pub struct StripInkDto {
     pub cue_guide_alpha: f32,
     pub main_cue: String,
     pub cues: Vec<String>,
+    /// Theme tokens a cue flag can pick its text from, for contrast against a stored colour.
+    pub text_primary: String,
+    pub on_accent: String,
     /// Structure section wash and edge, from the strip ink.
     pub section_fill: String,
     pub section_fill_alpha: f32,
@@ -102,6 +105,8 @@ fn strip_ink_dto_style(
         cue_guide_alpha: ink.cue_guide().alpha(),
         main_cue: hex(MAIN_CUE_COLOUR),
         cues: (0..CUE_PALETTE.len()).map(|i| hex(cue_colour(i))).collect(),
+        text_primary: hex(tokens.text_primary),
+        on_accent: hex(tokens.on_accent),
         section_fill: hex(ink.section_fill()),
         section_fill_alpha: ink.section_fill().alpha(),
         section_edge: hex(ink.section_edge()),
@@ -193,6 +198,8 @@ mod tests {
         let expected: Vec<String> = CUE_PALETTE.iter().map(|c| hex(*c)).collect();
         assert_eq!(dto.cues, expected);
         assert_eq!(dto.main_cue, hex(MAIN_CUE_COLOUR));
+        assert_eq!(dto.text_primary, "#ece8df");
+        assert_eq!(dto.on_accent, "#121211");
         assert_eq!(dto.bar_number_size, BAR_NUMBER_SIZE);
         assert_eq!(dto.bar_number_min_spacing_px, BAR_NUMBER_MIN_SPACING_PX);
         assert_eq!(

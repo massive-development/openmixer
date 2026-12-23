@@ -155,6 +155,9 @@ pub struct LibraryServices {
     watch_paused_for_import: bool,
     /// Tracks to analyse (and whether first) once an import stops writing.
     held_analysis: Vec<(i64, bool)>,
+    /// Counts library-change notifications, so cached cue presentation also refreshes after a
+    /// worker connection (import, scan) wrote the database.
+    revision: u64,
     analyzers: Arc<AnalyzerRegistry>,
     cache: Option<Arc<dyn ResultCache>>,
     library: Arc<Library>,
@@ -276,6 +279,7 @@ impl LibraryServices {
             import_status: ImportStatus::Idle,
             watch_paused_for_import: false,
             held_analysis: Vec::new(),
+            revision: 0,
             analyzers,
             cache,
             library,
@@ -298,7 +302,13 @@ impl LibraryServices {
 
     /// Tells subscribers that tracks or playlists changed.
     pub fn notify_library_changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
         self.broadcast(&LibraryEvent::LibraryChanged);
+    }
+
+    /// Counts library-change notifications; caches of library presentation refresh when it moves.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn library(&self) -> &Library {
@@ -693,6 +703,18 @@ mod tests {
         assert!(
             empty.ends_with("OpenMixer/library.db") || empty.ends_with("OpenMixer\\library.db")
         );
+    }
+
+    #[test]
+    fn library_change_notifications_move_the_revision() {
+        let mut options = Options::for_path(MEMORY_PATH);
+        options.analysis_workers = 1;
+        let mut services = LibraryServices::create(options).expect("services");
+        let before = services.revision();
+        services.notify_library_changed();
+        assert_eq!(services.revision(), before + 1);
+        services.notify_library_changed();
+        assert_eq!(services.revision(), before + 2);
     }
 
     #[test]

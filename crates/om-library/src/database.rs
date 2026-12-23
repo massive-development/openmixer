@@ -17,6 +17,8 @@ pub enum OpenMode {
 pub struct Database {
     conn: Connection,
     savepoints: Cell<u64>,
+    /// Counts cue writes on this connection so cue-presentation caches know when to reload.
+    cue_revision: Cell<u64>,
 }
 
 impl Database {
@@ -36,6 +38,7 @@ impl Database {
         let db = Self {
             conn,
             savepoints: Cell::new(0),
+            cue_revision: Cell::new(0),
         };
         // Reader and writer connections may briefly contend for the write lock.
         db.set_busy_timeout(Self::BUSY_TIMEOUT)?;
@@ -83,6 +86,16 @@ impl Database {
     pub fn exec(&self, sql: &str) -> Result<()> {
         self.conn.execute_batch(sql)?;
         Ok(())
+    }
+
+    /// Counts cue writes made through [`crate::CueDao`] on this connection; only moves on writes.
+    pub fn cue_revision(&self) -> u64 {
+        self.cue_revision.get()
+    }
+
+    pub(crate) fn cue_written(&self) {
+        self.cue_revision
+            .set(self.cue_revision.get().wrapping_add(1));
     }
 
     /// Runs a query and collects every row. Any step error fails the whole read, so an empty

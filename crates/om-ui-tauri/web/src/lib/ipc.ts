@@ -71,6 +71,12 @@ export interface PeakLevel {
   len: number;
 }
 
+/** One hot cue's stored colour and label; `colour` is `#rrggbb`, or null when it has none. */
+export interface HotcueMeta {
+  colour: string | null;
+  label: string;
+}
+
 /** One analysed structure section on the track, in source frames. */
 export interface SectionHint {
   /** "intro", "build", "drop", "main", "breakdown" or "outro". */
@@ -124,11 +130,13 @@ export interface DeckInfo {
   spectral: boolean;
   levels: PeakLevel[];
   hotcues: (number | null)[];
+  /** Stored colour and label per hot cue slot, aligned with `hotcues`. */
+  hotcueMeta: HotcueMeta[];
   /** Structure sections on the track; empty until its structure is known. */
   sections: SectionHint[];
   /** The zoom levels for the track, from the shell. */
   zoom: ZoomPlan;
-  /** Counts every change to the deck: track, waveform, hot cues, structure. */
+  /** Counts every change to the deck: track, waveform, hot cues, stored cue label/colour, structure. */
   generation: number;
   /** Counts waveform changes only; the peaks are fetched again only when it moves. */
   peaksGeneration: number;
@@ -188,6 +196,9 @@ export interface StripInk {
   mainCue: string;
   /** Hot cue 1..8 colours. */
   cues: string[];
+  /** Theme tokens a cue flag picks readable text from against a stored cue colour. */
+  textPrimary: string;
+  onAccent: string;
   /** Structure section wash and edge. */
   sectionFill: string;
   sectionFillAlpha: number;
