@@ -336,7 +336,7 @@ mod tests {
         control.drive_state = Some(drive.clone());
         let queue = Arc::clone(&control.library);
         let stop = Arc::clone(&control.stop);
-        let handle = control.spawn(|_| {}, |_| {}, |_| {}).unwrap();
+        let handle = control.spawn(|_| {}, |_| {}, |_| {}, |_| {}).unwrap();
         assert!(wait_until(
             Duration::from_secs(5),
             Duration::from_millis(2),
@@ -395,7 +395,7 @@ mod tests {
         control.notifier = Notifier::with_backend(Box::new(Capture(Arc::clone(&seen))));
         let queue = Arc::clone(&control.library);
         let stop = Arc::clone(&control.stop);
-        let handle = control.spawn(|_| {}, |_| {}, |_| {}).unwrap();
+        let handle = control.spawn(|_| {}, |_| {}, |_| {}, |_| {}).unwrap();
         let prepared = queue
             .call(|panel| {
                 let hub = panel.hub();
