@@ -22,8 +22,9 @@ use std::time::Duration;
 
 use om_analysis::{
     arrange, hash_file_content, make_engine_grid, AnalysisService, Analyzer, AnalyzerRegistry,
-    BpmResult, FileClipSource, ResultCache, SqliteResultCache, StructureResult, WaveformData,
-    LEGACY_FORMAT_VERSION, LEGACY_STRUCTURE_VERSION, SPECTRAL_FORMAT_VERSION,
+    BpmResult, FileClipSource, ResultCache, SqliteResultCache, StructureResult,
+    VocalActivityResult, VocalActivitySource, WaveformData, LEGACY_FORMAT_VERSION,
+    LEGACY_STRUCTURE_VERSION, SPECTRAL_FORMAT_VERSION,
 };
 use om_core::sync::LockExt;
 use om_engine::grid::{BeatGrid, PhraseGrid};
@@ -60,6 +61,8 @@ pub struct TrackAnalysis {
     pub waveform: Option<Arc<WaveformData>>,
     /// `None` when no pulse was found.
     pub grid: Option<Arc<dyn BeatGrid>>,
+    /// Vocal-activity regions from the current analyser version, when cached.
+    pub vocal_activity: Option<Arc<VocalActivityResult>>,
     pub analysed: bool,
 }
 
@@ -73,8 +76,11 @@ pub struct Options {
     pub scan_on_start: bool,
     pub scan_interval_ms: i64,
     pub analysis_workers: usize,
-    /// `None`: the built-in analysers (bpm, key, waveform, structure).
+    /// `None`: the built-in analysers (bpm, key, waveform, structure, vocal-activity).
     pub analyzers: Option<Arc<AnalyzerRegistry>>,
+    /// Stem cache root for vocal-activity's vocal stem; `None` derives `<db folder>/stems` for a
+    /// file library and disables cached stems for an in-memory one.
+    pub stem_cache_root: Option<PathBuf>,
     /// Always called on the owner thread, from `pump` or the call that failed.
     pub on_error: Option<ErrorHandler>,
 }
@@ -90,6 +96,7 @@ impl Options {
             scan_interval_ms: 5 * 60 * 1000,
             analysis_workers: 2,
             analyzers: None,
+            stem_cache_root: None,
             on_error: None,
         }
     }
@@ -156,6 +163,8 @@ pub struct LibraryServices {
     analyzers: Arc<AnalyzerRegistry>,
     cache: Option<Arc<dyn ResultCache>>,
     library: Arc<Library>,
+    /// Where cached stems live, for vocal-activity's separated vocal stem.
+    stem_root: Option<PathBuf>,
     prep: PrepQueue<Arc<Library>, Arc<AnalysisService>>,
     watch: Option<WatchFolders>,
     service: Arc<AnalysisService>,
@@ -211,12 +220,30 @@ impl LibraryServices {
 
         let observer_outbox = Rc::clone(&outbox);
         let error_outbox = Rc::clone(&outbox);
+        let stem_root = options.stem_cache_root.take().or_else(|| {
+            (!in_memory)
+                .then(|| {
+                    Path::new(&options.db_path)
+                        .parent()
+                        .map(|p| p.join("stems"))
+                })
+                .flatten()
+        });
+        let source_library = Arc::clone(&library);
+        let source_stems = stem_root.clone();
         let prep = PrepQueue::new(
             Arc::clone(&library),
             Arc::clone(&service),
             PrepOptions {
-                source_factory: Some(Box::new(|track: &TrackRecord| {
-                    Box::new(FileClipSource::new(PathBuf::from(&track.path)))
+                source_factory: Some(Box::new(move |track: &TrackRecord| {
+                    let vocal_stem = source_stems.as_deref().and_then(|root| {
+                        let hash = track_hash(track);
+                        cached_vocal_stem_path(&source_library, track.id, &hash, root)
+                    });
+                    Box::new(FileClipSource::with_vocal_stem(
+                        PathBuf::from(&track.path),
+                        vocal_stem,
+                    ))
                 })),
                 observer: Some(Box::new(move |entry: &PrepEntry| {
                     observer_outbox.borrow_mut().prep.push(entry.clone());
@@ -277,6 +304,7 @@ impl LibraryServices {
             analyzers,
             cache,
             library,
+            stem_root,
             prep,
             watch,
             service,
@@ -361,8 +389,8 @@ impl LibraryServices {
         &self.service
     }
 
-    /// What the cache holds for `track`, decoded for the deck: waveform, grid and whether both are
-    /// present.
+    /// What the cache holds for `track`, decoded for the deck: waveform, grid, vocal activity and
+    /// whether waveform and grid are both present.
     pub fn analysis_for(&self, track: &TrackRecord) -> TrackAnalysis {
         let hash = track_hash(track);
         let wave = self.cached(&hash, "waveform");
@@ -377,7 +405,36 @@ impl LibraryServices {
         if let Some(result) = bpm.and_then(|json| BpmResult::from_json(&json)) {
             out.grid = make_engine_grid(&result.grid);
         }
+        out.vocal_activity = self.vocal_activity_for(track).map(Arc::new);
         out
+    }
+
+    /// Vocal-activity regions for `track` from the current analyser version, if cached.
+    pub fn vocal_activity_for(&self, track: &TrackRecord) -> Option<VocalActivityResult> {
+        let json = self.cached_analysis(track, "vocal-activity")?;
+        VocalActivityResult::from_json(&json)
+    }
+
+    /// True when a vocal stem is cached for `track` but its vocal-activity result is missing or
+    /// only the full-mix fallback, so a fresh analysis can improve it.
+    pub fn vocal_activity_outdated(&self, track: &TrackRecord) -> bool {
+        if self.analyzers.find("vocal-activity").is_none() {
+            return false;
+        }
+        let Some(root) = self.stem_root.as_deref() else {
+            return false;
+        };
+        let hash = track_hash(track);
+        if cached_vocal_stem_path(&self.library, track.id, &hash, root).is_none() {
+            return false;
+        }
+        match self
+            .cached(&hash, "vocal-activity")
+            .and_then(|json| VocalActivityResult::from_json(&json))
+        {
+            Some(result) => result.source != VocalActivitySource::SeparatedVocals,
+            None => true,
+        }
     }
 
     /// Starts importing another program's library: an iTunes, Rekordbox, Traktor or VirtualDJ file,
@@ -541,8 +598,9 @@ impl LibraryServices {
             .is_some()
     }
 
-    /// The cached JSON of analyser `id` (`"bpm"`, `"waveform"`, `"key"`, `"structure"`) for
-    /// `track`, when the analysis finished with the analyser version that is registered now.
+    /// The cached JSON of analyser `id` (`"bpm"`, `"waveform"`, `"key"`, `"structure"`,
+    /// `"vocal-activity"`) for `track`, when the analysis finished with the analyser version that
+    /// is registered now.
     pub fn cached_analysis(&self, track: &TrackRecord, id: &str) -> Option<String> {
         self.cached(&track_hash(track), id)
     }
@@ -634,6 +692,32 @@ fn track_hash(track: &TrackRecord) -> String {
     } else {
         track.content_hash.clone()
     }
+}
+
+/// The cached `vocals.wav` of `track_id`, if its stem directory is fresh for `hash` and the file is
+/// readable on disk. Cached stems are preferred over live stems: only the former outlive a deck.
+fn cached_vocal_stem_path(
+    library: &Library,
+    track_id: i64,
+    hash: &str,
+    stem_root: &Path,
+) -> Option<PathBuf> {
+    if hash.is_empty() {
+        return None;
+    }
+    let prefix = format!("{hash}-");
+    let rows = library.track_stems().for_track(track_id).ok()?;
+    let row = rows
+        .iter()
+        .filter(|row| {
+            row.dir.starts_with(&prefix)
+                && !row.dir.is_empty()
+                && !row.dir.starts_with('.')
+                && !row.dir.contains(['/', '\\'])
+        })
+        .max_by_key(|row| row.created_ms)?;
+    let path = stem_root.join(&row.dir).join("vocals.wav");
+    path.is_file().then_some(path)
 }
 
 #[cfg(test)]

@@ -188,9 +188,14 @@ pub trait AudioCallback: Send {
 - **Notes:** the cache is a trait with a `rusqlite` implementation. Tests use `Connection::open_in_memory()`. Payloads are JSON strings owned by each analyser.
 
 ### Estimator + analyser wrapper + engine adapter
-- **Where:** `om-analysis` (pure estimator modules such as `bpm`, `key` and `structure`, the `Analyzer` implementations, and `AnalysedBeatGrid` in `beat_grid.rs`, which implements `om-engine`'s `BeatGrid`)
+- **Where:** `om-analysis` (pure estimator modules such as `bpm`, `key`, `structure` and `vocal_activity`, the `Analyzer` implementations, and `AnalysedBeatGrid` in `beat_grid.rs`, which implements `om-engine`'s `BeatGrid`)
 - **Why:** algorithms stay testable without the service; the cached payload is plain data; the engine sees an immutable snapshot through its trait, so the engine never depends on analysis (`om-analysis` depends on `om-engine`).
 - **Reuse when:** every analysis feature (key, waveform, structure, stems): pure estimator, then the wrapper, then an adapter for the consumer's trait.
+
+### Optional auxiliary clip with source-aware cache reuse
+- **Where:** `om-analysis` (`AnalysisInput`, `ClipSource::has_vocal_stem`/`load_vocal_stem`, `Analyzer::analyze_with_input`/`cached_result_usable`) and `om-ui` `LibraryServices`'s prep source factory
+- **Why:** an analyser can improve when a separated stem exists, without making every analysis depend on stems or letting a cached full-mix fallback mask the better stem result when it arrives later.
+- **Reuse when:** an analyser has a cheap fallback path and a source-dependent better path whose cache row must upgrade but never downgrade. The source reports availability first, the job runner decodes the auxiliary clip only for analysers that ask, and the analyser decides whether a cached payload is still usable for the current source.
 
 ### Pyramid of levels (multi-resolution data)
 - **Where:** `om-analysis` waveform data (`waveform_data.rs`, `WaveformData` with levels built by `WaveformPoint::merge`, the same rule the strip columns use)

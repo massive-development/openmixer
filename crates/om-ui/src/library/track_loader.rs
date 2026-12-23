@@ -21,7 +21,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use om_analysis::WaveformData;
+use om_analysis::{VocalActivityResult, WaveformData};
 use om_core::param_id::HOTCUES_PER_DECK;
 use om_core::{Command, CommandSink, StemSetRef};
 use om_engine::deck::STEM_FILES;
@@ -109,6 +109,7 @@ struct Slot {
     /// Queued for analysis; refreshed when the queue reports it done.
     awaiting_analysis: bool,
     waveform: Option<Arc<WaveformData>>,
+    vocal_activity: Option<Arc<VocalActivityResult>>,
     /// What the deck was given for `track`; put back if a later load fails.
     timing: Timing,
     /// Why the track's stems did not load after the last load, for the status line.
@@ -460,7 +461,10 @@ impl TrackLoader {
         );
         self.auto_load_stems(engine, services.library(), deck, track);
         // An outdated structure still serves automix, so the deck does not wait for the new one.
-        if !found.analysed || services.structure_outdated(track) {
+        if !found.analysed
+            || services.structure_outdated(track)
+            || services.vocal_activity_outdated(track)
+        {
             services.analyse(track.id, true)?;
         }
         Ok(())
@@ -675,11 +679,20 @@ impl TrackLoader {
         }
     }
 
-    /// A renewed structure changes only the phrase. The grid stays as it is, because setting it
-    /// again would make sync choose the tempo multiple of a playing deck anew.
+    /// A renewed analysis changes the phrase and refreshes vocal activity. The grid stays as it is,
+    /// because setting it again would make sync choose the tempo multiple of a playing deck anew.
     fn refresh_phrase(&mut self, engine: &DjEngine, services: &LibraryServices, deck: usize) {
+        let vocal_activity = self.slots[deck]
+            .track
+            .as_ref()
+            .and_then(|t| services.vocal_activity_for(t))
+            .map(Arc::new);
+        let phrase = self.slots[deck]
+            .track
+            .as_ref()
+            .and_then(|t| services.phrase_for(t));
         let slot = &mut self.slots[deck];
-        let phrase = slot.track.as_ref().and_then(|t| services.phrase_for(t));
+        slot.vocal_activity = vocal_activity;
         if slot.timing.phrase != phrase {
             slot.timing.phrase = phrase;
             engine.set_phrase(deck, phrase);
@@ -716,6 +729,11 @@ impl TrackLoader {
     /// The cached waveform of the track in `deck`, once it is known.
     pub fn waveform(&self, deck: usize) -> Option<&Arc<WaveformData>> {
         self.slots.get(deck)?.waveform.as_ref()
+    }
+
+    /// The cached vocal-activity regions of the track in `deck`, for cues, Automix and overlays.
+    pub fn vocal_activity(&self, deck: usize) -> Option<&Arc<VocalActivityResult>> {
+        self.slots.get(deck)?.vocal_activity.as_ref()
     }
 
     /// Header metadata for `deck`; empty when nothing is loaded.
@@ -805,6 +823,7 @@ fn apply(
     };
     slot.timing.give_to(engine, deck);
     slot.waveform = found.waveform.clone();
+    slot.vocal_activity = found.vocal_activity.clone();
     slot.track = Some(track.clone());
 }
 
