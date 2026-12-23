@@ -20,7 +20,7 @@ pub trait LibraryControl {
     /// change it ignore the call; the new value then applies at the next start.
     fn set_scan_interval_minutes(&mut self, _minutes: i32) {}
     /// Starts importing another program's library (iTunes, Rekordbox, Traktor or VirtualDJ file,
-    /// Serato folder). [`Self::import_status`] says where it stands.
+    /// Serato or Engine DJ folder). [`Self::import_status`] says where it stands.
     fn start_import(&mut self, _path: PathBuf) -> SettingsResult<()> {
         Err(SettingsError::ImportUnavailable)
     }

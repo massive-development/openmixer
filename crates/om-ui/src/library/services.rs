@@ -380,9 +380,9 @@ impl LibraryServices {
         out
     }
 
-    /// Starts importing another program's library: a file, or the folder of a format that keeps its
-    /// library in one. [`Self::pump`] carries it on, [`Self::import_status`] says where it stands,
-    /// and subscribers hear of the new tracks. Fails while another import runs.
+    /// Starts importing another program's library: an iTunes, Rekordbox, Traktor or VirtualDJ file,
+    /// or a Serato or Engine DJ folder. [`Self::pump`] carries it on, [`Self::import_status`] says
+    /// where it stands, and subscribers hear of the new tracks. Fails while another import runs.
     pub fn start_import(&mut self, path: PathBuf) -> Result<(), LibraryError> {
         if self.import.is_some() {
             return Err(LibraryError::Rejected("an import is already running"));

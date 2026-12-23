@@ -2,6 +2,7 @@
 //! or by the chosen file or folder) and parses it into the neutral [`ImportedLibrary`] model. Later registrations win, so a better
 //! importer can override a default.
 
+use crate::engine_importer::EngineImporter;
 use crate::error::ImportError;
 use crate::import_model::{ImportReport, ImportedLibrary};
 use crate::import_source::ImportSource;
@@ -38,7 +39,7 @@ impl LibraryImporterRegistry {
         Self::default()
     }
 
-    /// Registry preloaded with the iTunes/Music, Rekordbox, Traktor, VirtualDJ and Serato importers.
+    /// Registry preloaded with the iTunes/Music, Rekordbox, Traktor, VirtualDJ, Serato and Engine DJ importers.
     pub fn with_defaults() -> Self {
         let mut registry = Self::new();
         registry.add(Arc::new(ItunesImporter));
@@ -46,6 +47,7 @@ impl LibraryImporterRegistry {
         registry.add(Arc::new(TraktorImporter));
         registry.add(Arc::new(VirtualDjImporter));
         registry.add(Arc::new(SeratoImporter));
+        registry.add(Arc::new(EngineImporter));
         registry
     }
 

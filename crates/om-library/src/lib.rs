@@ -1,6 +1,6 @@
 //! Library database: SQLite schema and migrations, track/cue/playlist/watch-folder DAOs, and the
 //! track record and key helpers. Metadata readers, folder ingest and watch folders, search and
-//! filter, library import (iTunes, Rekordbox, Traktor, VirtualDJ, Serato), and the track prep queue.
+//! filter, library import (iTunes, Rekordbox, Traktor, VirtualDJ, Serato, Engine DJ), and the track prep queue.
 //!
 //! Threading: one writer per database file. A `Database` is used by one thread at a time; the UI
 //! opens its own read-only connection to the same file (WAL lets it read while the writer commits).
@@ -28,6 +28,13 @@ mod artwork_dao;
 mod base64_text;
 mod cue_dao;
 mod database;
+mod engine_database;
+mod engine_folder;
+mod engine_importer;
+mod engine_paths;
+mod engine_playlists;
+mod engine_snapshot;
+mod engine_tracks;
 mod error;
 mod file_url;
 mod import_cues;
@@ -40,12 +47,14 @@ mod ingest;
 mod itunes_importer;
 mod lenient;
 mod library;
+mod library_drive;
 mod library_import;
 mod library_importer;
 mod metadata;
 mod migrations;
 mod ordered_list;
 mod playlist_dao;
+mod playlist_tree;
 mod plist_reader;
 mod prep_queue;
 mod prep_queue_dao;
@@ -82,6 +91,7 @@ mod xml;
 pub use artwork_dao::{image_size, ArtworkDao, ArtworkRecord, MAX_ARTWORK_BYTES};
 pub use cue_dao::{CueDao, CuePoint, SavedLoop};
 pub use database::{Database, LibraryCapabilities, OpenMode, Transaction};
+pub use engine_importer::EngineImporter;
 pub use error::{ImportError, LibraryError, Result};
 pub use file_url::file_url_to_path;
 pub use import_cues::{import_cues, ASSUMED_SAMPLE_RATE, FIRST_MEMORY_SLOT};
