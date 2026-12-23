@@ -640,6 +640,13 @@ mod tests {
         assert!(page.available && page.enable_all);
         assert_eq!(page.inputs, vec!["Mock controller"]);
         assert!(page.targets.iter().any(|t| t.id == "mixer.crossfader"));
+        assert!(page
+            .targets
+            .iter()
+            .any(|t| { t.id == "sampler.pad0.mode" && t.label == "Sampler Pad 1 Mode" }));
+        assert!(page.targets.iter().any(|t| t.id == "sampler.pad7.volume"));
+        assert!(page.targets.iter().any(|t| t.id == "sampler.pad7.pitch"));
+        assert!(page.targets.iter().any(|t| t.id == "sampler.pad7.gate"));
         d.change_midi(MidiChange::EnableAll(false));
         let page = d
             .change_midi(MidiChange::ToggleInput("Mock controller".into()))

@@ -89,8 +89,8 @@ impl<T: MidiInputs + MidiHost + ?Sized> MidiPage for T {}
 
 /// The parameter ids the MIDI page offers for MIDI learn: the decks' transport and rate, each
 /// stem's mute on every deck, sync and its leader, the channel faders and trims, the crossfader,
-/// the master, the sync settings and the eight sampler pad triggers. Ids are
-/// the router's full ids.
+/// the master, the sync settings and every sampler pad's trigger, gate, volume, pitch and mode.
+/// Ids are the router's full ids.
 pub fn learnable_targets(decks: usize) -> Vec<String> {
     let mut ids: Vec<ParamId> = Vec::new();
     for deck in 0..decks {
@@ -135,10 +135,15 @@ pub fn learnable_targets(decks: usize) -> Vec<String> {
         ids.push(ParamId::Sync(p));
     }
     for pad in 0..SAMPLER_PADS {
-        ids.push(ParamId::Sampler {
-            pad,
-            p: SamplerParam::Trigger,
-        });
+        for p in [
+            SamplerParam::Trigger,
+            SamplerParam::Gate,
+            SamplerParam::Volume,
+            SamplerParam::Pitch,
+            SamplerParam::Mode,
+        ] {
+            ids.push(ParamId::Sampler { pad, p });
+        }
     }
     ids.iter().map(ParamId::to_string).collect()
 }
@@ -335,17 +340,21 @@ mod tests {
     #[test]
     fn learn_targets_are_full_router_ids_for_each_deck_and_the_mixer() {
         let ids = learnable_targets(2);
-        assert_eq!(ids.len(), 9 * 2 + 2 * 2 + 2 + 4 + 8);
+        assert_eq!(ids.len(), 9 * 2 + 2 * 2 + 2 + 4 + 40);
         assert!(ids.contains(&"deck.1.play".to_owned()));
         assert!(ids.contains(&"deck.1.cue".to_owned()));
         assert!(ids.contains(&"stem.1.3.mute".to_owned()));
         assert!(!ids.contains(&"stem.1.3.volume".to_owned()));
         assert!(ids.contains(&"mixer.ch0.fader".to_owned()));
         assert!(ids.contains(&"mixer.crossfader".to_owned()));
-        assert!(ids.contains(&"sampler.pad0.trigger".to_owned()));
-        assert!(ids.contains(&"sampler.pad7.trigger".to_owned()));
+        for pad in 0..SAMPLER_PADS {
+            for setting in ["trigger", "gate", "volume", "pitch", "mode"] {
+                let id = format!("sampler.pad{pad}.{setting}");
+                assert!(ids.contains(&id), "missing learn target {id}");
+            }
+        }
         assert!(
-            learnable_targets(0).len() == 2 + 4 + 8,
+            learnable_targets(0).len() == 2 + 4 + 40,
             "no decks: mixer, sync settings and sampler only"
         );
     }

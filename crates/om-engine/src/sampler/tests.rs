@@ -398,7 +398,7 @@ fn param_ids_trigger_gate_volume_and_pitch() {
     assert_eq!(control.snapshot().pads[0].pitch, -12.0);
     assert!(set("sampler.pad0.pitch", 0.0));
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        for id in ["trigger", "gate", "volume", "pitch"] {
+        for id in ["trigger", "gate", "volume", "pitch", "mode"] {
             assert!(!set(&format!("sampler.pad0.{id}"), bad), "{id} {bad}");
         }
     }
@@ -422,6 +422,29 @@ fn param_ids_trigger_gate_volume_and_pitch() {
         "only the one-shot voices remain: {}",
         l[99]
     );
+}
+
+#[test]
+fn param_mode_selects_the_nearest_mode_and_clamps() {
+    use om_core::{ParamId, ParamTarget};
+    let (_audio, control) = setup();
+    let set = |v: f64| control.set_param(&"sampler.pad4.mode".parse::<ParamId>().unwrap(), v);
+    for (value, want) in [
+        (-2.0, PadMode::OneShot),
+        (0.0, PadMode::OneShot),
+        (0.49, PadMode::OneShot),
+        (0.5, PadMode::Gate),
+        (1.0, PadMode::Gate),
+        (1.49, PadMode::Gate),
+        (1.5, PadMode::Loop),
+        (2.0, PadMode::Loop),
+        (9.0, PadMode::Loop),
+    ] {
+        assert!(set(value), "mode {value}");
+        assert_eq!(control.snapshot().pads[4].mode, want, "mode {value}");
+    }
+    // The id belongs to pad 4 only.
+    assert_eq!(control.snapshot().pads[3].mode, PadMode::OneShot);
 }
 
 #[test]
