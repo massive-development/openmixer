@@ -388,14 +388,14 @@ fn the_key_locked_deck_reports_the_frame_being_heard() {
     }
 }
 
-/// The stretcher works in hops, so what it holds jumps about from block to block. The sound does
-/// not, and a gate edge must not flutter.
+/// The stretcher works in hops, so its queue grows and shrinks from block to block. The position
+/// must not, or a gate edge would flutter.
 #[test]
 fn the_key_locked_position_advances_steadily() {
     for rate in [0.9, 1.25, 1.6] {
         let mut bursts = Bursts::new(FILE_RATE);
         bursts.deck.set_rate(rate);
-        // Priming, and the first measure to settle.
+        // Past priming.
         let mut last = (0..200).map(|_| bursts.step().frame).last();
         let mut worst = 0.0_f64;
         for _ in 0..600 {
