@@ -4,7 +4,7 @@
 
 Accepted (2026-11-16)
 
-Amended 2026-11-21: **GPUI removed (2026-11-21).** The window is Tauri only: `om-ui-gpui` and the binary's `gui.rs` were deleted ahead of the porting plans above, by the owner's decision to cut the bloat. The last commit that still has them is `117ea60`; read old code with `git show 117ea60:crates/om-ui-gpui/<path>`. The GPUI-free glue moved to `om-ui` (`library::hub`) and `openmixer::wiring`. Features the Tauri window does not have yet (library, stems, Automix, sampler, recording, media keys) are ported from that code.
+Amended 2026-11-21: **GPUI removed (2026-11-21).** The window is Tauri only: `om-ui-gpui` and the binary's `gui.rs` were deleted ahead of the porting plans above, by the owner's decision to cut the bloat. The last commit that still has them is `117ea60`; read old code with `git show 117ea60:crates/om-ui-gpui/<path>`. The GPUI-free glue moved to `om-ui` (`library::hub`) and `openmixer::wiring`. Features the Tauri window gained after the cut-over (library, stems, Automix, sampler, recording, media keys) were ported from that code.
 
 Accepted by the project owner's decision after the decks slice was built and reviewed. The exit criteria were not measured; they remain below as targets for the migration, not as a gate.
 

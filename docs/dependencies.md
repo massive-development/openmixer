@@ -8,6 +8,7 @@
 - Not adopted after evaluation: `rfd`, `arboard`, `tray-icon` (the first two were weighed against GPUI's own file picker and clipboard, the third against GPUI's loop, both gone with GPUI; `openmixer-workbench/docs/spikes/DECISIONS.md`).
 - `clack-host`, `clack-extensions`: CLAP hosting, behind the optional `clap` feature of `om-plugins`; `clack-plugin` builds the CLAP test fixture (`examples/plugins/clap-gain-fixture`).
 - `cpal` `realtime-dbus`: `om-audio` feature (needs `libdbus-1-dev`) for Linux real-time priority; `openmixer` forwards it and enables it by default.
+- `souvlaki` 0.9.3 (`default-features = false`, `use_zbus`, MIT) in `om-ui-tauri`: OS media keys and now-playing (MPRIS on Linux, SMTC on Windows, remote command centre on macOS), restored for the Tauri window (#323). On Linux, `zbus` 5 is also a direct dependency of `om-ui-tauri` to probe the session bus before `souvlaki`'s zbus backend attaches, so headless runs fail softly instead of panicking in its service thread.
 
 Added for the web front end (ADR 0009, accepted 2026-11-16; `om-ui-tauri`, the `gui-tauri` feature of `openmixer`):
 
