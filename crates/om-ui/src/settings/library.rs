@@ -1,4 +1,4 @@
-//! The library page: watch folders, rescan, scan settings and XML import.
+//! The library page: watch folders, rescan, scan settings and library import.
 
 use super::{set_if_changed, SettingsError, SettingsResult};
 use crate::preferences::Preferences;
@@ -18,8 +18,9 @@ pub trait LibraryControl {
     /// Changes the time between automatic rescans of the running library. Libraries that cannot
     /// change it ignore the call; the new value then applies at the next start.
     fn set_scan_interval_minutes(&mut self, _minutes: i32) {}
-    /// Imports an iTunes, Rekordbox, Traktor or VirtualDJ library file; returns the one-line outcome for the page.
-    fn import_xml(&mut self, _xml: PathBuf) -> SettingsResult<String> {
+    /// Imports another program's library (iTunes, Rekordbox, Traktor or VirtualDJ file, Serato
+    /// folder); returns the one-line outcome for the page.
+    fn import_library(&mut self, _path: PathBuf) -> SettingsResult<String> {
         Err(SettingsError::ImportUnavailable)
     }
 }
@@ -72,10 +73,10 @@ impl<'a> LibrarySettingsPage<'a> {
         self.library.rescan()
     }
 
-    /// Imports the iTunes, Rekordbox, Traktor or VirtualDJ library file at `xml` into the library.
-    pub fn import_xml(&mut self, xml: PathBuf) -> SettingsResult<String> {
+    /// Imports the library file or folder of another program at `path`.
+    pub fn import_library(&mut self, path: PathBuf) -> SettingsResult<String> {
         self.require_available()?;
-        self.library.import_xml(xml)
+        self.library.import_library(path)
     }
 
     fn require_available(&self) -> SettingsResult<()> {
@@ -286,7 +287,7 @@ mod tests {
         let mut prefs = Preferences::default();
         let mut library = NoLibrary;
         let mut page = LibrarySettingsPage::new(&mut prefs, &mut library);
-        assert!(page.import_xml(PathBuf::from("/tmp/x.xml")).is_err());
+        assert!(page.import_library(PathBuf::from("/tmp/x.xml")).is_err());
 
         struct Bare;
         impl PluginHost for Bare {

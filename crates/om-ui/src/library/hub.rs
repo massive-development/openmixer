@@ -165,8 +165,8 @@ impl LibraryControl for HubLibrary {
         LibraryControl::rescan(&mut self.0.borrow_mut().services)
     }
 
-    fn import_xml(&mut self, xml: PathBuf) -> SettingsResult<String> {
-        LibraryControl::import_xml(&mut self.0.borrow_mut().services, xml)
+    fn import_library(&mut self, path: PathBuf) -> SettingsResult<String> {
+        LibraryControl::import_library(&mut self.0.borrow_mut().services, path)
     }
 }
 

@@ -293,14 +293,42 @@ export interface RecordBarState {
   error: string;
 }
 
+/** The latency readout. */
+export interface AudioBarState {
+  /** `13 ms  0 dropouts`, or `No audio`. */
+  label: string;
+  /** The full figures, for the tooltip. */
+  detail: string;
+  /** Dropouts since the device was opened, or no device at all. */
+  alert: boolean;
+}
+
+/** The master's loudness; levels come printed (an em dash for nothing measured yet). */
+export interface LoudnessState {
+  /** 0 to 1 along the bars. */
+  momentaryFill: number;
+  shortTermFill: number;
+  momentary: string;
+  shortTerm: string;
+  integrated: string;
+  range: string;
+  truePeak: string;
+  /** The true peak passed the EBU R128 limit since the last reset. */
+  clipping: boolean;
+  /** `12 frames dropped`; empty when none were. */
+  warning: string;
+}
+
 export interface HeaderState {
   automix: AutomixBarState;
   record: RecordBarState;
+  audio: AudioBarState;
+  loudness: LoudnessState;
 }
 
 export type AutomixAction = 'start' | 'skip' | 'cancel';
 
-/** Both header parts as the app has them now; rejects when the run has no automix or recorder. */
+/** The header parts as the app has them now; rejects when the run has no automix or recorder. */
 export const headerState = (): Promise<HeaderState> => invoke<HeaderState>('header_state');
 
 /** The Off | On switch. */
@@ -314,6 +342,10 @@ export const automixPress = (action: AutomixAction): Promise<void> => invoke<voi
 
 /** Starts or stops the mix recording. */
 export const recordToggle = (): Promise<void> => invoke<void>('record_toggle');
+
+/** Starts the integrated loudness, the range and the true peak again. */
+export const loudnessReset = (): Promise<void> => invoke<void>('loudness_reset');
+
 /** One sampler pad as the strip draws it. */
 export interface Pad {
   pad: number;

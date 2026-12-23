@@ -8,6 +8,7 @@ use crate::file_url::file_url_to_path;
 use crate::import_model::{
     CueKind, ImportReport, ImportedCue, ImportedLibrary, ImportedPlaylist, ImportedTrack,
 };
+use crate::import_source::ImportSource;
 use crate::lenient::iso8601_ms;
 use crate::library_importer::LibraryImporter;
 use crate::track_key::normalise_key;
@@ -28,16 +29,17 @@ impl LibraryImporter for RekordboxImporter {
         "Rekordbox XML"
     }
 
-    fn recognises(&self, root: &XmlElement) -> bool {
-        root.has_tag_name("DJ_PLAYLISTS")
+    fn recognises(&self, source: &ImportSource) -> bool {
+        source.xml().is_some_and(|r| r.has_tag_name("DJ_PLAYLISTS"))
     }
 
     fn parse(
         &self,
-        root: &XmlElement,
+        source: &ImportSource,
         out: &mut ImportedLibrary,
         report: &mut ImportReport,
     ) -> Result<(), ImportError> {
+        let root = source.require_xml()?;
         let mut by_path: BTreeMap<String, String> = BTreeMap::new();
         if let Some(collection) = root.child_by_name("COLLECTION") {
             for track in collection.children_named("TRACK") {

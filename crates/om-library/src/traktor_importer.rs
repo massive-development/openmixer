@@ -8,6 +8,7 @@ use crate::import_fields::{
     clamp_stars, count, duration, integer, number, plausible_bpm, plausible_year,
 };
 use crate::import_model::{ImportReport, ImportedLibrary, ImportedTrack};
+use crate::import_source::ImportSource;
 use crate::lenient::iso8601_ms;
 use crate::library_importer::LibraryImporter;
 use crate::track_key::normalise_key;
@@ -27,16 +28,17 @@ impl LibraryImporter for TraktorImporter {
         "Traktor collection.nml"
     }
 
-    fn recognises(&self, root: &XmlElement) -> bool {
-        root.has_tag_name("NML")
+    fn recognises(&self, source: &ImportSource) -> bool {
+        source.xml().is_some_and(|r| r.has_tag_name("NML"))
     }
 
     fn parse(
         &self,
-        root: &XmlElement,
+        source: &ImportSource,
         out: &mut ImportedLibrary,
         report: &mut ImportReport,
     ) -> Result<(), ImportError> {
+        let root = source.require_xml()?;
         if let Some(collection) = root.child_by_name("COLLECTION") {
             for entry in collection.children_named("ENTRY") {
                 read_track(entry, out, report);
