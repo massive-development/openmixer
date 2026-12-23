@@ -834,6 +834,8 @@ mod tests {
         let history = history.history.expect("history view payload");
         assert_eq!(history.entries.len(), 1);
         assert_eq!(history.total, 1);
+        assert_eq!(history.offset, 0);
+        assert_eq!(history.limit, om_ui::library::hub::HISTORY_PAGE_SIZE);
         assert!(history.error.is_none());
         assert_eq!(history.entries[0].title, "Low");
         assert_eq!(history.entries[0].played_ms, 1_234);
@@ -858,6 +860,7 @@ mod tests {
         assert!(broken_history.error.is_some());
         assert!(broken.status_is_error);
         assert!(broken.status.contains("Couldn't read play history"));
+        assert!(broken_history.entries.is_empty());
         stop.store(true, Ordering::Release);
         handle.join().unwrap();
         // With the control thread gone, a call fails at once instead of waiting.

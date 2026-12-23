@@ -84,11 +84,61 @@ fn recent_plays_with_tracks_joins_the_track_row() {
     assert_eq!(one.len(), 1);
     assert_eq!(one[0].play.track_id, b);
     assert_eq!(lib.tracks().play_history_count().unwrap(), 2);
-    assert_eq!(lib.tracks().play_history_revision().unwrap().0, 2);
-    lib.tracks().record_play(a, Some(0), 400).unwrap();
-    let (count, max_id) = lib.tracks().play_history_revision().unwrap();
-    assert_eq!(count, 3);
-    assert_eq!(max_id, 3);
+
+    let page = lib.tracks().recent_plays_with_tracks_page(1, 1).unwrap();
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].play.track_id, a, "offset skips the newest play");
+    assert!(lib
+        .tracks()
+        .recent_plays_with_tracks_page(10, 5)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn history_revision_is_lightweight_and_changes_on_plays_and_metadata_only() {
+    let lib = memory_library();
+    let id = add_track(&lib, "/m/a.wav");
+    let before_reads = lib.tracks().history_revision().unwrap();
+    // Reads do not change the revision.
+    let _ = lib.tracks().recent_plays_with_tracks(10).unwrap();
+    let _ = lib.tracks().play_history_count().unwrap();
+    assert_eq!(lib.tracks().history_revision().unwrap(), before_reads);
+
+    lib.tracks().record_play(id, Some(0), 100).unwrap();
+    let after_play = lib.tracks().history_revision().unwrap();
+    assert_ne!(after_play, before_reads);
+
+    lib.tracks().set_rating(id, 5).unwrap();
+    let after_rating = lib.tracks().history_revision().unwrap();
+    assert_ne!(after_rating, after_play);
+
+    lib.tracks().set_analysis(id, 128.0, "Am", "8A").unwrap();
+    let after_analysis = lib.tracks().history_revision().unwrap();
+    assert_ne!(after_analysis, after_rating);
+
+    let mut track = lib.tracks().find_by_id(id).unwrap().unwrap();
+    track.title = "Renamed".to_owned();
+    lib.tracks().update(&track).unwrap();
+    let after_title = lib.tracks().history_revision().unwrap();
+    assert_ne!(after_title, after_analysis);
+}
+
+#[test]
+fn history_revision_notices_another_connection_commit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("shared.db");
+    let path = path.to_str().expect("utf-8").to_owned();
+    let first = Library::open(&path, OpenMode::ReadWrite, core_migrations()).unwrap();
+    let before = first.tracks().history_revision().unwrap();
+    let second = Library::open(&path, OpenMode::ReadWrite, core_migrations()).unwrap();
+    add_track(&second, "/m/other.wav");
+    let after = first.tracks().history_revision().unwrap();
+    assert_ne!(after.data_version, before.data_version);
+    assert_eq!(
+        after.changes, before.changes,
+        "first connection wrote nothing"
+    );
 }
 
 #[test]

@@ -12,11 +12,12 @@ use om_library::{PrepEntry, PrepStatus, TrackRecord};
 use om_ui::library::hub::{HistoryRow, LibraryPanel, RowView};
 use om_ui::library::{columns, Column, MixLevel, SEARCH_PLACEHOLDER, STEMS_COLUMN};
 use om_ui::sidebar::SidebarKind;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use std::collections::HashMap;
+use std::ops::Deref;
 use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// How long a command waits for the control thread before it reports the library as busy.
@@ -30,9 +31,16 @@ type Job = Box<dyn FnOnce(&mut LibraryPanel) + Send>;
 #[derive(Default)]
 pub(crate) struct LibraryQueue {
     jobs: Mutex<Vec<Job>>,
+    /// Reuses the history DTO while its cached panel view is unchanged.
+    view_cache: Arc<Mutex<ViewCache>>,
 }
 
 impl LibraryQueue {
+    /// The cache shared by the commands' view builders.
+    pub(crate) fn view_cache(&self) -> Arc<Mutex<ViewCache>> {
+        Arc::clone(&self.view_cache)
+    }
+
     /// Runs `work` on the control thread and returns its answer. `Err` says why there is none: no
     /// library is open, or the control thread did not get to it in time.
     pub(crate) fn call<T: Send + 'static>(
@@ -175,15 +183,71 @@ pub struct HistoryEntryDto {
     pub error: Option<&'static str>,
 }
 
-/// The history view: the newest plays, up to `limit`, out of `total`, or the read error.
+/// The history view: one page of the newest plays, its offset, out of `total`, or the read error.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryDto {
     pub limit: usize,
+    /// Index of the first entry in this page within the whole history.
+    pub offset: usize,
     pub total: usize,
     pub entries: Vec<HistoryEntryDto>,
     /// Why the history could not be read; absent when it could.
     pub error: Option<String>,
+}
+
+/// A history DTO shared between the wire cache and the view, so an unchanged poll only clones an
+/// `Arc` instead of the entries and their strings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SharedHistory(pub Arc<HistoryDto>);
+
+impl SharedHistory {
+    fn new(dto: HistoryDto) -> Self {
+        Self(Arc::new(dto))
+    }
+}
+
+impl Deref for SharedHistory {
+    type Target = HistoryDto;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Serialize for SharedHistory {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        self.0.as_ref().serialize(serializer)
+    }
+}
+
+/// Reuses the history wire DTO while the panel's cached history view has the same stamp. The
+/// panel instance id keeps a new library's panel from reusing a stale cached DTO.
+#[derive(Default)]
+pub(crate) struct ViewCache {
+    history: Option<((u64, u64), SharedHistory)>,
+}
+
+impl ViewCache {
+    fn history(
+        &mut self,
+        instance: u64,
+        stamp: u64,
+        build: impl FnOnce() -> HistoryDto,
+    ) -> SharedHistory {
+        let key = (instance, stamp);
+        if let Some((cached_key, dto)) = &self.history {
+            if *cached_key == key {
+                return dto.clone();
+            }
+        }
+        let dto = SharedHistory::new(build());
+        self.history = Some((key, dto.clone()));
+        dto
+    }
 }
 
 /// The selected track's full metadata, for the detail pane.
@@ -233,13 +297,34 @@ pub struct LibraryView {
     pub rows: Vec<RowDto>,
     pub analysis: AnalysisDto,
     /// Present only while the History node is selected.
-    pub history: Option<HistoryDto>,
+    pub history: Option<SharedHistory>,
     /// The selected track's metadata, when one is selected in the table.
     pub detail: Option<TrackDetailDto>,
 }
 
-/// Reads the panel: `count` rows from `first` (at most [`MAX_VIEW_ROWS`]).
+/// Reads the panel: `count` rows from `first` (at most [`MAX_VIEW_ROWS`]). Used by tests; the
+/// commands go through [`view_cached`].
+#[cfg(test)]
 pub(crate) fn view(panel: &mut LibraryPanel, first: usize, count: usize) -> LibraryView {
+    view_inner(panel, first, count, None)
+}
+
+/// Like [`view`], reusing the history DTO from `cache` while the panel's cached view is unchanged.
+pub(crate) fn view_cached(
+    panel: &mut LibraryPanel,
+    cache: &Arc<Mutex<ViewCache>>,
+    first: usize,
+    count: usize,
+) -> LibraryView {
+    view_inner(panel, first, count, Some(cache))
+}
+
+fn view_inner(
+    panel: &mut LibraryPanel,
+    first: usize,
+    count: usize,
+    cache: Option<&Arc<Mutex<ViewCache>>>,
+) -> LibraryView {
     let stems_available = panel.hub().borrow().stem_host.is_some();
     let shown = shown_columns(stems_available);
     let row_count = panel.row_count();
@@ -252,8 +337,7 @@ pub(crate) fn view(panel: &mut LibraryPanel, first: usize, count: usize) -> Libr
         .filter_map(|row| panel.row(row))
         .map(|row| row_dto(row, &shown, &prep))
         .collect();
-    let history = history(panel);
-    let history_failed = history.as_ref().is_some_and(|h| h.error.is_some());
+    let (history, history_failed) = history(panel, cache);
     let status = if history_failed {
         "Couldn't read play history".to_owned()
     } else {
@@ -285,21 +369,38 @@ pub(crate) fn view(panel: &mut LibraryPanel, first: usize, count: usize) -> Libr
     }
 }
 
-fn history(panel: &mut LibraryPanel) -> Option<HistoryDto> {
+fn history(
+    panel: &mut LibraryPanel,
+    cache: Option<&Arc<Mutex<ViewCache>>>,
+) -> (Option<SharedHistory>, bool) {
     if !panel.is_history() {
-        return None;
+        return (None, false);
     }
+    let instance = panel.instance_id();
     let read = panel.history_read();
-    let entries = read.rows.into_iter().map(history_entry).collect();
-    Some(HistoryDto {
-        limit: read.limit,
-        total: read.total,
-        entries,
-        error: read.error,
-    })
+    let failed = read.error.is_some();
+    let dto = match cache {
+        Some(cache) => {
+            let mut cache = lock(cache);
+            cache.history(instance, read.stamp, || build_history(read))
+        }
+        None => SharedHistory::new(build_history(read)),
+    };
+    (Some(dto), failed)
 }
 
-fn history_entry(row: HistoryRow) -> HistoryEntryDto {
+fn build_history(read: &om_ui::library::hub::HistoryRead) -> HistoryDto {
+    let entries = read.rows.iter().map(history_entry).collect();
+    HistoryDto {
+        limit: read.limit,
+        offset: read.offset,
+        total: read.total,
+        entries,
+        error: read.error.clone(),
+    }
+}
+
+fn history_entry(row: &HistoryRow) -> HistoryEntryDto {
     HistoryEntryDto {
         play_id: row.play_id,
         track_id: row.track.id,
@@ -584,5 +685,39 @@ mod tests {
             assert_eq!(sidebar_kind(kind_name(kind)), Some(kind));
         }
         assert_eq!(sidebar_kind("unknown"), None);
+    }
+
+    #[test]
+    fn history_wire_cache_reuses_the_dto_until_its_stamp_or_panel_changes() {
+        let dto = |title: &str| HistoryDto {
+            limit: 100,
+            offset: 0,
+            total: 1,
+            entries: vec![HistoryEntryDto {
+                play_id: 1,
+                track_id: 1,
+                played_ms: 1,
+                deck: None,
+                title: title.to_owned(),
+                artist: String::new(),
+                bpm: None,
+                key: String::new(),
+                camelot: String::new(),
+                duration_sec: 0.0,
+                on_deck: None,
+                error: None,
+            }],
+            error: None,
+        };
+        let mut cache = ViewCache::default();
+        let first = cache.history(1, 7, || dto("first"));
+        let second = cache.history(1, 7, || panic!("unchanged view must reuse the DTO"));
+        assert!(Arc::ptr_eq(&first.0, &second.0));
+        let moved = cache.history(1, 8, || dto("moved"));
+        assert!(!Arc::ptr_eq(&first.0, &moved.0));
+        assert_eq!(moved.entries[0].title, "moved");
+        let other_panel = cache.history(2, 8, || dto("other panel"));
+        assert!(!Arc::ptr_eq(&moved.0, &other_panel.0));
+        assert_eq!(other_panel.entries[0].title, "other panel");
     }
 }

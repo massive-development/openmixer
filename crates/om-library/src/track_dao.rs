@@ -13,6 +13,17 @@ pub const SELECT_COLUMNS: &str =
     "id, path, content_hash, title, artist, album, genre, year, duration_sec, \
      bpm, musical_key, camelot, rating, play_count, date_added_ms, last_played_ms, comment";
 
+/// A lightweight fingerprint of the library's visible history data. `changes` counts row writes on
+/// this connection (plays, track metadata/analysis); `data_version` changes when another
+/// connection commits (for example an import merge); `schema_version` changes on schema edits.
+/// None needs a scan of `play_history`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryRevision {
+    pub changes: i64,
+    pub data_version: i64,
+    pub schema_version: i64,
+}
+
 /// Row mapper for a row selected with [`SELECT_COLUMNS`].
 pub fn read_row(row: &Row<'_>) -> rusqlite::Result<TrackRecord> {
     read_track(row, 0)
@@ -217,19 +228,33 @@ impl<'a> TrackDao<'a> {
     /// The most recent plays with the track each one names, newest first. One join, so the history
     /// view needs no per-row lookup.
     pub fn recent_plays_with_tracks(&self, limit: usize) -> Result<Vec<PlayedTrack>> {
+        self.recent_plays_with_tracks_page(limit, 0)
+    }
+
+    /// One page of recent plays with their tracks, newest first. `offset` skips that many rows, so
+    /// the history view stays bounded instead of growing its payload and DOM without limit.
+    pub fn recent_plays_with_tracks_page(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<PlayedTrack>> {
         self.db.query_rows(
             "SELECT p.id, p.track_id, p.played_ms, p.deck, \
              t.id, t.path, t.content_hash, t.title, t.artist, t.album, t.genre, t.year, \
              t.duration_sec, t.bpm, t.musical_key, t.camelot, t.rating, t.play_count, \
              t.date_added_ms, t.last_played_ms, t.comment \
              FROM play_history p JOIN tracks t ON t.id = p.track_id \
-             ORDER BY p.played_ms DESC, p.id DESC LIMIT ?1;",
-            params![i64::try_from(limit).unwrap_or(i64::MAX)],
+             ORDER BY p.played_ms DESC, p.id DESC LIMIT ?1 OFFSET ?2;",
+            params![
+                i64::try_from(limit).unwrap_or(i64::MAX),
+                i64::try_from(offset).unwrap_or(i64::MAX)
+            ],
             read_played_track,
         )
     }
 
-    /// How many plays the history holds, for the history view's total and Load more.
+    /// How many plays the history holds, for the history view's total and paging. Run only when
+    /// the revision changes, never on every poll.
     pub fn play_history_count(&self) -> Result<usize> {
         let count: i64 =
             self.db
@@ -238,15 +263,20 @@ impl<'a> TrackDao<'a> {
         Ok(usize::try_from(count).unwrap_or(0))
     }
 
-    /// A cheap fingerprint of the history table: (row count, highest id). The history view caches
-    /// its joined rows while this stays the same.
-    pub fn play_history_revision(&self) -> Result<(usize, i64)> {
-        let (count, max_id): (i64, i64) = self.db.connection().query_row(
-            "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM play_history;",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        Ok((usize::try_from(count).unwrap_or(0), max_id))
+    /// A cheap fingerprint of all data the history rows show: play rows and joined track metadata.
+    /// `total_changes()` is O(1) on this connection and covers track updates (title, artist, BPM,
+    /// key, rating, analysis) as well as play inserts/deletes; `PRAGMA data_version` covers other
+    /// connections such as the import worker; `PRAGMA schema_version` covers schema edits.
+    pub fn history_revision(&self) -> Result<HistoryRevision> {
+        let conn = self.db.connection();
+        let changes = conn.query_row("SELECT total_changes();", [], |row| row.get(0))?;
+        let data_version = conn.query_row("PRAGMA data_version;", [], |row| row.get(0))?;
+        let schema_version = conn.query_row("PRAGMA schema_version;", [], |row| row.get(0))?;
+        Ok(HistoryRevision {
+            changes,
+            data_version,
+            schema_version,
+        })
     }
 
     /// Every recorded play of one track, newest first.

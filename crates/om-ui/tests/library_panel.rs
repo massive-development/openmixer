@@ -206,6 +206,7 @@ fn history_shows_recorded_plays_refreshes_and_loads_them() {
     assert!(read.error.is_none());
     assert!(read.rows.is_empty(), "empty history");
     assert_eq!(read.total, 0);
+    assert_eq!(read.offset, 0);
     assert_eq!(read.limit, HISTORY_PAGE_SIZE);
 
     {
@@ -277,14 +278,14 @@ fn history_read_errors_surface_instead_of_an_empty_history() {
         .execute_batch("ALTER TABLE play_history RENAME TO play_history_gone;")
         .unwrap();
     let read = panel.history_read();
-    let error = read.error.expect("read error is reported");
+    let error = read.error.clone().expect("read error is reported");
     assert!(!error.is_empty());
     assert!(read.rows.is_empty());
     assert_eq!(read.total, 0);
 }
 
 #[test]
-fn history_pages_cap_then_load_more_reaches_older_plays() {
+fn history_pages_stay_bounded_and_navigate_newer_and_older() {
     let fx = fixture("history-pages");
     let id = add(&fx, "Loop", "8A", true);
     let (mut panel, _engine) = panel(&fx);
@@ -296,9 +297,10 @@ fn history_pages_cap_then_load_more_reaches_older_plays() {
         .expect("history node")
         .node;
     assert!(panel.select_sidebar(&history));
+    let total = HISTORY_PAGE_SIZE * 2 + 5;
     {
         let hub = panel.hub().borrow();
-        for play in 0..(HISTORY_PAGE_SIZE + 5) {
+        for play in 0..total {
             hub.services
                 .library()
                 .tracks()
@@ -307,18 +309,100 @@ fn history_pages_cap_then_load_more_reaches_older_plays() {
         }
     }
     let first = panel.history_read();
-    assert_eq!(first.total, HISTORY_PAGE_SIZE + 5);
+    assert_eq!(first.total, total);
+    assert_eq!(first.offset, 0);
     assert_eq!(first.limit, HISTORY_PAGE_SIZE);
     assert_eq!(first.rows.len(), HISTORY_PAGE_SIZE);
-    let newest = first.rows[0].played_ms;
-    assert_eq!(newest, (HISTORY_PAGE_SIZE + 5) as i64);
+    assert_eq!(first.rows[0].played_ms, total as i64);
+    let first_stamp = first.stamp;
+    let first_ptr = first.rows.as_ptr();
+
+    // An unchanged poll keeps the same cached rows and stamp: no rebuild or COUNT.
+    let cached = panel.history_read();
+    assert_eq!(cached.stamp, first_stamp);
+    assert_eq!(cached.rows.as_ptr(), first_ptr);
+    assert_eq!(cached.total, total);
+
     assert!(panel.load_more_history());
-    let all = panel.history_read();
-    assert_eq!(all.limit, HISTORY_PAGE_SIZE + 5);
-    assert_eq!(all.rows.len(), HISTORY_PAGE_SIZE + 5);
-    assert_eq!(all.rows[0].played_ms, newest);
-    assert_eq!(all.rows.last().unwrap().played_ms, 1);
-    assert!(!panel.load_more_history(), "nothing older to load");
+    let second = panel.history_read();
+    assert_eq!(second.offset, HISTORY_PAGE_SIZE);
+    assert_eq!(second.rows.len(), HISTORY_PAGE_SIZE);
+    assert_eq!(second.total, total);
+    assert_eq!(second.rows[0].played_ms, 105);
+    assert!(panel.load_more_history());
+    let third = panel.history_read();
+    assert_eq!(third.offset, HISTORY_PAGE_SIZE * 2);
+    assert_eq!(third.rows.len(), 5);
+    assert_eq!(third.rows[0].played_ms, 5);
+    assert_eq!(third.rows.last().unwrap().played_ms, 1);
+    assert!(!panel.load_more_history(), "no page older than the last");
+
+    assert!(panel.newer_history());
+    let back = panel.history_read();
+    assert_eq!(back.offset, HISTORY_PAGE_SIZE);
+    assert_eq!(back.rows[0].played_ms, 105);
+    assert!(panel.newer_history());
+    let newest = panel.history_read();
+    assert_eq!(newest.offset, 0);
+    assert_eq!(newest.rows[0].played_ms, total as i64);
+    assert!(!panel.newer_history(), "nothing newer than the first page");
+}
+
+#[test]
+fn history_cache_invalidates_on_track_metadata_changes_and_reuses_unchanged_polls() {
+    let fx = fixture("history-metadata");
+    let id = add(&fx, "Alpha", "", false);
+    let (mut panel, _engine) = panel(&fx);
+    panel.tick();
+    let history = panel
+        .sidebar_lines()
+        .into_iter()
+        .find(|line| line.node.kind == SidebarKind::History)
+        .expect("history node")
+        .node;
+    assert!(panel.select_sidebar(&history));
+    {
+        let hub = panel.hub().borrow();
+        hub.services
+            .library()
+            .tracks()
+            .record_play(id, Some(0), 1_000)
+            .unwrap();
+    }
+    let first = panel.history_read();
+    let first_stamp = first.stamp;
+    let first_ptr = first.rows.as_ptr();
+    assert_eq!(first.rows[0].track.title, "Alpha");
+    assert_eq!(first.rows[0].track.bpm, Some(124.0));
+    assert_eq!(first.rows[0].track.camelot, "");
+
+    // A poll with no writes returns the same cached allocation and stamp.
+    let unchanged = panel.history_read();
+    assert_eq!(unchanged.stamp, first_stamp);
+    assert_eq!(unchanged.rows.as_ptr(), first_ptr);
+
+    // Analysis, rating and title edits all invalidate the cached history rows.
+    {
+        let hub = panel.hub().borrow();
+        let tracks = hub.services.library().tracks();
+        tracks.set_analysis(id, 128.0, "Am", "8A").unwrap();
+        tracks.set_rating(id, 5).unwrap();
+        let mut track = tracks.find_by_id(id).unwrap().unwrap();
+        track.title = "Renamed".to_owned();
+        tracks.update(&track).unwrap();
+    }
+    let changed = panel.history_read();
+    assert_eq!(changed.rows[0].track.title, "Renamed");
+    assert_eq!(changed.rows[0].track.bpm, Some(128.0));
+    assert_eq!(changed.rows[0].track.camelot, "8A");
+    assert_eq!(changed.rows[0].track.rating, 5);
+    assert_ne!(changed.stamp, first_stamp);
+
+    let changed_stamp = changed.stamp;
+    let changed_ptr = changed.rows.as_ptr();
+    let stable = panel.history_read();
+    assert_eq!(stable.stamp, changed_stamp);
+    assert_eq!(stable.rows.as_ptr(), changed_ptr);
 }
 
 #[test]

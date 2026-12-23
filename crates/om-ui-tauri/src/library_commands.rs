@@ -17,15 +17,17 @@ pub struct Window {
     pub count: usize,
 }
 
-/// Runs `act` on the panel, then answers with the view of `window`.
+/// Runs `act` on the panel, then answers with the view of `window`, reusing the cached history DTO
+/// while unchanged.
 fn act(
     state: &ShellState,
     window: Window,
     act: impl FnOnce(&mut LibraryPanel) + Send + 'static,
 ) -> Result<LibraryView, String> {
+    let cache = state.library.view_cache();
     state.library.call(move |panel| {
         act(panel);
-        library::view(panel, window.first, window.count)
+        library::view_cached(panel, &cache, window.first, window.count)
     })
 }
 
@@ -111,9 +113,13 @@ pub fn library_key(
     window: Window,
     state: State<'_, ShellState>,
 ) -> Result<(String, LibraryView), String> {
+    let cache = state.library.view_cache();
     state.library.call(move |panel| {
         let outcome = library::key(panel, &key).to_owned();
-        (outcome, library::view(panel, window.first, window.count))
+        (
+            outcome,
+            library::view_cached(panel, &cache, window.first, window.count),
+        )
     })
 }
 
@@ -155,7 +161,7 @@ pub fn library_history_load(
     })
 }
 
-/// History "Load more": raises the loaded history limit by one page.
+/// History's next (older) page.
 #[tauri::command(async)]
 pub fn library_history_more(
     window: Window,
@@ -163,6 +169,17 @@ pub fn library_history_more(
 ) -> Result<LibraryView, String> {
     act(&state, window, |panel| {
         panel.load_more_history();
+    })
+}
+
+/// History's previous (newer) page.
+#[tauri::command(async)]
+pub fn library_history_newer(
+    window: Window,
+    state: State<'_, ShellState>,
+) -> Result<LibraryView, String> {
+    act(&state, window, |panel| {
+        panel.newer_history();
     })
 }
 
@@ -201,9 +218,10 @@ pub fn library_name(
     window: Window,
     state: State<'_, ShellState>,
 ) -> Result<LibraryView, String> {
+    let cache = state.library.view_cache();
     state.library.call(move |panel| {
         library::name_action(panel, &action, text.as_deref());
-        library::view(panel, window.first, window.count)
+        library::view_cached(panel, &cache, window.first, window.count)
     })
 }
 
