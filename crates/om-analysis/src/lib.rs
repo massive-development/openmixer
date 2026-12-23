@@ -31,6 +31,7 @@ mod sqlite_cache;
 mod stft;
 mod structure;
 mod tempo;
+mod vocal_activity;
 mod waveform;
 mod waveform_codec;
 mod waveform_data;
@@ -39,7 +40,7 @@ mod waveform_demo;
 #[cfg(test)]
 mod test_signals;
 
-pub use analyzer::{Analyzer, INTERFACE_VERSION};
+pub use analyzer::{AnalysisInput, Analyzer, INTERFACE_VERSION};
 pub use arrangement::{arrange, Arrangement};
 pub use beat_grid::{make_engine_grid, AnalysedBeatGrid, BeatGridModel, TempoMarker};
 pub use bpm::{BpmAnalyzer, BpmEstimator, BpmOptions, BpmResult};
@@ -70,6 +71,10 @@ pub use structure::{
 pub use tempo::{
     estimate_coarse_bpm, find_downbeat_offset, fit_to_onsets, period_frames, refine_beat_phase,
     resolve_half_beat, BeatPhase,
+};
+pub use vocal_activity::{
+    VocalActivityAnalyzer, VocalActivityEstimator, VocalActivityResult, VocalActivitySource,
+    VocalRegion, VOCAL_ACTIVITY_ANALYZER_ID, VOCAL_ACTIVITY_FORMAT_VERSION,
 };
 pub use waveform::{WaveformAnalyzer, WaveformBuilder, WaveformOptions};
 pub use waveform_data::{

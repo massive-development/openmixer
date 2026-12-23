@@ -2,7 +2,9 @@
 //! analyser alive (`Arc`) even if it is removed meanwhile.
 
 use crate::analyzer::INTERFACE_VERSION;
-use crate::{Analyzer, BpmAnalyzer, KeyAnalyzer, StructureAnalyzer, WaveformAnalyzer};
+use crate::{
+    Analyzer, BpmAnalyzer, KeyAnalyzer, StructureAnalyzer, VocalActivityAnalyzer, WaveformAnalyzer,
+};
 use om_core::sync::LockExt;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -27,14 +29,15 @@ impl AnalyzerRegistry {
         Self::default()
     }
 
-    /// The built-in analysers: bpm (beat grid), key, waveform and structure.
+    /// The built-in analysers: bpm (beat grid), key, waveform, structure and vocal activity.
     pub fn builtin() -> Self {
         let registry = Self::new();
-        let builtins: [Arc<dyn Analyzer>; 4] = [
+        let builtins: [Arc<dyn Analyzer>; 5] = [
             Arc::new(BpmAnalyzer::default()),
             Arc::new(KeyAnalyzer::default()),
             Arc::new(WaveformAnalyzer::default()),
             Arc::new(StructureAnalyzer::default()),
+            Arc::new(VocalActivityAnalyzer::default()),
         ];
         for analyzer in builtins {
             registry

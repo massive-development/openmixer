@@ -4,7 +4,9 @@
 //! pool marks the job done (progress 1.0) or cancelled when the runner returns.
 
 use crate::job::JobOutput;
-use crate::{AnalysisContext, Analyzer, AnalyzerRegistry, AudioClip, ClipSource, ResultCache};
+use crate::{
+    AnalysisContext, AnalysisInput, Analyzer, AnalyzerRegistry, AudioClip, ClipSource, ResultCache,
+};
 use om_core::jobs::JobCtx;
 use std::sync::Arc;
 
@@ -93,9 +95,11 @@ fn process(
     run.set_content_hash(hash.clone());
     run.set_progress(HASH_END);
 
-    let missing = take_cached(run, analyzers, cache, &hash);
+    let needs_vocal_stem = analyzers.iter().any(|a| a.uses_vocal_stem());
+    let has_vocal_stem = needs_vocal_stem && source.has_vocal_stem();
+    let missing = take_cached(run, analyzers, cache, &hash, has_vocal_stem);
     if !missing.is_empty() {
-        analyse_missing(run, source, &missing, cache, &hash);
+        analyse_missing(run, source, &missing, cache, &hash, has_vocal_stem);
     }
 }
 
@@ -105,6 +109,7 @@ fn take_cached(
     analyzers: &[Arc<dyn Analyzer>],
     cache: Option<&dyn ResultCache>,
     hash: &str,
+    has_vocal_stem: bool,
 ) -> Vec<Arc<dyn Analyzer>> {
     let Some(cache) = cache else {
         return analyzers.to_vec();
@@ -112,11 +117,11 @@ fn take_cached(
     analyzers
         .iter()
         .filter(|a| match cache.find(hash, a.id(), a.version()) {
-            Some(hit) => {
+            Some(hit) if a.cached_result_usable(&hit, has_vocal_stem) => {
                 run.add_result(a.id(), hit, true);
                 false
             }
-            None => true,
+            _ => true,
         })
         .cloned()
         .collect()
@@ -128,6 +133,7 @@ fn analyse_missing(
     missing: &[Arc<dyn Analyzer>],
     cache: Option<&dyn ResultCache>,
     hash: &str,
+    has_vocal_stem: bool,
 ) {
     let load_step = StepContext {
         ctx: run.ctx,
@@ -142,13 +148,23 @@ fn analyse_missing(
         run.fail(format!("cannot decode {}", source.describe()));
         return;
     };
-    run_analyzers(run, &clip, missing, cache, hash);
+    let vocal_stem = if has_vocal_stem && missing.iter().any(|a| a.uses_vocal_stem()) {
+        let stem = source.load_vocal_stem(&load_step);
+        if run.is_cancelled() {
+            return;
+        }
+        stem
+    } else {
+        None
+    };
+    run_analyzers(run, &clip, vocal_stem.as_ref(), missing, cache, hash);
 }
 
 /// Stops early when cancelled or when an analyser fails (the job is then marked accordingly).
 fn run_analyzers(
     run: &Run,
     clip: &AudioClip,
+    vocal_stem: Option<&AudioClip>,
     analyzers: &[Arc<dyn Analyzer>],
     cache: Option<&dyn ResultCache>,
     hash: &str,
@@ -160,7 +176,11 @@ fn run_analyzers(
             base: LOAD_END + span * index as f32,
             span,
         };
-        let payload = analyzer.analyze(clip, &step);
+        let input = AnalysisInput {
+            mix: clip,
+            vocal_stem,
+        };
+        let payload = analyzer.analyze_with_input(&input, &step);
         if run.is_cancelled() {
             return;
         }
