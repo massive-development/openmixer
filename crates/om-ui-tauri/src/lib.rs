@@ -232,8 +232,14 @@ pub fn run(
     } else {
         notifications::Notifier::disabled()
     };
-    let control =
-        shared.spawn_control(&app, engine, library, tick, drive_state, media, notifier)?;
+    let control = shared.spawn_control(
+        &app,
+        engine,
+        library,
+        tick,
+        drive_state,
+        DesktopHooks { media, notifier },
+    )?;
     let code = app.run_return(|_, _| {});
     settings::uninstall();
     shared.shut_down(control);
@@ -264,6 +270,12 @@ fn bench_outcome(bench: Option<&BenchRun>) -> Result<(), ShellError> {
         Some(Err(message)) => Err(ShellError::Bench(message)),
         None => Err(ShellError::NoBenchResult),
     }
+}
+
+/// Desktop integrations passed to the control thread.
+struct DesktopHooks {
+    media: Option<MediaSession>,
+    notifier: notifications::Notifier,
 }
 
 /// State the window's threads share with `run`, which stops them after the window closes.
@@ -350,9 +362,9 @@ impl Shared {
         setup: Option<LibrarySetup>,
         tick: Option<TickSetup>,
         drive_state: Option<PathBuf>,
-        media: Option<MediaSession>,
-        notifier: notifications::Notifier,
+        desktop: DesktopHooks,
     ) -> Result<JoinHandle<()>, ShellError> {
+        let DesktopHooks { media, notifier } = desktop;
         let control = ControlLoop {
             engine,
             router: Arc::clone(&self.router),
