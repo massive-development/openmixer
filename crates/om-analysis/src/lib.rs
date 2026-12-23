@@ -19,6 +19,7 @@ mod job_runner;
 mod key;
 mod musical_key;
 mod onset;
+mod partial_waveform;
 mod phrase;
 mod picker;
 mod registry;
@@ -56,6 +57,9 @@ pub use key::{KeyAnalyzer, KeyEstimator, KeyResult};
 pub use musical_key::{is_harmonically_compatible, MusicalKey};
 pub use onset::{
     compute_band_onsets, compute_linear_band_flux, FrequencyBand, OnsetEnvelope, OnsetOptions,
+};
+pub use partial_waveform::{
+    PartialGate, PartialWaveform, PartialWaveformSlot, PARTIAL_WAVEFORM_VERSION,
 };
 pub use phrase::PhraseEstimate;
 pub use picker::{pick_onsets, OnsetPickOptions};

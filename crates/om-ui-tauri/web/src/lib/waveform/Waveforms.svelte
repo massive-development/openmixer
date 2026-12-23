@@ -24,6 +24,13 @@
   import { WaveGl, laneInk, type LaneInk, type LanePaint, type PeakTexture } from './gl';
   import { ticker } from '../ticker';
   import { laneKey } from './lanekeys';
+  import {
+    coveredFraction,
+    effectiveProgress,
+    keepsPeaksWhileFetching,
+    showsPendingRemainder,
+    uploadedCoverage,
+  } from './progress';
   import { Scrub } from './scrub';
   import { SectionLayer } from './sectionLayer';
   import { LaneSliders } from './sliders.svelte';
@@ -64,7 +71,12 @@
     peaks: PeakTexture | null;
     /** The level layout of the uploaded peaks, which may be older than `info` for a moment. */
     levels: PeakLevel[];
+    /** Metadata of each requested peaks generation, so a late answer unpacks with its own layout. */
+    peakMeta: Map<number, { levels: PeakLevel[]; numSamples: number }>;
     sync: PeakSync;
+    /** Identity of the track and analysis attempt the lane's peaks belong to. */
+    sourceKey: string;
+    sourceAttempt: number;
     ink: LaneInk | null;
     dto: StripInk | null;
     request: number;
@@ -155,7 +167,10 @@
       info: null,
       peaks: null,
       levels: [],
+      peakMeta: new Map(),
       sync: new PeakSync(),
+      sourceKey: '',
+      sourceAttempt: -1,
       ink: null,
       dto: null,
       request: 0,
@@ -216,6 +231,7 @@
     try {
       const info = await deckInfo(deck);
       if (request !== lane.request || lanes[deck] !== lane) return;
+      const previous = lane.info;
       lane.info = info;
       infos = lanes.map((lane) => lane.info);
       // Never clear the section element arrays: Svelte reuses index-keyed DOM nodes on a count-
@@ -224,9 +240,37 @@
       sectionLists = lanes.map((l) => l.info?.sections ?? []);
       refreshZoomPlan();
       dirty = true;
-      const fetch = lane.sync.onInfo(info.peaksGeneration, info.levels.length > 0);
-      // A different waveform (or none) now: the old track's peaks are not shown under it.
-      if (lane.sync.showsOlder() || info.levels.length === 0) setPeaks(lane, null, []);
+      const progress = effectiveProgress(info.waveformProgress);
+      const previousProgress = effectiveProgress(previous?.waveformProgress);
+      const key = info.trackId !== null ? `id:${info.trackId}` : `title:${info.title}`;
+      const sameTrack = lane.sourceKey === key;
+      const sameSource = sameTrack && lane.sourceAttempt === (progress?.attempt ?? 0);
+      lane.sourceKey = key;
+      lane.sourceAttempt = progress?.attempt ?? 0;
+      const hasLevels = info.levels.length > 0;
+      // Keep the previous prefix on screen while the next prefix (or the full completion) is
+      // fetched, so a filling waveform does not blink to an empty placeholder every update.
+      const growing =
+        lane.peaks !== null &&
+        hasLevels &&
+        keepsPeaksWhileFetching(
+          sameTrack,
+          sameSource,
+          previousProgress?.state,
+          progress?.state,
+          true,
+        );
+      lane.peakMeta.set(info.peaksGeneration, {
+        levels: info.levels,
+        numSamples: info.numSamples,
+      });
+      if (lane.peakMeta.size > 32) {
+        const oldest = lane.peakMeta.keys().next().value;
+        if (oldest !== undefined) lane.peakMeta.delete(oldest);
+      }
+      const fetch = lane.sync.onInfo(info.peaksGeneration, hasLevels);
+      // A different track or waveform (or none) now: the old track's peaks are not shown under it.
+      if ((lane.sync.showsOlder() && !growing) || !hasLevels) setPeaks(lane, null, []);
       if (fetch) void loadPeaks(deck, lane, info.peaksGeneration);
     } catch (error) {
       console.error(`openmixer: deck ${deck} info`, error);
@@ -234,15 +278,25 @@
   }
 
   async function loadPeaks(deck: number, lane: Lane, requested: number): Promise<void> {
+    let next: number | null = null;
     try {
       const peaks = await deckPeaks(deck);
-      if (lanes[deck] !== lane || !lane.sync.onPeaks(requested, peaks.generation)) return;
-      const levels = lane.info?.levels ?? [];
-      setPeaks(lane, wgl && levels.length > 0 ? wgl.upload(levels, peaks.bytes) : null, levels);
+      if (lanes[deck] !== lane) return;
+      if (lane.sync.onPeaks(requested, peaks.generation)) {
+        const meta = lane.peakMeta.get(peaks.generation) ??
+          lane.peakMeta.get(requested) ?? {
+            levels: lane.info?.levels ?? [],
+            numSamples: lane.info?.numSamples ?? 0,
+          };
+        setPeaks(lane, wgl && meta.levels.length > 0 ? wgl.upload(meta.levels, peaks.bytes) : null, meta.levels);
+      }
     } catch (error) {
       lane.sync.onFailed(requested);
       console.error(`openmixer: deck ${deck} peaks`, error);
+    } finally {
+      if (lanes[deck] === lane) next = lane.sync.takeNext();
     }
+    if (next !== null) void loadPeaks(deck, lane, next);
   }
 
   function setPeaks(lane: Lane, peaks: PeakTexture | null, levels: PeakLevel[]): void {
@@ -435,7 +489,11 @@
     p.scale = Math.max(1, Math.round(scale));
     p.fill = fill;
     p.minHalfPx = minHalfPx;
+    const progress = effectiveProgress(lane.info?.waveformProgress);
+    p.coverage = coveredFraction(progress);
     fillLevel(p, lane);
+    p.coverage = uploadedCoverage(p.coverage, lane.levels, lane.peaks !== null, lane.info?.numSamples ?? 0);
+    p.placeholder = showsPendingRemainder(progress, p.coverage, lane.peaks !== null);
     fillGrid(p, lane, deck);
     return p;
   }
@@ -463,8 +521,8 @@
   function blankPaint(ink: LaneInk): LanePaint {
     return {
       originY: 0, width: 0, height: 0, centre: 0, spp: 0, length: 0, peaks: null, level: -1,
-      count: 0, spPoint: 0, beatLen: 0, firstBeat: 0, beatLines: false, scale: 1, ink, fill: 1,
-      minHalfPx: 0,
+      count: 0, spPoint: 0, coverage: 1, placeholder: false, beatLen: 0, firstBeat: 0,
+      beatLines: false, scale: 1, ink, fill: 1, minHalfPx: 0,
     };
   }
 

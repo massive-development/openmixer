@@ -12,7 +12,7 @@ use om_core::param_id::HOTCUES_PER_DECK;
 use om_engine::grid::PhraseGrid;
 use om_engine::DjEngine;
 use om_library::{Library, LibraryError};
-use om_ui::library::{Cues, LibraryServices, TrackLoader};
+use om_ui::library::{Cues, LibraryServices, TrackLoader, WaveformProgress};
 use om_ui::widgets::deck::TrackInfo;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -47,6 +47,8 @@ pub(crate) const MAX_LABEL_CHARS: usize = 64;
 pub struct PublishedDeck {
     pub track_id: Option<i64>,
     pub waveform: Option<Arc<WaveformData>>,
+    /// Whether the waveform is complete, filling in, pending or failed.
+    pub waveform_progress: WaveformProgress,
     /// The cached structure (sections unaligned to the grid), when the track has one.
     pub structure: Option<Arc<StructureResult>>,
     pub track: TrackInfo,
@@ -60,6 +62,7 @@ impl PublishedDeck {
         Self {
             track_id: loader.loaded_track(deck).map(|t| t.id),
             waveform: loader.waveform(deck).cloned(),
+            waveform_progress: loader.waveform_progress(deck),
             structure: loader.structure(deck).cloned(),
             track: loader.track_info(deck),
             hotcue_meta,
@@ -221,6 +224,7 @@ pub(crate) struct DeckView {
     pub(crate) track_id: Option<i64>,
     pub(crate) track: TrackInfo,
     pub(crate) waveform: Option<Arc<WaveformData>>,
+    pub(crate) waveform_progress: WaveformProgress,
     pub(crate) structure: Option<Arc<StructureResult>>,
     pub(crate) hotcue_meta: Arc<Vec<HotcueMeta>>,
 }
@@ -233,6 +237,7 @@ pub(crate) struct DeckView {
 struct Seen {
     track: Option<i64>,
     waveform: usize,
+    waveform_progress: WaveformProgress,
     hotcues: Cues,
     hotcue_meta: Arc<Vec<HotcueMeta>>,
     structure: Option<Arc<StructureResult>>,
@@ -249,6 +254,7 @@ impl PartialEq for Seen {
         };
         self.track == other.track
             && self.waveform == other.waveform
+            && self.waveform_progress == other.waveform_progress
             && self.hotcues == other.hotcues
             && self.hotcue_meta == other.hotcue_meta
             && same_structure
@@ -366,6 +372,7 @@ impl Decks {
             track_id: shown.and_then(|d| d.track_id),
             track: shown.map(|d| d.track.clone()).unwrap_or_default(),
             waveform: shown.and_then(|d| d.waveform.clone()),
+            waveform_progress: shown.map(|d| d.waveform_progress).unwrap_or_default(),
             structure: shown.and_then(|d| d.structure.clone()),
             hotcue_meta: shown.map(|d| d.hotcue_meta.clone()).unwrap_or_default(),
         })
@@ -411,6 +418,7 @@ fn seen(state: &DeckState, engine: &DjEngine, deck: usize) -> Seen {
         waveform: shown
             .and_then(|d| d.waveform.as_ref())
             .map_or(0, |w| Arc::as_ptr(w) as usize),
+        waveform_progress: shown.map(|d| d.waveform_progress).unwrap_or_default(),
         hotcues: engine
             .deck_snapshot(deck)
             .map(|s| s.hotcues)
@@ -431,6 +439,7 @@ fn seen(state: &DeckState, engine: &DjEngine, deck: usize) -> Seen {
 mod tests {
     use super::*;
     use om_library::{core_migrations, CuePoint, OpenMode, TrackRecord};
+    use om_ui::library::WaveformState;
 
     fn engine() -> DjEngine {
         DjEngine::new(2).0
@@ -470,6 +479,7 @@ mod tests {
         Seen {
             track: Some(1),
             waveform,
+            waveform_progress: WaveformProgress::default(),
             hotcues,
             ..Seen::default()
         }
@@ -944,6 +954,28 @@ mod tests {
         let mut watch = watching(seen_with(0x10, None));
         assert!(watch.advance(seen_with(0x20, None)));
         assert_eq!((watch.generation, watch.peaks_generation), (1, 1));
+    }
+
+    #[test]
+    fn waveform_progress_changes_bump_the_generation_only() {
+        let mut watch = watching(seen_with(0x10, None));
+        let mut pending = seen_with(0x10, None);
+        pending.waveform_progress = WaveformProgress {
+            state: WaveformState::Pending,
+            coverage: 0.0,
+            version: 1,
+            attempt: 4,
+            revision: 0,
+        };
+        assert!(watch.advance(pending.clone()));
+        assert_eq!((watch.generation, watch.peaks_generation), (1, 0));
+        let mut partial = pending;
+        partial.waveform_progress.state = WaveformState::Partial;
+        partial.waveform_progress.coverage = 0.4;
+        partial.waveform_progress.revision = 1;
+        assert!(watch.advance(partial.clone()));
+        assert_eq!((watch.generation, watch.peaks_generation), (2, 0));
+        assert!(!watch.advance(partial), "same progress reported once");
     }
 
     #[test]
