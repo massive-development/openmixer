@@ -90,7 +90,7 @@ fn audio_streams_ogg_opus_to_early_and_late_listeners() {
 fn audio_waits_for_a_prepared_tap() {
     let (_tap, feed) = ConnectorTap::channel();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let handle = ConnectorServer::serve(listener, config(), source(&mixer()), feed).unwrap();
+    let handle = ConnectorServer::serve(listener, config(), source(&mixer()), feed, None).unwrap();
     let (status, body) = get(handle.local_addr(), "/audio.ogg", Some(TOKEN));
     assert_eq!(status, 503);
     assert!(body.contains("audio not ready"), "{body}");

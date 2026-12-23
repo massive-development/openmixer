@@ -1,30 +1,18 @@
 //! Fan-out of encoded Ogg pages to the audio listeners, each with its own bounded queue.
 
+use crate::fanout::{Listeners, Page};
 use om_core::sync::LockExt;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering::Relaxed;
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
 /// About five seconds of 20 ms pages.
 const QUEUE_PAGES: usize = 256;
-/// One warning per this many lost pages, so a stalled client cannot flood the log.
-const WARN_EVERY: u64 = 250;
-
-pub(crate) type Page = Arc<[u8]>;
-
-struct Listener {
-    id: u64,
-    tx: SyncSender<Page>,
-    drops: u64,
-}
 
 #[derive(Default)]
 struct Inner {
-    listeners: Vec<Listener>,
+    listeners: Listeners,
     /// The OpusHead and OpusTags pages of the running stream; a late joiner needs them first.
     headers: Option<Page>,
-    next_id: u64,
     /// Number of the stream whose pages are accepted.
     epoch: u64,
     closed: bool,
@@ -40,31 +28,20 @@ impl Inner {
 #[derive(Default)]
 pub(crate) struct Hub {
     inner: Mutex<Inner>,
-    drops: AtomicU64,
 }
 
 impl Hub {
     /// After [`Self::close`] the receiver is already disconnected.
     pub fn subscribe(&self) -> (u64, Receiver<Page>) {
-        let (tx, rx) = sync_channel(QUEUE_PAGES);
-        let mut inner = self.inner.lock_unpoisoned();
-        let id = inner.next_id;
-        inner.next_id += 1;
-        if !inner.closed {
-            if let Some(headers) = &inner.headers {
-                // The queue is new, so this cannot be full.
-                let _ = tx.try_send(Arc::clone(headers));
-            }
-            inner.listeners.push(Listener { id, tx, drops: 0 });
-        }
-        (id, rx)
+        let inner = &mut *self.inner.lock_unpoisoned();
+        let open = !inner.closed;
+        inner
+            .listeners
+            .add(QUEUE_PAGES, inner.headers.as_ref(), open)
     }
 
     pub fn unsubscribe(&self, id: u64) {
-        self.inner
-            .lock_unpoisoned()
-            .listeners
-            .retain(|l| l.id != id);
+        self.inner.lock_unpoisoned().listeners.remove(id);
     }
 
     /// The stream number a new encoder publishes under.
@@ -82,19 +59,7 @@ impl Hub {
         if inner.headers.is_none() {
             inner.headers = Some(Arc::clone(&page));
         }
-        for listener in &mut inner.listeners {
-            if let Err(TrySendError::Full(_)) = listener.tx.try_send(Arc::clone(&page)) {
-                listener.drops += 1;
-                self.count_drop(listener.id, listener.drops);
-            }
-        }
-    }
-
-    fn count_drop(&self, listener: u64, lost: u64) {
-        self.drops.fetch_add(1, Relaxed);
-        if lost % WARN_EVERY == 1 {
-            tracing::warn!(listener, lost, "slow connector audio client, pages dropped");
-        }
+        inner.listeners.send(&page, "audio");
     }
 
     /// Forgets the stream when nobody listens; returns whether it did.
@@ -121,13 +86,12 @@ impl Hub {
     }
 
     pub fn drops(&self) -> u64 {
-        self.drops.load(Relaxed)
+        self.inner.lock_unpoisoned().listeners.drops()
     }
 
     /// Pages lost by each current listener.
     pub fn listener_drops(&self) -> Vec<u64> {
-        let inner = self.inner.lock_unpoisoned();
-        inner.listeners.iter().map(|l| l.drops).collect()
+        self.inner.lock_unpoisoned().listeners.drops_each()
     }
 }
 

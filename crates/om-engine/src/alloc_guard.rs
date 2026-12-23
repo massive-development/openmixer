@@ -869,7 +869,7 @@ fn dj_engine_process_does_not_allocate_with_a_connector_listener() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let config = ConnectorConfig::new(TOKEN);
     let source = Box::new(|| None);
-    let server = ConnectorServer::serve(listener, config, source, engine.connector_audio())
+    let server = ConnectorServer::serve(listener, config, source, engine.connector_audio(), None)
         .expect("connector starts");
     let mut client = std::net::TcpStream::connect(server.local_addr()).unwrap();
     let request = format!("GET /audio.ogg?token={TOKEN} HTTP/1.1\r\n\r\n");

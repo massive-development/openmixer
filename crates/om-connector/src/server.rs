@@ -4,6 +4,9 @@ use crate::hub::Hub;
 use crate::pump::Pump;
 use crate::state::MixerView;
 use crate::tap::AudioFeed;
+use crate::video::VideoFeed;
+use crate::video_hub::VideoHub;
+use crate::video_pump::VideoPump;
 use crate::{endpoints, response, ConnectorConfig, ConnectorError, SnapshotSource};
 use om_core::sync::LockExt;
 use std::io::{self, Read};
@@ -27,6 +30,7 @@ pub(crate) struct Service {
     pub token: String,
     pub hub: Arc<Hub>,
     pub feed: AudioFeed,
+    pub video: Arc<VideoHub>,
     addr: SocketAddr,
     max_clients: usize,
     clients: AtomicUsize,
@@ -46,6 +50,7 @@ impl Service {
 
     pub fn status(&self) -> ConnectorStatus {
         let client_drops = self.hub.listener_drops();
+        let video_client_drops = self.video.listener_drops();
         ConnectorStatus {
             addr: self.addr,
             clients: self.clients.load(Acquire),
@@ -53,6 +58,9 @@ impl Service {
             audio_drops: self.hub.drops(),
             client_drops,
             ring_drops: self.feed.shared.dropped.load(Relaxed),
+            video_clients: video_client_drops.len(),
+            video_drops: self.video.drops(),
+            video_client_drops,
             uptime_ms: self.started.elapsed().as_millis() as u64,
         }
     }
@@ -72,6 +80,11 @@ pub struct ConnectorStatus {
     pub client_drops: Vec<u64>,
     /// Audio frames the encoder thread did not take in time.
     pub ring_drops: u64,
+    pub video_clients: usize,
+    /// Frames skipped for slow video clients since the start.
+    pub video_drops: u64,
+    /// Frames skipped for each connected video client.
+    pub video_client_drops: Vec<u64>,
     pub uptime_ms: u64,
 }
 
@@ -84,11 +97,12 @@ impl ConnectorServer {
         config: ConnectorConfig,
         source: SnapshotSource,
         audio: AudioFeed,
+        video: Option<VideoFeed>,
     ) -> Result<ConnectorHandle, ConnectorError> {
         config.validate()?;
         let listener = TcpListener::bind((config.host.as_str(), config.port))
             .map_err(ConnectorError::Listen)?;
-        Self::serve(listener, config, source, audio)
+        Self::serve(listener, config, source, audio, video)
     }
 
     /// As [`Self::start`] on a listener the caller bound; `config.host` and `port` are not used.
@@ -97,6 +111,7 @@ impl ConnectorServer {
         config: ConnectorConfig,
         source: SnapshotSource,
         audio: AudioFeed,
+        video: Option<VideoFeed>,
     ) -> Result<ConnectorHandle, ConnectorError> {
         config.validate_service()?;
         listener
@@ -113,6 +128,9 @@ impl ConnectorServer {
             threads: Vec::new(),
         };
         handle.spawn_threads(listener, source, bitrate)?;
+        if let Some(feed) = video {
+            handle.spawn_video(feed)?;
+        }
         warn_if_exposed(addr);
         Ok(handle)
     }
@@ -123,6 +141,7 @@ fn service(config: ConnectorConfig, addr: SocketAddr, feed: AudioFeed) -> Arc<Se
         token: config.token,
         hub: Arc::default(),
         feed,
+        video: Arc::default(),
         addr,
         max_clients: config.max_clients,
         clients: AtomicUsize::new(0),
@@ -178,6 +197,16 @@ impl ConnectorHandle {
         self.spawn("om-connector-state", move || poll_state(&service, source))?;
         let service = Arc::clone(&self.service);
         self.spawn("om-connector-http", move || accept(&service, &listener))
+    }
+
+    /// Without a feed the video endpoints answer 503.
+    fn spawn_video(&mut self, feed: VideoFeed) -> Result<(), ConnectorError> {
+        let pump = VideoPump {
+            feed,
+            hub: Arc::clone(&self.service.video),
+            stop: Arc::clone(&self.service.stop),
+        };
+        self.spawn("om-connector-video", move || pump.run())
     }
 
     fn spawn(

@@ -88,7 +88,8 @@ pub fn start_with(config: ConnectorConfig, mixer: Mixer) -> Server {
     let (mut tap, feed) = ConnectorTap::channel();
     tap.prepare(48_000.0);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let handle = ConnectorServer::serve(listener, config, source(&mixer), feed.clone()).unwrap();
+    let handle =
+        ConnectorServer::serve(listener, config, source(&mixer), feed.clone(), None).unwrap();
     Server {
         handle,
         tap,

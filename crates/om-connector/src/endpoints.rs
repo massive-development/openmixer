@@ -3,7 +3,7 @@
 use crate::request::{self, BadRequest, Request};
 use crate::server::Service;
 use crate::state::MixerView;
-use crate::{audio, response, token, SCHEMA_VERSION};
+use crate::{audio, response, token, video, SCHEMA_VERSION};
 use serde_json::{json, Value};
 use std::io;
 use std::net::TcpStream;
@@ -38,11 +38,12 @@ fn route(service: &Service, stream: &mut TcpStream, request: &Request) -> io::Re
     if !authorized(service, request) {
         return response::error(stream, "401 Unauthorized", "unauthorized");
     }
-    // Video endpoints join this table.
     match request.path.as_str() {
         "/state" => state(service, stream),
         "/events" => crate::sse::serve(service, stream),
         "/audio.ogg" => audio::serve(service, stream),
+        "/video.mjpg" => video::stream(service, stream),
+        "/video.jpg" => video::snapshot(service, stream),
         _ => response::error(stream, "404 Not Found", "not found"),
     }
 }
@@ -74,6 +75,7 @@ pub(crate) fn full_state(service: &Service, view: &MixerView) -> Value {
         "clients": status.clients,
         "audioDrops": status.audio_drops,
         "ringDrops": status.ring_drops,
+        "videoDrops": status.video_drops,
     });
     state
 }

@@ -1,6 +1,6 @@
 //! The local connector in the app (issue #261): the `connector.enable` target, the server's
 //! lifecycle and what it serves. The server itself is `om_connector`; its audio comes from the
-//! engine's connector tap.
+//! engine's connector tap and its pictures from the video service.
 //!
 //! Starting binds a port and stopping joins threads, and both are asked for from the window and
 //! MIDI threads, so a short-lived helper thread does the work and follows the latest request.
@@ -9,9 +9,11 @@
 mod deck_tracks;
 #[cfg(test)]
 mod tests;
+mod video_source;
 
 pub use deck_tracks::{DeckTracks, TrackLookup};
 pub use om_connector::ConnectorStatus;
+pub use video_source::FrameLookup;
 
 use om_connector::{
     generate_token, AudioFeed, ConnectorConfig, ConnectorHandle, ConnectorServer, SnapshotSource,
@@ -118,6 +120,7 @@ pub struct ConnectorService {
     feed: AudioFeed,
     engine: Arc<DjEngine>,
     tracks: TrackLookup,
+    frames: FrameLookup,
     state: Mutex<State>,
     /// Signalled when the helper thread has nothing left to do.
     settled: Condvar,
@@ -130,6 +133,7 @@ impl ConnectorService {
         feed: AudioFeed,
         engine: Arc<DjEngine>,
         tracks: TrackLookup,
+        frames: FrameLookup,
         prefs: &ConnectorPrefs,
     ) -> Arc<Self> {
         let state = State {
@@ -141,6 +145,7 @@ impl ConnectorService {
             feed,
             engine,
             tracks,
+            frames,
             state: Mutex::new(state),
             settled: Condvar::new(),
             saver: Mutex::new(None),
@@ -278,7 +283,13 @@ impl ConnectorService {
     }
 
     fn start(&self, config: ConnectorConfig) {
-        let started = ConnectorServer::start(config.clone(), self.source(), self.feed.clone());
+        let video = video_source::feed(Arc::clone(&self.frames));
+        let started = ConnectorServer::start(
+            config.clone(),
+            self.source(),
+            self.feed.clone(),
+            Some(video),
+        );
         let mut state = self.state.lock_unpoisoned();
         match started {
             Ok(handle) => {

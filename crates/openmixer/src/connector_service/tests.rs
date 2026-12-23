@@ -1,8 +1,11 @@
 use super::*;
+use crate::video_service::VideoService;
 use om_core::{Namespace, ParameterRouter, ParameterTarget};
 use om_engine::grid::FixedTempoGrid;
 use om_engine::{AudioCallback, DjEngineAudio};
 use om_library::TrackRecord;
+use om_ui::preferences::VideoPrefs;
+use om_video::VideoFrame;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 
@@ -15,6 +18,7 @@ struct Rig {
     tracks: Arc<DeckTracks>,
     saved: Arc<Mutex<Vec<String>>>,
     prefs: ConnectorPrefs,
+    video: Arc<VideoService>,
     _audio: DjEngineAudio,
 }
 
@@ -30,13 +34,30 @@ fn prefs() -> ConnectorPrefs {
     }
 }
 
+/// Video off until a test switches it on.
+fn small_video() -> VideoPrefs {
+    VideoPrefs {
+        width: 160,
+        height: 120,
+        ..VideoPrefs::default()
+    }
+}
+
 fn rig(prefs: ConnectorPrefs) -> Rig {
     let (engine, mut audio) = DjEngine::new(2);
     audio.prepare(48_000.0, 256);
     let engine = Arc::new(engine);
     let tracks = Arc::new(DeckTracks::default());
     let feed = engine.connector_audio();
-    let service = ConnectorService::new(feed, Arc::clone(&engine), tracks.lookup(), &prefs);
+    let video = VideoService::new(&engine, &small_video());
+    let frames = Arc::clone(&video);
+    let service = ConnectorService::new(
+        feed,
+        Arc::clone(&engine),
+        tracks.lookup(),
+        Arc::new(move || frames.frame_raw()),
+        &prefs,
+    );
     let saved = Arc::new(Mutex::new(Vec::new()));
     let store = Arc::clone(&saved);
     service.set_token_saver(Box::new(move |token| {
@@ -52,6 +73,7 @@ fn rig(prefs: ConnectorPrefs) -> Rig {
         tracks,
         saved,
         prefs,
+        video,
         _audio: audio,
     }
 }
@@ -80,16 +102,23 @@ fn refused(port: u16) -> bool {
 }
 
 fn get(port: u16, target: &str, token: Option<&str>) -> (u16, String) {
+    let (status, body) = get_bytes(port, target, token);
+    (status, String::from_utf8(body).unwrap())
+}
+
+fn get_bytes(port: u16, target: &str, token: Option<&str>) -> (u16, Vec<u8>) {
     let mut stream = TcpStream::connect_timeout(&address(port), WAIT).unwrap();
     stream.set_read_timeout(Some(WAIT)).unwrap();
     let auth = token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));
     let request = format!("GET {target} HTTP/1.1\r\n{auth}\r\n");
     stream.write_all(request.as_bytes()).unwrap();
-    let mut text = String::new();
-    stream.read_to_string(&mut text).unwrap();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    let mut bytes = Vec::new();
+    stream.read_to_end(&mut bytes).unwrap();
+    let head = bytes.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let body = bytes.split_off(head + 4);
+    let head = String::from_utf8(bytes).unwrap();
     let status = head.split(' ').nth(1).unwrap().parse().unwrap();
-    (status, body.to_owned())
+    (status, body)
 }
 
 /// `/state` once the first snapshot has been taken.
@@ -184,6 +213,33 @@ fn state_carries_the_loaded_tracks_text_and_grid_tempo() {
     assert!(updated);
     rig.tracks.set(0, None);
     assert_eq!(rig.tracks.get(0), None);
+    rig.service.shutdown();
+}
+
+#[test]
+fn the_mixed_video_is_served_while_video_is_on() {
+    let rig = rig(prefs());
+    rig.enable(1.0);
+    let (port, token) = (rig.prefs.port, rig.service.token());
+    let picture = || get_bytes(port, "/video.jpg", Some(&token));
+    assert_eq!(picture().0, 503);
+
+    rig.video.set_enabled(true);
+    rig.video.step();
+    let mut image = Vec::new();
+    let served = om_testing::wait::wait_until(WAIT, om_testing::wait::DEFAULT_POLL, || {
+        let (status, body) = picture();
+        image = body;
+        status == 200
+    });
+    assert!(served);
+    let frame = VideoFrame::from_png(&image).unwrap();
+    assert_eq!(Some(&frame), rig.video.frame_raw().map(|f| f.0).as_ref());
+
+    rig.video.set_enabled(false);
+    let gone =
+        om_testing::wait::wait_until(WAIT, om_testing::wait::DEFAULT_POLL, || picture().0 == 503);
+    assert!(gone);
     rig.service.shutdown();
 }
 

@@ -25,14 +25,15 @@ fn nothing_listens_until_started_and_after_stop() {
 
     let (_tap, feed) = om_connector::ConnectorTap::channel();
     let mixer = mixer();
-    let handle = ConnectorServer::start(config.clone(), source(&mixer), feed.clone()).unwrap();
+    let handle =
+        ConnectorServer::start(config.clone(), source(&mixer), feed.clone(), None).unwrap();
     assert_eq!(handle.local_addr(), addr);
     assert_eq!(get(addr, "/healthz", None).0, 200);
     handle.stop();
     assert!(refused(), "stopped");
 
     // The feed is free again.
-    let again = ConnectorServer::start(config, source(&mixer), feed).unwrap();
+    let again = ConnectorServer::start(config, source(&mixer), feed, None).unwrap();
     assert_eq!(get(addr, "/healthz", None).0, 200);
     again.stop();
 }
@@ -41,7 +42,8 @@ fn nothing_listens_until_started_and_after_stop() {
 fn a_feed_serves_one_server_at_a_time() {
     let server = start(config());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let second = ConnectorServer::serve(listener, config(), source(&server.mixer), server.feed);
+    let second =
+        ConnectorServer::serve(listener, config(), source(&server.mixer), server.feed, None);
     assert!(matches!(second, Err(ConnectorError::AlreadyActive)));
 }
 

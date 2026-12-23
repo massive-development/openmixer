@@ -6,7 +6,7 @@
 //! engine snapshot, and renders at the output rate. It never writes engine state beyond the
 //! `video.*` status atomics.
 //!
-//! Threads: `set_param`, `set_prefs`, `reload`, `status` and `frame_png` only touch short-lived
+//! Threads: `set_param`, `set_prefs`, `reload`, `status`, `frame_raw` and `frame_png` only touch short-lived
 //! locks, so they are safe from the window and MIDI threads. [`VideoService::step`] does the
 //! decoding and can block for seconds (ffmpeg), so only the worker and tests call it. It is never
 //! run on the control loop or the audio thread.
@@ -303,14 +303,20 @@ impl VideoService {
         status
     }
 
-    /// The latest frame encoded as a PNG on the caller's thread; `None` before the first frame
-    /// and while disabled.
-    pub fn frame_png(&self) -> Option<VideoFrameView> {
+    /// The latest frame and its number, unencoded; `None` before the first frame and while
+    /// disabled. The pixels are shared, so this is cheap and no lock is held afterwards.
+    pub fn frame_raw(&self) -> Option<(VideoFrame, u64)> {
         if !self.core.wanted.lock_unpoisoned().live.enabled {
             return None;
         }
-        // Cloned out (the pixels are shared), so encoding does not hold up the worker.
-        let (frame, number) = self.core.latest.lock_unpoisoned().clone()?;
+        self.core.latest.lock_unpoisoned().clone()
+    }
+
+    /// The latest frame encoded as a PNG on the caller's thread; `None` before the first frame
+    /// and while disabled.
+    pub fn frame_png(&self) -> Option<VideoFrameView> {
+        // Encoding after the clone does not hold up the worker.
+        let (frame, number) = self.frame_raw()?;
         match frame.to_png() {
             Ok(png) => Some(VideoFrameView {
                 width: frame.width(),

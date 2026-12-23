@@ -206,20 +206,22 @@ impl AppComposition {
         router.register_typed(Namespace::Record, record.clone());
         let broadcast = BroadcastService::new(engine.broadcast_handle(), &prefs.broadcast);
         router.register_typed(Namespace::Broadcast, broadcast.clone());
-        let deck_tracks = Arc::<DeckTracks>::default();
-        let connector = ConnectorService::new(
-            engine.connector_audio(),
-            Arc::clone(&engine),
-            deck_tracks.lookup(),
-            &prefs.connector,
-        );
-        router.register_typed(Namespace::Connector, connector.clone());
         // Opens nothing until the window attaches an input and starts its worker.
         let dvs = DvsService::new(Arc::clone(&engine), &router, &prefs.dvs);
         router.register_typed(Namespace::Dvs, dvs.clone());
         // Decodes nothing until the window starts its worker.
         let video = VideoService::new(&engine, &prefs.video);
         router.register_typed(Namespace::Video, video.clone());
+        let deck_tracks = Arc::<DeckTracks>::default();
+        let frames = Arc::clone(&video);
+        let connector = ConnectorService::new(
+            engine.connector_audio(),
+            Arc::clone(&engine),
+            deck_tracks.lookup(),
+            Arc::new(move || frames.frame_raw()),
+            &prefs.connector,
+        );
+        router.register_typed(Namespace::Connector, connector.clone());
         let automix = AutomixShared::new();
         router.register_typed(Namespace::Automix, automix.control());
         // User input (any control, MIDI, string targets) reaches the controller through the
