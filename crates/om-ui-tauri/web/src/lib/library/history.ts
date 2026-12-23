@@ -46,11 +46,14 @@ export function dateLabel(ms: number | null, now = Date.now()): string {
   });
 }
 
-/** How many plays the history view holds, in words. */
-export function historySummary(total: number, shown = total): string {
+/** How many plays the history view holds, in words, with the page shown when paged. */
+export function historySummary(total: number, shown = total, offset = 0): string {
   if (total === 0) return 'No recent plays';
-  if (shown < total) return `Showing ${shown} of ${total} plays`;
-  return total === 1 ? '1 recent play' : `${total} recent plays`;
+  if (offset === 0 && shown >= total) {
+    return total === 1 ? '1 recent play' : `${total} recent plays`;
+  }
+  if (shown <= 0) return total === 1 ? '1 recent play' : `${total} recent plays`;
+  return `Showing ${offset + 1}-${offset + shown} of ${total} plays`;
 }
 
 /** The empty history view's explanation. */

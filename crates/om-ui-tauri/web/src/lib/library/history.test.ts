@@ -34,8 +34,9 @@ test('the history count is in words', () => {
   expect(historySummary(1)).toBe('1 recent play');
   expect(historySummary(4)).toBe('4 recent plays');
   expect(historySummary(100)).toBe('100 recent plays');
-  expect(historySummary(100, 50)).toBe('Showing 50 of 100 plays');
-  expect(historySummary(105, 100)).toBe('Showing 100 of 105 plays');
+  expect(historySummary(100, 50)).toBe('Showing 1-50 of 100 plays');
+  expect(historySummary(105, 100)).toBe('Showing 1-100 of 105 plays');
+  expect(historySummary(105, 5, 100)).toBe('Showing 101-105 of 105 plays');
   expect(HISTORY_EMPTY).toContain('No plays recorded yet');
 });
 

@@ -90,6 +90,18 @@ export class SearchSession {
     return this.busy;
   }
 
+  /** True when an action that relies on the current result rows can run now. */
+  get idle(): boolean {
+    return !this.busy;
+  }
+
+  /** Runs `action` only while no search is pending or in flight; returns whether it ran. */
+  whenIdle(action: () => void): boolean {
+    if (this.busy) return false;
+    action();
+    return true;
+  }
+
   /** The user typed; drop old replies and schedule the query. */
   type(text: string): void {
     this.generation++;
@@ -137,4 +149,18 @@ export class SearchSession {
     this.busy = busy;
     this.onChange(busy);
   }
+}
+
+/** The search box's text and focus state after the playlist name box closes. */
+export interface BoxState {
+  typed: string;
+  focused: boolean;
+}
+
+/**
+ * Closes the name box back to the library query: the playlist name must not stay in the box or be
+ * searched by the next Enter, and the card takes the keyboard again.
+ */
+export function boxAfterNaming(searchText: string): BoxState {
+  return { typed: searchText, focused: false };
 }

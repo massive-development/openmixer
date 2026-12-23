@@ -16,6 +16,7 @@
     libraryDropPlaylist,
     libraryHistoryLoad,
     libraryHistoryMore,
+    libraryHistoryNewer,
     libraryKey,
     libraryLoad,
     libraryName,
@@ -29,36 +30,14 @@
     type SidebarLine,
   } from './ipc';
   import { clock, detailFits, prepSummary } from './rows';
-  import { SEARCH_DEBOUNCE_MS, SearchSession } from './search';
+  import { boxAfterNaming, SEARCH_DEBOUNCE_MS, SearchSession } from './search';
   import Sidebar from './Sidebar.svelte';
   import TrackDetail from './TrackDetail.svelte';
   import TrackTable from './TrackTable.svelte';
 
   const browser = new LibraryBrowser();
   const view = $derived(browser.view);
-
-  // A drop on a deck, playlist or row, or a playlist moved into a folder.
-  const drag = new Drag((payload: Payload, target: Target) => {
-    if (payload.kind === 'track') {
-      if (target.kind === 'deck') void browser.run((w) => libraryLoad(target.deck, payload.trackId, w));
-      else if (target.kind === 'playlist')
-        void browser.run((w) => libraryDropOnPlaylist(target.id, payload.trackId, w));
-      else if (target.kind === 'row') void browser.run((w) => libraryDropOnRow(payload.row, target.row, w));
-    } else if (target.kind === 'folder') {
-      void browser.run((w) => libraryDropPlaylist(payload.id, target.id, w));
-    }
-  });
-
-  let search: HTMLInputElement | undefined = $state();
-  let root: HTMLElement | undefined = $state();
-  let main: HTMLElement | undefined = $state();
-  let mainWidth = $state(0);
-  let follow: number | null = $state(null);
-  // The box's own text while it is focused: it is what the user types, whatever the shell last said.
-  let typed = $state('');
-  let boxFocused = $state(false);
   let searching = $state(false);
-  let namingWasOpen = false;
 
   // Typing is debounced here; the shell runs the query when asked and answers with its rows.
   const searchSession = new SearchSession(
@@ -69,6 +48,32 @@
       searching = busy;
     },
   );
+
+  // A drop on a deck, playlist or row, or a playlist moved into a folder. Drops wait for the
+  // search to settle, so a stale row index or playlist target cannot be used.
+  const drag = new Drag((payload: Payload, target: Target) => {
+    searchSession.whenIdle(() => {
+      if (payload.kind === 'track') {
+        if (target.kind === 'deck') void browser.run((w) => libraryLoad(target.deck, payload.trackId, w));
+        else if (target.kind === 'playlist')
+          void browser.run((w) => libraryDropOnPlaylist(target.id, payload.trackId, w));
+        else if (target.kind === 'row') void browser.run((w) => libraryDropOnRow(payload.row, target.row, w));
+      } else if (target.kind === 'folder') {
+        void browser.run((w) => libraryDropPlaylist(payload.id, target.id, w));
+      }
+    });
+  });
+
+  let search: HTMLInputElement | undefined = $state();
+  let root: HTMLElement | undefined = $state();
+  let main: HTMLElement | undefined = $state();
+  let mainWidth = $state(0);
+  let follow: number | null = $state(null);
+  // The box's own text while it is focused: it is what the user types, whatever the shell last said.
+  let typed = $state('');
+  let boxFocused = $state(false);
+  let namingWasOpen = false;
+  let savedSearch = '';
 
   const naming = $derived(view?.naming ?? null);
   const boxText = $derived(boxFocused ? typed : (naming?.text ?? view?.search ?? ''));
@@ -97,10 +102,21 @@
     return () => resize.disconnect();
   });
 
-  // Naming a playlist takes the box: it shows the prompt and the text so far, and takes the keyboard.
+  // Naming a playlist takes the box: it shows the prompt and the text so far, and takes the
+  // keyboard. When naming closes, the library query comes back and the card takes the keyboard.
   $effect(() => {
     const open = Boolean(naming);
-    if (open && !namingWasOpen) searchSession.cancel();
+    if (open && !namingWasOpen) {
+      savedSearch = view?.search ?? '';
+      searchSession.cancel();
+    }
+    if (!open && namingWasOpen) {
+      const restored = boxAfterNaming(view?.search ?? savedSearch);
+      typed = restored.typed;
+      boxFocused = restored.focused;
+      search?.blur();
+      root?.focus();
+    }
     namingWasOpen = open;
     if (naming && search && document.activeElement !== search) {
       typed = naming.text;
@@ -140,12 +156,43 @@
   }
 
   function selectSidebar(line: SidebarLine): void {
-    void browser.run((w) => librarySelectSidebar(line.kind, line.playlistId, line.path, w));
+    searchSession.whenIdle(() => {
+      void browser.run((w) => librarySelectSidebar(line.kind, line.playlistId, line.path, w));
+    });
   }
 
   async function copy(): Promise<void> {
+    if (!searchSession.idle) return;
     const text = await libraryCopy().catch(() => '');
     if (text) await navigator.clipboard?.writeText(text).catch(() => undefined);
+  }
+
+  function analyse(): void {
+    searchSession.whenIdle(() => void browser.run((w) => libraryAnalyse(w)));
+  }
+
+  function stems(cancel: boolean): void {
+    searchSession.whenIdle(() => void browser.run((w) => libraryStems(cancel, w)));
+  }
+
+  function deletePlaylist(): void {
+    searchSession.whenIdle(() => void browser.run((w) => libraryDeletePlaylist(w)));
+  }
+
+  function removeFromPlaylist(): void {
+    searchSession.whenIdle(() => void browser.run((w) => libraryRemoveFromPlaylist(w)));
+  }
+
+  function historyLoad(trackId: number): void {
+    searchSession.whenIdle(() => void browser.run((w) => libraryHistoryLoad(trackId, w)));
+  }
+
+  function historyOlder(): void {
+    searchSession.whenIdle(() => void browser.run((w) => libraryHistoryMore(w)));
+  }
+
+  function historyNewer(): void {
+    searchSession.whenIdle(() => void browser.run((w) => libraryHistoryNewer(w)));
   }
 
   // Keys for the table while no control or text box has the keyboard.
@@ -166,7 +213,9 @@
     else if (outcome === 'moved') follow = browser.view?.selected[0] ?? null;
   }
 
-  const name = (action: NameAction): void => void browser.run((w) => libraryName(action, null, w));
+  const name = (action: NameAction): void => {
+    searchSession.whenIdle(() => void browser.run((w) => libraryName(action, null, w)));
+  };
   const status = $derived(view?.status ?? '');
   const analysis = $derived(view?.analysis ?? null);
   const queue = $derived(analysis ? prepSummary(analysis.queued, analysis.running, analysis.failed) : '');
@@ -179,7 +228,7 @@
   {#if browser.problem && !view}
     <p class="problem" role="status">Library could not open. Open Settings &gt; Library. ({browser.problem})</p>
   {:else if view}
-    <Sidebar lines={view.sidebar} {drag} onselect={selectSidebar} />
+    <Sidebar lines={view.sidebar} {drag} busy={searching} onselect={selectSidebar} />
     <div class="main" bind:this={main}>
       <div class="toolbar">
         {#if view.history && !naming}
@@ -202,23 +251,23 @@
           />
         {/if}
         {#if !view.history}
-          <Button onpress={() => void copy()}>Copy</Button>
-          <Button onpress={() => void browser.run((w) => libraryAnalyse(w))}>Analyse</Button>
+          <Button disabled={searching} onpress={() => void copy()}>Copy</Button>
+          <Button disabled={searching} onpress={analyse}>Analyse</Button>
           {#if view.stemsAvailable}
-            <Button onpress={() => void browser.run((w) => libraryStems(false, w))}>Split stems</Button>
+            <Button disabled={searching} onpress={() => stems(false)}>Split stems</Button>
             {#if view.stemsInFlight > 0}
-              <Button onpress={() => void browser.run((w) => libraryStems(true, w))}>Cancel stems</Button>
+              <Button disabled={searching} onpress={() => stems(true)}>Cancel stems</Button>
             {/if}
           {/if}
           <span class="rule" aria-hidden="true"></span>
         {/if}
-        <Button onpress={() => name('new-playlist')}>New</Button>
-        <Button onpress={() => name('rename')}>Rename</Button>
-        <Button onpress={() => name('new-folder')}>New folder</Button>
+        <Button disabled={searching} onpress={() => name('new-playlist')}>New</Button>
+        <Button disabled={searching} onpress={() => name('rename')}>Rename</Button>
+        <Button disabled={searching} onpress={() => name('new-folder')}>New folder</Button>
         <span class="spread"></span>
         <span class="rule" aria-hidden="true"></span>
-        <Button onpress={() => void browser.run((w) => libraryDeletePlaylist(w))}>Delete playlist</Button>
-        <Button onpress={() => void browser.run((w) => libraryRemoveFromPlaylist(w))}>Remove from playlist</Button>
+        <Button disabled={searching} onpress={deletePlaylist}>Delete playlist</Button>
+        <Button disabled={searching} onpress={removeFromPlaylist}>Remove from playlist</Button>
       </div>
       <div class="status" class:error={view.statusIsError}>
         <span class="line" role="status">{status}</span>
@@ -255,8 +304,10 @@
         <History
           history={view.history}
           {drag}
-          onload={(trackId) => void browser.run((w) => libraryHistoryLoad(trackId, w))}
-          onmore={() => void browser.run((w) => libraryHistoryMore(w))}
+          busy={searching}
+          onload={historyLoad}
+          onolder={historyOlder}
+          onnewer={historyNewer}
         />
       {:else}
         <div class="content" class:has-detail={showDetail}>
@@ -264,15 +315,14 @@
             {view}
             {drag}
             empty={emptyText}
+            busy={searching}
             {follow}
             onwindow={(first, count) => browser.show({ first, count })}
-            onsort={(c) => void browser.run((w) => librarySort(c, w))}
-            onselect={(row, extend) => {
-              if (!searching) void browser.run((w) => librarySelectRow(row, extend, w));
-            }}
-            onactivate={(row) => {
-              if (!searching) void browser.run((w) => libraryActivate(row, w));
-            }}
+            onsort={(c) => searchSession.whenIdle(() => void browser.run((w) => librarySort(c, w)))}
+            onselect={(row, extend) =>
+              searchSession.whenIdle(() => void browser.run((w) => librarySelectRow(row, extend, w)))}
+            onactivate={(row) =>
+              searchSession.whenIdle(() => void browser.run((w) => libraryActivate(row, w)))}
           />
           {#if showDetail}
             <TrackDetail detail={view.detail} />

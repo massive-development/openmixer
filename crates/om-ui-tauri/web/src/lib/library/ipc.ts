@@ -99,9 +99,11 @@ export interface HistoryEntry {
   error: string | null;
 }
 
-/** The history view: the newest plays, up to `limit`, out of `total`, or the read error. */
+/** The history view: one page of the newest plays, its offset, out of `total`, or the read error. */
 export interface HistoryView {
   limit: number;
+  /** Index of the first entry in this page within the whole history. */
+  offset: number;
   total: number;
   entries: HistoryEntry[];
   /** Why the history could not be read; absent when it could. */
@@ -188,6 +190,7 @@ export const libraryLoad = (deck: number, trackId: number, window: RowWindow): V
 export const libraryHistoryLoad = (trackId: number, window: RowWindow): View =>
   invoke('library_history_load', { trackId, window });
 export const libraryHistoryMore = (window: RowWindow): View => invoke('library_history_more', { window });
+export const libraryHistoryNewer = (window: RowWindow): View => invoke('library_history_newer', { window });
 export const libraryAnalyse = (window: RowWindow): View => invoke('library_analyse', { window });
 export const libraryStems = (cancel: boolean, window: RowWindow): View => invoke('library_stems', { cancel, window });
 export const libraryName = (action: NameAction, text: string | null, window: RowWindow): View =>

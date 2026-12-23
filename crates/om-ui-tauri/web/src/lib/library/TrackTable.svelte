@@ -11,6 +11,8 @@
     drag: Drag;
     /** Text shown when the table has no rows (a folder has its own explanation). */
     empty?: string;
+    /** A search is pending or in flight: row actions and drags wait and window updates pause. */
+    busy?: boolean;
     onwindow: (first: number, count: number) => void;
     onsort: (column: number) => void;
     onselect: (row: number, extend: boolean) => void;
@@ -19,7 +21,7 @@
     follow: number | null;
   }
 
-  let { view, drag, empty = 'No tracks match', onwindow, onsort, onselect, onactivate, follow }: Props = $props();
+  let { view, drag, empty = 'No tracks match', busy = false, onwindow, onsort, onselect, onactivate, follow }: Props = $props();
 
   let scroller: HTMLElement | undefined = $state();
   let listWidth = $state(800);
@@ -35,6 +37,7 @@
   const total = $derived(view.rowCount * rowHeight);
 
   $effect(() => {
+    if (busy) return;
     const w = rowWindow(scrollTop, viewport, rowHeight, view.rowCount);
     onwindow(w.first, w.count);
   });
@@ -62,6 +65,7 @@
   });
 
   function press(event: PointerEvent, row: Row): void {
+    if (busy) return;
     drag.press(event, {
       kind: 'track',
       trackId: row.trackId,
@@ -71,7 +75,7 @@
   }
 
   function click(event: MouseEvent, row: Row): void {
-    if (drag.justDragged()) return;
+    if (busy || drag.justDragged()) return;
     onselect(row.row, event.shiftKey);
   }
 
@@ -88,6 +92,7 @@
           class:numeric={column.numeric}
           role="columnheader"
           aria-sort={ariaSort(view.sort, column.id)}
+          disabled={busy}
           onclick={() => onsort(column.id)}
           style:width="{widths[at]}px"
         >
@@ -125,7 +130,9 @@
           tabindex="-1"
           onpointerdown={(e) => press(e, row)}
           onclick={(e) => click(e, row)}
-          ondblclick={() => onactivate(row.row)}
+          ondblclick={() => {
+            if (!busy) onactivate(row.row);
+          }}
         >
           {#each shown as column, at (column.id)}
             {@const cell = row.cells[index[at]] ?? ''}

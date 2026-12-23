@@ -6,10 +6,12 @@
   interface Props {
     lines: SidebarLine[];
     drag: Drag;
+    /** A search is pending or in flight: navigation and drags wait for the result. */
+    busy?: boolean;
     onselect: (line: SidebarLine) => void;
   }
 
-  let { lines, drag, onselect }: Props = $props();
+  let { lines, drag, busy = false, onselect }: Props = $props();
   let nav: HTMLElement | undefined = $state();
 
   // A line that is a drop target: playlists take tracks, folders and the heading take playlists.
@@ -21,12 +23,13 @@
   }
 
   function press(event: PointerEvent, line: SidebarLine): void {
+    if (busy) return;
     if (line.kind !== 'playlist' && line.kind !== 'folder') return;
     drag.press(event, { kind: 'playlist', id: line.playlistId, label: line.label });
   }
 
   function click(line: SidebarLine): void {
-    if (drag.justDragged()) return;
+    if (busy || drag.justDragged()) return;
     onselect(line);
   }
 
@@ -57,6 +60,7 @@
         style:--depth={line.depth}
         aria-current={line.selected ? 'true' : undefined}
         data-drop={dropValue(line)}
+        disabled={busy}
         onpointerdown={(e) => press(e, line)}
         onclick={() => click(line)}
         onkeydown={navKey}

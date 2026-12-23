@@ -10,27 +10,35 @@
   interface Props {
     history: HistoryView;
     drag: Drag;
+    /** A search is pending or in flight: load/paging actions wait so rows stay stable. */
+    busy?: boolean;
     onload: (trackId: number) => void;
-    onmore: () => void;
+    onolder: () => void;
+    onnewer: () => void;
   }
 
-  let { history, drag, onload, onmore }: Props = $props();
+  let { history, drag, busy = false, onload, onolder, onnewer }: Props = $props();
 
   const entries = $derived(history.entries);
-  const summary = $derived(history.error ? 'History unavailable' : historySummary(history.total, entries.length));
+  const summary = $derived(
+    history.error ? 'History unavailable' : historySummary(history.total, entries.length, history.offset),
+  );
   const gate = new LoadGate();
+  const paged = $derived(history.offset > 0 || history.offset + entries.length < history.total);
 
   function load(entry: HistoryEntry): void {
+    if (busy) return;
     if (gate.allow(entry.trackId)) onload(entry.trackId);
   }
 
   function press(event: PointerEvent, entry: HistoryEntry, row: number): void {
+    if (busy) return;
     if (event.target instanceof Element && event.target.closest('button')) return;
     drag.press(event, { kind: 'track', trackId: entry.trackId, row, label: entry.title });
   }
 
   function doubleClick(event: MouseEvent, entry: HistoryEntry): void {
-    if (drag.justDragged()) return;
+    if (busy || drag.justDragged()) return;
     // A double-click on the Load button is the button's own click; the gate also stops a second load.
     if (event.target instanceof Element && event.target.closest('button')) return;
     load(entry);
@@ -87,6 +95,7 @@
             <div class="td numeric" role="cell">{entry.deck === null ? '—' : deckLetter(entry.deck)}</div>
             <div class="td action" role="cell">
               <Button
+                disabled={busy}
                 onpress={(e) => {
                   e.stopPropagation();
                   load(entry);
@@ -102,10 +111,15 @@
         {/each}
       </div>
     </div>
-    {#if entries.length < history.total}
+    {#if paged}
       <div class="more">
-        <Button onpress={onmore}>Load more</Button>
-        <span class="note" role="status">Showing {entries.length} of {history.total} plays</span>
+        {#if history.offset > 0}
+          <Button disabled={busy} onpress={onnewer}>Newer</Button>
+        {/if}
+        {#if history.offset + entries.length < history.total}
+          <Button disabled={busy} onpress={onolder}>Older</Button>
+        {/if}
+        <span class="note" role="status">Showing {history.offset + 1}-{history.offset + entries.length} of {history.total} plays</span>
       </div>
     {/if}
   {/if}

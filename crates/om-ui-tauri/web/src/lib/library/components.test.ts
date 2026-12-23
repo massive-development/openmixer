@@ -26,6 +26,7 @@ const entry = (id: number, title: string): HistoryEntry => ({
 
 const view = (overrides: Partial<HistoryView> = {}): HistoryView => ({
   limit: 100,
+  offset: 0,
   total: 0,
   entries: [],
   error: null,
@@ -34,7 +35,7 @@ const view = (overrides: Partial<HistoryView> = {}): HistoryView => ({
 
 test('History renders its empty state and no table', () => {
   const { body } = render(History, {
-    props: { history: view(), drag, onload: noop, onmore: noop },
+    props: { history: view(), drag, onload: noop, onolder: noop, onnewer: noop },
   });
   expect(body).toContain('No recent plays');
   expect(body).toContain('No plays recorded yet');
@@ -47,7 +48,8 @@ test('History renders a table with cell roles, row Load buttons and no row tab s
       history: view({ total: 3, entries: [entry(1, 'Alpha'), entry(2, 'Bravo')] }),
       drag,
       onload: noop,
-      onmore: noop,
+      onolder: noop,
+      onnewer: noop,
     },
   });
   expect(body).toContain('role="table"');
@@ -56,13 +58,35 @@ test('History renders a table with cell roles, row Load buttons and no row tab s
   expect(body).not.toContain('tabindex="0"');
   expect(body).toContain('Load Alpha by Tester to deck');
   expect(body).toContain('Load Bravo by Tester to deck');
-  expect(body).toContain('Load more');
-  expect(body).toContain('Showing 2 of 3 plays');
+  expect(body).toContain('Older');
+  expect(body).toContain('Showing 1-2 of 3 plays');
+});
+
+test('History offers Newer on a later page and disables paging and Load while busy', () => {
+  const { body } = render(History, {
+    props: {
+      history: view({
+        offset: 100,
+        total: 205,
+        entries: [entry(101, 'Charlie'), entry(102, 'Delta')],
+      }),
+      drag,
+      busy: true,
+      onload: noop,
+      onolder: noop,
+      onnewer: noop,
+    },
+  });
+  expect(body).toContain('Newer');
+  expect(body).toContain('Older');
+  expect(body).toContain('Showing 101-102 of 205 plays');
+  const disabled = body.match(/disabled/g) ?? [];
+  expect(disabled.length).toBeGreaterThanOrEqual(4);
 });
 
 test('History shows a read error instead of the empty state', () => {
   const { body } = render(History, {
-    props: { history: view({ error: 'table unreadable' }), drag, onload: noop, onmore: noop },
+    props: { history: view({ error: 'table unreadable' }), drag, onload: noop, onolder: noop, onnewer: noop },
   });
   expect(body).toContain('role="alert"');
   expect(body).toContain("Couldn't read play history: table unreadable");
@@ -137,4 +161,27 @@ test('Sidebar renders headings from selectable and folders as buttons', () => {
   expect(body).toContain('<button');
   expect(body).toContain('aria-current="true"');
   expect(body).toContain('data-drop="folder:3"');
+});
+
+test('Sidebar disables selectable lines while a search is busy', () => {
+  const { body } = render(Sidebar, {
+    props: {
+      lines: [
+        {
+          index: 0,
+          depth: 0,
+          kind: 'all',
+          label: 'All tracks',
+          playlistId: 0,
+          path: '',
+          selected: false,
+          selectable: true,
+        },
+      ],
+      drag,
+      busy: true,
+      onselect: noop,
+    },
+  });
+  expect(body).toContain('disabled');
 });

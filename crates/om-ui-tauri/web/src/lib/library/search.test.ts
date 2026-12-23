@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { ReplyGuard, SearchScheduler, SearchSession, SEARCH_DEBOUNCE_MS } from './search';
+import { ReplyGuard, SearchScheduler, SearchSession, SEARCH_DEBOUNCE_MS, boxAfterNaming } from './search';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -137,4 +137,49 @@ test('dispose cancels the timer and invalidates in-flight replies on unmount', a
   expect(session.isBusy).toBe(false);
   await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS * 2);
   expect(calls).toEqual([]);
+});
+
+test('whenIdle gates drags, toolbar actions and history paging while a query is busy', async () => {
+  const calls: string[] = [];
+  const actions: string[] = [];
+  let finish: (() => void) | null = null;
+  const session = new SearchSession(
+    SEARCH_DEBOUNCE_MS,
+    (text) =>
+      new Promise<void>((resolve) => {
+        calls.push(text);
+        finish = resolve;
+      }),
+    () => {},
+    () => {},
+  );
+  const run = (name: string): boolean => session.whenIdle(() => actions.push(name));
+  expect(session.idle).toBe(true);
+  expect(run('copy')).toBe(true);
+  expect(actions).toEqual(['copy']);
+
+  session.type('a');
+  expect(session.idle).toBe(false);
+  for (const name of ['drop-on-row', 'analyse', 'split-stems', 'delete-playlist', 'older']) {
+    expect(run(name)).toBe(false);
+  }
+  expect(actions).toEqual(['copy']);
+
+  await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+  expect(calls).toEqual(['a']);
+  expect(run('drop-on-row')).toBe(false);
+  finish!();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(session.idle).toBe(true);
+  expect(run('drop-on-row')).toBe(true);
+  expect(actions).toEqual(['copy', 'drop-on-row']);
+});
+
+test('closing the playlist name box restores the library query, not the name', () => {
+  expect(boxAfterNaming('techno')).toEqual({ typed: 'techno', focused: false });
+  expect(boxAfterNaming('')).toEqual({ typed: '', focused: false });
+  // The name that was typed before submit is not what the next Enter would search.
+  const after = boxAfterNaming('deep house');
+  expect(after.typed).not.toBe('Warm up');
 });
