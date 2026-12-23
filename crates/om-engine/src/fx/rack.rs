@@ -3,28 +3,50 @@
 //! Threads: `set_parameter` and the tempo setters work from any thread through an
 //! [`FxRackControl`] (atomics); `prepare` and `process` run on the audio side that owns the rack.
 
+use super::beat_link::{BeatFollower, BeatLink, GridPiece};
+use super::effect::FxContext;
 use super::factory::FxFactory;
 use super::unit::{FxUnit, FxUnitControl};
+use crate::deck::DeckClock;
 use crate::grid::BeatGrid;
 use crate::ProcessStage;
 use om_core::param_id::{FxParam, FxRackParam};
 use om_core::ParameterTarget;
+use std::sync::Arc;
 
 pub struct FxRack {
     units: Vec<FxUnit>,
     control: FxRackControl,
+    follower: BeatFollower,
+    sample_rate: f64,
 }
 
 impl FxRack {
     /// One unit per known effect name, in order; unknown names are skipped.
     pub fn new(layout: &[&str], factory: &FxFactory) -> Self {
+        Self::with_clocks(layout, factory, Vec::new())
+    }
+
+    /// [`Self::new`], able to follow the beats of the decks behind `clocks`. The rack must then be
+    /// handed exactly the blocks those decks have just rendered.
+    pub(crate) fn with_clocks(
+        layout: &[&str],
+        factory: &FxFactory,
+        clocks: Vec<Arc<DeckClock>>,
+    ) -> Self {
         let units: Vec<FxUnit> = layout
             .iter()
             .filter_map(|name| factory.create(name))
             .map(FxUnit::new)
             .collect();
-        let control = FxRackControl::new(&units);
-        Self { units, control }
+        let link = Arc::new(BeatLink::new(clocks));
+        let control = FxRackControl::new(&units, Arc::clone(&link));
+        Self {
+            units,
+            control,
+            follower: BeatFollower::new(link),
+            sample_rate: FxContext::default().sample_rate,
+        }
     }
 
     /// Control-thread handle; keeps working after the rack has been moved into a mixer insert.
@@ -77,13 +99,20 @@ impl Default for FxRack {
 #[derive(Debug, Clone)]
 pub struct FxRackControl {
     units: Vec<FxUnitControl>,
+    link: Arc<BeatLink>,
 }
 
 impl FxRackControl {
-    fn new(units: &[FxUnit]) -> Self {
+    fn new(units: &[FxUnit], link: Arc<BeatLink>) -> Self {
         Self {
             units: units.iter().map(FxUnit::control).collect(),
+            link,
         }
+    }
+
+    /// The deck and the piece of its grid the effects follow; `None` lets them run freely.
+    pub(crate) fn follow_beats(&self, piece: Option<&GridPiece>) {
+        self.link.publish(piece);
     }
 
     pub fn set_tempo(&self, bpm: f64) {
@@ -154,14 +183,16 @@ impl ParameterTarget for FxRack {
 
 impl ProcessStage for FxRack {
     fn prepare(&mut self, sample_rate: f64, max_block_size: usize) {
+        self.sample_rate = sample_rate;
         for unit in &mut self.units {
             unit.prepare(sample_rate, max_block_size);
         }
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let beats = self.follower.block(left.len(), self.sample_rate);
         for unit in &mut self.units {
-            unit.process(left, right);
+            unit.process_on_beats(left, right, beats.as_ref());
         }
     }
 }

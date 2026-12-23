@@ -139,6 +139,7 @@
 <style>
   .stems {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto minmax(0, 1fr);
     gap: var(--om-density-space-1);
     min-height: 0;
@@ -372,6 +373,50 @@
     }
     to {
       transform: translateX(340%);
+    }
+  }
+
+  /* A narrow deck (`DeckPanel` is the container): the status over the buttons, each slider under its
+     word, and a scroll rather than an overlap if a font runs taller. */
+  @container (max-width: 400px) {
+    .stems {
+      gap: 0;
+      overflow-y: auto;
+    }
+
+    .head {
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--om-inset-small);
+    }
+
+    .actions {
+      justify-content: space-between;
+    }
+
+    .rows {
+      gap: var(--om-inset-small);
+    }
+
+    .row {
+      grid-template-columns: minmax(0, 1.3fr) var(--om-min-pointer-target) minmax(0, 1fr) minmax(0, 1fr);
+      gap: var(--om-inset-large);
+    }
+
+    .slider {
+      grid-template-columns: minmax(0, 1fr);
+      align-content: center;
+      gap: 0;
+      padding: 0 var(--om-inset-large);
+    }
+
+    .label {
+      line-height: 1;
+    }
+
+    input[type='range'] {
+      height: calc(var(--om-min-pointer-target) / 2);
+      margin: 0;
     }
   }
 

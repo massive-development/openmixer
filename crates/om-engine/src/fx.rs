@@ -1,7 +1,11 @@
 //! FX rack: the `Effect` trait, the eight built-in effects, the per-slot `FxUnit`, the `FxRack`
 //! series chain, the name registry and the built-in presets.
 
+pub mod beat_link;
+#[cfg(test)]
+mod beat_lock_tests;
 pub mod crush;
+pub mod cycle;
 pub mod delay_line;
 pub mod echo;
 pub mod effect;
@@ -19,7 +23,9 @@ pub mod tape_stop;
 pub mod unit;
 pub mod wipe;
 
+pub use beat_link::BeatPosition;
 pub use crush::CrushFx;
+pub use cycle::{BeatCycle, Relock};
 pub use delay_line::DelayLine;
 pub use echo::EchoFx;
 pub use effect::{Effect, FxContext, ParamControl, ParamSet, ParamSpec, MAX_BPM, MIN_BPM};

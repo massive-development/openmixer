@@ -139,7 +139,7 @@ pub trait AudioCallback: Send {
   - Stems and sampler are filled by the engine. `AutomixSnapshot` is not engine state: the engine leaves it at its default and the app overlays the controller's (`AutomixShared::overlay`).
 
 ### Immutable snapshot publication with `arc-swap` (deferred)
-- **Where:** not adopted. The engine snapshot is pulled (see "Pull-based engine snapshot"), so nothing publishes it. `om-engine/src/deck/loop_state.rs` still uses a seqlock, and no workspace crate depends on `arc-swap` (it is in `Cargo.lock` only through third-party crates).
+- **Where:** not adopted. The engine snapshot is pulled (see "Pull-based engine snapshot"), so nothing publishes it. `om-engine/src/deck/loop_state.rs` and `om-engine/src/fx/beat_link.rs` use a seqlock, and no workspace crate depends on `arc-swap` (it is in `Cargo.lock` only through third-party crates).
 - **Why:** if a few fields change rarely on a control thread and must be read together in realtime, an immutable snapshot swap replaces the seqlock's retry loop.
 - **Reuse when:** a value must be published to realtime readers rather than pulled. Check first whether a pulled snapshot is enough.
 - **Notes:** the writer builds a new immutable snapshot and calls `ArcSwap::store`; readers call `load()` and keep the guard for the block. No retry loop is needed. Confirm the reader path does not allocate with `assert_no_alloc` in tests.
@@ -149,6 +149,12 @@ pub trait AudioCallback: Send {
 - **Why:** each algorithm only renders a fully wet signal; enable ramps, smoothed wet/dry, tempo smoothing, tail ring-out and idle bypass live once in the wrapper, so new effects stay small.
 - **Reuse when:** adding an effect or any per-block processor that needs the same enable/mix/tail behaviour: implement `Effect` and declare its parameters as data.
 - **Notes:** the trait's provided methods (`prepare`, `process`) call the required `render`. The wrapper is generic, so dispatch is static on the hot path. Buffers are sized in `prepare` (off the audio thread) and processed in fixed chunks with no allocation.
+
+### Position-evaluated beat phase (FX beat lock)
+- **Where:** `om-engine` `fx/beat_link.rs` (`BeatLink`, `BeatFollower`), `fx/cycle.rs` (`BeatCycle`), `deck/clock.rs` (`DeckClock`), `grid.rs` (`BeatGrid::segment_at`).
+- **Why:** a phase published at 30 Hz is stale on arrival. The control thread publishes a constant-tempo piece of the grid instead, and the audio thread evaluates it at the frame the deck is sounding, so control jitter and block size add no error.
+- **Reuse when:** an effect has a running phase: give it a `BeatCycle`, call `begin` once per `render` and `next_phase` once per sample. Use `Relock::Jump` when the effect smooths its own output (gate), `Relock::Glide` when the output follows the phase (flanger, phaser).
+- **Notes:** `FxContext::beat` is `None` while the deck is stopped, has no grid or barely moves; the phase then runs on at the last tempo. The piece is a seqlock copy, as for `LoopState`. `DeckClock` is only for the audio thread, after the decks have rendered the block. With key-lock on, it corrects for the stretcher's start pad, which `position_frames` leaves out (about 41 ms at 44.1 kHz).
 
 ### Name registry for effects
 - **Where:** `om-engine` FX factory (`fx/factory.rs`, `FxFactory`)
@@ -427,7 +433,7 @@ What the code uses in place of common object-oriented patterns.
 - **RAII wrappers around handles:** `Drop` impls on the wrapping struct (for native handles, transactions and threads).
 - **`std::atomic` with explicit memory orders:** `std::sync::atomic` types with the same orderings, used in the same few places.
 - **Templates:** generics with trait bounds.
-- **Seqlock and retry-on-contention snapshots:** the engine snapshot is a plain copy taken on request (see "Pull-based engine snapshot"). `LoopState` still uses a seqlock; see "Immutable snapshot publication".
+- **Seqlock and retry-on-contention snapshots:** the engine snapshot is a plain copy taken on request (see "Pull-based engine snapshot"). `LoopState` and the FX `BeatLink` use a seqlock; see "Immutable snapshot publication".
 - **String-id `ParameterRouter` and prefix registry:** kept as the string façade for plugins and fixtures. Ids are parsed once into `ParamId` at the control boundary, and `Command` is the typed form (see "Typed control surface").
 - **Pimpl:** a private module inside the crate.
 - **Framework result types and logger:** `Result<T, E>` with `thiserror` enums per crate (see "Typed error enums"), and `tracing` for logging.

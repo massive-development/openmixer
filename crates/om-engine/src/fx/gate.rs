@@ -1,5 +1,6 @@
 //! Trance gate: rhythmic on/off chopping at a beat division, with click-free edges.
 
+use super::cycle::{BeatCycle, Relock};
 use super::effect::{Effect, FxContext, ParamSet, ParamSpec};
 use super::math::flush_denormal;
 
@@ -15,7 +16,7 @@ fn one_pole_coeff(seconds: f64, sample_rate: f64) -> f32 {
 
 pub struct GateFx {
     params: ParamSet,
-    phase: f64,
+    cycle: BeatCycle,
     envelope: f32,
     attack: f32,
     release: f32,
@@ -28,7 +29,8 @@ impl Default for GateFx {
                 ParamSpec::new("time", 1.0 / 16.0, 2.0, 0.25).smooth(0.0),
                 ParamSpec::new("duty", 0.1, 0.9, 0.5),
             ]),
-            phase: 0.0,
+            // The envelope smooths every edge, so the phase itself may jump.
+            cycle: BeatCycle::new(Relock::Jump),
             envelope: 1.0,
             attack: 1.0,
             release: 1.0,
@@ -55,14 +57,16 @@ impl Effect for GateFx {
     }
 
     fn reset(&mut self) {
-        self.phase = 0.0;
+        self.cycle.reset();
         self.envelope = 1.0;
     }
 
     fn render(&mut self, left: &mut [f32], right: &mut [f32], ctx: &FxContext) {
+        let beats = f64::from(self.params.latched(TIME));
+        self.cycle.begin(ctx, beats, left.len());
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             self.params.tick();
-            let open = if self.phase < f64::from(self.params.value(DUTY)) {
+            let open = if self.cycle.next_phase() < f64::from(self.params.value(DUTY)) {
                 1.0_f32
             } else {
                 0.0
@@ -73,8 +77,6 @@ impl Effect for GateFx {
                 self.release
             };
             self.envelope = flush_denormal(self.envelope + coeff * (open - self.envelope));
-            self.phase += 1.0 / (f64::from(self.params.value(TIME)) * ctx.samples_per_beat);
-            self.phase -= self.phase.floor();
             *l *= self.envelope;
             *r *= self.envelope;
         }
