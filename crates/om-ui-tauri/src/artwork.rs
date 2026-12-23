@@ -13,6 +13,9 @@ use std::sync::Mutex;
 /// How many covers stay readable by the commands; enough for the visible table window, its
 /// overscan and the decks, with a bound on memory.
 pub const STORED_ARTWORK: usize = 64;
+/// How many track ids may wait for the artwork worker at once. Over the cap the oldest queued
+/// request is dropped, so fast scrolling keeps the newest rows and the queue cannot grow wild.
+pub const QUEUED_ARTWORK: usize = 64;
 
 /// Event the control thread emits when a track's cover art is loaded (or found absent).
 pub const ARTWORK_CHANGED_EVENT: &str = "artwork-changed";
@@ -38,7 +41,8 @@ struct Entry {
 struct Inner {
     /// Least recently used first.
     entries: VecDeque<(i64, Entry)>,
-    queued: Vec<i64>,
+    /// Oldest queued request first; bounded by [`QUEUED_ARTWORK`].
+    queued: VecDeque<i64>,
     pending: HashSet<i64>,
     next_generation: u64,
 }
@@ -63,15 +67,20 @@ impl ArtworkStore {
             }
         }
         if inner.pending.insert(track_id) {
-            inner.queued.push(track_id);
+            if inner.queued.len() >= QUEUED_ARTWORK {
+                if let Some(dropped) = inner.queued.pop_front() {
+                    inner.pending.remove(&dropped);
+                }
+            }
+            inner.queued.push_back(track_id);
         }
         (0, ArtworkView::None)
     }
 
-    /// Track ids the control thread should hand to the worker now.
+    /// Track ids the control thread should hand to the worker now (at most [`QUEUED_ARTWORK`]).
     pub(crate) fn take_requests(&self) -> Vec<i64> {
         let mut inner = lock(&self.inner);
-        std::mem::take(&mut inner.queued)
+        std::mem::take(&mut inner.queued).into_iter().collect()
     }
 
     /// Stores a worker result and returns the change to announce.
@@ -253,6 +262,26 @@ mod tests {
         assert_eq!(store.request(0).0, 0, "evicted");
         assert_eq!(store.take_requests(), vec![0]);
         assert!(store.request(STORED_ARTWORK as i64).0 > 0, "still stored");
+    }
+
+    #[test]
+    fn the_request_queue_is_bounded_and_keeps_the_newest_tracks() {
+        let store = ArtworkStore::default();
+        let total = (QUEUED_ARTWORK + 10) as i64;
+        for track_id in 0..total {
+            assert_eq!(store.request(track_id).0, 0);
+        }
+        let queued = store.take_requests();
+        assert_eq!(queued.len(), QUEUED_ARTWORK);
+        assert_eq!(queued, (10..total).collect::<Vec<_>>(), "newest win");
+        assert!(store.take_requests().is_empty());
+
+        assert_eq!(
+            store.request(0).0,
+            0,
+            "a dropped request is no longer pending"
+        );
+        assert_eq!(store.take_requests(), vec![0]);
     }
 
     struct Stub(Option<ArtworkRecord>);

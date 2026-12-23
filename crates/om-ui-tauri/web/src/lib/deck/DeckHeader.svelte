@@ -36,7 +36,7 @@
   const key = $derived(loaded ? (info?.keyText ?? '--') : '--');
   const bpm = $derived(loaded && info?.bpm && frame ? formatBpm(info.bpm * frame.rate) : '--');
   const artId = $derived(info?.trackId ?? null);
-  const artAlt = $derived(artworkAlt(info?.title ?? info?.titleText ?? ''));
+  const artAlt = $derived(artworkAlt(info?.title || info?.titleText || ''));
 
   $effect(() => {
     if (snapshot) ticker.wake(step);

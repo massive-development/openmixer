@@ -51,13 +51,18 @@ export class ArtworkCache {
     slot.refs -= 1;
     if (slot.refs > 0) return;
     this.slots.delete(trackId);
-    const image = this.images[trackId];
-    if (image) URL.revokeObjectURL(image.url);
+    this.revoke(trackId);
     if (Object.hasOwn(this.images, trackId)) {
       const next = { ...this.images };
       delete next[trackId];
       this.images = next;
     }
+  }
+
+  /** Revokes the object URL of the cover shown for `trackId`, if there is one. */
+  private revoke(trackId: number): void {
+    const previous = this.images[trackId];
+    if (previous) URL.revokeObjectURL(previous.url);
   }
 
   private onChanged(trackId: number, generation: number): void {
@@ -80,12 +85,12 @@ export class ArtworkCache {
       if (decoded.generation <= slot.generation) return;
       slot.generation = decoded.generation;
       if (decoded.kind === 'none') {
+        this.revoke(trackId);
         this.images = { ...this.images, [trackId]: null };
         return;
       }
       const url = URL.createObjectURL(new Blob([decoded.data], { type: artworkMime(decoded.kind) }));
-      const previous = this.images[trackId];
-      if (previous) URL.revokeObjectURL(previous.url);
+      this.revoke(trackId);
       this.images = {
         ...this.images,
         [trackId]: { url, width: decoded.width, height: decoded.height },

@@ -31,7 +31,7 @@ mod strip_ink;
 
 pub use artwork::{
     encode_artwork, ArtworkChanged, ArtworkStore, ARTWORK_CHANGED_EVENT, ARTWORK_HEADER_LEN,
-    STORED_ARTWORK,
+    QUEUED_ARTWORK, STORED_ARTWORK,
 };
 pub use bench::{parse_report, write_report, BenchError, BenchReport, Summary};
 pub use commands::RunConfig;
