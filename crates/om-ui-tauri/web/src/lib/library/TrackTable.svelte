@@ -4,7 +4,7 @@
   import { artworkAlt } from '../artwork';
   import type { Drag } from './dragger.svelte';
   import type { LibraryView, Row } from './ipc';
-  import { ariaSort, columnWidths, deckLetter, filledStars, rowWindow, shownColumns, sortGlyph } from './rows';
+  import { ariaSort, columnWidths, deckLetter, filledStars, rowWindow, shownColumns, sortGlyph, trackColour } from './rows';
 
   interface Props {
     view: LibraryView;
@@ -138,6 +138,7 @@
                 </span>
               {:else if column.title === 'Title'}
                 {#if row.onDeck !== null}<span class="mark" style:color="var(--om-accent-{row.onDeck})">{deckLetter(row.onDeck)}</span>{/if}
+                {#if trackColour(row.colourArgb) !== null}<span class="colour" style:background={trackColour(row.colourArgb)} aria-hidden="true"></span>{/if}
                 <span class="text">{cell}</span>
                 {#if row.error}<span class="reason">{row.error}</span>{/if}
                 {#if row.preparing !== null}<span class="prep" title="Analysing">…</span>{/if}
@@ -288,6 +289,13 @@
     flex: none;
     font-family: var(--om-font-display);
     font-weight: 700;
+  }
+
+  .colour {
+    flex: none;
+    inline-size: var(--om-density-space-2);
+    block-size: var(--om-density-space-2);
+    border-radius: var(--om-control-radius);
   }
 
   .reason {

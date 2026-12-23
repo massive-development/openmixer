@@ -111,6 +111,8 @@ pub struct RowDto {
     pub on_deck: Option<usize>,
     /// Why the track would not load, in words.
     pub error: Option<&'static str>,
+    /// Imported track colour (ARGB); absent when the track has none.
+    pub colour_argb: Option<u32>,
     /// Analysis progress `0..=1` while the track is queued or running; absent otherwise.
     pub preparing: Option<f32>,
 }
@@ -274,6 +276,7 @@ fn row_dto(row: RowView, shown: &[&Column], prep: &HashMap<i64, PrepEntry>) -> R
         selected: row.selected,
         on_deck: row.on_deck,
         error: row.error,
+        colour_argb: (row.colour_argb != 0).then_some(row.colour_argb),
         preparing: prep.get(&row.track_id).and_then(preparing),
     }
 }
@@ -396,6 +399,28 @@ mod tests {
     fn the_stems_column_shows_only_with_stems() {
         assert!(shown_columns(true).iter().any(|c| c.id == STEMS_COLUMN));
         assert!(!shown_columns(false).iter().any(|c| c.id == STEMS_COLUMN));
+    }
+
+    #[test]
+    fn a_row_carries_its_track_colour_or_absent_when_none() {
+        let row = |colour_argb| RowView {
+            row: 0,
+            track_id: 1,
+            cells: Vec::new(),
+            compatible: false,
+            mix: MixLevel::None,
+            selected: false,
+            on_deck: None,
+            error: None,
+            colour_argb,
+            drag: String::new(),
+        };
+        let prep = HashMap::new();
+        assert_eq!(
+            row_dto(row(0xffff_0000), &[], &prep).colour_argb,
+            Some(0xffff_0000)
+        );
+        assert_eq!(row_dto(row(0), &[], &prep).colour_argb, None);
     }
 
     #[test]

@@ -9,6 +9,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use library_common::*;
+use om_analysis::BeatGridModel;
 use om_library::{PrepStatus, TrackRecord};
 use om_ui::library::{
     describe_track_drag, parse_track_drag, ImportStatus, LibraryBrowser, LibraryEvent,
@@ -638,6 +639,56 @@ fn imports_rekordbox_xml_through_the_services() {
         rig.services.import_status(),
         ImportStatus::Failed(_)
     ));
+}
+
+#[test]
+fn imported_grid_wins_over_analysis_and_keeps_its_bpm() {
+    let mut services = make_services(memory_options());
+    let dir = tempfile::tempdir().unwrap();
+    let wav = write_wav(&dir.path().join("t.wav"), 1.0, 220.0);
+    let path = wav.to_string_lossy().into_owned();
+    let imported = BeatGridModel::constant(120.0, 8000.0, 100.0, 4);
+    let id = add_track(
+        services.library(),
+        &Seed {
+            title: "Grid",
+            artist: "A",
+            bpm: Some(120.0),
+            camelot: "",
+            genre: "",
+            rating: 0,
+        },
+        Some(&path),
+    );
+    services
+        .library()
+        .tracks()
+        .set_colour_and_grid(id, 0, Some(&imported))
+        .unwrap();
+    let track = services.library().tracks().find_by_id(id).unwrap().unwrap();
+    assert!(services.has_beat_grid(&track));
+    let before = services.analysis_for(&track).grid.expect("imported grid");
+    assert_eq!(before.bpm(), 120.0);
+
+    services.prep_queue_mut().enqueue(id, false).unwrap();
+    assert!(pump_until(&mut services, |s| {
+        matches!(
+            s.library().prep_queue().find(id).unwrap().map(|e| e.status),
+            Some(PrepStatus::Done)
+        )
+    }));
+    let after = services.library().tracks().find_by_id(id).unwrap().unwrap();
+    assert_eq!(
+        after.bpm,
+        Some(120.0),
+        "analysis must not overwrite the grid BPM"
+    );
+    assert_eq!(after.beat_grid, Some(imported));
+    let found = services.analysis_for(&after).grid.expect("grid");
+    assert!(
+        (found.bpm() - 120.0).abs() < 1e-9,
+        "stored grid wins over 128 BPM analysis"
+    );
 }
 
 #[test]
