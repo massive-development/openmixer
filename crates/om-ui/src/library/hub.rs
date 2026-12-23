@@ -19,7 +19,7 @@ use crate::sidebar::SidebarNode;
 use crate::stems::{ModelState, StemHost, StemJob, StemQueue};
 use crate::widgets::deck::TrackInfo;
 use om_analysis::WaveformData;
-use om_core::jobs::JobHandle;
+use om_core::jobs::{JobHandle, JobStatus};
 use om_engine::DjEngine;
 use om_library::{LibraryError, PrepStatus, TrackRecord};
 
@@ -687,6 +687,11 @@ impl LibraryPanel {
     /// Stem jobs queued or running; the toolbar offers Cancel only while this is above zero.
     pub fn stems_in_flight(&self) -> usize {
         self.hub.borrow().stems.in_flight()
+    }
+
+    /// Final statuses of stem jobs that finished since the last call, for the window's announcement.
+    pub fn take_finished_stems(&self) -> Vec<JobStatus> {
+        self.hub.borrow_mut().stems.take_finished()
     }
 
     /// Queues the selected rows for analysis.

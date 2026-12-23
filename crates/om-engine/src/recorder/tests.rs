@@ -158,6 +158,12 @@ fn files_split_without_losing_or_repeating_a_frame() {
     feed(&mut tap, &input);
     let summary = control.stop().unwrap();
     assert_eq!(summary.files.len(), 5);
+    let status = control.status();
+    assert_eq!(status.parts, 5);
+    assert_eq!(
+        status.file.as_deref(),
+        summary.files.last().map(PathBuf::as_path)
+    );
     let names: Vec<_> = summary
         .files
         .iter()

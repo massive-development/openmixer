@@ -1,8 +1,9 @@
 //! The control thread (`om-ui-control`): builds the library hub when there is one (the services,
 //! the track loader and the browser's [`LibraryPanel`]), then at 30 Hz runs the library calls and
 //! the loads the front end queued, ticks the panel (which pumps the library and the track loader),
-//! publishes what the decks show and reports the decks that changed and the loads that failed; in
-//! a `--ui-drive-out` run it also rewrites the engine's state file every third tick (10 Hz). The
+//! publishes what the decks show and reports the decks that changed and the loads that failed; it
+//! also announces a stopped recording and an emptied stem queue through [`crate::notifications`];
+//! in a `--ui-drive-out` run it rewrites the engine's state file every third tick (10 Hz). The
 //! hub is not `Send`, so it lives on this thread alone; nothing here runs on the audio thread or
 //! waits on a plugin.
 
@@ -12,9 +13,13 @@ use crate::drive::{drive_state, write_json_atomic};
 use crate::header::{TickSetup, Ticker};
 use crate::instruments::{InstrumentEvent, Instruments, Reported};
 use crate::library::LibraryQueue;
+use crate::media_keys::{MediaCommand, MediaSession};
+use crate::notifications::{recording_notice, FinishedWatcher, Notifier};
 use crate::pacer::Pacer;
+use om_core::ParameterRouter;
 use om_engine::DjEngine;
 use om_ui::library::hub::{LibraryHub, LibraryPanel};
+use om_ui_bridge::dispatch_control;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -31,6 +36,7 @@ const STATE_EVERY: u64 = 3;
 /// What the control thread works on.
 pub(crate) struct ControlLoop {
     pub(crate) engine: Arc<DjEngine>,
+    pub(crate) router: Arc<ParameterRouter>,
     pub(crate) decks: Arc<Decks>,
     /// Calls the commands made on the library browser, run here.
     pub(crate) library: Arc<LibraryQueue>,
@@ -42,6 +48,12 @@ pub(crate) struct ControlLoop {
     pub(crate) drive_state: Option<PathBuf>,
     /// The sampler and stems the front end drives; reported through `instrument`.
     pub(crate) instruments: Arc<Instruments>,
+    /// OS media controls, when the window enabled them.
+    pub(crate) media: Option<MediaSession>,
+    /// The last deck the media controls followed, so Pause then Play resumes it.
+    pub(crate) media_lead: Option<usize>,
+    /// Desktop notifications for a stopped recording and an emptied stem queue; disabled in checks.
+    pub(crate) notifier: Notifier,
     /// Cover-art views shared with the commands; the worker is built with the library.
     pub(crate) artwork: Arc<ArtworkStore>,
     pub(crate) artwork_runtime: Option<ArtworkRuntime>,
@@ -77,15 +89,18 @@ impl ControlLoop {
             .map(|(panel, setup)| setup(panel.hub()));
         let started = Instant::now();
         let mut pacer = Pacer::new(CONTROL_HZ);
+        let mut watcher = FinishedWatcher::default();
         let mut ticks: u64 = 0;
         while !self.stop.load(Ordering::Acquire) {
             let now = started.elapsed().as_secs_f64();
             let (failures, changes) = self.step(panel.as_mut(), ticker.as_mut(), now);
             failures.into_iter().for_each(&failed);
             changes.into_iter().for_each(&emit);
+            self.report_finished(panel.as_ref(), &mut watcher);
             self.pump_artwork().into_iter().for_each(&artwork_changed);
             let events = self.instruments.tick(panel.as_mut(), &mut reported);
             events.into_iter().for_each(&instrument);
+            self.step_media(panel.as_ref());
             if ticks.is_multiple_of(STATE_EVERY) {
                 self.write_drive_state();
             }
@@ -120,6 +135,21 @@ impl ControlLoop {
         (failures, self.decks.publish(&self.engine, shown))
     }
 
+    // A recording that stopped or a stem queue that emptied is announced once, off this thread.
+    fn report_finished(&self, panel: Option<&LibraryPanel>, watcher: &mut FinishedWatcher) {
+        if watcher.recording_finished(&self.engine.recorder().snapshot()) {
+            let status = self.engine.recorder().status();
+            self.notifier.notify(recording_notice(&status));
+        }
+        let finished = panel
+            .map(LibraryPanel::take_finished_stems)
+            .unwrap_or_default();
+        let in_flight = panel.map_or(0, LibraryPanel::stems_in_flight);
+        if let Some(notice) = watcher.stems_finished(in_flight, finished) {
+            self.notifier.notify(notice);
+        }
+    }
+
     // A file the front end chose goes into the library first (so it is analysed like any track),
     // then onto its deck; the browser hears of the new track.
     fn run_loads(&self, panel: &LibraryPanel) -> Vec<LoadFailed> {
@@ -150,6 +180,32 @@ impl ControlLoop {
         if let Err(error) = write_json_atomic(path, &state) {
             tracing::debug!(%error, "drive state not written");
         }
+    }
+
+    // Applies the media keys pressed since the last tick on the lead deck through the same control
+    // ids the front end writes, then hands the deck's track and play state to the OS worker.
+    fn step_media(&mut self, panel: Option<&LibraryPanel>) {
+        if self.media.is_none() {
+            return;
+        }
+        let Some(deck) = lead_deck(&self.engine, self.media_lead) else {
+            return;
+        };
+        self.media_lead = Some(deck);
+        let Some(media) = self.media.as_mut() else {
+            return;
+        };
+        for command in media.drain() {
+            apply_media_command(&self.engine, &self.router, deck, command);
+        }
+        let info = panel
+            .map(|panel| panel.track_info(deck))
+            .unwrap_or_default();
+        let playing = self
+            .engine
+            .deck_snapshot(deck)
+            .is_some_and(|deck| deck.playing);
+        media.publish(&info.title, &info.artist, playing);
     }
 
     // Forwards the queued cover requests to the worker and publishes what it finished.
@@ -188,16 +244,122 @@ fn published(panel: &LibraryPanel, num_decks: usize) -> Vec<PublishedDeck> {
         .collect()
 }
 
+/// The deck the media keys and now-playing widget follow: the sync leader's, else the first
+/// playing deck, else the remembered deck while loaded, else the first loaded deck, else deck A.
+fn lead_deck(engine: &DjEngine, remembered: Option<usize>) -> Option<usize> {
+    let decks = engine.num_decks();
+    if decks == 0 {
+        return None;
+    }
+    let loaded = |deck: usize| engine.deck_snapshot(deck).is_some_and(|deck| deck.loaded);
+    engine
+        .sync()
+        .leader()
+        .filter(|&deck| deck < decks)
+        .or_else(|| {
+            (0..decks).find(|&deck| engine.deck_snapshot(deck).is_some_and(|deck| deck.playing))
+        })
+        .or_else(|| remembered.filter(|&deck| deck < decks && loaded(deck)))
+        .or_else(|| (0..decks).find(|&deck| loaded(deck)))
+        .or(Some(0))
+}
+
+fn apply_media_command(
+    engine: &DjEngine,
+    router: &ParameterRouter,
+    deck: usize,
+    command: MediaCommand,
+) {
+    let Some(state) = engine.deck_snapshot(deck) else {
+        return;
+    };
+    let playing = state.playing;
+    let wanted = match command {
+        MediaCommand::Play => true,
+        MediaCommand::Pause => false,
+        MediaCommand::PlayPause => !playing,
+    };
+    // Starting an empty deck would mark it playing, block its load and leave it stuck.
+    if wanted && !state.loaded {
+        return;
+    }
+    if wanted == playing {
+        return;
+    }
+    let id = format!("deck.{deck}.play");
+    let value = if wanted { 1.0 } else { 0.0 };
+    if let Err(error) = dispatch_control(router, &id, value) {
+        tracing::debug!(%error, %id, "media key not routed");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use om_core::jobs::WorkerPool;
     use om_testing::wait::wait_until;
+    use om_ui::settings::SettingsResult;
+    use om_ui::stems::{ModelState, StemHost, StemJob};
     use std::sync::Mutex;
     use std::time::Duration;
 
+    struct Capture(Arc<Mutex<Vec<crate::notifications::Notice>>>);
+    impl crate::notifications::NotificationBackend for Capture {
+        fn show(&self, notice: &crate::notifications::Notice) -> Result<(), String> {
+            self.0.lock().unwrap().push(notice.clone());
+            Ok(())
+        }
+    }
+
+    /// Blocks through control ticks by posting one empty library call each; every call runs on a
+    /// tick after the previous one, so the loop finishes the tick before it in between.
+    fn wait_control_ticks(queue: &LibraryQueue, ticks: usize) {
+        for _ in 0..ticks {
+            queue.call(|_| ()).expect("control loop answers");
+        }
+    }
+
+    /// Stem host whose one gated job stays in flight until `release` is set.
+    struct GatedStemHost {
+        pool: WorkerPool<()>,
+    }
+
+    impl StemHost for GatedStemHost {
+        fn model_state(&self) -> ModelState {
+            ModelState::Installed(1)
+        }
+        fn licence(&self) -> Option<(String, String)> {
+            None
+        }
+        fn accept_and_download(&mut self) -> SettingsResult<()> {
+            Ok(())
+        }
+        fn cancel_download(&mut self) {}
+        fn separator(&self) -> (String, i32) {
+            ("htdemucs".into(), 1)
+        }
+        fn cache_bytes(&self) -> u64 {
+            0
+        }
+        fn clear_cache(&mut self) -> SettingsResult<usize> {
+            Ok(0)
+        }
+        fn set_max_cache_bytes(&mut self, _bytes: u64) {}
+        fn auto_prepare(&self) -> bool {
+            false
+        }
+        fn set_auto_prepare(&mut self, _on: bool) {}
+        fn submit(&mut self, _job: StemJob) -> SettingsResult<om_core::jobs::JobHandle> {
+            Ok(self.pool.submit(()))
+        }
+    }
+
     fn control(engine: &Arc<DjEngine>, setup: Option<LibrarySetup>) -> ControlLoop {
+        let router = Arc::new(ParameterRouter::new());
+        engine.register(&router);
         ControlLoop {
             engine: Arc::clone(engine),
+            router,
             decks: Arc::new(Decks::new(engine)),
             library: Arc::default(),
             setup,
@@ -205,9 +367,130 @@ mod tests {
             stop: Arc::new(AtomicBool::new(false)),
             drive_state: None,
             instruments: Arc::new(Instruments::new(None, Vec::new())),
+            media: None,
+            media_lead: None,
+            notifier: Notifier::disabled(),
             artwork: Arc::default(),
             artwork_runtime: None,
         }
+    }
+
+    fn loaded_engine() -> (
+        Arc<DjEngine>,
+        om_engine::DjEngineAudio,
+        om_testing::fs::TempDir,
+    ) {
+        let dir = om_testing::fs::TempDir::new("om-ui-media-keys");
+        let wav = dir.file("tone.wav");
+        let samples = om_testing::signals::stereo_sine(220.0, 0.3, 44_100.0, 44_100);
+        om_testing::wav::write_float_wav(&wav, 2, 44_100, &samples);
+        let (engine, audio) = DjEngine::new(2);
+        engine.deck(0).load(&wav).unwrap();
+        engine.deck(1).load(&wav).unwrap();
+        (Arc::new(engine), audio, dir)
+    }
+
+    #[test]
+    fn the_lead_deck_prefers_the_leader_then_playing_then_a_remembered_loaded_deck() {
+        let (engine, _audio, _dir) = loaded_engine();
+        assert_eq!(lead_deck(&engine, None), Some(0));
+        assert_eq!(
+            lead_deck(&engine, Some(1)),
+            Some(1),
+            "remembered loaded deck"
+        );
+        engine.deck(1).set_playing(true);
+        assert_eq!(lead_deck(&engine, Some(0)), Some(1));
+        engine.deck(0).set_playing(true);
+        assert_eq!(lead_deck(&engine, Some(1)), Some(0), "first playing deck");
+        engine.sync().set_leader(Some(1));
+        assert_eq!(lead_deck(&engine, Some(0)), Some(1), "leader wins");
+    }
+
+    #[test]
+    fn media_keys_drive_the_lead_deck_through_the_control_ids() {
+        let (engine, _audio, _dir) = loaded_engine();
+        let mut control = control(&engine, None);
+        let (session, worker) = MediaSession::split();
+        control.media = Some(session);
+
+        control.step_media(None);
+        assert_eq!(
+            worker.requests.try_recv().unwrap(),
+            crate::media_keys::NowPlaying {
+                title: String::new(),
+                artist: String::new(),
+                playing: false,
+            }
+        );
+
+        worker.commands.send(MediaCommand::PlayPause).unwrap();
+        control.step_media(None);
+        assert!(engine.deck(0).is_playing());
+        assert!(worker.requests.try_recv().unwrap().playing);
+        assert!(matches!(
+            worker.requests.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+
+        // The leader takes the keys; its play state is the one the widget follows.
+        engine.sync().set_leader(Some(1));
+        worker.commands.send(MediaCommand::Play).unwrap();
+        control.step_media(None);
+        assert!(engine.deck(1).is_playing());
+        assert!(matches!(
+            worker.requests.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+
+        worker.commands.send(MediaCommand::Pause).unwrap();
+        control.step_media(None);
+        assert!(!engine.deck(1).is_playing());
+        assert!(!worker.requests.try_recv().unwrap().playing);
+    }
+
+    #[test]
+    fn media_play_pause_ignores_an_empty_deck() {
+        let engine = Arc::new(DjEngine::new(2).0);
+        let mut control = control(&engine, None);
+        let (session, worker) = MediaSession::split();
+        control.media = Some(session);
+        control.step_media(None);
+        assert!(!worker.requests.try_recv().unwrap().playing);
+
+        for command in [MediaCommand::PlayPause, MediaCommand::Play] {
+            worker.commands.send(command).unwrap();
+            control.step_media(None);
+            assert!(!engine.deck(0).is_playing(), "an empty deck stays stopped");
+            assert!(matches!(
+                worker.requests.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Empty)
+            ));
+        }
+    }
+
+    #[test]
+    fn pause_then_play_resumes_the_same_lead_deck() {
+        let (engine, _audio, _dir) = loaded_engine();
+        let mut control = control(&engine, None);
+        let (session, worker) = MediaSession::split();
+        control.media = Some(session);
+
+        // Deck B is playing while deck A is loaded too; the widget follows deck B.
+        engine.deck(1).set_playing(true);
+        control.step_media(None);
+        assert!(worker.requests.try_recv().unwrap().playing);
+
+        worker.commands.send(MediaCommand::Pause).unwrap();
+        control.step_media(None);
+        assert!(!engine.deck(1).is_playing());
+        assert!(!worker.requests.try_recv().unwrap().playing);
+
+        worker.commands.send(MediaCommand::PlayPause).unwrap();
+        control.step_media(None);
+        assert!(engine.deck(1).is_playing(), "resumes deck B, not deck A");
+        assert!(!engine.deck(0).is_playing());
+        assert!(worker.requests.try_recv().unwrap().playing);
     }
 
     #[test]
@@ -240,6 +523,123 @@ mod tests {
             }
         );
         assert_eq!(thread.as_deref(), Some(CONTROL_THREAD));
+    }
+
+    #[test]
+    fn a_stopped_recording_sends_one_notification_from_the_control_thread() {
+        let dir = std::env::temp_dir().join(format!("om-ui-control-notify-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (engine, mut audio) = DjEngine::new(2);
+        om_engine::AudioCallback::prepare(&mut audio, 48_000.0, 256);
+        let engine = Arc::new(engine);
+        let settings = om_engine::RecordSettings::new(dir.join("rec"));
+        engine.recorder().start(&settings).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let notifier = Notifier::with_backend(Box::new(Capture(Arc::clone(&seen))));
+        let drive = dir.join("drive.json.state");
+        let mut control = control(&engine, Some(two_tracks()));
+        control.notifier = notifier;
+        control.drive_state = Some(drive.clone());
+        let queue = Arc::clone(&control.library);
+        let stop = Arc::clone(&control.stop);
+        let handle = control.spawn(|_| {}, |_| {}, |_| {}, |_| {}).unwrap();
+        assert!(wait_until(
+            Duration::from_secs(5),
+            Duration::from_millis(2),
+            || drive.exists()
+        ));
+        assert!(engine.recorder().stop().is_ok());
+        assert!(wait_until(
+            Duration::from_secs(5),
+            Duration::from_millis(2),
+            || !seen.lock().unwrap().is_empty()
+        ));
+        wait_control_ticks(&queue, 4);
+        stop.store(true, Ordering::Release);
+        handle.join().unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].title, "Recording saved");
+        assert!(seen[0].body.contains("rec"));
+        drop(seen);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_finishing_stem_job_sends_one_ready_notification() {
+        let release = Arc::new(AtomicBool::new(false));
+        let release_for_job = Arc::clone(&release);
+        let pool = WorkerPool::new(1, "control-loop-stems", move |ctx, ()| {
+            while !release_for_job.load(Ordering::Acquire) && !ctx.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        let setup: LibrarySetup = Box::new(move || {
+            let mut options = om_ui::library::Options::for_path(om_ui::library::MEMORY_PATH);
+            options.analysis_workers = 1;
+            let mut services = om_ui::library::LibraryServices::create(options).ok()?;
+            services
+                .library()
+                .tracks()
+                .insert(&om_library::TrackRecord {
+                    path: "/music/stems.wav".into(),
+                    title: "Stems".into(),
+                    content_hash: "ab".repeat(32),
+                    ..Default::default()
+                })
+                .ok()?;
+            let loader = om_ui::library::TrackLoader::new(&mut services, 2);
+            Some(crate::decks::DeckLibrary {
+                services,
+                loader,
+                stems: Some(Box::new(GatedStemHost { pool })),
+            })
+        });
+        let engine = Arc::new(DjEngine::new(2).0);
+        let mut control = control(&engine, Some(setup));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        control.notifier = Notifier::with_backend(Box::new(Capture(Arc::clone(&seen))));
+        let queue = Arc::clone(&control.library);
+        let stop = Arc::clone(&control.stop);
+        let handle = control.spawn(|_| {}, |_| {}, |_| {}, |_| {}).unwrap();
+        let prepared = queue
+            .call(|panel| {
+                let hub = panel.hub();
+                let mut h = hub.borrow_mut();
+                let LibraryHub {
+                    services,
+                    stems,
+                    stem_host,
+                    ..
+                } = &mut *h;
+                let host = stem_host.as_deref_mut().expect("stems host");
+                let track = services.library().tracks().all().ok()?.into_iter().next()?;
+                let job = StemJob {
+                    track_id: track.id,
+                    path: PathBuf::from(&track.path),
+                    content_hash: track.content_hash.clone(),
+                };
+                stems.prepare(host, services.library(), &[job]).ok()
+            })
+            .unwrap();
+        assert_eq!(prepared, Some(1));
+        // One more tick lets the watcher see the queue non-empty before the job can finish.
+        wait_control_ticks(&queue, 1);
+        assert_eq!(queue.call(|panel| panel.stems_in_flight()).unwrap(), 1);
+        release.store(true, Ordering::Release);
+        assert!(wait_until(
+            Duration::from_secs(5),
+            Duration::from_millis(2),
+            || !seen.lock().unwrap().is_empty()
+        ));
+        wait_control_ticks(&queue, 4);
+        stop.store(true, Ordering::Release);
+        handle.join().unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].title, "Stems ready");
+        assert_eq!(seen[0].body, "Stem separation finished.");
     }
 
     #[test]
@@ -449,7 +849,10 @@ mod tests {
             })
         });
         let engine = Arc::new(DjEngine::new(2).0);
-        let control = control(&engine, Some(setup));
+        engine.sync().set_leader(Some(1));
+        let (session, worker) = MediaSession::split();
+        let mut control = control(&engine, Some(setup));
+        control.media = Some(session);
         let (stop, queue, decks) = (
             Arc::clone(&control.stop),
             Arc::clone(&control.library),
@@ -467,6 +870,30 @@ mod tests {
             Duration::from_secs(5),
             Duration::from_millis(2),
             shown
+        ));
+        let mut states = Vec::new();
+        let heard = || {
+            states.extend(worker.requests.try_iter());
+            states
+                .iter()
+                .any(|state| state.title == "Tone" && !state.playing)
+        };
+        assert!(wait_until(
+            Duration::from_secs(5),
+            Duration::from_millis(2),
+            heard
+        ));
+        worker.commands.send(MediaCommand::PlayPause).unwrap();
+        let playing = || {
+            states.extend(worker.requests.try_iter());
+            states
+                .iter()
+                .any(|state| state.title == "Tone" && state.playing)
+        };
+        assert!(wait_until(
+            Duration::from_secs(5),
+            Duration::from_millis(2),
+            playing
         ));
         let view = queue
             .call(|panel| crate::library::view(panel, 0, 5))

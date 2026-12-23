@@ -100,6 +100,7 @@ fn drain_loop(ctx: &mut Context, out: &mut Outcome) -> Result<(), String> {
                             .map_err(|e| e.to_string())?;
                     out.files.push(cur.path.clone());
                     *ctx.shared.file.lock_unpoisoned() = Some(cur.path.clone());
+                    ctx.shared.parts.store(u64::from(part), Relaxed);
                     continue;
                 }
                 let take = room.min(rest.len() / 2) * 2;
