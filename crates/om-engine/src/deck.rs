@@ -379,6 +379,35 @@ impl Deck {
         self.request_reposition(source_frame.max(0));
     }
 
+    /// Sync's one-step playhead alignment. Leaves an active loop enabled: refuses a target outside
+    /// the loop (or the track) instead of exiting the loop like a user seek does. The loop check
+    /// and the request run under the loop writer lock, so a concurrent loop change cannot be
+    /// exited or lost. Returns whether the reposition was requested.
+    pub(crate) fn realign_at(&self, source_frame: i64) -> bool {
+        let target = source_frame.max(0);
+        self.shared.loop_state.with_snapshot(|loop_| {
+            let length = self.shared.length_frames.load(Relaxed);
+            if length > 0 && target >= length {
+                return false;
+            }
+            if loop_.active() && (target < loop_.start || target >= loop_.end) {
+                return false;
+            }
+            self.shared.finished.store(false, Relaxed);
+            self.request_reposition(target);
+            true
+        })
+    }
+
+    /// True while a control reposition (seek, load, slip end or sync alignment) has not yet been
+    /// acknowledged by the decoder and drained by the audio thread. Control threads only.
+    pub(crate) fn reposition_pending(&self) -> bool {
+        use std::sync::atomic::Ordering::Acquire;
+        let sh = &self.shared;
+        sh.request_epoch.load(Acquire) != sh.ack_epoch.load(Acquire)
+            || sh.ack_seq.load(Acquire) != sh.drained_seq.load(Acquire)
+    }
+
     fn request_reposition(&self, target: i64) {
         self.shared.seek_target.store(target, Relaxed);
         self.shared.request_epoch.fetch_add(1, Release);
@@ -520,6 +549,19 @@ impl Deck {
         let sh = &self.shared;
         sh.ack_epoch.load(Acquire) == sh.request_epoch.load(Acquire)
             && sh.drained_seq.load(Acquire) == sh.ack_seq.load(Acquire)
+    }
+
+    /// Test hook: the target of the latest control reposition, even before it lands.
+    #[cfg(test)]
+    pub(crate) fn pending_target(&self) -> i64 {
+        self.shared.seek_target.load(Relaxed)
+    }
+
+    /// Test hook: how many control repositions have been requested.
+    #[cfg(test)]
+    pub(crate) fn reposition_count(&self) -> u32 {
+        use std::sync::atomic::Ordering::Acquire;
+        self.shared.request_epoch.load(Acquire)
     }
 
     /// The published loop prefetch slot, so a test can see a refill land.

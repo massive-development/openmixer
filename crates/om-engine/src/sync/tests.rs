@@ -2,8 +2,16 @@
 
 use super::state::DeckAction;
 use super::*;
+use crate::deck::DeckAudio;
+use crate::deck_control::DeckControl;
 use crate::grid::FixedTempoGrid;
+use crate::quantizer::Loop;
 use om_core::param_id::DeckParam;
+use om_testing::fs::TempDir;
+use om_testing::wait::{wait_until, DEFAULT_POLL};
+use om_testing::wav::write_float_wav;
+use std::path::Path;
+use std::time::Duration;
 
 const RATE: f64 = 44_100.0;
 
@@ -42,12 +50,14 @@ impl Sim {
                     rate: 1.0,
                     playing: true,
                     looping: false,
+                    ..SyncDeckState::default()
                 },
                 SyncDeckState {
                     position: 0,
                     rate: 1.0,
                     playing: true,
                     looping: false,
+                    ..SyncDeckState::default()
                 },
             ],
         }
@@ -496,10 +506,33 @@ fn phase_lock_closes_a_beat_in_seconds_with_more_than_the_old_five_percent() {
         }
     }
     assert!(max_nudge > 0.05, "a quicker correction than the old 5% cap");
-    assert!(max_nudge <= MAX_NUDGE + 1e-12);
+    assert!(
+        (max_nudge - MAX_NUDGE).abs() < 1e-12,
+        "a one-beat error asks for the full 20% correction"
+    );
     assert!(ticks < 80, "closed within 4 s, took {} ticks", ticks);
     assert!(sync.phase_error(&sim.decks, 1).abs() < LOCK_TOLERANCE);
     assert_eq!(sync.sync_state(&sim.decks, 1), SyncState::Locked);
+}
+
+#[test]
+fn phase_correction_magnitude_is_gain_times_error_capped_at_max_nudge() {
+    for error in [0.02, 0.1, 0.25, 1.0] {
+        let origin = (error * 60.0 / 120.0 * RATE) as i64;
+        let sync = pair(120.0, 120.0, origin);
+        sync.set_mode(SyncMode::Bar);
+        let sim = Sim::new();
+        let actions = sync.plan(&sim.decks);
+        let DeckAction::Follow(action) = actions[1] else {
+            panic!("expected the follower to act at error {error}");
+        };
+        let expected = 1.0 + (PHASE_GAIN * error).clamp(-MAX_NUDGE, MAX_NUDGE);
+        assert!(
+            (action.rate - expected).abs() < 1e-9,
+            "error {error}: rate {} expected {expected}",
+            action.rate
+        );
+    }
 }
 
 #[test]
@@ -669,4 +702,312 @@ fn a_new_leader_replaces_the_correction_without_touching_the_fader() {
     sync.apply(&[Some(&decks[0]), Some(&decks[1]), Some(&decks[2])]);
     assert!((decks[1].rate() - 1.03).abs() < 1e-12);
     assert!((decks[1].effective_rate() - 0.9).abs() < 1e-9);
+}
+
+#[test]
+fn slip_ghost_uses_the_synced_effective_rate_and_keeps_the_fader() {
+    let (_dir, path) = real_track();
+    let (follower_deck, _follower_audio) = loaded_deck(&path);
+    let sync = Arc::new(Sync::new(2));
+    sync.set_grid(0, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
+    sync.set_grid(1, Some(Arc::new(FixedTempoGrid::new(100.0, RATE, 0))));
+    let leader = Arc::new(Deck::new(1 << 12).0);
+    let follower = Arc::new(follower_deck);
+    leader.play();
+    follower.play();
+    sync.set_leader(Some(0));
+    sync.set_enabled(1, true);
+    sync.apply(&[Some(&leader), Some(&follower)]);
+    assert!((follower.rate() - 1.0).abs() < 1e-12);
+    assert!((follower.effective_rate() - 1.2).abs() < 1e-9);
+
+    let control = DeckControl::new(Arc::clone(&follower), Arc::clone(&sync), 1);
+    control.set_slip(true);
+    control.tick(1.0);
+    control.set_slip(false);
+    let expected = (follower.effective_rate() * follower.file_sample_rate()) as i64;
+    assert_eq!(
+        follower.pending_target(),
+        expected,
+        "slip resumed at the corrected rate, not the fader rate"
+    );
+    assert!((follower.rate() - 1.0).abs() < 1e-12, "fader kept");
+}
+
+#[test]
+fn a_play_trigger_on_a_leader_does_not_survive_demotion() {
+    let (sync, decks) = watched_with(0, 22_050);
+    sync.set_mode(SyncMode::Bar);
+    sync.set_leader(Some(0));
+    sync.set_enabled(0, true);
+    sync.set_enabled(1, true);
+    tick(&sync, &decks, 0.03);
+
+    // Handling on deck 0, with a fresh play press while it leads.
+    decks[0].pause();
+    decks[0].seek(1000);
+    decks[0].play();
+    tick(&sync, &decks, 0.03);
+    sync.set_leader(Some(1));
+    tick(&sync, &decks, 0.03);
+    assert_eq!(sync.leader(), Some(1));
+    assert!(
+        (decks[0].effective_rate() - 1.0).abs() < 1e-9,
+        "demoted leader waits for the handling hold, got {}",
+        decks[0].effective_rate()
+    );
+    tick(&sync, &decks, 1.1);
+    assert!(
+        (decks[0].effective_rate() - 1.0).abs() > 1e-6,
+        "after the hold the new follower aligns"
+    );
+}
+
+#[test]
+fn a_seek_during_alignment_clears_the_trigger_and_holds_phase() {
+    let (sync, decks) = watched_with(0, 22_050);
+    sync.set_mode(SyncMode::Bar);
+    sync.set_leader(Some(0));
+    decks[1].seek(1000);
+    sync.set_enabled(1, true);
+    tick(&sync, &decks, 0.03);
+    assert!(
+        decks[1].effective_rate() > 1.0,
+        "the enable trigger aligns despite the fresh handling hold"
+    );
+
+    decks[1].seek(2000);
+    tick(&sync, &decks, 0.03);
+    assert!(
+        (decks[1].effective_rate() - 1.0).abs() < 1e-9,
+        "a new seek clears the trigger and holds phase"
+    );
+}
+
+#[test]
+fn loading_with_keep_load_off_clears_the_trigger_and_releases_sync() {
+    let (sync, decks) = watched_with(0, 22_050);
+    sync.set_mode(SyncMode::Bar);
+    sync.set_parameter("keep.load", 0.0);
+    sync.set_leader(Some(0));
+    sync.set_enabled(1, true);
+    tick(&sync, &decks, 0.03);
+    assert!(
+        (decks[1].effective_rate() - 1.0).abs() > 1e-6,
+        "enable trigger corrects phase"
+    );
+
+    decks[1].unload();
+    tick(&sync, &decks, 0.03);
+    assert!(!sync.is_enabled(1));
+    assert!(
+        (decks[1].effective_rate() - decks[1].rate()).abs() < 1e-12,
+        "keep-load off releases the sync correction"
+    );
+}
+
+#[test]
+fn phrase_realignment_skips_targets_before_the_start_and_past_the_end() {
+    let phrase = |first_beat| {
+        Some(PhraseGrid {
+            first_beat,
+            beats: 16,
+        })
+    };
+
+    // Start: the nearest phrase target is beat -4, before frame 0. Once both decks have played
+    // four beats, the same phase offset maps to frame 0 inside the track.
+    let sync = pair(120.0, 120.0, 0);
+    sync.set_mode(SyncMode::Phrase);
+    sync.set_phrase(0, phrase(4.0));
+    sync.set_phrase(1, phrase(0.0));
+    let mut sim = Sim::new();
+    for deck in &mut sim.decks {
+        deck.length_frames = 352_800;
+    }
+    let actions = sync.plan(&sim.decks);
+    let DeckAction::Follow(action) = actions[1] else {
+        panic!("expected the follower to act");
+    };
+    assert_eq!(action.realign_to_frame, None, "no negative jump");
+    let beat4 = 88_200;
+    sim.decks[0].position = beat4;
+    sim.decks[1].position = beat4;
+    sync.advance(0.05);
+    let actions = sync.plan(&sim.decks);
+    let DeckAction::Follow(action) = actions[1] else {
+        panic!("expected the follower to act");
+    };
+    let target = action.realign_to_frame.expect("in-range target");
+    assert!((0..sim.decks[1].length_frames).contains(&target));
+    assert_eq!(target, 0);
+
+    // End: the nearest phrase target is past the end of the track, so no jump is issued.
+    let sync = pair(120.0, 120.0, 0);
+    sync.set_mode(SyncMode::Phrase);
+    sync.set_phrase(0, phrase(0.0));
+    sync.set_phrase(1, phrase(4.0));
+    let mut sim = Sim::new();
+    for deck in &mut sim.decks {
+        deck.length_frames = 264_600; // 12 beats
+        deck.position = 220_500; // beat 10; target beat 14 is past the end
+    }
+    let actions = sync.plan(&sim.decks);
+    let DeckAction::Follow(action) = actions[1] else {
+        panic!("expected the follower to act");
+    };
+    assert_eq!(action.realign_to_frame, None, "no jump past the track end");
+    assert!(
+        (action.rate - 1.0).abs() < 1e-9,
+        "bar steering falls back to base"
+    );
+    assert_eq!(sync.sync_state(&sim.decks, 1), SyncState::TempoMatched);
+}
+
+fn loaded_deck(path: &Path) -> (Deck, DeckAudio) {
+    let (deck, mut audio) = Deck::new(1 << 12);
+    audio.prepare(RATE, 64);
+    deck.load(path).expect("load");
+    let (mut l, mut r) = ([0.0_f32; 64], [0.0_f32; 64]);
+    assert!(
+        wait_until(Duration::from_secs(10), DEFAULT_POLL, || {
+            audio.render_stereo(&mut l, &mut r);
+            deck.handshake_settled() && deck.buffered_frames() >= 1024
+        }),
+        "the deck did not buffer"
+    );
+    (deck, audio)
+}
+
+fn real_track() -> (TempDir, std::path::PathBuf) {
+    let dir = TempDir::new("om_sync_realign");
+    let path = dir.file("track.wav");
+    let frames = 4 * RATE as usize;
+    write_float_wav(&path, 2, RATE as u32, &vec![0.0_f32; frames * 2]);
+    (dir, path)
+}
+
+#[test]
+fn real_deck_realign_is_not_reissued_while_pending_and_lands() {
+    let (_dir, path) = real_track();
+    let sync = Sync::new(2);
+    let (leader, _leader_audio) = loaded_deck(&path);
+    let (follower, mut follower_audio) = loaded_deck(&path);
+    sync.watch(0, leader.touches());
+    sync.watch(1, follower.touches());
+    sync.set_grid(0, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
+    sync.set_grid(1, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
+    sync.set_phrase(
+        0,
+        Some(PhraseGrid {
+            first_beat: 0.0,
+            beats: 16,
+        }),
+    );
+    sync.set_phrase(
+        1,
+        Some(PhraseGrid {
+            first_beat: 4.0,
+            beats: 16,
+        }),
+    );
+    sync.set_leader(Some(0));
+    sync.set_enabled(1, true);
+    sync.set_mode(SyncMode::Phrase);
+    leader.play();
+    follower.play();
+    sync.apply(&[Some(&leader), Some(&follower)]);
+    assert!(follower.reposition_pending());
+    assert_eq!(follower.pending_target(), 88_200);
+    let requested = follower.reposition_count();
+
+    sync.advance(0.2);
+    sync.apply(&[Some(&leader), Some(&follower)]);
+    assert_eq!(
+        follower.reposition_count(),
+        requested,
+        "a pending reposition is not issued again"
+    );
+
+    let (mut l, mut r) = ([0.0_f32; 64], [0.0_f32; 64]);
+    assert!(wait_until(Duration::from_secs(10), DEFAULT_POLL, || {
+        follower_audio.render_stereo(&mut l, &mut r);
+        !follower.reposition_pending() && follower.position_frames() >= 88_200
+    }));
+    assert!(follower.position_frames() < 88_200 + 512);
+}
+
+#[test]
+fn realign_stays_in_an_active_loop_and_refuses_a_loop_race() {
+    let (_dir, path) = real_track();
+    let follower = loaded_deck(&path).0;
+    let leader = Deck::new(1 << 12).0;
+    leader.play();
+    follower.play();
+    let sync = Sync::new(2);
+    sync.watch(0, leader.touches());
+    sync.watch(1, follower.touches());
+    sync.set_grid(0, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
+    sync.set_grid(1, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
+    sync.set_phrase(
+        0,
+        Some(PhraseGrid {
+            first_beat: 0.0,
+            beats: 16,
+        }),
+    );
+    sync.set_phrase(
+        1,
+        Some(PhraseGrid {
+            first_beat: 4.0,
+            beats: 16,
+        }),
+    );
+    sync.set_leader(Some(0));
+    sync.set_enabled(1, true);
+    sync.set_mode(SyncMode::Phrase);
+    let beat_loop = Loop {
+        start: 1000,
+        end: 5000,
+    };
+    assert!(follower.set_loop(beat_loop));
+    let requested = follower.reposition_count();
+    sync.apply(&[Some(&leader), Some(&follower)]);
+    assert_eq!(
+        follower.reposition_count(),
+        requested,
+        "a looping deck is not repositioned for the phrase"
+    );
+    assert!(follower.is_looping());
+
+    // Race: the plan saw no loop and asked for a phrase jump; the loop is enabled before the
+    // reposition is applied. The alignment is refused and the loop stays active.
+    follower.exit_loop();
+    let states = [
+        SyncDeckState {
+            position: leader.position_frames(),
+            rate: leader.effective_rate(),
+            playing: true,
+            looping: false,
+            length_frames: leader.length_frames(),
+            reposition_pending: false,
+        },
+        SyncDeckState {
+            position: follower.position_frames(),
+            rate: follower.effective_rate(),
+            playing: true,
+            looping: false,
+            length_frames: follower.length_frames(),
+            reposition_pending: false,
+        },
+    ];
+    let actions = sync.plan(&states);
+    let DeckAction::Follow(action) = actions[1] else {
+        panic!("expected the follower to act");
+    };
+    let target = action.realign_to_frame.expect("state asked for a jump");
+    assert!(follower.set_loop(beat_loop));
+    assert!(!follower.realign_at(target));
+    assert_eq!(follower.reposition_count(), requested);
+    assert!(follower.is_looping(), "the loop is not exited");
 }

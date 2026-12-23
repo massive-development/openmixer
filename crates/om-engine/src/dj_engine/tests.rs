@@ -363,6 +363,19 @@ fn snapshot_exposes_sync_state_and_effective_rate_without_touching_the_fader() {
     assert_eq!(read("deck.0.sync.state"), Some(0.0));
     assert_eq!(snap.decks[0].sync_state, SyncState::Off);
 
+    engine.sync().set_enabled(0, true);
+    engine.update_control(0.03);
+    let snap = engine.snapshot();
+    assert_eq!(
+        snap.decks[0].sync_state,
+        SyncState::Locked,
+        "a playing sync-enabled leader is the reference, not armed"
+    );
+    assert_eq!(
+        snap.read(&"deck.0.sync.state".parse::<StateId>().unwrap()),
+        Some(3.0)
+    );
+
     engine.sync().set_enabled(1, false);
     engine.update_control(0.03);
     let snap = engine.snapshot();

@@ -53,6 +53,10 @@ pub struct SyncDeckState {
     pub rate: f64,
     pub playing: bool,
     pub looping: bool,
+    /// Source frames of the track; `0` or less when unknown.
+    pub length_frames: i64,
+    /// A control reposition has not yet landed on the audio thread.
+    pub reposition_pending: bool,
 }
 
 impl Default for SyncDeckState {
@@ -62,6 +66,8 @@ impl Default for SyncDeckState {
             rate: 1.0,
             playing: false,
             looping: false,
+            length_frames: 0,
+            reposition_pending: false,
         }
     }
 }
@@ -100,8 +106,12 @@ impl Sync {
     /// Grids are shared with the analysis side. `None` removes the grid, so the deck cannot sync.
     /// Any new grid drops the phrase, which was counted on the old one: set the phrase after it.
     pub fn set_grid(&self, deck: usize, grid: Option<Arc<dyn BeatGrid>>) {
-        if let Some(slot) = self.lock().slots.get_mut(deck) {
-            slot.set_grid(grid);
+        let mut st = self.lock();
+        // A load or jump from just before the grid arrived must not clear the trigger it sets.
+        st.settle(deck);
+        let now = st.now;
+        if let Some(slot) = st.slots.get_mut(deck) {
+            slot.set_grid(grid, now);
         }
     }
 
@@ -126,6 +136,9 @@ impl Sync {
         if let Some(d) = deck {
             // A load from just before the press must not end the choice made after it.
             st.settle(d);
+            if let Some(slot) = st.slots.get_mut(d) {
+                slot.clear_force_align();
+            }
         }
         st.leader = deck;
         st.pinned = deck.is_some();
@@ -139,11 +152,12 @@ impl Sync {
     /// Sets whether `deck` follows the leader. `false` when the engine has no such deck.
     pub fn set_enabled(&self, deck: usize, on: bool) -> bool {
         let mut st = self.lock();
+        let now = st.now;
         // A jump from just before the press must not turn the sync set after it off again.
         st.settle(deck);
         match st.slots.get_mut(deck) {
             Some(slot) => {
-                slot.set_enabled(on);
+                slot.set_enabled(on, now);
                 true
             }
             None => false,
@@ -197,7 +211,9 @@ impl Sync {
     }
 
     /// New rate per deck, only for synced followers that need a change. Also chooses the leader
-    /// when the user has not. One-step playhead realignments are applied by [`Self::apply`].
+    /// when the user has not. This drops one-step playhead realignments (the return type has no
+    /// frame); production uses [`Self::apply`], which carries them out. Both consume the same
+    /// one-shot triggers and cooldowns.
     pub fn step(&self, decks: &[SyncDeckState]) -> Vec<Option<f64>> {
         self.plan(decks)
             .into_iter()
@@ -217,7 +233,7 @@ impl Sync {
     /// Convenience for real decks (same order as the grids). `None` entries are skipped.
     ///
     /// Followers get a temporary rate correction; a released deck returns to its tempo fader.
-    /// A playhead alignment jumps the deck without counting as a user move.
+    /// A playhead alignment moves the deck without counting as a user move and never exits a loop.
     pub fn apply(&self, decks: &[Option<&Deck>]) {
         let states: Vec<SyncDeckState> = decks
             .iter()
@@ -227,6 +243,8 @@ impl Sync {
                     rate: d.effective_rate(),
                     playing: d.is_playing(),
                     looping: d.is_looping(),
+                    length_frames: d.length_frames(),
+                    reposition_pending: d.reposition_pending(),
                 },
                 None => SyncDeckState::default(),
             })
@@ -246,7 +264,7 @@ impl Sync {
                     };
                     deck.set_rate_correction(correction);
                     if let Some(frame) = action.realign_to_frame {
-                        deck.resume_at(frame);
+                        deck.realign_at(frame);
                     }
                 }
                 DeckAction::Release => deck.set_rate_correction(1.0),

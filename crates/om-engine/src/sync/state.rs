@@ -2,7 +2,7 @@
 //! Reads the decks, keeps the books and asks `leader`, `tempo` and `phase` for the decision; it
 //! sets no rate.
 
-use super::handling::Handling;
+use super::handling::{Handling, HANDLING_HOLD};
 use super::leader::{self, Candidate, STOP_GRACE};
 use super::phase::{self, PhaseLock, Units};
 use super::settings::{SyncMode, SyncSettings};
@@ -30,20 +30,23 @@ pub(super) struct Slot {
     started: Option<u64>,
     /// When the deck was last seen playing.
     last_played: Option<f64>,
-    /// A play press, a new grid or turning sync on asks for phase alignment despite handling.
-    force_align: bool,
+    /// When a play press, a new grid or turning sync on asked for phase alignment despite
+    /// handling. Expires with the handling hold and is consumed when used or overtaken.
+    force_align: Option<f64>,
     /// When sync last asked for a one-step playhead realignment.
     realigned_at: Option<f64>,
 }
 
 impl Slot {
-    pub fn set_grid(&mut self, grid: Option<Arc<dyn BeatGrid>>) {
+    pub fn set_grid(&mut self, grid: Option<Arc<dyn BeatGrid>>, now: f64) {
         self.grid = grid;
         self.grid_generation += 1;
         // Phrase beats are counted on the grid they came with.
         self.phrase = None;
         self.realigned_at = None;
-        self.force_align = self.grid.is_some();
+        // A grid arriving while sync is on asks for alignment; a disabled deck waits for its
+        // own enable press.
+        self.force_align = (self.enabled && self.grid.is_some()).then_some(now);
     }
 
     pub fn watch(&mut self, touches: Arc<DeckTouches>) {
@@ -51,14 +54,26 @@ impl Slot {
         self.touches = Some(touches);
     }
 
-    pub fn set_enabled(&mut self, on: bool) {
+    pub fn set_enabled(&mut self, on: bool, now: f64) {
+        let was_enabled = self.enabled;
         self.enabled = on;
         if on {
-            self.force_align = true;
+            if !was_enabled {
+                self.force_align = Some(now);
+            }
         } else {
             self.held = None;
-            self.force_align = false;
+            self.force_align = None;
         }
+    }
+
+    pub(super) fn clear_force_align(&mut self) {
+        self.force_align = None;
+    }
+
+    fn force_align_active(&self, now: f64) -> bool {
+        self.force_align
+            .is_some_and(|at| now >= at && now - at < HANDLING_HOLD)
     }
 
     fn units(&self, grid: &dyn BeatGrid) -> Units {
@@ -128,7 +143,8 @@ pub(super) enum DeckAction {
     Follow(SyncAction),
     /// Keep the last rate correction while there is no decision (a stopped leader, for one).
     Hold,
-    /// Sync is off or this deck leads itself: return to the user's tempo fader.
+    /// Sync is off or this deck has no slot: return to the user's tempo fader. A deck that leads
+    /// with sync still on takes `Hold` instead, keeping its last correction.
     Release,
 }
 
@@ -162,20 +178,28 @@ impl State {
         };
         let seen = std::mem::replace(&mut slot.seen, counts);
         let keep = self.settings.keep;
+        let now = self.now;
+        let mut new_handling = false;
         if counts.tempo != seen.tempo {
-            slot.handling.move_tempo(self.now);
+            slot.handling.move_tempo(now);
+            new_handling = true;
         }
         if counts.jumps != seen.jumps || counts.loads != seen.loads {
-            slot.handling.move_playhead(self.now);
+            slot.handling.move_playhead(now);
+            new_handling = true;
+        }
+        if new_handling {
+            // A fresh user move supersedes any alignment trigger that came before it.
+            slot.force_align = None;
         }
         let ends_sync = (counts.pauses != seen.pauses && !keep.on_pause)
             || (counts.jumps != seen.jumps && !keep.on_jump)
             || (counts.loads != seen.loads && !keep.on_load);
         if ends_sync {
-            slot.set_enabled(false);
+            slot.set_enabled(false, now);
         } else if counts.plays != seen.plays && slot.enabled {
             // Pressing play on a synced deck aligns it without waiting for the handling hold.
-            slot.force_align = true;
+            slot.force_align = Some(now);
         }
         if counts.loads != seen.loads {
             self.track_changed(deck);
@@ -189,7 +213,7 @@ impl State {
         slot.started = None;
         slot.last_played = None;
         slot.realigned_at = None;
-        slot.force_align = true;
+        slot.force_align = None;
         if self.leader == Some(deck) {
             self.leader = None;
             self.pinned = false;
@@ -199,10 +223,15 @@ impl State {
     /// Reads the decks once per step: touches first, then who plays, then who leads.
     pub fn observe(&mut self, decks: &[SyncDeckState]) {
         self.steps += 1;
+        let now = self.now;
         for deck in 0..self.slots.len() {
             self.settle(deck);
+            let slot = &mut self.slots[deck];
+            if slot.force_align.is_some_and(|at| now - at >= HANDLING_HOLD) {
+                slot.force_align = None;
+            }
             let playing = decks.get(deck).is_some_and(|d| d.playing);
-            self.slots[deck].observe(playing, self.steps, self.now);
+            slot.observe(playing, self.steps, now);
         }
         if !self.pinned {
             let candidates: Vec<Candidate> = self
@@ -212,6 +241,11 @@ impl State {
                 .map(|(d, s)| s.candidate(decks.get(d).is_some_and(|d| d.playing), self.now))
                 .collect();
             self.leader = leader::choose(self.leader, &candidates);
+        }
+        if let Some(leader) = self.leader {
+            // A leader has no phase to align to itself; a trigger fired while leading must not
+            // survive a later demotion.
+            self.slots[leader].force_align = None;
         }
     }
 
@@ -256,7 +290,8 @@ impl State {
             .get(leader)
             .is_some_and(|s| s.handling.is_moving_playhead(self.now));
         let slot = &self.slots[follower];
-        leader_moving || (slot.handling.is_handled(self.now) && !slot.force_align)
+        let force = slot.force_align_active(self.now);
+        leader_moving || (slot.handling.is_handled(self.now) && !force)
     }
 
     /// Where `deck` stands in sync, without changing the books.
@@ -266,6 +301,20 @@ impl State {
         };
         if !slot.enabled {
             return SyncState::Off;
+        }
+        if self.leader == Some(follower) {
+            // The leader is the reference, not a follower: armed without a tempo, tempo-matched
+            // while stopped or handled, locked to its own beat while it plays.
+            let has_grid = slot.grid.as_deref().is_some_and(|g| g.bpm() > 0.0);
+            if !has_grid {
+                return SyncState::Armed;
+            }
+            let playing = decks.get(follower).is_some_and(|d| d.playing);
+            return if playing && !slot.handling.is_moving_playhead(self.now) {
+                SyncState::Locked
+            } else {
+                SyncState::TempoMatched
+            };
         }
         let Some(decision) = self.decide(decks, follower) else {
             return SyncState::Armed;
@@ -302,7 +351,7 @@ impl State {
             .get(decision.leader)
             .is_some_and(|s| s.handling.is_moving_playhead(self.now));
         let follower_handled = self.slots[follower].handling.is_handled(self.now);
-        let force = self.slots[follower].force_align;
+        let force = self.slots[follower].force_align_active(self.now);
         let can_align = deck.playing && !leader_moving && (!follower_handled || force);
         let mut action = SyncAction {
             rate: decision.base_rate,
@@ -313,7 +362,10 @@ impl State {
                 let error = decision.error();
                 let steer = lock.steerable(error);
                 let grid = self.slots[follower].grid.clone();
-                let can_realign = self.slots[follower].can_realign(self.now);
+                // A pending handshake already has a target in flight; the cooldown keeps a
+                // still-settling deck from being repositioned again.
+                let can_realign =
+                    self.slots[follower].can_realign(self.now) && !deck.reposition_pending;
                 if lock.mode == SyncMode::Phrase
                     && !deck.looping
                     && (error - steer).abs() > DEADBAND
@@ -321,13 +373,21 @@ impl State {
                 {
                     if let Some(grid) = grid.as_deref() {
                         let target = grid.frame_at_beat(decision.follower_beat + error);
-                        if target >= 0 && target != deck.position {
+                        let in_track = target >= 0
+                            && target != deck.position
+                            && (deck.length_frames <= 0 || target < deck.length_frames);
+                        if in_track {
                             action.realign_to_frame = Some(target);
                         }
+                        // Out of range (before the start or past the end) no jump is issued: the
+                        // deck keeps bar steering and is re-evaluated as it plays. A target before
+                        // the start can become valid once playback reaches it; one past the end
+                        // never does, so the deck stays bar-locked instead of jumping off the end.
                     }
                 }
                 if action.realign_to_frame.is_some() {
                     self.slots[follower].realigned_at = Some(self.now);
+                    self.slots[follower].force_align = None;
                 } else {
                     let error = decision.steerable_error();
                     let nudge = if error.abs() < DEADBAND {
@@ -339,8 +399,8 @@ impl State {
                 }
             }
             let aligned = decision.lock.is_none() || decision.error().abs() <= LOCK_TOLERANCE;
-            if aligned {
-                self.slots[follower].force_align = false;
+            if aligned || !follower_handled {
+                self.slots[follower].force_align = None;
             }
         }
         self.hold(follower, &decision, deck.playing);
@@ -363,5 +423,83 @@ impl State {
             tempo: decision.tempo,
             playing,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::deck::Deck;
+    use crate::grid::FixedTempoGrid;
+
+    fn grid() -> Arc<dyn BeatGrid> {
+        Arc::new(FixedTempoGrid::new(120.0, 44_100.0, 0))
+    }
+
+    fn playing() -> SyncDeckState {
+        SyncDeckState {
+            position: 0,
+            rate: 1.0,
+            playing: true,
+            ..SyncDeckState::default()
+        }
+    }
+
+    #[test]
+    fn force_align_is_short_lived_and_cleared_by_disable_grid_and_handling() {
+        let mut st = State::new(1);
+        st.pinned = true;
+        st.now = 0.0;
+        st.slots[0].set_grid(Some(grid()), 0.0);
+        assert!(
+            st.slots[0].force_align.is_none(),
+            "a grid on a disabled deck does not arm alignment"
+        );
+        st.slots[0].set_enabled(true, 0.0);
+        assert!(st.slots[0].force_align.is_some());
+        st.now = HANDLING_HOLD;
+        st.observe(&[playing()]);
+        assert!(
+            st.slots[0].force_align.is_none(),
+            "the trigger expires with the handling hold"
+        );
+
+        st.now = 2.0;
+        st.slots[0].set_grid(Some(grid()), 2.0);
+        assert!(st.slots[0].force_align.is_some(), "grid ready arms");
+        st.slots[0].set_enabled(false, 2.0);
+        assert!(st.slots[0].force_align.is_none(), "disable clears");
+        st.slots[0].set_grid(Some(grid()), 2.0);
+        assert!(
+            st.slots[0].force_align.is_none(),
+            "a disabled deck waits for enable"
+        );
+        st.slots[0].set_enabled(true, 2.0);
+        assert!(st.slots[0].force_align.is_some());
+
+        let deck = Deck::new(1 << 12).0;
+        st.slots[0].watch(deck.touches());
+        deck.seek(200);
+        st.now = 2.01;
+        st.settle(0);
+        assert!(
+            st.slots[0].force_align.is_none(),
+            "a fresh user seek clears the trigger"
+        );
+    }
+
+    #[test]
+    fn a_leader_trigger_is_cleared_before_any_demotion() {
+        let mut st = State::new(2);
+        st.pinned = true;
+        st.leader = Some(0);
+        st.slots[0].set_grid(Some(grid()), 0.0);
+        st.slots[0].set_enabled(true, 0.0);
+        assert!(st.slots[0].force_align.is_some());
+        st.observe(&[playing(), playing()]);
+        assert!(
+            st.slots[0].force_align.is_none(),
+            "a playing leader has nothing to align to"
+        );
     }
 }

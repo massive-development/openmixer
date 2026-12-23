@@ -296,6 +296,8 @@ impl DjEngine {
                 rate: deck.effective_rate(),
                 playing: deck.is_playing(),
                 looping: deck.is_looping(),
+                length_frames: deck.length_frames(),
+                reposition_pending: deck.reposition_pending(),
             };
         }
         states
