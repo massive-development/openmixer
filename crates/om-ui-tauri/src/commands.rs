@@ -605,4 +605,14 @@ mod tests {
         );
         assert_eq!(style.zoom.levels[0].label, "4 s");
     }
+
+    #[test]
+    fn the_fallback_zoom_plan_matches_the_shared_fixture() {
+        let expected: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/ui-bridge/waveform-fallback.json"
+        ))
+        .unwrap();
+        let actual = serde_json::to_value(deck_info::fallback_zoom_plan()).unwrap();
+        assert_eq!(actual, expected);
+    }
 }

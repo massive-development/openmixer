@@ -835,26 +835,24 @@ def wheel_zoom(dr, d=0):
     key = f"deck{d}.lane"
     lane = dr.app.rect(key)
     centre = (lane["x"] + lane["width"] / 2, lane["y"] + lane["height"] / 2)
-    # Reset to the plan's default level so the check starts from a known step.
+    # One notch is one discrete level; start from the plan's default so an up/down pair restores it.
     focus_lane(dr, d)
     dr.tap("0")
     seek_overview(dr, d, 0.5)
     b, a = scrub(dr, d, 200)
     base = a - b
-    dr.wheel(3, *centre)
+    dr.wheel(1, *centre)
     seek_overview(dr, d, 0.5)
     b1, a1 = scrub(dr, d, 200)
     zoomed = a1 - b1
-    # Three notches up reach the narrowest levels: at least half the default span on phrase/seconds
-    # plans (half a phrase) and a quarter on four-bar plans (one bar).
-    dr.check(f"{key} wheel up 3 notches zooms in to a narrower level",
+    dr.check(f"{key} wheel up one notch zooms in to a narrower level",
              zoomed > 0 and zoomed <= base / 2 * 1.05,
              f">0 and <= {base / 2:.0f} frames per 200 px",
              f"{zoomed:+d} frames per 200 px")
-    dr.wheel(-3, *centre)
+    dr.wheel(-1, *centre)
     seek_overview(dr, d, 0.5)
     b2, a2 = scrub(dr, d, 200)
-    dr.check(f"{key} wheel down 3 notches restores the zoom", near(a2 - b2, base, 0.05 * base),
+    dr.check(f"{key} wheel down one notch widens back to the default level", near(a2 - b2, base, 0.05 * base),
              f"+{base} frames per 200 px (+-5%)", f"{a2 - b2:+d}")
 
 

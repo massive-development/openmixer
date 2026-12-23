@@ -86,11 +86,14 @@ export function clampZoomStep(step: number, plan: ZoomPlan): number {
   return Math.min(Math.max(Math.trunc(step), 0), last);
 }
 
-/** `step` after one wheel event: down zooms in, up zooms out, inside the plan's levels. */
+/**
+ * `step` after one DOM wheel event: scrolling up (`deltaY < 0`, X button 4 / wheel notch up)
+ * narrows the view; scrolling down (`deltaY > 0`) widens it. Stays put at either end.
+ */
 export function zoomStepAfterWheel(step: number, plan: ZoomPlan, deltaY: number): number {
   const at = clampZoomStep(step, plan);
-  if (deltaY > 0) return Math.max(at - 1, 0);
-  if (deltaY < 0) return clampZoomStep(at + 1, plan);
+  if (deltaY < 0) return Math.max(at - 1, 0);
+  if (deltaY > 0) return clampZoomStep(at + 1, plan);
   return at;
 }
 

@@ -1,5 +1,14 @@
 import { expect, test } from 'vitest';
-import { sectionBands, sectionLabelTop, sectionPlacements, type SectionLayout } from './sections';
+import type { SectionHint } from '../ipc';
+import {
+  fillSectionCells,
+  newSectionCell,
+  sectionBands,
+  sectionLabelTop,
+  sectionPlacements,
+  type SectionCell,
+  type SectionLayout,
+} from './sections';
 
 const layout = (over: Partial<SectionLayout> = {}): SectionLayout => ({
   widthPx: 800,
@@ -68,6 +77,49 @@ test('labels sit inside their band and narrow bands keep only their region', () 
   expect(label.x).toBeGreaterThanOrEqual(placed[1].band.x0);
   expect(label.x + label.maxWidth).toBeLessThanOrEqual(placed[1].band.x1);
   expect(placed[0].band.x1).toBeLessThanOrEqual(label.x);
+});
+
+test('fillSectionCells matches the pure band and label geometry and reuses cells', () => {
+  const hints: SectionHint[] = [
+    { label: 'before', startFrame: -50_000, endFrame: -10_000 },
+    { label: 'main', startFrame: -10_000, endFrame: 10_000 },
+    { label: 'outro', startFrame: 10_000, endFrame: 90_000 },
+    { label: 'gone', startFrame: 90_000, endFrame: 100_000 },
+  ];
+  for (const over of [
+    layout(),
+    layout({ widthPx: 100, samplesPerPixel: 1000, centreFrame: 200_000 }),
+    layout({ heightPx: 20, flagRows: 2 }),
+    layout({ widthPx: 0 }),
+  ]) {
+    const cells: SectionCell[] = [newSectionCell()];
+    fillSectionCells(hints, over, cells);
+    expect(cells.length).toBeGreaterThanOrEqual(hints.length);
+    const bands = sectionBands(hints, over.centreFrame, over.samplesPerPixel, over.widthPx);
+    const placed = sectionPlacements(bands, over);
+    const expected = new Map(placed.map((p) => [p.band.index, p]));
+    for (let i = 0; i < hints.length; i++) {
+      const p = expected.get(i);
+      const cell = cells[i];
+      expect(cell.active).toBe(p !== undefined);
+      if (!p) continue;
+      expect([cell.x0, cell.x1, cell.startX]).toEqual([p.band.x0, p.band.x1, p.band.startX]);
+      expect(cell.hasLabel).toBe(p.label !== null);
+      if (p.label) {
+        expect([cell.labelX, cell.labelMaxWidth, cell.labelTop]).toEqual([
+          p.label.x,
+          p.label.maxWidth,
+          p.label.top,
+        ]);
+      }
+    }
+  }
+  const cells: SectionCell[] = [];
+  fillSectionCells(hints, layout(), cells);
+  const first = cells[0];
+  fillSectionCells(hints, layout({ centreFrame: 10_000 }), cells);
+  expect(cells[0]).toBe(first);
+  expect(cells.length).toBe(hints.length);
 });
 
 test('right-edge labels account for CSS padding and roomy/compact metrics', () => {

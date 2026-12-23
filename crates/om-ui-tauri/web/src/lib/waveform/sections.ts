@@ -30,6 +30,35 @@ export interface SectionPlacement {
   label: SectionLabel | null;
 }
 
+/**
+ * One reusable geometry cell for a section. The hot path (`fillSectionCells`) writes into a
+ * caller-owned array of these instead of allocating band, placement and label objects every frame.
+ */
+export interface SectionCell {
+  active: boolean;
+  x0: number;
+  x1: number;
+  startX: number;
+  hasLabel: boolean;
+  labelX: number;
+  labelMaxWidth: number;
+  labelTop: number;
+}
+
+/** One cell with every field at its inactive default. */
+export function newSectionCell(): SectionCell {
+  return {
+    active: false,
+    x0: 0,
+    x1: 0,
+    startX: 0,
+    hasLabel: false,
+    labelX: 0,
+    labelMaxWidth: 0,
+    labelTop: 0,
+  };
+}
+
 /** What the lane knows when it lays its sections out, all in CSS px. */
 export interface SectionLayout {
   widthPx: number;
@@ -84,6 +113,56 @@ export function sectionLabelTop(
   if (aboveNumbers < underFlags) return null;
   const centred = (heightPx - labelSizePx) / 2;
   return Math.min(Math.max(centred, underFlags), aboveNumbers);
+}
+
+/**
+ * Fills `cells` (one cell per section, growing the array only when the count increases) with the
+ * geometry of `sections` under `layout`. Existing cells are mutated in place, so a moving frame
+ * allocates nothing. The results match `sectionBands` plus `sectionPlacements`.
+ */
+export function fillSectionCells(
+  sections: readonly SectionHint[],
+  layout: SectionLayout,
+  cells: SectionCell[],
+): void {
+  while (cells.length < sections.length) cells.push(newSectionCell());
+  const top = sectionLabelTop(
+    layout.heightPx,
+    layout.flagRows,
+    layout.cueFlagHeightPx,
+    layout.labelSizePx,
+    layout.gapPx,
+    layout.barNumberSizePx,
+    layout.barNumberInsetPx,
+  );
+  const usable = layout.widthPx > 0 && layout.samplesPerPixel > 0;
+  for (let i = 0; i < sections.length; i++) {
+    const cell = cells[i];
+    cell.active = false;
+    cell.hasLabel = false;
+    if (!usable) continue;
+    const section = sections[i];
+    if (!(section.endFrame > section.startFrame)) continue;
+    const startX = frameToX(section.startFrame, layout.centreFrame, layout.samplesPerPixel, layout.widthPx);
+    const endX = frameToX(section.endFrame, layout.centreFrame, layout.samplesPerPixel, layout.widthPx);
+    if (!Number.isFinite(startX) || !Number.isFinite(endX)) continue;
+    const left = Math.min(Math.max(startX, 0), layout.widthPx);
+    const right = Math.min(Math.max(endX, 0), layout.widthPx);
+    if (!(right > left)) continue;
+    cell.active = true;
+    cell.x0 = left;
+    cell.x1 = right;
+    cell.startX = startX;
+    if (top === null) continue;
+    const x = left + layout.gapPx;
+    const maxWidth = right - layout.gapPx - x;
+    if (maxWidth >= layout.minLabelWidthPx) {
+      cell.hasLabel = true;
+      cell.labelX = x;
+      cell.labelMaxWidth = maxWidth;
+      cell.labelTop = top;
+    }
+  }
 }
 
 /** Every visible band with its label placement; narrow bands keep their region without a label. */

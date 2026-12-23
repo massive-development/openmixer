@@ -64,7 +64,7 @@ test('plus and minus zoom one level and stop at the ends; 0 resets to the plan d
   expect(laneKey('0', false, { ...gridded, zoomStep: 3 })).toEqual({ kind: 'zoom', step: zoom.defaultStep });
   expect(laneKey('-', false, { ...gridded, zoomStep: 1 })).toEqual({
     kind: 'zoom',
-    step: zoomStepAfterWheel(1, zoom, -1),
+    step: zoomStepAfterWheel(1, zoom, 1),
   });
   // Zoom needs no track.
   expect(laneKey('-', false, { ...plain, length: 0 })).toEqual({ kind: 'zoom', step: 2 });

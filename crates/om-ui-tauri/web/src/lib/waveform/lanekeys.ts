@@ -35,9 +35,9 @@ export function laneKey(key: string, shift: boolean, s: LaneKeyState): LaneActio
   switch (key) {
     case '+':
     case '=':
-      return { kind: 'zoom', step: zoomStepAfterWheel(s.zoomStep, s.zoom, 1) };
-    case '-':
       return { kind: 'zoom', step: zoomStepAfterWheel(s.zoomStep, s.zoom, -1) };
+    case '-':
+      return { kind: 'zoom', step: zoomStepAfterWheel(s.zoomStep, s.zoom, 1) };
     case '0':
       return { kind: 'zoom', step: clampZoomStep(s.zoom.defaultStep, s.zoom) };
     case 'ArrowLeft':

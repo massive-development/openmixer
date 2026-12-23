@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import {
   EMERGENCY_ZOOM_PLAN,
@@ -20,6 +21,12 @@ import {
   zoomSeconds,
   zoomStepAfterWheel,
 } from './view';
+
+const fallbackFixture = JSON.parse(
+  new TextDecoder().decode(
+    readFileSync(new URL('../../../../../../fixtures/ui-bridge/waveform-fallback.json', import.meta.url)),
+  ),
+);
 
 const levels = [
   { samplesPerPoint: 256, len: 44000 },
@@ -86,7 +93,7 @@ test('firstLabelledBar starts at a multiple of the step, never before bar 0', ()
   expect(firstLabelledBar(5600, 500, 1000, 4)).toBe(8);
 });
 
-test('zoom steps follow the plan: wheel mutates one level, clamps at both ends', () => {
+test('zoom steps follow the plan: wheel up narrows, wheel down widens, clamps at both ends', () => {
   const fallback = {
     levels: [
       { seconds: 4, label: '4 s' },
@@ -97,10 +104,10 @@ test('zoom steps follow the plan: wheel mutates one level, clamps at both ends',
     defaultStep: 1,
     source: 'seconds' as const,
   };
-  expect(zoomStepAfterWheel(1, fallback, -1)).toBe(2);
-  expect(zoomStepAfterWheel(3, fallback, -1)).toBe(3);
-  expect(zoomStepAfterWheel(1, fallback, 1)).toBe(0);
-  expect(zoomStepAfterWheel(0, fallback, 1)).toBe(0);
+  expect(zoomStepAfterWheel(1, fallback, -1)).toBe(0);
+  expect(zoomStepAfterWheel(0, fallback, -1)).toBe(0);
+  expect(zoomStepAfterWheel(1, fallback, 1)).toBe(2);
+  expect(zoomStepAfterWheel(3, fallback, 1)).toBe(3);
   expect(zoomStepAfterWheel(2, fallback, 0)).toBe(2);
   expect(zoomSeconds(fallback, 99)).toBe(32);
   expect(zoomLabel(fallback, 1)).toBe('8 s');
@@ -156,6 +163,7 @@ test('zoom steps follow the plan: wheel mutates one level, clamps at both ends',
 test('a failed waveform style still supplies a local fixed-seconds zoom plan', () => {
   const plan = zoomPlanFromStyle(null);
   expect(plan).toEqual(fallbackZoomPlan());
+  expect(plan).toEqual(fallbackFixture);
   expect(plan.source).toBe('seconds');
   expect(plan.defaultStep).toBe(1);
   expect(zoomSeconds(plan, 1)).toBe(8);

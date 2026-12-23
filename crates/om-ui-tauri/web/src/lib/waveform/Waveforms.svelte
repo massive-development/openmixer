@@ -551,6 +551,7 @@
 
   function onWheel(event: WheelEvent): void {
     event.preventDefault();
+    // DOM deltaY is positive scrolling down (wider) and negative scrolling up (narrower).
     setZoomStep(zoomStepAfterWheel(zoomStep, zoomPlan, event.deltaY));
   }
 

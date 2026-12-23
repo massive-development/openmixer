@@ -1,0 +1,10 @@
+{
+  "levels": [
+    { "seconds": 4.0, "label": "4 s" },
+    { "seconds": 8.0, "label": "8 s" },
+    { "seconds": 16.0, "label": "16 s" },
+    { "seconds": 32.0, "label": "32 s" }
+  ],
+  "defaultStep": 1,
+  "source": "seconds"
+}
