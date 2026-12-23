@@ -240,7 +240,7 @@ impl ControlLoop {
 fn published(panel: &LibraryPanel, num_decks: usize) -> Vec<PublishedDeck> {
     let hub = panel.hub().borrow();
     (0..num_decks)
-        .map(|deck| PublishedDeck::of(&hub.loader, deck))
+        .map(|deck| PublishedDeck::of(&hub.loader, hub.services.library(), deck))
         .collect()
 }
 
@@ -840,7 +840,18 @@ mod tests {
                 title: "Tone".to_owned(),
                 ..Default::default()
             };
-            services.library().tracks().insert(&track).ok()?;
+            let track_id = services.library().tracks().insert(&track).ok()?;
+            services
+                .library()
+                .cues()
+                .set_cue(&om_library::CuePoint {
+                    track_id,
+                    slot: 2,
+                    position_frames: 1_000,
+                    colour_argb: 0xFF28_E214,
+                    label: "Drop".into(),
+                })
+                .ok()?;
             let loader = om_ui::library::TrackLoader::new(&mut services, 2);
             Some(crate::decks::DeckLibrary {
                 services,
@@ -899,6 +910,15 @@ mod tests {
             .call(|panel| crate::library::view(panel, 0, 5))
             .unwrap();
         assert_eq!(view.rows[0].on_deck, Some(1));
+        let loaded = decks.read(1).unwrap();
+        assert_eq!(
+            loaded.hotcue_meta[2],
+            crate::decks::HotcueMeta {
+                colour_argb: 0xFF28_E214,
+                label: "Drop".into(),
+            },
+            "the loaded track's saved cue reaches the deck DTO source"
+        );
         stop.store(true, Ordering::Release);
         handle.join().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();

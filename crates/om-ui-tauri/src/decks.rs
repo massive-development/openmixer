@@ -8,7 +8,9 @@
 
 use crate::lock;
 use om_analysis::WaveformData;
+use om_core::param_id::HOTCUES_PER_DECK;
 use om_engine::DjEngine;
+use om_library::Library;
 use om_ui::library::{Cues, LibraryServices, TrackLoader};
 use om_ui::widgets::deck::TrackInfo;
 use serde::Serialize;
@@ -29,23 +31,62 @@ pub type LibrarySetup = Box<dyn FnOnce() -> Option<DeckLibrary> + Send>;
 /// Loads the file at the path into the deck; `Err` is the reason, as the front end shows it.
 pub(crate) type LoadFile<'a> = dyn FnMut(usize, &Path) -> Result<(), String> + 'a;
 
+/// A hot cue's stored presentation from the library: its ARGB colour (`0` when none) and label.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HotcueMeta {
+    pub colour_argb: u32,
+    pub label: String,
+}
+
 /// What one deck shows of its loaded track, copied off the loader by the control thread.
 #[derive(Debug, Clone, Default)]
 pub struct PublishedDeck {
     pub track_id: Option<i64>,
     pub waveform: Option<Arc<WaveformData>>,
     pub track: TrackInfo,
+    /// One entry per engine hot cue slot, in slot order; empty without a loaded track.
+    pub hotcue_meta: Vec<HotcueMeta>,
 }
 
 impl PublishedDeck {
-    /// What `loader` holds for `deck` right now.
-    pub fn of(loader: &TrackLoader, deck: usize) -> Self {
+    /// What `loader` holds for `deck` right now, with the track's saved cue colour and label from
+    /// `library`.
+    pub fn of(loader: &TrackLoader, library: &Library, deck: usize) -> Self {
+        let track_id = loader.loaded_track(deck).map(|t| t.id);
         Self {
-            track_id: loader.loaded_track(deck).map(|t| t.id),
+            track_id,
             waveform: loader.waveform(deck).cloned(),
             track: loader.track_info(deck),
+            hotcue_meta: track_id
+                .map(|track_id| saved_cue_meta(library, track_id))
+                .unwrap_or_default(),
         }
     }
+}
+
+/// The saved hotcues' colour and label by slot, default for slots with no row.
+fn saved_cue_meta(library: &Library, track_id: i64) -> Vec<HotcueMeta> {
+    let mut slots = vec![HotcueMeta::default(); HOTCUES_PER_DECK as usize];
+    let cues = match library.cues().cues(track_id) {
+        Ok(cues) => cues,
+        Err(error) => {
+            eprintln!("library: could not read the saved hotcues: {error}");
+            return Vec::new();
+        }
+    };
+    for cue in cues {
+        let Some(slot) = usize::try_from(cue.slot)
+            .ok()
+            .and_then(|index| slots.get_mut(index))
+        else {
+            continue;
+        };
+        *slot = HotcueMeta {
+            colour_argb: cue.colour_argb,
+            label: cue.label,
+        };
+    }
+    slots
 }
 
 /// Payload of the `load-failed` event: the deck and why its load did not happen.
@@ -80,14 +121,16 @@ pub(crate) struct DeckView {
     pub(crate) track_id: Option<i64>,
     pub(crate) track: TrackInfo,
     pub(crate) waveform: Option<Arc<WaveformData>>,
+    pub(crate) hotcue_meta: Vec<HotcueMeta>,
 }
 
 /// What a change is measured against: the track, the waveform's address, the hot cues.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 struct Seen {
     track: Option<i64>,
     waveform: usize,
     hotcues: Cues,
+    hotcue_meta: Vec<HotcueMeta>,
 }
 
 #[derive(Debug, Default)]
@@ -199,6 +242,7 @@ impl Decks {
             track_id: shown.and_then(|d| d.track_id),
             track: shown.map(|d| d.track.clone()).unwrap_or_default(),
             waveform: shown.and_then(|d| d.waveform.clone()),
+            hotcue_meta: shown.map(|d| d.hotcue_meta.clone()).unwrap_or_default(),
         })
     }
 }
@@ -246,12 +290,14 @@ fn seen(state: &DeckState, engine: &DjEngine, deck: usize) -> Seen {
             .deck_snapshot(deck)
             .map(|s| s.hotcues)
             .unwrap_or_default(),
+        hotcue_meta: shown.map(|d| d.hotcue_meta.clone()).unwrap_or_default(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use om_library::{core_migrations, CuePoint, OpenMode, TrackRecord};
 
     fn engine() -> DjEngine {
         DjEngine::new(2).0
@@ -292,6 +338,7 @@ mod tests {
             track: Some(1),
             waveform,
             hotcues,
+            ..Seen::default()
         }
     }
 
@@ -300,6 +347,80 @@ mod tests {
             seen,
             ..Watch::default()
         }
+    }
+
+    #[test]
+    fn a_stored_cue_label_or_colour_change_bumps_the_generation_without_peaks() {
+        let engine = engine();
+        let decks = Decks::new(&engine);
+        let mut shown = vec![PublishedDeck::default(), PublishedDeck::default()];
+        shown[0].track_id = Some(1);
+        shown[0].hotcue_meta = vec![HotcueMeta {
+            colour_argb: 0xFF28_E214,
+            label: "Drop".into(),
+        }];
+        let changes = decks.publish(&engine, shown.clone());
+        assert_eq!(changes.iter().map(|c| c.deck).collect::<Vec<_>>(), [0]);
+        shown[0].hotcue_meta[0].label = "Break".into();
+        let changes = decks.publish(&engine, shown);
+        let watch = decks.read(0).unwrap();
+        assert_eq!((watch.generation, watch.peaks_generation), (2, 0));
+        assert_eq!(changes.len(), 1, "only the deck whose cue changed");
+        assert_eq!(watch.hotcue_meta[0].label, "Break");
+    }
+
+    #[test]
+    fn saved_cue_colours_and_labels_are_read_by_slot() {
+        let library = Library::open(":memory:", OpenMode::ReadWrite, core_migrations())
+            .expect("open library");
+        let track_id = library
+            .tracks()
+            .insert(&TrackRecord {
+                path: "/m/a.wav".into(),
+                ..TrackRecord::default()
+            })
+            .expect("track");
+        library
+            .cues()
+            .set_cue(&CuePoint {
+                track_id,
+                slot: 2,
+                position_frames: 4_410,
+                colour_argb: 0xFF28_E214,
+                label: "Drop".into(),
+            })
+            .expect("cue");
+        library
+            .cues()
+            .set_cue(&CuePoint {
+                track_id,
+                slot: 99,
+                ..CuePoint::default()
+            })
+            .expect("out-of-range slot");
+        let meta = saved_cue_meta(&library, track_id);
+        assert_eq!(meta.len(), HOTCUES_PER_DECK as usize);
+        assert_eq!(
+            meta[2],
+            HotcueMeta {
+                colour_argb: 0xFF28_E214,
+                label: "Drop".into(),
+            }
+        );
+        assert!(
+            meta.iter()
+                .enumerate()
+                .all(|(slot, m)| slot == 2 || *m == HotcueMeta::default()),
+            "unset slots keep the palette fallback and empty label"
+        );
+    }
+
+    #[test]
+    fn unloaded_decks_publish_no_cue_metadata() {
+        let engine = engine();
+        let decks = Decks::new(&engine);
+        decks.tick(&engine);
+        assert!(decks.read(0).unwrap().hotcue_meta.is_empty());
     }
 
     #[test]

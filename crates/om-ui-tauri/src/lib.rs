@@ -40,7 +40,7 @@ pub use bench::{parse_report, write_report, BenchError, BenchReport, Summary};
 pub use commands::RunConfig;
 pub use control_loop::CONTROL_THREAD;
 pub use controls::{control_dtos, ControlDto};
-pub use deck_info::{DeckInfo, PeakLevelDto, PEAKS_HEADER_LEN};
+pub use deck_info::{DeckInfo, HotcueMetaDto, PeakLevelDto, PEAKS_HEADER_LEN};
 pub use decks::{DeckChanged, DeckLibrary, LibrarySetup, LoadFailed};
 pub use devices::{
     Choice, ClapSection, DevicesHost, MappingChange, MappingConflict, MappingFilter, MappingForm,
