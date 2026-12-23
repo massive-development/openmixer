@@ -68,11 +68,11 @@ valgrind --leak-check=full ./target/debug/openmixer --headless --smoke
 
 Cargo features of the `openmixer` binary. Off by default: `clap` (CLAP plugin hosting, ADR 0007), `onnx` (real stem separation through ONNX Runtime), `ffmpeg` (decode fallback). On by default: `gui-tauri` (the Tauri window) and `realtime-dbus` (real-time priority for the audio callback on Linux). `--no-default-features` turns both off and leaves the headless binary.
 
-Environment variables: `OPENMIXER_FRAME_STATS=1` prints frame-time percentiles every five seconds. `OPENMIXER_PREFS` (preferences file), `OPENMIXER_LIBRARY_DB` (library database), `OPENMIXER_THEME` (theme id), `OPENMIXER_WINDOW=WIDTHxHEIGHT` (window size), `OPENMIXER_WAVE_STYLE` (waveform style), `OPENMIXER_MOCK_STEMS` (mock stem separator), `OPENMIXER_DEMO_TRACK` (a real file for the demo deck) and `OPENMIXER_FFMPEG` (the `ffmpeg` executable).
+Environment variables: `OPENMIXER_PREFS` (preferences file), `OPENMIXER_LIBRARY_DB` (library database), `OPENMIXER_THEME` (theme id), `OPENMIXER_MOCK_STEMS` (mock stem separator), `OPENMIXER_DEMO_TRACK` (a real file for `--demo-scene=track`), `OPENMIXER_BENCH_OUT` (the `--ui-bench` report file) and `OPENMIXER_FFMPEG` (the `ffmpeg` executable).
 
 Stems and logging (debugging; each overrides a setting for the session only):
 
-- `OPENMIXER_STEMS_DEVICE`: the compute device for stem separation, one of `auto`, `cpu`, `cuda`, `rocm`, `coreml`, `directml` (case-insensitive). It wins over the `stems.device` preference. No GPU provider is built in yet, so a GPU name falls back to CPU with one log line; an unknown name is ignored with a warning.
+- `OPENMIXER_STEMS_DEVICE`: the compute device for stem separation, one of `auto`, `cpu`, `gpu`, `cuda`, `rocm`, `coreml`, `directml` (case-insensitive). It wins over the `stems.device` preference. No GPU provider is built in yet, so a GPU name falls back to CPU with one log line; an unknown name is ignored with a warning.
 - `OPENMIXER_STEMS_ORT`: ONNX Runtime session options as a comma-separated `key=value` list over the shipped defaults (`om-stems/src/ort_options.rs`, `OrtOptions`), for example `arena=on,shrink=off,threads=8`. Keys: `threads` (a count or `auto`), `opt` (`off`, `basic`, `extended`, `layout`, `all`), and the switches `arena`, `pattern`, `shrink`, `init-device-alloc` (`on`/`off`). Used for memory measurement; applies to offline and live sessions, only with the `onnx` feature; an invalid value is ignored with a warning.
 - `OPENMIXER_LOG`: the most detailed log level printed to stderr, `error`, `warn`, `info` (default), `debug` or `trace` (`openmixer/src/logging.rs`).
 
@@ -106,7 +106,7 @@ incremental = false
 The web front end of ADR 0009 (`om-ui-tauri`, the `gui-tauri` feature of `openmixer`, on by default). What it is and how it works: [docs/features/tauri-trial.md](../features/tauri-trial.md).
 
 - **Linux packages:** `sudo apt-get install libwebkit2gtk-4.1-dev` (it brings GTK 3 and libsoup 3). `om-ui-tauri` is a workspace member, so `cargo check`, `clippy` and `test --workspace` need it even without the feature.
-- **Node:** 22.12 or newer, or 24, with npm (Vite 8 needs 20.19 or 22.12 and up; Vitest 5 needs 22.12, 24 or 26 and up). Ubuntu's packaged Node is older. Dependencies are pinned in `web/package-lock.json`; install with `npm ci`.
+- **Node:** 22.12 or newer on an even release (22, 24, 26 or later), with npm (Vite 8 and Vitest 5 refuse 23 and 25). Ubuntu's packaged Node is older. Dependencies are pinned in `web/package-lock.json`; install with `npm ci`.
 - **Front end:** build it before the cargo build that should show it; the files in `web/dist` are embedded at compile time.
 
 ```bash

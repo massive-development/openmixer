@@ -9,8 +9,8 @@ pub enum SyncMode {
     Beat,
     /// Tempo and the bar.
     Bar,
-    /// Tempo and the phrase; the bar while either deck has no phrase. A playing deck is steered to
-    /// the bar only: see [`super::PhaseLock::steerable`].
+    /// Tempo and the phrase; the bar while either deck has no phrase. A whole-bar distance to the
+    /// phrase moves the playhead in one step; the part inside the bar is steered by the rate.
     Phrase,
     /// Tempo only: the phase is the DJ's.
     Tempo,

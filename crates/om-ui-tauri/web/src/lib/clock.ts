@@ -7,7 +7,7 @@ import type { DeckFrame, Snapshot } from './packet';
  */
 export function interpolate(deck: DeckFrame, snap: Snapshot, now: number): number {
   const elapsedMs = snap.ageMs + now - snap.receivedAt;
-  const advance = deck.playing ? (elapsedMs / 1000) * deck.fileRate * deck.rate : 0;
+  const advance = deck.playing ? (elapsedMs / 1000) * deck.fileRate * deck.effectiveRate : 0;
   return clamp(wrapLoop(deck, deck.position + advance), 0, Math.max(0, deck.length - 1));
 }
 

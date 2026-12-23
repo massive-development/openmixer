@@ -5,6 +5,8 @@
 //! - a **tempo** move: its own tempo control was moved (not a rate that sync set).
 //!
 //! Play, pause, loops, slip, EQ and faders are not handling: they leave the beat where it was.
+//! Phase correction is held while either deck's playhead is in hand, so sync does not chase a
+//! seek or hot cue run; a play press, a new grid or turning sync on triggers alignment once.
 //! The engine has no jog or scratch input yet; when it does, it belongs here as a playhead move.
 
 /// Seconds a deck counts as handled after the last touch. Longer than the gap between two presses

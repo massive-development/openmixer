@@ -1,10 +1,10 @@
 /** `OMS1` read little-endian: the first four bytes of every snapshot packet. */
 export const PACKET_MAGIC = 0x4f4d5331;
 /** The packet layout this decoder reads. */
-export const PACKET_VERSION = 2;
+export const PACKET_VERSION = 3;
 
 const HEADER_LEN = 24;
-const DECK_LEN = 56;
+const DECK_LEN = 64;
 const CHANNEL_LEN = 32;
 const MASTER_LEN = 16;
 
@@ -12,12 +12,17 @@ const MASTER_LEN = 16;
 export interface DeckFrame {
   position: number;
   length: number;
+  /** The user's tempo fader rate (1.0 = the track's own tempo). */
   rate: number;
+  /** What the deck plays at: `rate` times any temporary sync correction. */
+  effectiveRate: number;
   fileRate: number;
   loaded: boolean;
   playing: boolean;
   looping: boolean;
   sync: boolean;
+  /** 0 off, 1 armed, 2 tempo-matched, 3 locked. */
+  syncState: number;
   keylock: boolean;
   /** Loop bounds in source frames; both zero when no loop is set. */
   loopStart: number;
@@ -113,11 +118,13 @@ function readDeck(view: DataView, at: number): DeckFrame {
     position: Number(view.getBigInt64(at, true)),
     length: Number(view.getBigInt64(at + 8, true)),
     rate: view.getFloat64(at + 16, true),
+    effectiveRate: view.getFloat64(at + 56, true),
     fileRate: view.getFloat64(at + 24, true),
     loaded: bit(0),
     playing: bit(1),
     looping: bit(2),
     sync: bit(3),
+    syncState: (flags >> 5) & 0b11,
     keylock: bit(4),
     loopStart: Number(view.getBigInt64(at + 40, true)),
     loopEnd: Number(view.getBigInt64(at + 48, true)),

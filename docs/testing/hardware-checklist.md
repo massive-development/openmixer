@@ -13,6 +13,7 @@ mkdir -p /tmp/om-check
 Build the full app once (Linux build needs `libwebkit2gtk-4.1-dev`):
 
 ```bash
+(cd crates/om-ui-tauri/web && npm ci && npm run build)   # writes web/dist, embedded by the cargo build
 cargo build -p openmixer --features clap
 ```
 
@@ -25,25 +26,32 @@ cargo build -p openmixer --features clap
 
 ## 1. Window and look (UI rewrite: #223, #229, #222 UI, CLAP panel)
 
-The window is the Tauri window with a Svelte front end; the GPUI window these checks were written for is gone, so some items below name features it had that Tauri lacks (toasts). Skip those until they are ported.
+The window is the Tauri window with a Svelte front end; the GPUI window these checks were written for is gone, and the items below cover the Tauri window unless noted.
 
-- [ ] The window opens at the default size (1920x1080, shrunk to fit the display) and at the minimum, 1280x720 (`OPENMIXER_WINDOW=1280x720`), without clipping.
-- [ ] Capture the window (`import -silent`, ImageMagick) and compare it with `docs/screenshots/` (captured from the retired GPUI window, so layout differs). Look for: spacing, fonts, colours, dark and daylight themes, the settings tabs, the library table, dialogs.
+- [ ] The window opens at 1600 × 960 (`tauri.conf.json`) and fits a 1080p display; resize it to the minimum (`main_layout::MIN_WINDOW`, 1280 × 720) without clipping.
+- [ ] Capture the window (`import -silent`, ImageMagick) and compare it with `docs/screenshots/` (many are captures from the retired GPUI window, so layout differs). Look for: spacing, fonts, colours, dark and daylight themes, the settings tabs, the library table, dialogs.
 - [ ] Dark and daylight themes both apply to the buttons, inputs, table, tabs and dialogs (the front end styles only from the `--om-*` theme variables).
+- [ ] Cover art (#338): deck headers and the library Art column show real covers; a track with no usable cover shows the placeholder tile; a cover added, removed or replaced on disk stays at its cached cover or miss until eviction or restart (cache invalidation on rescan is #153).
 - [ ] Library: the track table scrolls smoothly with a large library, sort arrows show, row selection works, the sidebar tree selects folders and playlists.
 - [ ] Buttons fire on click release (this changed from press); a drag off the button cancels.
 - [ ] Keys: `/` focuses library search and does not type a slash; Escape clears it and returns focus; keys 1 to 8 trigger sampler pads only when no text field is focused, and type digits when the search box or a settings field is focused.
 - [ ] Dialogs: clear stem cache, reset mapping, and leave with unsaved mapping each ask before acting and Cancel does nothing.
 - [ ] Notices: the mock-device notice shows in the top bar, and the settings pages show their status messages.
 - [ ] Keyboard-only: Tab reaches every control in settings and the library; focus rings are visible.
+- [ ] Narrow window (#333): at the minimum window the deck read-outs, tabs, pads, loops and transport stay inside their deck columns; in a deck column of 400 px or less the tabs take a row of their own and the Stems tab covers the loop row, which stays on Cues.
+- [ ] Sampler drawer (#327): open and close the sampler drawer at the default and minimum widths without overflow.
 
 ## 2. Audio
 
 - [ ] The audio device list shows your real devices and playback works (no clicks, no xruns in the debug panel at the default buffer).
 - [ ] Real-time priority (Linux, on by default through the `realtime-dbus` feature; needs `libdbus-1-dev`): run the default build under a desktop with rtkit, and check that xruns drop under CPU load compared with a build without it (`cargo build -p openmixer --no-default-features --features gui-tauri`). Promotion has never been tried on a real desktop. See issue #244.
 - [ ] Varispeed (#241, sinc 128): play a tonal track at rates 0.9, 1.0 and 1.08 and compare by ear with the old build (`git checkout` the commit before #246). Listen for pre-ringing at the start and end of a track, aliasing above rate 1 on bright material, and clicks when changing rate, seeking, looping or loading. The last ~130 source frames of a track are known not to play.
+- [ ] Key-lock position and sync (#340): with key-lock on, the displayed position matches what plays across rate changes, seeks and loop wraps, and two decks stay locked with sync on.
 - [ ] Loop wrap at several rates is seamless; two decks at different rates stay in sync with sync on.
+- [ ] Sync modes (#328, #330): on Settings → Sync try Beat, Bar, Phrase and Tempo-only; phrase mode steers within the bar (one-step re-alignment is still #313), half/double tempo matches, and Keep sync on holds across pause, seek/hot cue and load.
+- [ ] FX strip and beat-phase lock (#326, #334): open FX from the top bar, switch units, and check mix, parameter and tempo controls change the sound; the gate, flanger and phaser cycles follow the beat grid of the deck their rack follows, including after rate changes or loop wraps.
 - [ ] Sampler pads and stems: samples play at the right pitch and length (the resamplers were replaced with rubato). Check a 48 kHz sample on a 44.1 kHz device and the other way round.
+- [ ] Live stems (ADR 0010): with `--features onnx`, the htdemucs model installed and its licence accepted, the Stems page shows the live state and Processor/Quality choices (CPU only; no GPU provider); load a track with live stems on, check the countdown and Live chip, queue pad changes while pending, and confirm fallback to the plain mix when unavailable. Not yet listened to.
 - [ ] Loudness meter (#222): open the LUFS panel in the top bar. Play a track and check momentary, short-term and integrated LUFS, LRA and true peak look plausible against another meter. Play a hot signal and confirm the true-peak clip lamp. Reset clears the values. The dropped-frames warning must stay off in normal use.
 - [ ] Latency readout in the top bar (#149): compare the milliseconds with a loopback measurement, and check that dropouts stay at 0 in a normal set and count up when the machine is overloaded.
 - [ ] Optional: run EBU Tech 3341 and 3342 reference files through the meter (obtain them from the EBU). Cases 6 to 8 of 3341 and 5 to 6 of 3342 are the ones not covered by the synthetic tests.
@@ -59,8 +67,8 @@ The window is the Tauri window with a Svelte front end; the GPUI window these ch
 
 ## 4. Desktop integration (#229)
 
-- [ ] File pickers: the Browse buttons for the recording folder, the controller map (Mapping and MIDI pages), sampler pads, track loading, Library watch folders and Library import open the system file dialog (`tauri-plugin-dialog`, portal on Wayland) and return the chosen path.
-- [ ] Library settings: add and remove a watch folder, run **Scan now**, and check the scan result; change scan-on-start and interval, restart, and check persistence. Import a DJ library from both a file and a folder; check progress and the bounded problems report.
+- [ ] File and folder pickers: the dialogs for the recording folder, the controller map (Mapping and MIDI pages), sampler pads, track loading, Library watch folders and Library import open the system file dialog (`tauri-plugin-dialog`, portal on Wayland) and return the chosen path.
+- [ ] Library settings: add and remove a watch folder, run **Scan now**, and check the scan result; change scan-on-start and interval, restart, and check persistence. Import a DJ library from both a file and a folder (including Serato's `_Serato_` folder and Engine DJ's `Engine Library` folder; try Engine DJ both closed and running); check progress and the bounded problems report.
 - [ ] Copy: the Copy button and Ctrl/Cmd+C copy the selected tracks; paste into a text editor to check the text.
 - [ ] System notifications when a recording stops and when the stem queue empties (#323, #263): on a real desktop check that a stopped recording shows "Recording saved" with its file path (and a split recording its part count and folder; a write failure shows "Recording stopped"), that an emptied stem queue shows "Stems ready" (or the failure wording), and that there is no notification at startup or for an empty queue. Check Linux, Windows and macOS; notifications are disabled in `--smoke`, `--ui-bench`, `--ui-drive-out` and demo runs.
 - [ ] Media keys and the desktop now-playing widget (MPRIS on Linux, SMTC on Windows, remote command centre on macOS): Play, Pause, Stop and Toggle drive the lead deck (sync leader, else first playing, else last lead or first loaded deck); Play/PlayPause on an empty deck do nothing, and Pause then Play resumes the same deck; the widget shows that deck's title, artist and playing state, and clearing the track clears the metadata (especially on Windows). Next, Previous and Seek may still appear in the desktop UI because `souvlaki` advertises them, but they are ignored. Check on Linux, Windows and macOS, and that the app still runs when no media session is available. The media worker and control-loop wiring are tested headless with a fake backend (`docs/features/tauri-trial.md#media-keys-and-now-playing`).
@@ -89,4 +97,4 @@ Needs a build with `--features clap` and at least one real CLAP plugin (also try
 
 ## Reporting
 
-For each failed item, note: the build commit, the OS and desktop (X11 or Wayland), the hardware, and what you saw. The areas most likely to need fixes are the X11 plugin embedding, the visual parity of the UI rewrite, and the varispeed path by ear.
+For each failed item, note: the build commit, the OS and desktop (X11 or Wayland), the hardware, and what you saw. The areas most likely to need fixes are the X11 plugin embedding, the visual parity of the UI rewrite, the live-stem and stem-separation listening checks, and the varispeed path by ear.

@@ -22,7 +22,7 @@ Rust, with a [Tauri v2](https://tauri.app/) window and a Svelte front end ([ADR 
 
 ## Building
 
-Install Rust with [rustup](https://rustup.rs/); the toolchain is pinned in `rust-toolchain.toml`. On Ubuntu or Debian:
+Install Rust with [rustup](https://rustup.rs/); the toolchain is pinned in `rust-toolchain.toml`. The Tauri window's web front end needs Node 22.12 or newer on an even release (22, 24 or 26+, with npm). On Ubuntu or Debian:
 
 ```bash
 sudo apt-get install pkg-config libasound2-dev libclang-dev libdbus-1-dev libwebkit2gtk-4.1-dev
@@ -31,12 +31,13 @@ sudo apt-get install pkg-config libasound2-dev libclang-dev libdbus-1-dev libweb
 ```bash
 git clone https://github.com/massive-development/openmixer.git
 cd openmixer
+(cd crates/om-ui-tauri/web && npm ci && npm run build)   # writes the front end to web/dist
 cargo build
 cargo test --workspace
 cargo run -p openmixer -- --mock-device     # open the window without a sound card
 ```
 
-Lint gates, soak and UI tests, benchmarks, optional features (`clap`, `onnx`, `ffmpeg`, `gui-tauri`), environment variables and the Tauri window are covered in [docs/guidelines/build.md](docs/guidelines/build.md). Build problems, including WSL, are in [docs/troubleshooting.md](docs/troubleshooting.md).
+The front end is embedded at compile time, so rebuild `web/dist` before the cargo build that should show a front-end change. Without it, `build.rs` writes a placeholder page and the window opens blank. `cargo test --workspace` includes the Tauri window tests, which need a display (for example `xvfb-run -a cargo test -p openmixer`); lint gates, soak and UI tests, benchmarks, optional features (`clap`, `onnx`, `ffmpeg`, `gui-tauri`), environment variables, headless commands and the Tauri window are covered in [docs/guidelines/build.md](docs/guidelines/build.md). Build problems, including WSL, are in [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Project layout
 
@@ -66,11 +67,11 @@ tools/             Packaging, UI drive and benchmark scripts
 
 ## Status
 
-Pre-release. On Linux the audio engine, analysis, library, MIDI mapping, plugins and the Tauri window work and are tested headlessly. The interface and stem separation are still in progress, and nothing has yet been confirmed on real hardware or by ear. Built-in themes: Midnight (default), Daylight and Harbour.
+Pre-release. On Linux the audio engine, analysis, library, MIDI mapping, plugins and the Tauri window work and are tested headlessly. The Tauri window is the only window and covers the decks, mixer, FX strip, sync modes, library with cover art and DJ-library import (iTunes, Rekordbox, Traktor, VirtualDJ, Serato and Engine DJ), offline and live stems, sampler, Automix, recording, loudness meter and latency readout, media keys, system notifications and the settings pages. A live window on a real display and listening checks are still open, and nothing has yet been confirmed on real hardware or by ear. Built-in themes: Midnight (default), Daylight and Harbour.
 
-What is planned is in [ROADMAP.md](ROADMAP.md). Work that is built but not yet verified is tracked in [Known gaps](https://github.com/massive-development/openmixer/issues/283), and [docs/testing/hardware-checklist.md](docs/testing/hardware-checklist.md) lists what to check on a real device.
+What is planned is in [ROADMAP.md](ROADMAP.md). Work that is built but not yet verified is tracked in [Known gaps](https://github.com/massive-development/openmixer/issues/283), and [docs/testing/hardware-checklist.md](docs/testing/hardware-checklist.md) lists what to check on a real device. Current limits include cover-art cache entries not being invalidated on rescan yet (#153), desktop media controls advertising next, previous and seek buttons that the app ignores, plugin windows unverified on a display, and live stems running on CPU only with no GPU provider and without a listening check.
 
-Not planned: Spotify integration (its terms prohibit DJ mixing) and mobile apps. Real-time stem separation is built at logic level and on by default ([ADR 0010](docs/adr/0010-real-time-stems.md), accepted; not listened to yet, no UI for it yet); stems computed ahead of time stay the high-quality path.
+Not planned: Spotify integration (its terms prohibit DJ mixing) and mobile apps. Real-time ("live") stem separation is built and wired into the Tauri window ([ADR 0010](docs/adr/0010-real-time-stems.md), accepted; on by default when an `onnx` build and downloaded model are available; not listened to yet); stems computed ahead of time stay the high-quality path.
 
 ## Documentation
 

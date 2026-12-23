@@ -44,7 +44,9 @@ pub use analyzer::{
     stem_is_aligned, AnalysisInput, Analyzer, INTERFACE_VERSION, MAX_STEM_FRAME_DIFF,
 };
 pub use arrangement::{arrange, Arrangement};
-pub use beat_grid::{make_engine_grid, AnalysedBeatGrid, BeatGridModel, TempoMarker};
+pub use beat_grid::{
+    make_engine_grid, AnalysedBeatGrid, BeatGridModel, TempoMarker, MAX_GRID_BPM, MIN_GRID_BPM,
+};
 pub use bpm::{BpmAnalyzer, BpmEstimator, BpmOptions, BpmResult};
 pub use change_points::ChangePoint;
 pub use chromagram::{compute_chroma, Chroma, ChromaOptions};

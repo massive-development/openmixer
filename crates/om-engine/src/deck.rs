@@ -39,7 +39,7 @@ use playback::Playback;
 use shared::Shared;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
-use std::sync::atomic::Ordering::{Relaxed, Release};
+use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -164,15 +164,17 @@ impl Deck {
         let reader = SourceReader::open(path)?;
         let info = reader.info();
         let sh = &self.shared;
+        let _guard = sh.reposition_lock.lock_unpoisoned();
         sh.playing.store(false, Relaxed);
         sh.finished.store(false, Relaxed);
         sh.file_sample_rate.store(info.sample_rate);
         sh.length_frames.store(info.length_frames, Relaxed);
+        sh.rate_correction.store(1.0);
         sh.loop_state.store(LoopSnapshot::default());
         sh.hotcues.clear_all();
         sh.stems.reset();
         sh.stems.set_available(false);
-        self.hand_over(Some(Some(reader)), Some(None), 0);
+        self.hand_over_locked(Some(Some(reader)), Some(None), 0);
         sh.loaded.store(true, Relaxed);
         sh.touches.loaded();
         Ok(())
@@ -295,22 +297,34 @@ impl Deck {
     /// Drops the current track. The decoder releases its reader.
     pub fn unload(&self) {
         let sh = &self.shared;
+        let _guard = sh.reposition_lock.lock_unpoisoned();
         sh.playing.store(false, Relaxed);
         sh.loaded.store(false, Relaxed);
         sh.length_frames.store(0, Relaxed);
+        sh.rate_correction.store(1.0);
         sh.loop_state.store(LoopSnapshot::default());
         sh.hotcues.clear_all();
         sh.stems.reset();
         sh.stems.set_available(false);
-        self.hand_over(Some(None), Some(None), 0);
+        self.hand_over_locked(Some(None), Some(None), 0);
         sh.touches.loaded();
     }
 
     /// Publishes new sources to the decoder and repositions to `target` in one step. `reader` is
     /// `Some(..)` to replace the main file (`Some(None)` unloads), `stems` likewise for the stem
-    /// set. The reposition is issued under the lock, so the decoder that sees the sources also sees
-    /// the epoch that names them and holds production until it has acknowledged it.
+    /// set. The reposition is issued under the locks, so the decoder that sees the sources also
+    /// sees the epoch that names them and holds production until it has acknowledged it.
     fn hand_over(
+        &self,
+        reader: Option<Option<SourceReader>>,
+        stems: Option<Option<StemSource>>,
+        target: i64,
+    ) {
+        let _guard = self.shared.reposition_lock.lock_unpoisoned();
+        self.hand_over_locked(reader, stems, target);
+    }
+
+    fn hand_over_locked(
         &self,
         reader: Option<Option<SourceReader>>,
         stems: Option<Option<StemSource>>,
@@ -341,6 +355,7 @@ impl Deck {
         }
         sh.seek_target.store(target.max(0), Relaxed);
         pending.min_epoch = sh.request_epoch.fetch_add(1, Release).wrapping_add(1);
+        sh.control_revision.fetch_add(1, Release);
     }
 
     pub fn play(&self) {
@@ -352,32 +367,100 @@ impl Deck {
     }
 
     pub fn set_playing(&self, playing: bool) {
+        let _guard = self.shared.reposition_lock.lock_unpoisoned();
         let was_playing = self.shared.playing.swap(playing, Relaxed);
         if was_playing && !playing {
             self.shared.touches.paused();
+            self.shared.control_revision.fetch_add(1, Release);
+        } else if !was_playing && playing {
+            self.shared.touches.played();
+            self.shared.control_revision.fetch_add(1, Release);
         }
     }
 
     /// Jumps to `source_frame` (clamped to zero from below) and clears the finished flag. Jumping
     /// outside an active loop exits it.
     pub fn seek(&self, source_frame: i64) {
+        let _guard = self.shared.reposition_lock.lock_unpoisoned();
         self.shared.touches.jumped();
-        self.resume_at(source_frame);
+        self.resume_at_locked(source_frame);
     }
 
     /// A seek the user did not make: slip puts the playhead back where the track would have been.
     pub(crate) fn resume_at(&self, source_frame: i64) {
+        let _guard = self.shared.reposition_lock.lock_unpoisoned();
+        self.resume_at_locked(source_frame);
+    }
+
+    fn resume_at_locked(&self, source_frame: i64) {
         let loop_ = self.loop_state();
         if self.is_looping() && (source_frame < loop_.start || source_frame >= loop_.end) {
             self.exit_loop();
         }
         self.shared.finished.store(false, Relaxed);
-        self.request_reposition(source_frame.max(0));
+        self.request_reposition_locked(source_frame.max(0));
     }
 
-    fn request_reposition(&self, target: i64) {
-        self.shared.seek_target.store(target, Relaxed);
+    /// Current control revision: bumped under the reposition lock on any control playhead, source
+    /// or play-state change.
+    pub(crate) fn control_revision(&self) -> u64 {
+        self.shared.control_revision.load(Acquire)
+    }
+
+    /// Applies a sync rate correction only if the deck has not changed since the sync snapshot.
+    pub(crate) fn apply_sync_rate(&self, correction: f64, expected_revision: u64) -> bool {
+        let _guard = self.shared.reposition_lock.lock_unpoisoned();
+        if self.shared.control_revision.load(Acquire) != expected_revision {
+            return false;
+        }
+        self.set_rate_correction(correction);
+        true
+    }
+
+    /// Sync's one-step playhead alignment. Leaves an active loop enabled: refuses a target outside
+    /// the loop (or the track) instead of exiting the loop like a user seek does. Claims the
+    /// reposition under the control lock only while `expected_revision` is unchanged, so a user
+    /// seek or load planned before it cannot be overwritten. Returns whether it was requested.
+    pub(crate) fn realign_at(&self, source_frame: i64, expected_revision: u64) -> bool {
+        let _guard = self.shared.reposition_lock.lock_unpoisoned();
+        if self.shared.control_revision.load(Acquire) != expected_revision {
+            return false;
+        }
+        self.realign_locked(source_frame)
+    }
+
+    fn realign_locked(&self, source_frame: i64) -> bool {
+        if !self.shared.loaded.load(Relaxed) || self.reposition_pending() {
+            return false;
+        }
+        let target = source_frame.max(0);
+        self.shared.loop_state.with_snapshot(|loop_| {
+            let length = self.shared.length_frames.load(Relaxed);
+            if length > 0 && target >= length {
+                return false;
+            }
+            if loop_.active() && (target < loop_.start || target >= loop_.end) {
+                return false;
+            }
+            self.shared.finished.store(false, Relaxed);
+            self.request_reposition_locked(target);
+            true
+        })
+    }
+
+    /// True while a control reposition (seek, load, slip end or sync alignment) has not yet been
+    /// acknowledged by the decoder and drained by the audio thread. Control threads only.
+    pub(crate) fn reposition_pending(&self) -> bool {
+        use std::sync::atomic::Ordering::Acquire;
+        let sh = &self.shared;
+        sh.request_epoch.load(Acquire) != sh.ack_epoch.load(Acquire)
+            || sh.ack_seq.load(Acquire) != sh.drained_seq.load(Acquire)
+    }
+
+    fn request_reposition_locked(&self, target: i64) {
+        self.shared.seek_target.store(target.max(0), Relaxed);
         self.shared.request_epoch.fetch_add(1, Release);
+        self.shared.control_revision.fetch_add(1, Release);
     }
 
     /// Sets loop bounds in source frames, clamped to the track. Returns false when fewer than two
@@ -438,12 +521,30 @@ impl Deck {
         self.shared.prefetch.is_published()
     }
 
+    /// Sets the user's tempo fader rate. Sync never calls this: it only changes the temporary
+    /// correction in [`Self::effective_rate`].
     pub fn set_rate(&self, rate: f64) {
         self.shared.rate.store(rate.clamp(0.0, MAX_RATE));
     }
 
+    /// The user's tempo fader rate (1.0 = the track's own tempo).
     pub fn rate(&self) -> f64 {
         self.shared.rate.load()
+    }
+
+    /// Sets the temporary multiplier sync applies on top of the tempo fader (`1.0` releases it).
+    pub(crate) fn set_rate_correction(&self, correction: f64) {
+        let correction = if correction.is_finite() {
+            correction.clamp(0.0, MAX_RATE)
+        } else {
+            1.0
+        };
+        self.shared.rate_correction.store(correction);
+    }
+
+    /// What the deck plays at: the tempo fader rate times the temporary sync correction.
+    pub fn effective_rate(&self) -> f64 {
+        self.shared.effective_rate()
     }
 
     /// Counters of what the user did to this deck. Control threads.
@@ -498,6 +599,19 @@ impl Deck {
         let sh = &self.shared;
         sh.ack_epoch.load(Acquire) == sh.request_epoch.load(Acquire)
             && sh.drained_seq.load(Acquire) == sh.ack_seq.load(Acquire)
+    }
+
+    /// Test hook: the target of the latest control reposition, even before it lands.
+    #[cfg(test)]
+    pub(crate) fn pending_target(&self) -> i64 {
+        self.shared.seek_target.load(Relaxed)
+    }
+
+    /// Test hook: how many control repositions have been requested.
+    #[cfg(test)]
+    pub(crate) fn reposition_count(&self) -> u32 {
+        use std::sync::atomic::Ordering::Acquire;
+        self.shared.request_epoch.load(Acquire)
     }
 
     /// The published loop prefetch slot, so a test can see a refill land.

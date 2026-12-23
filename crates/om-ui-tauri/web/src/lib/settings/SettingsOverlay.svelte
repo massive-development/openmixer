@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import AppearancePage from './AppearancePage.svelte';
   import AudioPage from './AudioPage.svelte';
   import AutomixPage from './AutomixPage.svelte';
@@ -10,28 +10,18 @@
   import PluginsPage from './PluginsPage.svelte';
   import StemsPage from './StemsPage.svelte';
   import SyncPage from './SyncPage.svelte';
+  import { initialSettingsPage, SETTINGS_PAGES } from './pages';
 
   interface Props {
     onclose: () => void;
+    /** Page id from `--settings[=TAB]`; unknown or absent opens Audio. */
+    initialPage?: string;
   }
-  let { onclose }: Props = $props();
+  let { onclose, initialPage }: Props = $props();
 
   let dialog: HTMLElement | undefined = $state();
 
-  // Pages added by later settings work join this list; the Audio page is the first.
-  const PAGES = [
-    { id: 'audio', label: 'Audio' },
-    { id: 'appearance', label: 'Appearance' },
-    { id: 'library', label: 'Library' },
-    { id: 'sync', label: 'Sync' },
-    { id: 'automix', label: 'Automix' },
-    { id: 'recording', label: 'Recording' },
-    { id: 'midi', label: 'MIDI' },
-    { id: 'mapping', label: 'Mapping' },
-    { id: 'plugins', label: 'Plugins' },
-    { id: 'stems', label: 'Stems' },
-  ];
-  let page = $state('audio');
+  let page = $state(untrack(() => initialSettingsPage(initialPage)));
 
   function key(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
@@ -54,7 +44,7 @@
     </header>
     <div class="body">
       <nav aria-label="Settings pages">
-        {#each PAGES as p (p.id)}
+        {#each SETTINGS_PAGES as p (p.id)}
           <button type="button" class:current={page === p.id} aria-current={page === p.id ? 'page' : undefined} onclick={() => (page = p.id)}>
             {p.label}
           </button>

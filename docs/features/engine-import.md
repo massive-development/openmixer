@@ -54,7 +54,8 @@ Each drive has its own database, to be imported on its own. Playlist entries for
 ## What is not read
 
 - **Hot cues and loops** (`quickCues`, `loops`): the only descriptions found are program code, or the Mixxx wiki, which is not cleared for use. The report says how many tracks have such data. Only the length of the column is checked (SQL `length()`); its bytes are neither copied nor decompressed.
-- **Beat grids:** as above, and the library has no place for them or for track colours yet (#324). No source names a track colour column.
+- **Beat grids:** the only descriptions found are program code, or the Mixxx wiki, which is not cleared for use. No usable prose description of the encoding was found, so beat grids are not read even though the library now stores them ([library-import.md](library-import.md)).
+- **Track colours:** no source names a track colour column in the engine database.
 - **Key:** `Track.key` is a number, and no usable description says which key each number means.
 - **Date added, last played:** no source gives the unit of these columns.
 - **Play count:** no clear description. History (`hm.db`) is not read.

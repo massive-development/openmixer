@@ -2,10 +2,14 @@
 //!  - text, year, duration, BPM, key, last-played: the imported value fills a field only when the
 //!    local one is empty or unset;
 //!  - rating and play count: the imported value is taken only when the local one is still 0;
+//!  - colour and library beat grid: imported data fills them only when the local row has none
+//!    (a local grid is the user's or an earlier import's and keeps winning over analysis);
+//!  - BPM follows the stored library grid: whenever a grid is kept or filled, its first marker's
+//!    tempo replaces the BPM column so the row stays consistent with the grid that plays;
 //!  - id, path, content hash, analysis and date added are never touched.
 
 use crate::track_key::normalise_key;
-use crate::track_record::TrackRecord;
+use crate::track_record::{grid_bpm, TrackRecord};
 
 fn fill_text(local: &mut String, imported: &str) -> bool {
     if !local.is_empty() || imported.is_empty() {
@@ -54,6 +58,16 @@ pub fn merge_track_record(local: &mut TrackRecord, imported: &TrackRecord) -> bo
     changed |= fill_default(&mut local.rating, &imported.rating);
     changed |= fill_default(&mut local.play_count, &imported.play_count);
     changed |= fill_optional(&mut local.bpm, &imported.bpm);
+    changed |= fill_default(&mut local.colour_argb, &imported.colour_argb);
+    changed |= fill_optional(&mut local.beat_grid, &imported.beat_grid);
+    if let Some(grid) = local.beat_grid.as_ref() {
+        if let Some(bpm) = grid_bpm(grid) {
+            if local.bpm != Some(bpm) {
+                local.bpm = Some(bpm);
+                changed = true;
+            }
+        }
+    }
     changed |= complete_key(local);
     changed |= fill_optional(&mut local.last_played_ms, &imported.last_played_ms);
     changed

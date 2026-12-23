@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use om_analysis::{
     arrange, hash_file_content, make_engine_grid, AnalysisService, Analyzer, AnalyzerRegistry,
-    BpmResult, FileClipSource, ResultCache, SqliteResultCache, StructureResult,
+    BeatGridModel, BpmResult, FileClipSource, ResultCache, SqliteResultCache, StructureResult,
     VocalActivityResult, VocalStemFile, WaveformData, LEGACY_FORMAT_VERSION,
     LEGACY_STRUCTURE_VERSION, SPECTRAL_FORMAT_VERSION,
 };
@@ -387,19 +387,27 @@ impl LibraryServices {
     }
 
     /// What the cache holds for `track`, decoded for the deck: waveform, grid, vocal activity and
-    /// whether waveform and grid are both present.
+    /// whether waveform and grid are both present. A stored library grid (imported or corrected)
+    /// wins over the analysed grid.
     pub fn analysis_for(&self, track: &TrackRecord) -> TrackAnalysis {
         let hash = track_hash(track);
         let wave = self.cached(&hash, "waveform");
         let bpm = self.cached(&hash, "bpm");
-        let mut out = TrackAnalysis {
-            analysed: wave.is_some() && bpm.is_some(),
-            ..TrackAnalysis::default()
-        };
+        let stored = stored_grid(track);
+        let cached_bpm = bpm.as_deref().and_then(BpmResult::from_json);
         let current = wave.and_then(|json| WaveformData::from_json(&json));
         let shown = current.or_else(|| self.legacy_silhouette(&hash));
+        let wave_present = shown.as_ref().is_some_and(WaveformData::is_valid);
+        let mut out = TrackAnalysis {
+            // A stored grid already answers the tempo question; waveform still has to exist,
+            // so a missing waveform still queues analysis.
+            analysed: wave_present && (stored.is_some() || cached_bpm.is_some()),
+            ..TrackAnalysis::default()
+        };
         out.waveform = shown.filter(WaveformData::is_valid).map(Arc::new);
-        if let Some(result) = bpm.and_then(|json| BpmResult::from_json(&json)) {
+        if let Some(grid) = stored {
+            out.grid = make_engine_grid(&grid);
+        } else if let Some(result) = cached_bpm {
             out.grid = make_engine_grid(&result.grid);
         }
         out.vocal_activity = self.vocal_activity_for(track).map(Arc::new);
@@ -526,6 +534,10 @@ impl LibraryServices {
     fn finish_import(&mut self, result: Result<ImportReport, LibraryError>) {
         self.import_status = match result {
             Ok(report) => {
+                // Imported grid tracks need waveform analysis even though their grid supplied BPM.
+                if let Err(error) = self.prep.enqueue_unanalysed() {
+                    self.report(&format!("could not queue new tracks for analysis: {error}"));
+                }
                 self.notify_library_changed();
                 ImportStatus::Done(report)
             }
@@ -589,9 +601,12 @@ impl LibraryServices {
         worked
     }
 
-    /// Whether the cache holds a usable beat grid for `track` (the BPM analysis wrote one). This is
-    /// the check the automix queue uses; a BPM alone does not count.
+    /// Whether the track has a usable beat grid: its stored library grid, or the one the BPM
+    /// analysis wrote. This is the check the automix queue uses; a BPM alone does not count.
     pub fn has_beat_grid(&self, track: &TrackRecord) -> bool {
+        if stored_grid(track).is_some() {
+            return true;
+        }
         self.cached_analysis(track, "bpm")
             .and_then(|json| BpmResult::from_json(&json))
             .and_then(|result| make_engine_grid(&result.grid))
@@ -615,13 +630,21 @@ impl LibraryServices {
         current.or_else(|| self.legacy_structure(&hash))
     }
 
-    /// Where the phrases of `track` fall on its analysed grid; `None` without a grid, or when the
-    /// music does not show them.
+    /// Where the phrases of `track` fall on its effective grid (the stored library grid when
+    /// present, else the analysed one); `None` without a grid, or when the music does not show
+    /// them.
     pub fn phrase_for(&self, track: &TrackRecord) -> Option<PhraseGrid> {
-        let bpm = BpmResult::from_json(&self.cached_analysis(track, "bpm")?)?;
-        let grid = make_engine_grid(&bpm.grid)?;
+        let model = match stored_grid(track) {
+            Some(grid) => grid,
+            None => {
+                BpmResult::from_json(&self.cached_analysis(track, "bpm")?)
+                    .filter(|result| result.grid.is_valid())?
+                    .grid
+            }
+        };
+        let grid = make_engine_grid(&model)?;
         let structure = self.structure_for(track)?;
-        let found = arrange(&structure, Some(grid.as_ref()), bpm.grid.sample_rate()).phrase?;
+        let found = arrange(&structure, Some(grid.as_ref()), model.sample_rate()).phrase?;
         Some(PhraseGrid {
             first_beat: found.first_beat,
             beats: found.beats,
@@ -783,6 +806,15 @@ fn cached_vocal_stem(
     cached_vocal_stems(library, track_id, hash, stem_root)
         .into_iter()
         .next()
+}
+
+/// The stored library grid when it is usable; it wins over automatic analysis.
+fn stored_grid(track: &TrackRecord) -> Option<BeatGridModel> {
+    track
+        .beat_grid
+        .as_ref()
+        .filter(|grid| grid.is_valid())
+        .cloned()
 }
 
 #[cfg(test)]
