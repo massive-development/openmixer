@@ -100,6 +100,8 @@
   const sliders = new LaneSliders();
   // The settings overlay.
   let settingsOpen = $state(false);
+  // The tab a `--settings[=TAB]` run opens; undefined opens Audio for the Settings button.
+  let settingsPage = $state<string | undefined>(undefined);
   // The library band under the decks; the top bar's Library button hides it and the stage grows.
   let libraryShown = $state(true);
   let hud: HTMLElement | undefined = $state();
@@ -171,6 +173,10 @@
       samplerOpen = config.samplerOpen;
       fxOpen = config.fxOpen;
       if (config.stemsTab) openStems = true;
+      if (config.settingsTab) {
+        settingsPage = config.settingsTab;
+        settingsOpen = true;
+      }
       if (config.hud) ticker.onHud((text) => setText(hud, text));
       applyThemeCss(document, await themeCss());
       controls = await loadControls().catch((error: unknown) => {
@@ -270,7 +276,7 @@
         <LoudnessMeter meter={header.state.loudness} {header} />
         <RecordButton bar={header.state.record} {header} />
       {/if}
-      <button type="button" class="settings-button" onclick={() => (settingsOpen = true)}>Settings</button>
+      <button type="button" class="settings-button" onclick={() => { settingsPage = undefined; settingsOpen = true; }}>Settings</button>
     </header>
     {#snippet deckRegions(deck: number)}
       <section
@@ -333,7 +339,7 @@
       </section>
     {/if}
   </main>
-  {#if settingsOpen}<SettingsOverlay onclose={() => (settingsOpen = false)} />{/if}
+  {#if settingsOpen}<SettingsOverlay initialPage={settingsPage} onclose={() => { settingsOpen = false; settingsPage = undefined; }} />{/if}
 {/if}
 
 <style>

@@ -50,6 +50,8 @@ export interface Row {
   onDeck: number | null;
   /** Why the track would not load, in words. */
   error: string | null;
+  /** Imported track colour as ARGB; null when the track has none. */
+  colourArgb: number | null;
   /** Analysis progress `0..1` while queued or running; null otherwise. */
   preparing: number | null;
 }

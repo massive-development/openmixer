@@ -1,10 +1,12 @@
-//! Beat sync: matches a follower deck's tempo to a leader and nudges its phase onto the leader's
+//! Beat sync: matches a follower deck's tempo to a leader and keeps its phase on the leader's
 //! beat, bar or phrase. `step` and `apply` run on a control timer (~20-50 Hz); setters may come
-//! from any non-audio thread (MIDI). Rates reach the audio thread through `Deck::set_rate`.
+//! from any non-audio thread (MIDI). The rate reaches the audio thread as a temporary correction
+//! (`Deck::set_rate_correction`), never as a write to the user's tempo fader.
 //!
 //! Deciding and applying are apart. `state` keeps the books and answers "whom does this deck
 //! follow, at which tempo multiple, lined up on what" ([`SyncDecision`]) from `leader`, `tempo`,
-//! `phase` and `handling`; this file turns a decision into a rate and is the control surface.
+//! `phase` and `handling`; this file turns a decision into a rate or a one-step playhead alignment
+//! and is the control surface.
 //!
 //! Params (`ParamId::Sync`): `leader` (deck index, <0 or out of range for none), `mode` (0 beat,
 //! 1 bar, 2 phrase, 3 tempo only), `keep.pause | keep.jump | keep.load` (>= 0.5 on),
@@ -19,7 +21,7 @@ mod tempo;
 #[cfg(test)]
 mod tests;
 
-pub use om_core::TempoMatch;
+pub use om_core::{SyncState, TempoMatch};
 pub use phase::PhaseLock;
 pub use settings::{KeepSync, SyncMode, SyncSettings};
 pub use state::SyncDecision;
@@ -29,22 +31,32 @@ use crate::grid::{BeatGrid, PhraseGrid};
 use om_core::param_id::SyncParam;
 use om_core::sync::LockExt;
 use om_core::{ParamId, ParamTarget, ParameterTarget};
-use state::State;
+use state::{DeckAction, State};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// Fraction of rate used to close phase error.
-pub const MAX_NUDGE: f64 = 0.05;
+/// Largest temporary speed correction used to close phase error.
+pub const MAX_NUDGE: f64 = 0.20;
 /// Nudge per beat of error.
-pub const PHASE_GAIN: f64 = 0.25;
+pub const PHASE_GAIN: f64 = 1.0;
 /// Phase error below this many beats is ignored.
 pub const DEADBAND: f64 = 0.002;
+/// Phase error at or below this many beats reads as locked.
+pub const LOCK_TOLERANCE: f64 = 0.02;
+/// Seconds a one-step playhead realignment waits before trying again.
+pub const REALIGN_COOLDOWN: f64 = 0.15;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SyncDeckState {
     /// Source frames.
     pub position: i64,
+    /// What the deck is sounding at, before sync's next correction (`Deck::effective_rate`).
     pub rate: f64,
     pub playing: bool,
+    pub looping: bool,
+    /// Source frames of the track; `0` or less when unknown.
+    pub length_frames: i64,
+    /// A control reposition has not yet landed on the audio thread.
+    pub reposition_pending: bool,
 }
 
 impl Default for SyncDeckState {
@@ -53,8 +65,20 @@ impl Default for SyncDeckState {
             position: 0,
             rate: 1.0,
             playing: false,
+            looping: false,
+            length_frames: 0,
+            reposition_pending: false,
         }
     }
+}
+
+/// What sync asks one deck to do this step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SyncAction {
+    /// Effective playback rate the follower should sound at.
+    pub rate: f64,
+    /// Source frame to jump to in one step, when the lock requires a playhead realignment.
+    pub realign_to_frame: Option<i64>,
 }
 
 pub struct Sync {
@@ -82,8 +106,12 @@ impl Sync {
     /// Grids are shared with the analysis side. `None` removes the grid, so the deck cannot sync.
     /// Any new grid drops the phrase, which was counted on the old one: set the phrase after it.
     pub fn set_grid(&self, deck: usize, grid: Option<Arc<dyn BeatGrid>>) {
-        if let Some(slot) = self.lock().slots.get_mut(deck) {
-            slot.set_grid(grid);
+        let mut st = self.lock();
+        // A load or jump from just before the grid arrived must not clear the trigger it sets.
+        st.settle(deck);
+        let now = st.now;
+        if let Some(slot) = st.slots.get_mut(deck) {
+            slot.set_grid(grid, now);
         }
     }
 
@@ -108,6 +136,9 @@ impl Sync {
         if let Some(d) = deck {
             // A load from just before the press must not end the choice made after it.
             st.settle(d);
+            if let Some(slot) = st.slots.get_mut(d) {
+                slot.clear_force_align();
+            }
         }
         st.leader = deck;
         st.pinned = deck.is_some();
@@ -121,11 +152,12 @@ impl Sync {
     /// Sets whether `deck` follows the leader. `false` when the engine has no such deck.
     pub fn set_enabled(&self, deck: usize, on: bool) -> bool {
         let mut st = self.lock();
+        let now = st.now;
         // A jump from just before the press must not turn the sync set after it off again.
         st.settle(deck);
         match st.slots.get_mut(deck) {
             Some(slot) => {
-                slot.set_enabled(on);
+                slot.set_enabled(on, now);
                 true
             }
             None => false,
@@ -179,38 +211,96 @@ impl Sync {
     }
 
     /// New rate per deck, only for synced followers that need a change. Also chooses the leader
-    /// when the user has not.
+    /// when the user has not. This drops one-step playhead realignments (the return type has no
+    /// frame); production uses [`Self::apply`], which carries them out. Both consume the same
+    /// one-shot triggers and cooldowns.
     pub fn step(&self, decks: &[SyncDeckState]) -> Vec<Option<f64>> {
-        let mut st = self.lock();
-        st.observe(decks);
-        (0..decks.len())
-            .map(|d| {
-                let decision = st.decide(decks, d)?;
-                st.hold(d, &decision, decks[d].playing);
-                Some(follower_rate(&decision, decks[d].playing))
+        self.plan(decks)
+            .into_iter()
+            .map(|action| match action {
+                DeckAction::Follow(action) => Some(action.rate),
+                DeckAction::Hold | DeckAction::Release => None,
             })
             .collect()
     }
 
-    /// Convenience for real decks (same order as the grids). `None` entries are skipped.
-    pub fn apply(&self, decks: &[Option<&Deck>]) {
-        let states: Vec<SyncDeckState> = decks
-            .iter()
-            .map(|d| match d {
-                Some(d) => SyncDeckState {
-                    position: d.position_frames(),
-                    rate: d.rate(),
-                    playing: d.is_playing(),
-                },
-                None => SyncDeckState::default(),
-            })
-            .collect();
-        let rates = self.step(&states);
-        for (rate, deck) in rates.iter().zip(decks) {
-            if let (Some(rate), Some(deck)) = (rate, deck) {
-                deck.set_rate(*rate);
+    fn plan(&self, decks: &[SyncDeckState]) -> Vec<DeckAction> {
+        let mut st = self.lock();
+        st.observe(decks);
+        (0..decks.len()).map(|d| st.plan(decks, d)).collect()
+    }
+
+    fn collect_states(&self, decks: &[Option<&Deck>]) -> (Vec<SyncDeckState>, Vec<Option<u64>>) {
+        let mut states = Vec::with_capacity(decks.len());
+        let mut revisions = Vec::with_capacity(decks.len());
+        for deck in decks {
+            match deck {
+                Some(deck) => {
+                    revisions.push(Some(deck.control_revision()));
+                    states.push(SyncDeckState {
+                        position: deck.position_frames(),
+                        rate: deck.effective_rate(),
+                        playing: deck.is_playing(),
+                        looping: deck.is_looping(),
+                        length_frames: deck.length_frames(),
+                        reposition_pending: deck.reposition_pending(),
+                    });
+                }
+                None => {
+                    revisions.push(None);
+                    states.push(SyncDeckState::default());
+                }
             }
         }
+        (states, revisions)
+    }
+
+    fn apply_actions(
+        &self,
+        decks: &[Option<&Deck>],
+        revisions: &[Option<u64>],
+        actions: Vec<DeckAction>,
+    ) {
+        for ((action, deck), revision) in actions.into_iter().zip(decks).zip(revisions) {
+            let Some(deck) = deck else {
+                continue;
+            };
+            match action {
+                DeckAction::Follow(action) => {
+                    let Some(revision) = *revision else {
+                        continue;
+                    };
+                    let fader = deck.rate();
+                    let correction = if fader.is_finite() && fader > 1e-9 {
+                        action.rate / fader
+                    } else {
+                        1.0
+                    };
+                    // A user move between the snapshot and here changed the revision; leave the
+                    // deck alone until the next control tick sees its touches.
+                    if !deck.apply_sync_rate(correction, revision) {
+                        continue;
+                    }
+                    if let Some(frame) = action.realign_to_frame {
+                        deck.realign_at(frame, revision);
+                    }
+                }
+                DeckAction::Release => deck.set_rate_correction(1.0),
+                DeckAction::Hold => {}
+            }
+        }
+    }
+
+    /// Convenience for real decks (same order as the grids). `None` entries are skipped.
+    ///
+    /// Followers get a temporary rate correction; a released deck returns to its tempo fader.
+    /// A playhead alignment moves the deck without counting as a user move and never exits a loop.
+    /// A control move between the snapshot and the apply makes the stale action skip, so a user
+    /// seek or load is never overwritten.
+    pub fn apply(&self, decks: &[Option<&Deck>]) {
+        let (states, revisions) = self.collect_states(decks);
+        let actions = self.plan(&states);
+        self.apply_actions(decks, &revisions, actions);
     }
 
     /// What `follower` should do with the decks as they are; `None` when it cannot sync. Reads
@@ -224,21 +314,11 @@ impl Sync {
     pub fn phase_error(&self, decks: &[SyncDeckState], follower: usize) -> f64 {
         self.decision(decks, follower).map_or(0.0, |d| d.error())
     }
-}
 
-/// Applies a decision: the matched tempo, plus a small nudge that closes the phase error.
-fn follower_rate(decision: &SyncDecision, playing: bool) -> f64 {
-    if !playing {
-        // Phase is meaningless until the follower plays.
-        return decision.base_rate;
+    /// Where `deck` stands in sync (off, armed, tempo-matched or locked), read without stepping.
+    pub fn sync_state(&self, decks: &[SyncDeckState], deck: usize) -> SyncState {
+        self.lock().sync_state(decks, deck)
     }
-    let error = decision.steerable_error();
-    let nudge = if error.abs() < DEADBAND {
-        0.0
-    } else {
-        (PHASE_GAIN * error).clamp(-MAX_NUDGE, MAX_NUDGE)
-    };
-    decision.base_rate * (1.0 + nudge)
 }
 
 impl Sync {

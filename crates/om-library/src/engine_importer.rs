@@ -1,7 +1,7 @@
 //! Engine DJ library folder (`Engine Library`): tracks and playlists from `Database2/m.db`.
 //! Written from public prose descriptions only (ADR 0001); docs/features/engine-import.md names
-//! the source of every field. Cues, loops, beat grids and keys are not read: no usable
-//! description of their encoding was found.
+//! the source of every field. Cues, loops, beat grids, keys and track colours are not read: no
+//! usable description of their encoding or column was found.
 
 use crate::engine_database::EngineDatabase;
 use crate::engine_folder::{find_database, library_folder};

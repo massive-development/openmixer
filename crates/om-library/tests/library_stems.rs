@@ -101,7 +101,10 @@ fn schema_seven_copy_upgrades_to_eight_and_keeps_its_data() {
     {
         let lib =
             Library::open(&v7_path, OpenMode::ReadWrite, &core_migrations()[..7]).expect("open v7");
-        let id = add_track(&lib, "/m/kept.wav");
+        lib.database()
+            .exec("INSERT INTO tracks (path) VALUES ('/m/kept.wav');")
+            .unwrap();
+        let id = lib.database().last_insert_rowid();
         lib.tracks().set_rating(id, 4).unwrap();
         assert_eq!(current_schema_version(lib.database()).unwrap(), 7);
     }

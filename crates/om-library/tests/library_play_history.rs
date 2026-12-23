@@ -1,6 +1,7 @@
 //! Play history (migration 5): recorded plays, the bump on the track row, cascade delete, and an
 //! upgrade of a schema-4 database copy that keeps its data.
 
+use om_analysis::BeatGridModel;
 use om_library::{
     core_migrations, current_schema_version, CueDao, CuePoint, Library, OpenMode, TrackRecord,
 };
@@ -199,6 +200,31 @@ fn plays_for_only_returns_that_track() {
 }
 
 #[test]
+fn history_rows_carry_colour_and_grid_after_upgrading_from_schema_nine() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("v9.db");
+    let path = path.to_str().expect("utf-8");
+    let grid = BeatGridModel::constant(126.0, 44_100.0, 0.0, 4);
+    {
+        // The schema already released: colour and grid columns, no history index or revision.
+        let lib = Library::open(path, OpenMode::ReadWrite, &core_migrations()[..9]).expect("v9");
+        let id = add_track(&lib, "/m/a.wav");
+        lib.tracks()
+            .set_colour_and_grid(id, 0xffff_0000, Some(&grid))
+            .expect("colour and grid");
+        lib.tracks().record_play(id, Some(0), 100).expect("play");
+    }
+
+    let lib = Library::open(path, OpenMode::ReadWrite, core_migrations()).expect("upgrade");
+    let rows = lib.tracks().recent_plays_with_tracks(10).expect("rows");
+
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].track.colour_argb, 0xffff_0000);
+    assert_eq!(rows[0].track.beat_grid, Some(grid));
+    assert_eq!(lib.tracks().history_revision().unwrap().revision, 0);
+}
+
+#[test]
 fn unknown_track_records_nothing() {
     let lib = memory_library();
     assert!(lib.tracks().record_play(999, Some(0), 1).is_err());
@@ -223,7 +249,13 @@ fn schema_four_copy_upgrades_to_latest_and_keeps_its_data() {
         // A database as the previous build left it: migrations 1 to 4 only.
         let lib =
             Library::open(&v4_path, OpenMode::ReadWrite, &core_migrations()[..4]).expect("open v4");
-        let id = add_track(&lib, "/m/kept.wav");
+        lib.database()
+            .exec(
+                "INSERT INTO tracks (path, content_hash, title, play_count, date_added_ms) \
+                 VALUES ('/m/kept.wav', 'hash-/m/kept.wav', '/m/kept.wav', 2, 1000);",
+            )
+            .unwrap();
+        let id = lib.database().last_insert_rowid();
         lib.tracks().set_rating(id, 5).unwrap();
         lib.cues()
             .set_cue(&CuePoint {

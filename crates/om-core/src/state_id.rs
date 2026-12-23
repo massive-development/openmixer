@@ -4,7 +4,8 @@
 //!
 //! Grammar (segments split on `.`):
 //! ```text
-//! deck.<d>.play | loaded | keylock | loop | cue | sync | sync.master | slip | quantize | rate | position
+//! deck.<d>.play | loaded | keylock | loop | cue | sync | sync.master | sync.state | slip | quantize | rate | position
+//! deck.<d>.sync.state: 0 off, 1 armed, 2 tempo-matched, 3 locked
 //! deck.<d>.hotcue<k>.set          k: any index; past the bank (8) reads as unset
 //! mixer.ch<c>.pfl | fader | trim | filter | level | xfader   (xfader: 0 thru, 1 left, 2 right)
 //! mixer.crossfader | mixer.master | mixer.master.level
@@ -75,6 +76,8 @@ pub enum DeckState {
     Cue,
     Sync,
     SyncMaster,
+    /// 0 off, 1 armed, 2 tempo-matched, 3 locked.
+    SyncState,
     Slip,
     Quantize,
     Rate,
@@ -171,6 +174,7 @@ fn deck_state(rest: &[&str]) -> Option<DeckState> {
         ["cue"] => DeckState::Cue,
         ["sync"] => DeckState::Sync,
         ["sync", "master"] => DeckState::SyncMaster,
+        ["sync", "state"] => DeckState::SyncState,
         ["slip"] => DeckState::Slip,
         ["quantize"] => DeckState::Quantize,
         ["rate"] => DeckState::Rate,
@@ -219,6 +223,13 @@ mod tests {
             Ok(StateId::Deck {
                 deck: 0,
                 p: DeckState::SyncMaster
+            })
+        );
+        assert_eq!(
+            "deck.0.sync.state".parse::<StateId>(),
+            Ok(StateId::Deck {
+                deck: 0,
+                p: DeckState::SyncState
             })
         );
         assert_eq!(

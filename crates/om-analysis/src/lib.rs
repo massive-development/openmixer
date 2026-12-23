@@ -41,7 +41,9 @@ mod test_signals;
 
 pub use analyzer::{Analyzer, INTERFACE_VERSION};
 pub use arrangement::{arrange, Arrangement};
-pub use beat_grid::{make_engine_grid, AnalysedBeatGrid, BeatGridModel, TempoMarker};
+pub use beat_grid::{
+    make_engine_grid, AnalysedBeatGrid, BeatGridModel, TempoMarker, MAX_GRID_BPM, MIN_GRID_BPM,
+};
 pub use bpm::{BpmAnalyzer, BpmEstimator, BpmOptions, BpmResult};
 pub use change_points::ChangePoint;
 pub use chromagram::{compute_chroma, Chroma, ChromaOptions};

@@ -208,6 +208,7 @@ const row = (index: number): Row => ({
   onDeck: null,
   error: null,
   preparing: null,
+  colourArgb: null,
 });
 
 const tableView = (overrides: Partial<LibraryView> = {}): LibraryView => ({

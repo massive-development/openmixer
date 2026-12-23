@@ -55,6 +55,17 @@ export function filledStars(cell: string): number {
 /** The deck letter: A, B, C, D. */
 export const deckLetter = (deck: number): string => String.fromCharCode(65 + (deck % 26));
 
+/** A track colour as CSS rgb(), or null when there is none (ARGB 0). Colours are treated as
+ * opaque; the alpha byte is ignored. Data colours are not theme tokens. */
+export function trackColour(argb: number | null): string | null {
+  if (argb === null || argb === 0) return null;
+  const value = argb >>> 0;
+  const r = (value >>> 16) & 0xff;
+  const g = (value >>> 8) & 0xff;
+  const b = value & 0xff;
+  return `rgb(${r} ${g} ${b})`;
+}
+
 /** The analysis line under the table: what the prep queue is doing, in words; empty when idle. */
 export function prepSummary(queued: number, running: number, failed: number): string {
   const parts: string[] = [];

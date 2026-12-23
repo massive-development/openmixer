@@ -7,7 +7,8 @@ use crate::audio_settings::{
 };
 use crate::composition::AppComposition;
 use crate::flags::{self, DemoScene};
-use crate::{demo_scene, library_smoke, AppError};
+use crate::plugin_state::state_file_for;
+use crate::{demo_map, demo_scene, library_smoke, AppError};
 use om_audio::DjEngineAudio;
 use om_engine::DjEngine;
 use om_ui::labels::{notice_text, Notice};
@@ -78,6 +79,34 @@ pub fn start_output(
         composition.apply_preferences(&pairs, Some(&mut *settings), started_with);
     }
     output.lock().start(Box::new(audio))
+}
+
+/// Points a demo run's writable paths at `scratch`: the plugin state beside its scratch preferences
+/// file, its recording folder and its controller map. With `with_map`, writes the merged fixture
+/// controller map into the scratch map folder first; otherwise the map path is an absent scratch
+/// file. None of them ever points at the user's folders.
+pub fn scope_demo_writes(composition: &mut AppComposition, scratch: &Path, with_map: bool) {
+    let prefs_file = scratch.join("preferences.json");
+    composition.use_plugin_state_file(state_file_for(&prefs_file));
+
+    let mut record = composition.prefs.record.clone();
+    record.folder = scratch.join("recordings").to_string_lossy().into_owned();
+    composition.record.set_prefs(&record);
+    composition.prefs.record = record;
+
+    let map_dir = scratch.join("map");
+    let map_path = if with_map {
+        match demo_map::write_demo_map(&map_dir) {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("openmixer: demo map: {error}");
+                map_dir.join(demo_map::DEMO_MAP_FILE)
+            }
+        }
+    } else {
+        map_dir.join("midi-user-map.json")
+    };
+    composition.prefs.midi.map_file = map_path.to_string_lossy().into_owned();
 }
 
 /// The file `--demo-scene=track` links in (from [`flags::DEMO_TRACK_ENV`]); `Err` says why that

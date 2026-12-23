@@ -63,7 +63,10 @@ pub(super) struct Shared {
     /// Set when the decoder thread panicked. The deck renders silence from then on.
     pub errored: AtomicBool,
 
+    /// The user's tempo fader rate. Sync never writes this; see [`Shared::rate_correction`].
     pub rate: AtomicF64,
+    /// Temporary multiplier sync puts on top of `rate`; 1.0 when not following.
+    pub rate_correction: AtomicF64,
     pub device_sample_rate: AtomicF64,
     pub file_sample_rate: AtomicF64,
     pub length_frames: AtomicI64,
@@ -97,6 +100,13 @@ pub(super) struct Shared {
     pub loop_state: LoopState,
     pub prefetch: LoopPrefetch,
 
+    /// Serialises control-side playhead, source and play-state changes (seek, load, slip end,
+    /// sync alignment). The audio and decoder threads never take it.
+    pub reposition_lock: Mutex<()>,
+    /// Bumped under `reposition_lock` whenever the playhead, source or play state changes; sync
+    /// captures it with its deck snapshot and claims a reposition only if it is unchanged.
+    pub control_revision: AtomicU64,
+
     /// Floats written to / read from the ring. Their difference is the buffered sample count and
     /// is readable from any thread without touching the consumer.
     pub written_samples: AtomicU64,
@@ -111,6 +121,11 @@ pub(super) struct Shared {
 }
 
 impl Shared {
+    /// What the audio side plays at: the tempo fader times the temporary sync correction.
+    pub(super) fn effective_rate(&self) -> f64 {
+        (self.rate.load() * self.rate_correction.load()).clamp(0.0, super::MAX_RATE)
+    }
+
     /// Initial state of an unloaded deck. Device and file rates default to 44.1 kHz.
     pub fn new(prefetch_frames: i64) -> Self {
         Self {
@@ -122,6 +137,7 @@ impl Shared {
             keylock: AtomicBool::new(false),
             errored: AtomicBool::new(false),
             rate: AtomicF64::new(1.0),
+            rate_correction: AtomicF64::new(1.0),
             device_sample_rate: AtomicF64::new(44_100.0),
             file_sample_rate: AtomicF64::new(44_100.0),
             length_frames: AtomicI64::new(0),
@@ -142,6 +158,8 @@ impl Shared {
             touches: Arc::default(),
             loop_state: LoopState::default(),
             prefetch: LoopPrefetch::new(prefetch_frames),
+            reposition_lock: Mutex::new(()),
+            control_revision: AtomicU64::new(0),
             written_samples: AtomicU64::new(0),
             read_samples: AtomicU64::new(0),
             pending: Mutex::new(Pending::default()),
