@@ -56,6 +56,7 @@ fn engine(decks: usize, with_stems: &[usize]) -> EngineSnapshot {
         record: Default::default(),
         broadcast: Default::default(),
         dvs: Default::default(),
+        video: Default::default(),
     }
 }
 

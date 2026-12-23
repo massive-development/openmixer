@@ -3,19 +3,23 @@
 //! `apply_changes` does.
 
 use crate::gui_tauri_devices::Devices;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use om_dvs::{CalibrationIssue, Channel, SignalState};
 use om_engine::{SyncMode, SyncSettings};
 use om_ui::preferences::RECORD_FORMATS;
 use om_ui::preferences::{
     valid_live_tier, valid_stem_device, AutomixPrefs, LibraryPrefs, Preferences, DVS_DECKS,
-    MAX_BPM_GAP_PERCENT, MAX_DVS_VINYL_SECONDS, MIN_DVS_VINYL_SECONDS,
+    MAX_BPM_GAP_PERCENT, MAX_DVS_VINYL_SECONDS, MAX_VIDEO_FPS, MAX_VIDEO_HEIGHT,
+    MAX_VIDEO_OFFSET_SECONDS, MAX_VIDEO_WIDTH, MIN_DVS_VINYL_SECONDS, MIN_VIDEO_FPS,
+    MIN_VIDEO_HEIGHT, MIN_VIDEO_WIDTH,
 };
 use om_ui::settings::{
     length_label, stats_text, sync_mode_label, sync_mode_note, AppearanceSettingsPage,
     AudioSettingsModel, AudioSettingsPage, AutomixSettingsPage, BroadcastSettingsPage,
     DvsSettingsPage, KeepEvent, LibrarySettingsPage, QueueChoice, RecordSettingsPage,
-    SettingsResult, StemsSettingsPage, BITRATE_CHOICES, LENGTH_CHOICES, RECORD_FORMAT_LABELS,
-    STYLE_LABELS, SYNC_MODE_ORDER,
+    SettingsResult, StemsSettingsPage, VideoSettingsPage, BITRATE_CHOICES, LENGTH_CHOICES,
+    RECORD_FORMAT_LABELS, STYLE_LABELS, SYNC_MODE_ORDER,
 };
 use om_ui::theme::DensityChoice;
 use om_ui_tauri::{
@@ -23,7 +27,8 @@ use om_ui_tauri::{
     AutomixPage, BroadcastChange, BroadcastPage, DevicesHost, DvsChange, DvsIssue, DvsPage,
     DvsStatus, FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage,
     QueueSource, RecordChange, RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage,
-    SyncChange, SyncModeChoice, SyncPage, ThemeChoice,
+    SyncChange, SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckStatus, VideoFrameDto,
+    VideoPage, VideoStatus,
 };
 use openmixer::app_targets::AudioDeviceControl;
 use openmixer::audio_settings::SharedOutput;
@@ -32,6 +37,7 @@ use openmixer::broadcast_service::AppBroadcastHost;
 use openmixer::composition::AppComposition;
 use openmixer::dvs_service::{self, AppDvsHost};
 use openmixer::record_service::{default_folder, AppRecordHost};
+use openmixer::video_service::{self, AppVideoHost};
 use std::cell::{RefCell, RefMut};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -419,6 +425,59 @@ impl SettingsHost for TauriSettings {
         })
     }
 
+    fn video(&self) -> VideoPage {
+        video_page(&self.composition().video.live_prefs())
+    }
+
+    fn change_video(&self, change: VideoChange) -> Result<VideoPage, String> {
+        let mut composition = self.composition();
+        let service = composition.video.clone();
+        if change == VideoChange::Reload {
+            service.reload();
+            return Ok(video_page(&service.live_prefs()));
+        }
+        let mut host = AppVideoHost(service.clone());
+        let changed = {
+            let mut page = VideoSettingsPage::new(&mut composition.prefs, &mut host);
+            match &change {
+                VideoChange::Enabled(v) => page.set_enabled(*v),
+                VideoChange::DeckAPath(v) => page.set_deck_a_path(v),
+                VideoChange::DeckBPath(v) => page.set_deck_b_path(v),
+                VideoChange::DeckAOffsetSeconds(v) => page.set_deck_a_offset_seconds(*v),
+                VideoChange::DeckBOffsetSeconds(v) => page.set_deck_b_offset_seconds(*v),
+                VideoChange::LoopClips(v) => page.set_loop_clips(*v),
+                VideoChange::Width(v) => page.set_width(*v),
+                VideoChange::Height(v) => page.set_height(*v),
+                VideoChange::Fps(v) => page.set_fps(*v),
+                VideoChange::Reload => Ok(false),
+            }
+            .map_err(|e| e.to_string())?
+        };
+        // The toggle shows what is in force, which a controller may have switched away from the
+        // stored value, so it applies even when nothing stored changed.
+        if let VideoChange::Enabled(v) = change {
+            service.set_enabled(v);
+        }
+        if changed {
+            self.store.save_and_apply(&mut composition);
+        }
+        Ok(video_page(&service.live_prefs()))
+    }
+
+    fn video_status(&self) -> VideoStatus {
+        video_status_dto(&self.composition().video.status())
+    }
+
+    fn video_frame(&self) -> Option<VideoFrameDto> {
+        let service = self.composition().video.clone();
+        service.frame_png().map(|view| VideoFrameDto {
+            width: view.width,
+            height: view.height,
+            frame: view.frame,
+            png_base64: STANDARD.encode(view.png),
+        })
+    }
+
     fn library_prefs(&self) -> LibraryPrefsPage {
         library_page(&self.composition().prefs.library)
     }
@@ -573,6 +632,47 @@ fn dvs_page(d: &om_ui::preferences::DvsPrefs, decks: usize) -> DvsPage {
         vinyl_length_seconds: d.vinyl_length_seconds,
         vinyl_min_seconds: MIN_DVS_VINYL_SECONDS,
         vinyl_max_seconds: MAX_DVS_VINYL_SECONDS,
+    }
+}
+
+fn video_page(v: &om_ui::preferences::VideoPrefs) -> VideoPage {
+    VideoPage {
+        enabled: v.enabled,
+        deck_a_path: v.deck_a_path.clone(),
+        deck_b_path: v.deck_b_path.clone(),
+        deck_a_offset_seconds: v.deck_a_offset_seconds,
+        deck_b_offset_seconds: v.deck_b_offset_seconds,
+        loop_clips: v.loop_clips,
+        width: v.width,
+        height: v.height,
+        fps: v.fps,
+        max_offset_seconds: MAX_VIDEO_OFFSET_SECONDS,
+        min_width: MIN_VIDEO_WIDTH,
+        max_width: MAX_VIDEO_WIDTH,
+        min_height: MIN_VIDEO_HEIGHT,
+        max_height: MAX_VIDEO_HEIGHT,
+        min_fps: MIN_VIDEO_FPS,
+        max_fps: MAX_VIDEO_FPS,
+    }
+}
+
+fn video_status_dto(s: &video_service::VideoStatus) -> VideoStatus {
+    let deck = |d: &video_service::VideoDeckStatus| VideoDeckStatus {
+        path: d.path.clone(),
+        ready: d.ready,
+        state: d.state.name().to_owned(),
+        error: d.error.clone(),
+    };
+    VideoStatus {
+        enabled: s.enabled,
+        running: s.running,
+        frames_rendered: s.frames_rendered,
+        width: s.width,
+        height: s.height,
+        fps: s.fps,
+        deck_a: deck(&s.deck_a),
+        deck_b: deck(&s.deck_b),
+        hint: s.hint.clone(),
     }
 }
 

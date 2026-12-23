@@ -313,6 +313,86 @@ pub struct DvsStatus {
     pub issues: Vec<DvsIssue>,
 }
 
+/// The Video page's settings. `enabled` is the one in force, so a change made by a controller
+/// shows. The bounds come with the page so the front end types none of them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoPage {
+    pub enabled: bool,
+    /// Empty is no clip.
+    pub deck_a_path: String,
+    pub deck_b_path: String,
+    pub deck_a_offset_seconds: f64,
+    pub deck_b_offset_seconds: f64,
+    pub loop_clips: bool,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub max_offset_seconds: f64,
+    pub min_width: u32,
+    pub max_width: u32,
+    pub min_height: u32,
+    pub max_height: u32,
+    pub min_fps: u32,
+    pub max_fps: u32,
+}
+
+/// One edit of the Video page. `Reload` reopens the clips and stores nothing.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "field", content = "value", rename_all = "camelCase")]
+pub enum VideoChange {
+    Enabled(bool),
+    DeckAPath(String),
+    DeckBPath(String),
+    DeckAOffsetSeconds(f64),
+    DeckBOffsetSeconds(f64),
+    LoopClips(bool),
+    Width(u32),
+    Height(u32),
+    Fps(u32),
+    Reload,
+}
+
+/// What one video deck is doing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoDeckStatus {
+    pub path: String,
+    pub ready: bool,
+    /// `empty`, `idle`, `waiting`, `showing`, `ended` or `failed`.
+    pub state: String,
+    /// Why the clip failed; empty when fine.
+    pub error: String,
+}
+
+/// What video is doing now.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoStatus {
+    pub enabled: bool,
+    pub running: bool,
+    pub frames_rendered: u64,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub deck_a: VideoDeckStatus,
+    pub deck_b: VideoDeckStatus,
+    /// Extra help, such as that ffmpeg is missing; empty when there is none.
+    pub hint: String,
+}
+
+/// The latest mixed frame, for the preview.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoFrameDto {
+    pub width: u32,
+    pub height: u32,
+    /// Rises with every rendered frame.
+    pub frame: u64,
+    /// The frame as a PNG, base64 without a `data:` prefix.
+    pub png_base64: String,
+}
+
 /// The stored scan preferences of the Library page.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -408,6 +488,14 @@ pub trait SettingsHost {
     fn dvs_status(&self) -> DvsStatus;
     /// Names of the input devices; empty when there are none or on the mock device.
     fn dvs_devices(&self) -> Vec<String>;
+    /// The Video page as it stands.
+    fn video(&self) -> VideoPage;
+    /// Applies one edit (saved, and applied to the running video).
+    fn change_video(&self, change: VideoChange) -> Result<VideoPage, String>;
+    /// The live video status; cheap enough to poll.
+    fn video_status(&self) -> VideoStatus;
+    /// The latest mixed frame; none while video is off or before the first one.
+    fn video_frame(&self) -> Option<VideoFrameDto>;
     /// The library's scan preferences as they stand.
     fn library_prefs(&self) -> LibraryPrefsPage;
     /// Applies one edit (saved, clamped to what the page allows); the preferences afterwards.
@@ -507,6 +595,34 @@ mod tests {
         for key in ["positionSeconds", "remainingSeconds", "inputDevice"] {
             assert!(json.get(key).is_some(), "{key}");
         }
+    }
+
+    #[test]
+    fn a_video_change_reads_its_field_and_the_dtos_are_camel_case() {
+        let read = |json: &str| serde_json::from_str::<VideoChange>(json);
+        assert_eq!(
+            read(r#"{"field":"deckAOffsetSeconds","value":1.5}"#).unwrap(),
+            VideoChange::DeckAOffsetSeconds(1.5)
+        );
+        assert_eq!(
+            read(r#"{"field":"deckBPath","value":"/clips/b"}"#).unwrap(),
+            VideoChange::DeckBPath("/clips/b".into())
+        );
+        assert_eq!(read(r#"{"field":"reload"}"#).unwrap(), VideoChange::Reload);
+        assert!(read(r#"{"field":"width","value":-1}"#).is_err());
+        let page = serde_json::to_value(VideoPage::default()).unwrap();
+        for key in ["deckAPath", "deckBOffsetSeconds", "loopClips", "maxFps"] {
+            assert!(page.get(key).is_some(), "{key}");
+        }
+        let status = serde_json::to_value(VideoStatus::default()).unwrap();
+        assert!(status["framesRendered"].is_number() && status["deckA"]["state"].is_string());
+        let frame = VideoFrameDto {
+            width: 1,
+            height: 1,
+            frame: 1,
+            png_base64: "AA==".into(),
+        };
+        assert_eq!(serde_json::to_value(frame).unwrap()["pngBase64"], "AA==");
     }
 
     #[test]

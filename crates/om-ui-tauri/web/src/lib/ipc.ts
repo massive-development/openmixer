@@ -827,6 +827,76 @@ export const dvsStatus = (): Promise<DvsStatus> => invoke<DvsStatus>('dvs_status
 
 export const dvsDevices = (): Promise<string[]> => invoke<string[]>('dvs_devices');
 
+/** The Video settings page. `enabled` is the one in force; the bounds come from Rust. */
+export interface VideoPage {
+  enabled: boolean;
+  /** Empty is no clip. */
+  deckAPath: string;
+  deckBPath: string;
+  deckAOffsetSeconds: number;
+  deckBOffsetSeconds: number;
+  loopClips: boolean;
+  width: number;
+  height: number;
+  fps: number;
+  maxOffsetSeconds: number;
+  minWidth: number;
+  maxWidth: number;
+  minHeight: number;
+  maxHeight: number;
+  minFps: number;
+  maxFps: number;
+}
+
+/** One edit of the Video page; `reload` reopens the clips. */
+export type VideoChange =
+  | { field: 'enabled' | 'loopClips'; value: boolean }
+  | { field: 'deckAPath' | 'deckBPath'; value: string }
+  | { field: 'deckAOffsetSeconds' | 'deckBOffsetSeconds' | 'width' | 'height' | 'fps'; value: number }
+  | { field: 'reload' };
+
+export type VideoDeckState = 'empty' | 'idle' | 'waiting' | 'showing' | 'ended' | 'failed';
+
+export interface VideoDeckStatus {
+  path: string;
+  ready: boolean;
+  state: VideoDeckState;
+  /** Why the clip failed; empty when fine. */
+  error: string;
+}
+
+/** What video is doing now. */
+export interface VideoStatus {
+  enabled: boolean;
+  running: boolean;
+  framesRendered: number;
+  width: number;
+  height: number;
+  fps: number;
+  deckA: VideoDeckStatus;
+  deckB: VideoDeckStatus;
+  /** Extra help, such as that ffmpeg is missing; empty when there is none. */
+  hint: string;
+}
+
+/** The latest mixed frame: a base64 PNG without its `data:` prefix. */
+export interface VideoFrame {
+  width: number;
+  height: number;
+  /** Rises with every rendered frame. */
+  frame: number;
+  pngBase64: string;
+}
+
+export const videoSettings = (): Promise<VideoPage> => invoke<VideoPage>('video_settings');
+
+/** Applies one edit (stored, applied to the running video, saved); the page, or why it was refused. */
+export const videoChange = (change: VideoChange): Promise<VideoPage> => invoke<VideoPage>('video_change', { change });
+
+export const videoStatus = (): Promise<VideoStatus> => invoke<VideoStatus>('video_status');
+
+export const videoFrame = (): Promise<VideoFrame | null> => invoke<VideoFrame | null>('video_frame');
+
 /** The Sync settings page; every label comes from Rust. */
 export interface SyncPage {
   mode: string;

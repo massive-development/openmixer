@@ -12,6 +12,7 @@
 use crate::param_id::{StemParam, HOTCUES_PER_DECK, SAMPLER_PADS, STEMS_PER_DECK};
 use crate::state_id::{
     BroadcastState, ChannelState, DeckState, DvsState, MixerState, PadState, RecordState, StateId,
+    VideoState,
 };
 
 /// One consistent-enough copy of the engine. See the module docs.
@@ -34,6 +35,7 @@ pub struct EngineSnapshot {
     pub record: RecordSnapshot,
     pub broadcast: BroadcastSnapshot,
     pub dvs: DvsSnapshot,
+    pub video: VideoSnapshot,
 }
 
 impl EngineSnapshot {
@@ -52,6 +54,7 @@ impl EngineSnapshot {
             StateId::Record(p) => Some(self.record.read(*p)),
             StateId::Broadcast(p) => Some(self.broadcast.read(*p)),
             StateId::Dvs(p) => Some(self.dvs.read(*p)),
+            StateId::Video(p) => Some(self.video.read(*p)),
         }
     }
 }
@@ -547,6 +550,29 @@ impl DvsSnapshot {
     }
 }
 
+/// Video mixing as `video.*` feedback reads it (the engine copies it from the atomics the app's
+/// video service writes; all default while video is off).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct VideoSnapshot {
+    pub enabled: bool,
+    /// Mixed frames rendered since start.
+    pub frames: u64,
+    /// Deck A has a clip open that has not failed.
+    pub ready_a: bool,
+    pub ready_b: bool,
+}
+
+impl VideoSnapshot {
+    fn read(&self, p: VideoState) -> f64 {
+        match p {
+            VideoState::Enabled => flag(self.enabled),
+            VideoState::Frames => self.frames as f64,
+            VideoState::ReadyA => flag(self.ready_a),
+            VideoState::ReadyB => flag(self.ready_b),
+        }
+    }
+}
+
 /// The live broadcast as readers see it (filled by the engine from the broadcaster's atomics).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct BroadcastSnapshot {
@@ -596,6 +622,20 @@ fn flag(on: bool) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_states_read_from_the_snapshot() {
+        let v = VideoSnapshot {
+            enabled: true,
+            frames: 42,
+            ready_a: true,
+            ready_b: false,
+        };
+        assert_eq!(v.read(VideoState::Enabled), 1.0);
+        assert_eq!(v.read(VideoState::Frames), 42.0);
+        assert_eq!(v.read(VideoState::ReadyA), 1.0);
+        assert_eq!(v.read(VideoState::ReadyB), 0.0);
+    }
 
     #[test]
     fn dvs_reads_its_flags_and_values() {

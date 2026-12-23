@@ -25,7 +25,8 @@ impl ParamId {
             | Self::Automix(_)
             | Self::Record(_)
             | Self::Broadcast(_)
-            | Self::Dvs(_) => Ok(()),
+            | Self::Dvs(_)
+            | Self::Video(_) => Ok(()),
             Self::Stem { deck, stem, .. } => {
                 index(self, u16::from(*deck), "deck", MAX_DECKS)?;
                 index(self, u16::from(*stem), "stem", STEMS_PER_DECK)

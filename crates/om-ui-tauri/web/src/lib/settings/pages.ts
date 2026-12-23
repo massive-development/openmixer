@@ -13,6 +13,7 @@ export const SETTINGS_PAGES: readonly SettingsPageChoice[] = [
   { id: 'recording', label: 'Recording' },
   { id: 'broadcast', label: 'Broadcast' },
   { id: 'dvs', label: 'Turntables' },
+  { id: 'video', label: 'Video' },
   { id: 'midi', label: 'MIDI' },
   { id: 'mapping', label: 'Mapping' },
   { id: 'plugins', label: 'Plugins' },

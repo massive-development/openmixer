@@ -97,6 +97,7 @@ pub fn blank_snapshot(decks: usize) -> EngineSnapshot {
         record: Default::default(),
         broadcast: Default::default(),
         dvs: Default::default(),
+        video: Default::default(),
     }
 }
 

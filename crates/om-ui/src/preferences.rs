@@ -23,8 +23,50 @@ use thiserror::Error;
 /// save. The `plugins` section gained `clapScan` and `clapWarningAccepted` without a bump: the
 /// section is old and both keys are optional. `density` and the `sync` section came without a bump
 /// too: a file without them reads with the defaults, and an older build ignores them. 6 adds
-/// `broadcast` (live broadcast). 7 adds `dvs` (digital vinyl system).
-pub const PREFERENCES_VERSION: i64 = 7;
+/// `broadcast` (live broadcast). 7 adds `dvs` (digital vinyl system). 8 adds `video` (video
+/// mixing).
+pub const PREFERENCES_VERSION: i64 = 8;
+
+/// Longest clip offset, in seconds of deck position.
+pub const MAX_VIDEO_OFFSET_SECONDS: f64 = 86_400.0;
+pub const MIN_VIDEO_WIDTH: u32 = 160;
+pub const MAX_VIDEO_WIDTH: u32 = 1_920;
+pub const MIN_VIDEO_HEIGHT: u32 = 120;
+pub const MAX_VIDEO_HEIGHT: u32 = 1_080;
+pub const MIN_VIDEO_FPS: u32 = 1;
+pub const MAX_VIDEO_FPS: u32 = 60;
+
+/// Video mixing settings. Video is off until the user turns it on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VideoPrefs {
+    pub enabled: bool,
+    /// PNG still, folder of PNG frames or video file; empty is no clip.
+    pub deck_a_path: String,
+    pub deck_b_path: String,
+    /// Deck position at which the clip's first frame shows.
+    pub deck_a_offset_seconds: f64,
+    pub deck_b_offset_seconds: f64,
+    pub loop_clips: bool,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+}
+
+impl Default for VideoPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            deck_a_path: String::new(),
+            deck_b_path: String::new(),
+            deck_a_offset_seconds: 0.0,
+            deck_b_offset_seconds: 0.0,
+            loop_clips: true,
+            width: 640,
+            height: 360,
+            fps: 30,
+        }
+    }
+}
 
 pub const DEFAULT_DVS_VINYL_SECONDS: u32 = 900;
 pub const MIN_DVS_VINYL_SECONDS: u32 = 30;
@@ -387,7 +429,7 @@ impl Default for StemsPrefs {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Preferences {
     pub theme: String,
     /// Roomy, Compact or Automatic (from the window height). A file without it reads Automatic.
@@ -406,6 +448,7 @@ pub struct Preferences {
     pub sync: SyncSettings,
     pub broadcast: BroadcastPrefs,
     pub dvs: DvsPrefs,
+    pub video: VideoPrefs,
 }
 
 impl Default for Preferences {
@@ -424,6 +467,7 @@ impl Default for Preferences {
             sync: SyncSettings::default(),
             broadcast: BroadcastPrefs::default(),
             dvs: DvsPrefs::default(),
+            video: VideoPrefs::default(),
         }
     }
 }
@@ -579,6 +623,7 @@ impl Preferences {
             Value::Object(write_broadcast(&self.broadcast)),
         );
         root.insert("dvs".into(), Value::Object(write_dvs(&self.dvs)));
+        root.insert("video".into(), Value::Object(write_video(&self.video)));
         Value::Object(root).to_string()
     }
 
@@ -621,6 +666,7 @@ impl Preferences {
         read_sync(section(root, "sync"), &mut p.sync);
         read_broadcast(section(root, "broadcast"), &mut p.broadcast);
         read_dvs(section(root, "dvs"), &mut p.dvs);
+        read_video(section(root, "video"), &mut p.video);
         Ok(p)
     }
 
@@ -702,6 +748,53 @@ fn read_broadcast(s: &Map<String, Value>, b: &mut BroadcastPrefs) {
     b.genre = text("genre", "", |c, v| c.genre = v);
     if let Some(kbps) = s.get("bitrateKbps").and_then(Value::as_u64) {
         b.bitrate_kbps = kbps.clamp(MIN_BITRATE_KBPS.into(), MAX_BITRATE_KBPS.into()) as u32;
+    }
+}
+
+fn write_video(v: &VideoPrefs) -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("enabled".into(), v.enabled.into());
+    m.insert("deckAPath".into(), v.deck_a_path.clone().into());
+    m.insert("deckBPath".into(), v.deck_b_path.clone().into());
+    m.insert("deckAOffsetSeconds".into(), v.deck_a_offset_seconds.into());
+    m.insert("deckBOffsetSeconds".into(), v.deck_b_offset_seconds.into());
+    m.insert("loopClips".into(), v.loop_clips.into());
+    m.insert("width".into(), v.width.into());
+    m.insert("height".into(), v.height.into());
+    m.insert("fps".into(), v.fps.into());
+    m
+}
+
+/// Numbers are clamped; a path with a NUL is dropped.
+fn read_video(s: &Map<String, Value>, v: &mut VideoPrefs) {
+    v.enabled = bool_or(s.get("enabled"), v.enabled);
+    v.loop_clips = bool_or(s.get("loopClips"), v.loop_clips);
+    for (key, path) in [
+        ("deckAPath", &mut v.deck_a_path),
+        ("deckBPath", &mut v.deck_b_path),
+    ] {
+        if let Some(text) = s.get(key).and_then(Value::as_str) {
+            if !text.contains('\0') {
+                text.clone_into(path);
+            }
+        }
+    }
+    for (key, offset) in [
+        ("deckAOffsetSeconds", &mut v.deck_a_offset_seconds),
+        ("deckBOffsetSeconds", &mut v.deck_b_offset_seconds),
+    ] {
+        if let Some(seconds) = s.get(key).and_then(Value::as_f64) {
+            *offset = seconds.clamp(0.0, MAX_VIDEO_OFFSET_SECONDS);
+        }
+    }
+    for (key, slot, lo, hi) in [
+        ("width", &mut v.width, MIN_VIDEO_WIDTH, MAX_VIDEO_WIDTH),
+        ("height", &mut v.height, MIN_VIDEO_HEIGHT, MAX_VIDEO_HEIGHT),
+        ("fps", &mut v.fps, MIN_VIDEO_FPS, MAX_VIDEO_FPS),
+    ] {
+        if let Some(n) = s.get(key).and_then(Value::as_u64) {
+            *slot = n.clamp(lo.into(), hi.into()) as u32;
+        }
     }
 }
 
@@ -955,6 +1048,12 @@ mod tests {
                 input_device: "Phono".into(),
                 vinyl_length_seconds: 600,
             },
+            video: VideoPrefs {
+                enabled: true,
+                deck_a_path: "/clips/a".into(),
+                deck_a_offset_seconds: 2.5,
+                ..VideoPrefs::default()
+            },
         }
     }
 
@@ -1055,6 +1154,50 @@ mod tests {
             ..Preferences::default()
         };
         assert_eq!(Preferences::from_json(&p.to_json()).unwrap().dvs, set);
+    }
+
+    #[test]
+    fn video_section_is_additive_roundtrips_and_hostile_values_are_clamped() {
+        let old = Preferences::from_json(r#"{"version":7}"#).unwrap();
+        assert_eq!(old.video, VideoPrefs::default());
+        assert!(!old.video.enabled);
+        assert!(old.video.loop_clips);
+        assert_eq!(
+            (old.video.width, old.video.height, old.video.fps),
+            (640, 360, 30)
+        );
+
+        let hostile = Preferences::from_json(
+            r#"{"version":8,"video":{"enabled":"yes","deckAPath":"a\u0000b","deckBPath":7,
+                "deckAOffsetSeconds":-5,"deckBOffsetSeconds":1e12,"loopClips":0,"width":1,
+                "height":99999,"fps":0}}"#,
+        )
+        .unwrap();
+        let expected = VideoPrefs {
+            deck_b_offset_seconds: MAX_VIDEO_OFFSET_SECONDS,
+            width: MIN_VIDEO_WIDTH,
+            height: MAX_VIDEO_HEIGHT,
+            fps: MIN_VIDEO_FPS,
+            ..VideoPrefs::default()
+        };
+        assert_eq!(hostile.video, expected);
+
+        let set = VideoPrefs {
+            enabled: true,
+            deck_a_path: "/clips/a.png".into(),
+            deck_b_path: "/clips/b".into(),
+            deck_a_offset_seconds: 1.5,
+            deck_b_offset_seconds: 30.0,
+            loop_clips: false,
+            width: 1_280,
+            height: 720,
+            fps: 25,
+        };
+        let p = Preferences {
+            video: set.clone(),
+            ..Preferences::default()
+        };
+        assert_eq!(Preferences::from_json(&p.to_json()).unwrap().video, set);
     }
 
     #[test]
@@ -1312,7 +1455,7 @@ mod tests {
             "[]",
             "{}",
             r#"{"version":0}"#,
-            r#"{"version":8}"#,
+            r#"{"version":9}"#,
             r#"{"version":"1"}"#,
         ] {
             assert!(Preferences::from_json(bad).is_err(), "{bad}");

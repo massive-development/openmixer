@@ -73,7 +73,8 @@ pub use settings::{
     AutomixPage, BroadcastChange, BroadcastPage, DvsChange, DvsIssue, DvsPage, DvsStatus,
     FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage, QueueSource,
     RecordChange, RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange,
-    SyncModeChoice, SyncPage, ThemeChoice,
+    SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckStatus, VideoFrameDto, VideoPage,
+    VideoStatus,
 };
 pub use smoke::{bench_timeout, SMOKE_TIMEOUT};
 pub use stream::{run_stream, spawn_stream, PacketSink, StreamConfig, STREAM_THREAD};
@@ -549,6 +550,10 @@ fn build_app(
             commands::dvs_change,
             commands::dvs_status,
             commands::dvs_devices,
+            commands::video_settings,
+            commands::video_change,
+            commands::video_status,
+            commands::video_frame,
             library_settings::library_prefs,
             library_settings::library_prefs_change,
             library_settings::library_sources,

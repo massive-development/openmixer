@@ -20,6 +20,7 @@ use crate::recorder::{Recorder, RecorderControl, RecorderTap};
 use crate::sampler::{Sample, SampleRegistry, SamplerAudio, SamplerControl, SamplerError};
 use crate::stem_control::{snapshot_stems, EngineCommands, StemBank, StemSetRegistry};
 use crate::sync::{Sync, SyncDeckState};
+use crate::video::VideoLink;
 use om_broadcast::{BroadcastControl, BroadcastState, BroadcastTap, Broadcaster};
 use om_core::param_id::Namespace;
 use om_core::sync::LockExt;
@@ -55,6 +56,8 @@ pub struct DjEngine {
     dvs: Arc<DvsLink>,
     /// The one thru producer, until the DVS service takes it.
     dvs_tap: Mutex<Option<DvsThruTap>>,
+    /// Video status, written by the app's video service.
+    video: Arc<VideoLink>,
     /// Control-timer ticks so far; stamps [`EngineSnapshot::ticks`].
     ticks: AtomicU64,
     /// Snapshots built so far; stamps [`EngineSnapshot::built`].
@@ -142,6 +145,7 @@ impl DjEngine {
             broadcast: Arc::new(broadcast),
             dvs,
             dvs_tap: Mutex::new(Some(dvs_tap)),
+            video: Arc::default(),
             ticks: AtomicU64::new(0),
             builds: AtomicU64::new(0),
         };
@@ -232,6 +236,11 @@ impl DjEngine {
     /// DVS status and the thru switch, shared with the DVS service.
     pub fn dvs_link(&self) -> Arc<DvsLink> {
         Arc::clone(&self.dvs)
+    }
+
+    /// Video status, shared with the video service.
+    pub fn video_link(&self) -> Arc<VideoLink> {
+        Arc::clone(&self.video)
     }
 
     /// The single thru producer; `None` once taken.
@@ -439,6 +448,7 @@ impl DjEngine {
             record: self.recorder.snapshot(),
             broadcast: broadcast_snapshot(&self.broadcast),
             dvs: self.dvs.status(),
+            video: self.video.status(),
         }
     }
 }

@@ -19,6 +19,7 @@ om-library.workspace = true
 om-analysis.workspace = true
 om-stems.workspace = true
 om-automix.workspace = true
+om-video.workspace = true
 thiserror.workspace = true
 om-ui.workspace = true
 dirs.workspace = true

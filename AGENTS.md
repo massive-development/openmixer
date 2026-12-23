@@ -11,11 +11,12 @@ Dependencies point toward `om-core`: `openmixer` -> `om-ui`/`om-audio` -> `om-li
 - `om-audio`, `om-dsp`, `om-stretch`: device layer, DSP, key-lock (FFI `unsafe` only in `om-stretch/src/ffi.rs`).
 - `om-broadcast`: live broadcast (lock-free master tap, Ogg Opus, Icecast source client).
 - `om-dvs`: digital vinyl system (OpenMixer timecode codec, calibration, mode controller).
+- `om-video`: video frames, mixing and clip sync (PNG and external ffmpeg); the app runs it off the control loop.
 - `om-analysis`, `om-library`, `om-midi`, `om-plugins`, `om-stems`, `om-automix`: control-side services.
 - `om-ui` (no window), `openmixer` (binary, composition root).
 - `om-ui-bridge` (headless wire formats for a web front end), `om-ui-tauri` (Tauri v2 window and Svelte front end in `web/`): ADR 0009 (accepted; the only window), `gui-tauri` feature, on by default.
 
-Per-crate detail: [docs/crates.md](docs/crates.md). Features: [sampler](docs/features/sampler.md), [stems](docs/features/stems.md), [sync](docs/features/sync.md), [recording](docs/features/recording.md), [broadcasting](docs/features/broadcasting.md), [DVS](docs/features/dvs.md), [automix](docs/features/automix.md), [mapping editor](docs/features/mapping-editor.md), [Engine DJ import](docs/features/engine-import.md), [Serato import](docs/features/serato-import.md), [web front end](docs/features/tauri-trial.md). Control paths, adding a control id, demo flags: [docs/guidelines/control-ids.md](docs/guidelines/control-ids.md).
+Per-crate detail: [docs/crates.md](docs/crates.md). Features: [sampler](docs/features/sampler.md), [stems](docs/features/stems.md), [sync](docs/features/sync.md), [recording](docs/features/recording.md), [broadcasting](docs/features/broadcasting.md), [DVS](docs/features/dvs.md), [video](docs/features/video.md), [automix](docs/features/automix.md), [mapping editor](docs/features/mapping-editor.md), [Engine DJ import](docs/features/engine-import.md), [Serato import](docs/features/serato-import.md), [web front end](docs/features/tauri-trial.md). Control paths, adding a control id, demo flags: [docs/guidelines/control-ids.md](docs/guidelines/control-ids.md).
 
 ## Hard rules
 

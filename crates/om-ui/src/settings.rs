@@ -18,6 +18,7 @@ mod plugins;
 mod record;
 mod stems;
 mod sync;
+mod video;
 
 pub use appearance::AppearanceSettingsPage;
 pub use audio::{stats_text, AudioSettingsModel, AudioSettingsPage, AudioStats};
@@ -40,6 +41,7 @@ pub use stems::{
 };
 
 pub use sync::{sync_mode_label, sync_mode_note, KeepEvent, SYNC_MODE_ORDER};
+pub use video::{VideoHost, VideoSettingsPage};
 
 /// An error from a layer the settings page does not name (the audio device, the MIDI service, the
 /// plugin host). The owning crate's error goes in boxed; its display text is shown as is.

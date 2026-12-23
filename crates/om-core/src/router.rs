@@ -583,6 +583,8 @@ mod typed_tests {
             "broadcast.toggle",
             "dvs",
             "dvs.enable",
+            "video",
+            "video.reload",
         ] {
             assert_eq!(
                 router.register_target(prefix, plug.clone()),

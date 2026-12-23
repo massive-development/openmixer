@@ -18,10 +18,11 @@
 //! record.start | stop | toggle        value >= 0.5 triggers
 //! broadcast.start | stop | toggle     value >= 0.5 triggers
 //! dvs.enable | mode                   enable: >= 0.5 on, below off; mode: 0 absolute, 1 relative, 2 internal, 3 thru
+//! video.enable | reload              enable: >= 0.5 on, below off; reload: >= 0.5 reopens the clips
 //! <prefix>.<rest>                                     any other id: Ext, routed by prefix
 //! ```
 //! `<d>` < [`MAX_DECKS`]. Namespaces `deck`, `mixer`, `fx`, `sync`, `stem`, `sampler`, `automix`, `record`,
-//! `broadcast`, `dvs` are reserved: a malformed id in them is an error, never an `Ext`. Plugin prefixes must avoid them.
+//! `broadcast`, `dvs`, `video` are reserved: a malformed id in them is an error, never an `Ext`. Plugin prefixes must avoid them.
 //!
 //! Threads: pure data and parsing; usable from any thread.
 
@@ -75,6 +76,7 @@ pub enum ParamId {
     Record(RecordParam),
     Broadcast(BroadcastParam),
     Dvs(DvsParam),
+    Video(VideoParam),
     /// An id outside the engine namespaces, routed to a registered prefix with `rest` as its id.
     Ext {
         prefix: String,
@@ -96,10 +98,11 @@ pub enum Namespace {
     Record,
     Broadcast,
     Dvs,
+    Video,
 }
 
 impl Namespace {
-    pub const ALL: [Namespace; 10] = [
+    pub const ALL: [Namespace; 11] = [
         Namespace::Deck,
         Namespace::Mixer,
         Namespace::Fx,
@@ -110,6 +113,7 @@ impl Namespace {
         Namespace::Record,
         Namespace::Broadcast,
         Namespace::Dvs,
+        Namespace::Video,
     ];
 
     /// The root segment of this namespace's ids.
@@ -125,6 +129,7 @@ impl Namespace {
             Self::Record => "record",
             Self::Broadcast => "broadcast",
             Self::Dvs => "dvs",
+            Self::Video => "video",
         }
     }
 
@@ -272,6 +277,14 @@ pub enum DvsParam {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoParam {
+    /// A value of 0.5 or more enables video mixing; below disables it.
+    Enable,
+    /// A value of 0.5 or more reopens the configured clips; ignored while video is off.
+    Reload,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutomixParam {
     Enable,
     Start,
@@ -294,6 +307,7 @@ impl ParamId {
             Self::Record(_) => Some(Namespace::Record),
             Self::Broadcast(_) => Some(Namespace::Broadcast),
             Self::Dvs(_) => Some(Namespace::Dvs),
+            Self::Video(_) => Some(Namespace::Video),
             Self::Ext { .. } => None,
         }
     }
@@ -317,6 +331,7 @@ impl fmt::Display for ParamId {
             Self::Record(p) => write!(f, "record.{p}"),
             Self::Broadcast(p) => write!(f, "broadcast.{p}"),
             Self::Dvs(p) => write!(f, "dvs.{p}"),
+            Self::Video(p) => write!(f, "video.{p}"),
             Self::Ext { prefix, rest } => write!(f, "{prefix}.{rest}"),
         }
     }
@@ -461,6 +476,15 @@ impl fmt::Display for DvsParam {
         f.write_str(match self {
             Self::Enable => "enable",
             Self::Mode => "mode",
+        })
+    }
+}
+
+impl fmt::Display for VideoParam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Enable => "enable",
+            Self::Reload => "reload",
         })
     }
 }

@@ -140,6 +140,7 @@ mod tests {
             record: Default::default(),
             broadcast: Default::default(),
             dvs: Default::default(),
+            video: Default::default(),
         }
     }
 

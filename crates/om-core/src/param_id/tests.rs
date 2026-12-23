@@ -129,6 +129,9 @@ const GOLDEN: &[&str] = &[
     // DVS
     "dvs.enable",
     "dvs.mode",
+    // Video
+    "video.enable",
+    "video.reload",
     // Plugin and other prefixes
     "plugin.x",
     "test.knob",
@@ -227,6 +230,11 @@ const NEGATIVE: &[&str] = &[
     "dvs.mode.x",
     "dvs.Enable",
     "dvs.0.enable",
+    "video",
+    "video.bogus",
+    "video.enable.x",
+    "video.Reload",
+    "video.0.enable",
 ];
 
 #[test]
@@ -328,6 +336,7 @@ fn grammar_like() -> impl Strategy<Value = String> {
         "record",
         "broadcast",
         "dvs",
+        "video",
         "plugin",
     ]);
     let segment = prop::sample::select(vec![

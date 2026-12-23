@@ -314,6 +314,7 @@ fn run_window(
         dvs_service::system_input()
     });
     composition.dvs.start();
+    composition.video.start();
     let record_service = Arc::clone(&composition.record);
     let recording = demo.as_ref().is_some_and(|d| d.record);
     if recording {
@@ -756,7 +757,11 @@ mod tests {
             settings_of(&args(&["--settings=recording"])),
             Ok(Some("recording".to_owned()))
         );
-        assert!(settings_of(&args(&["--settings=video"])).is_err());
+        assert_eq!(
+            settings_of(&args(&["--settings=video"])),
+            Ok(Some("video".to_owned()))
+        );
+        assert!(settings_of(&args(&["--settings=lighting"])).is_err());
     }
 
     #[test]

@@ -13,6 +13,7 @@
 //! record.recording | elapsed | dropped | peak.l | peak.r     elapsed in seconds
 //! broadcast.live | state | elapsed | bytes | dropped    state: 0 off, 1 connecting, 2 live, 3 error
 //! dvs.enabled | locked | position | speed | remaining    position and remaining in vinyl seconds
+//! video.enabled | frames | ready.a | ready.b    frames: mixed frames rendered
 //! sampler.pad<n>.loaded | playing | volume | pitch | mode     mode reads 0 one-shot, 1 gate, 2 loop
 //! ```
 //! `<d>` and `<c>` are digits only; whether they name a real deck or channel is decided by the
@@ -46,6 +47,8 @@ pub enum StateId {
     Broadcast(BroadcastState),
     /// Digital vinyl system state, `dvs.*`.
     Dvs(DvsState),
+    /// Video mixing state, `video.*`.
+    Video(VideoState),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +89,17 @@ pub enum DvsState {
     Speed,
     /// Vinyl seconds left under the needle.
     Remaining,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoState {
+    /// 1 while video is enabled.
+    Enabled,
+    /// Mixed frames rendered.
+    Frames,
+    /// 1 while deck A has a clip that opened and has not failed.
+    ReadyA,
+    ReadyB,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,6 +210,10 @@ impl FromStr for StateId {
                 "remaining" => Some(Self::Dvs(DvsState::Remaining)),
                 _ => None,
             },
+            ["video", "enabled"] => Some(Self::Video(VideoState::Enabled)),
+            ["video", "frames"] => Some(Self::Video(VideoState::Frames)),
+            ["video", "ready", "a"] => Some(Self::Video(VideoState::ReadyA)),
+            ["video", "ready", "b"] => Some(Self::Video(VideoState::ReadyB)),
             ["record", "peak", side] => match *side {
                 "l" => Some(Self::Record(RecordState::PeakLeft)),
                 "r" => Some(Self::Record(RecordState::PeakRight)),
@@ -395,6 +413,21 @@ mod tests {
             "dvs.locked.x",
         ] {
             assert!(id.parse::<StateId>().is_err(), "{id}");
+        }
+    }
+
+    #[test]
+    fn video_ids_parse() {
+        for (id, p) in [
+            ("video.enabled", VideoState::Enabled),
+            ("video.frames", VideoState::Frames),
+            ("video.ready.a", VideoState::ReadyA),
+            ("video.ready.b", VideoState::ReadyB),
+        ] {
+            assert_eq!(id.parse::<StateId>(), Ok(StateId::Video(p)), "{id}");
+        }
+        for bad in ["video", "video.ready", "video.ready.c", "video.bogus"] {
+            assert!(bad.parse::<StateId>().is_err(), "{bad}");
         }
     }
 }

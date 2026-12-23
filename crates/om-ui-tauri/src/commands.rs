@@ -16,7 +16,8 @@ use crate::library::LibraryQueue;
 use crate::settings::{
     with_host, AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage,
     AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, DvsChange, DvsPage, DvsStatus,
-    RecordChange, RecordPage, SyncChange, SyncPage,
+    RecordChange, RecordPage, SyncChange, SyncPage, VideoChange, VideoFrameDto, VideoPage,
+    VideoStatus,
 };
 use crate::stream::{PacketSink, StreamConfig};
 use crate::stream_slot::StreamSlot;
@@ -507,6 +508,30 @@ pub fn dvs_status() -> Result<DvsStatus, String> {
 #[tauri::command]
 pub fn dvs_devices() -> Result<Vec<String>, String> {
     with_host(|host| host.dvs_devices())
+}
+
+/// The Video settings page as it stands.
+#[tauri::command]
+pub fn video_settings() -> Result<VideoPage, String> {
+    with_host(|host| host.video())
+}
+
+/// One edit of the Video page: stored, applied to the running video and saved.
+#[tauri::command]
+pub fn video_change(change: VideoChange) -> Result<VideoPage, String> {
+    with_host(|host| host.change_video(change))?
+}
+
+/// The live video status, for the page's polling.
+#[tauri::command]
+pub fn video_status() -> Result<VideoStatus, String> {
+    with_host(|host| host.video_status())
+}
+
+/// The latest mixed frame for the preview, if there is one.
+#[tauri::command]
+pub fn video_frame() -> Result<Option<VideoFrameDto>, String> {
+    with_host(|host| host.video_frame())
 }
 
 /// The Sync settings page as it stands.
