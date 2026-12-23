@@ -15,6 +15,7 @@ om-core.workspace = true
 om-analysis.workspace = true
 rusqlite = { workspace = true, features = ["limits"] }
 lofty = "0.25"
+notify = "9"
 tempfile.workspace = true
 thiserror.workspace = true
 walkdir = "2"

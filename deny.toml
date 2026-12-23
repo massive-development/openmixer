@@ -30,8 +30,10 @@ allow = [
     "GPL-2.0-or-later",
     # Apache-2.0 WITH LLVM-exception: ar_archive_writer (build-time).
     "Apache-2.0 WITH LLVM-exception",
-    # CC0-1.0: tiny-keccak (a hashing dependency); a public-domain dedication.
+    # CC0-1.0: tiny-keccak (a hashing dependency) and notify (OS filesystem events); public-domain dedications.
     "CC0-1.0",
+    # BSL-1.0: xxhash-rust (notify's hashing dependency for its poll fallback); Boost Software License, permissive.
+    "BSL-1.0",
     # 0BSD: enum-iterator (and its derive), a public-domain
     # equivalent, permissive and compatible with AGPL-3.0 distribution.
     "0BSD",

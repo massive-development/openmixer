@@ -70,6 +70,8 @@ pub struct Options {
     /// Empty: `<db_path>.analysis`, or `:memory:` for an in-memory library.
     pub cache_path: String,
     pub watch_folders: bool,
+    /// Use OS filesystem events for watch folders (polling remains the fallback/reconciliation).
+    pub watch_events: bool,
     pub scan_on_start: bool,
     pub scan_interval_ms: i64,
     pub analysis_workers: usize,
@@ -86,6 +88,7 @@ impl Options {
             db_path: db_path.into(),
             cache_path: String::new(),
             watch_folders: true,
+            watch_events: true,
             scan_on_start: true,
             scan_interval_ms: 5 * 60 * 1000,
             analysis_workers: 2,
@@ -244,6 +247,7 @@ impl LibraryServices {
             let artwork = Arc::clone(&scan_artwork);
             let watch_options = WatchFolderOptions {
                 interval_ms: options.scan_interval_ms,
+                use_events: options.watch_events,
                 scan_on_start: options.scan_on_start,
                 on_scan_done: Some(Arc::new(move |summary| {
                     *last.lock_unpoisoned() = Some(summary.clone());
@@ -670,6 +674,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("dir");
         let mut options =
             Options::for_path(dir.path().join("library.db").to_string_lossy().into_owned());
+        options.watch_events = false;
         options.scan_on_start = false;
         let mut services = LibraryServices::create(options).expect("file library opens");
         services.finished_scans.fetch_add(1, Ordering::SeqCst);

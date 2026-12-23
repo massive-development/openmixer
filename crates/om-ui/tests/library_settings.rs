@@ -12,6 +12,7 @@ use om_ui::settings::LibrarySettingsPage;
 fn file_services(dir: &std::path::Path) -> LibraryServices {
     let mut options = Options::for_path(dir.join("db").join("library.db").to_string_lossy());
     options.analyzers = Some(fake_analyzers());
+    options.watch_events = false;
     options.scan_on_start = false;
     make_services(options)
 }

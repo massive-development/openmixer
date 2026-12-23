@@ -5,9 +5,9 @@ mod common;
 use common::{write_wav, Tags, TempDir};
 use om_library::{
     core_migrations, Database, IngestSummary, Library, LibraryError, MetadataReaderRegistry,
-    Migration, OpenMode, WatchFolderOptions, WatchFolders,
+    Migration, OpenMode, WatchBackend, WatchCallback, WatchFolderOptions, WatchFolders,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -49,6 +49,7 @@ impl Fixture {
             interval_ms,
             poll_ms: 20,
             scan_on_start,
+            use_events: false,
             clock: Some(self.clock()),
             ..WatchFolderOptions::default()
         }
@@ -61,6 +62,24 @@ impl Fixture {
             self.options(interval_ms, scan_on_start),
         )
         .expect("create watch folders")
+    }
+
+    fn event_options(
+        &self,
+        backend: Arc<dyn WatchBackend>,
+        interval_ms: i64,
+        debounce_ms: i64,
+    ) -> WatchFolderOptions {
+        WatchFolderOptions {
+            interval_ms,
+            poll_ms: 20,
+            scan_on_start: false,
+            clock: Some(self.clock()),
+            use_events: true,
+            event_debounce_ms: debounce_ms,
+            watch_backend: Some(backend),
+            ..WatchFolderOptions::default()
+        }
     }
 
     fn track_count(&self) -> i64 {
@@ -368,4 +387,178 @@ fn a_panicking_scan_is_reported_and_later_rescans_still_run() {
         w.wait_for_scans(2, WAIT),
         "the scan thread keeps rescanning"
     );
+}
+
+#[derive(Default)]
+struct FakeCalls {
+    callback: Option<WatchCallback>,
+    watched: Vec<PathBuf>,
+    unwatched: Vec<PathBuf>,
+    stopped: bool,
+}
+
+struct FakeEvents {
+    fail_start: bool,
+    calls: Mutex<FakeCalls>,
+}
+
+impl FakeEvents {
+    fn new(fail_start: bool) -> Arc<Self> {
+        Arc::new(Self {
+            fail_start,
+            calls: Mutex::new(FakeCalls::default()),
+        })
+    }
+
+    fn emit(&self, path: &Path) {
+        let callback = self.calls.lock().unwrap().callback.clone();
+        if let Some(callback) = callback {
+            callback(path);
+        }
+    }
+
+    fn watched(&self) -> Vec<PathBuf> {
+        self.calls.lock().unwrap().watched.clone()
+    }
+
+    fn unwatched(&self) -> Vec<PathBuf> {
+        self.calls.lock().unwrap().unwatched.clone()
+    }
+
+    fn stopped(&self) -> bool {
+        self.calls.lock().unwrap().stopped
+    }
+}
+
+impl WatchBackend for FakeEvents {
+    fn start(&self, on_change: WatchCallback) -> Result<(), String> {
+        if self.fail_start {
+            return Err("events unsupported".into());
+        }
+        self.calls.lock().unwrap().callback = Some(on_change);
+        Ok(())
+    }
+
+    fn watch(&self, folder: &Path) -> Result<(), String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .watched
+            .push(folder.to_path_buf());
+        Ok(())
+    }
+
+    fn unwatch(&self, folder: &Path) {
+        self.calls
+            .lock()
+            .unwrap()
+            .unwatched
+            .push(folder.to_path_buf());
+    }
+
+    fn stop(&self) {
+        self.calls.lock().unwrap().stopped = true;
+    }
+}
+
+#[test]
+fn filesystem_events_are_debounced_and_coalesced_into_one_scan() {
+    let f = Fixture::new();
+    let fake = FakeEvents::new(false);
+    let options = f.event_options(fake.clone(), 1_000_000, 50);
+    let w =
+        WatchFolders::create(&f.db(), MetadataReaderRegistry::with_defaults(), options).unwrap();
+    assert!(w.events_active());
+    w.add(&f.music).unwrap();
+    assert!(w.wait_for_scans(1, WAIT));
+    assert_eq!(f.track_count(), 0);
+    assert_eq!(fake.watched(), vec![f.music.clone()]);
+
+    write_wav(&f.music.join("event.wav"), 0.5, &Tags::default(), 440.0);
+    let changed = f.music.join("event.wav");
+    fake.emit(&changed);
+    // A second event in the same window must not extend or duplicate the pending scan.
+    fake.emit(&changed);
+
+    f.fake_now.store(49, Ordering::SeqCst);
+    w.poke();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(w.scan_count(), 1, "debounce has not elapsed");
+
+    f.fake_now.store(50, Ordering::SeqCst);
+    w.poke();
+    assert!(w.wait_for_scans(2, WAIT));
+    assert_eq!(w.scan_count(), 2, "the burst coalesced into one pass");
+    assert_eq!(f.track_count(), 1);
+
+    // A fresh event after the pass schedules another one.
+    fake.emit(&changed);
+    f.fake_now.store(100, Ordering::SeqCst);
+    w.poke();
+    assert!(w.wait_for_scans(3, WAIT));
+    assert_eq!(w.scan_count(), 3);
+}
+
+#[test]
+fn events_while_paused_run_after_resume_and_remove_unwatches() {
+    let f = Fixture::new();
+    let fake = FakeEvents::new(false);
+    let options = f.event_options(Arc::clone(&fake) as Arc<dyn WatchBackend>, 1_000_000, 50);
+    let w =
+        WatchFolders::create(&f.db(), MetadataReaderRegistry::with_defaults(), options).unwrap();
+    w.add(&f.music).unwrap();
+    assert!(w.wait_for_scans(1, WAIT));
+
+    w.pause();
+    write_wav(&f.music.join("paused.wav"), 0.5, &Tags::default(), 440.0);
+    fake.emit(&f.music.join("paused.wav"));
+    f.fake_now.store(50, Ordering::SeqCst);
+    w.poke();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(w.scan_count(), 1, "paused keeps the pass queued");
+    assert!(!w.is_scan_running());
+
+    w.resume();
+    assert!(w.wait_for_scans(2, WAIT));
+    assert_eq!(f.track_count(), 1);
+
+    w.remove(&f.music).unwrap();
+    assert_eq!(fake.unwatched(), vec![f.music.clone()]);
+    assert!(w.list().unwrap().is_empty());
+}
+
+#[test]
+fn a_failed_event_backend_falls_back_to_interval_polling() {
+    let f = Fixture::new();
+    let fake = FakeEvents::new(true);
+    let options = f.event_options(Arc::clone(&fake) as Arc<dyn WatchBackend>, 100, 10);
+    let w =
+        WatchFolders::create(&f.db(), MetadataReaderRegistry::with_defaults(), options).unwrap();
+    assert!(!w.events_active(), "a failed backend leaves polling only");
+    w.add(&f.music).unwrap();
+    assert!(w.wait_for_scans(1, WAIT));
+
+    write_wav(&f.music.join("fallback.wav"), 0.5, &Tags::default(), 440.0);
+    fake.emit(&f.music.join("fallback.wav"));
+    f.fake_now.store(99, Ordering::SeqCst);
+    w.poke();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(w.scan_count(), 1, "no events reach the failed backend");
+
+    f.fake_now.store(100, Ordering::SeqCst);
+    w.poke();
+    assert!(w.wait_for_scans(2, WAIT));
+    assert_eq!(f.track_count(), 1);
+}
+
+#[test]
+fn dropping_the_watcher_stops_the_backend() {
+    let f = Fixture::new();
+    let fake = FakeEvents::new(false);
+    let options = f.event_options(Arc::clone(&fake) as Arc<dyn WatchBackend>, 1_000_000, 50);
+    {
+        let _w = WatchFolders::create(&f.db(), MetadataReaderRegistry::with_defaults(), options)
+            .unwrap();
+    }
+    assert!(fake.stopped());
 }
