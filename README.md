@@ -48,7 +48,7 @@ crates/
 ├── om-audio/      Device layer over cpal, a headless mock device, the output router
 ├── om-stretch/    Rubber Band key-lock time-stretch (FFI)
 ├── om-analysis/   BPM, key, waveform and structure analysis with a SQLite cache
-├── om-library/    Track library, metadata ingest, iTunes, Rekordbox, Traktor, VirtualDJ and Serato import, search
+├── om-library/    Track library, metadata ingest, iTunes, Rekordbox, Traktor, VirtualDJ, Serato and Engine DJ import, search
 ├── om-automix/    Automix planner, controller and queue
 ├── om-midi/       Controller maps, MIDI learn and feedback
 ├── om-stems/      Stem separation pipeline and verified model downloads
