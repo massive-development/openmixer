@@ -15,6 +15,8 @@ const CUE_SECONDS: [f64; 5] = [0.0, 0.25, 1.0, 1.5, 1.75];
 /// active (0.25 s after the cue, `deck_view::ACTIVE_WINDOW_S`), so the playhead always sits in
 /// that window and pad 3 is steadily ACTIVE in the capture.
 const LOOP_SECONDS: (f64, f64) = (1.0, 1.2);
+/// The `cues` main cue, in seconds: left of the loop and clear of the playhead.
+const MAIN_CUE_SECONDS: f64 = 0.5;
 /// Where the `cues` playhead starts: just inside the loop, so the hatch is under it.
 const CUES_SEEK_SECONDS: f64 = 1.05;
 /// Linear trim of the `meters` scene. The demo tracks peak at 0.25, so 4.5 pushes the channel's
@@ -34,6 +36,7 @@ pub const PARK_SECONDS: [f64; 2] = [16.0, 8.0];
 pub struct DeckPlan {
     /// Hot cues as (pad, source frame).
     pub cues: Vec<(usize, i64)>,
+    pub main_cue: Option<i64>,
     pub looping: Option<Loop>,
     pub seek: Option<i64>,
     pub trim: Option<f32>,
@@ -50,6 +53,7 @@ pub fn deck_plan(scene: DemoScene, length: i64, rate: f64) -> DeckPlan {
                 .enumerate()
                 .map(|(pad, s)| (pad, at(*s)))
                 .collect(),
+            main_cue: Some(at(MAIN_CUE_SECONDS)),
             looping: Some(Loop {
                 start: at(LOOP_SECONDS.0),
                 end: at(LOOP_SECONDS.1),
@@ -124,6 +128,9 @@ pub fn apply(scene: DemoScene, engine: &DjEngine) {
     for (pad, frame) in &plan.cues {
         deck.set_hotcue(*pad, *frame);
     }
+    if let Some(frame) = plan.main_cue {
+        deck.set_main_cue(frame);
+    }
     if let Some(looping) = plan.looping {
         deck.set_loop(looping);
     }
@@ -150,6 +157,7 @@ mod tests {
         let plan = deck_plan(DemoScene::Cues, LEN, RATE);
         assert_eq!(plan.cues.len(), 5, "pads 6 to 8 stay empty");
         assert!(plan.cues.iter().all(|(_, f)| (0..=LEN).contains(f)));
+        assert!(plan.main_cue.is_some_and(|f| (0..=LEN).contains(&f)));
         let looping = plan.looping.expect("a loop");
         assert!(looping.valid() && looping.end <= LEN);
         let seek = plan.seek.expect("a seek");

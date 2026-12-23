@@ -242,6 +242,7 @@ mod tests {
         for deck in 0..MAX_DECKS {
             let p_list = [
                 DeckParam::Play,
+                DeckParam::Cue,
                 DeckParam::Rate,
                 DeckParam::Keylock,
                 DeckParam::Seek,

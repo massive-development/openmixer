@@ -99,10 +99,9 @@ pub fn learnable_targets(decks: usize) -> Vec<String> {
             deck,
             p: DeckParam::Play,
         });
-        ids.push(ParamId::Deck {
-            deck,
-            p: DeckParam::Rate,
-        });
+        for p in [DeckParam::Cue, DeckParam::Rate] {
+            ids.push(ParamId::Deck { deck, p });
+        }
         for p in [DeckParam::Sync, DeckParam::SyncMaster] {
             ids.push(ParamId::Deck { deck, p });
         }
@@ -336,8 +335,9 @@ mod tests {
     #[test]
     fn learn_targets_are_full_router_ids_for_each_deck_and_the_mixer() {
         let ids = learnable_targets(2);
-        assert_eq!(ids.len(), 8 * 2 + 2 * 2 + 2 + 4 + 8);
+        assert_eq!(ids.len(), 9 * 2 + 2 * 2 + 2 + 4 + 8);
         assert!(ids.contains(&"deck.1.play".to_owned()));
+        assert!(ids.contains(&"deck.1.cue".to_owned()));
         assert!(ids.contains(&"stem.1.3.mute".to_owned()));
         assert!(!ids.contains(&"stem.1.3.volume".to_owned()));
         assert!(ids.contains(&"mixer.ch0.fader".to_owned()));

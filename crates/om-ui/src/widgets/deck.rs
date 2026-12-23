@@ -182,8 +182,8 @@ impl OverviewWaveform {
         waveform::frame_to_x(deck.position_frames, deck.length_frames, width)
     }
 
-    /// Playhead, hot cues, loop and bar ticks across a strip `width` px wide, from one deck
-    /// state.
+    /// Playhead, hot cues, main cue, loop and bar ticks across a strip `width` px wide, from one
+    /// deck state.
     pub fn markers(&self, width: f64) -> waveform::OverviewMarkers {
         let deck = self.binding.state();
         let x = |frame: i64| waveform::frame_to_x(frame, deck.length_frames, width);
@@ -199,9 +199,11 @@ impl OverviewWaveform {
             .grid()
             .map(|g| waveform::overview_bar_ticks(g.as_ref(), deck.length_frames, width))
             .unwrap_or_default();
+        let main_cue = deck.main_cue.map(&x);
         waveform::OverviewMarkers {
             playhead_x: x(deck.position_frames),
             cues,
+            main_cue,
             loop_span: deck
                 .loop_valid()
                 .then(|| (x(deck.loop_start), x(deck.loop_end), deck.looping)),
@@ -224,6 +226,7 @@ pub struct ZoomShown {
     pub loop_end: i64,
     pub looping: bool,
     pub cues: [i64; HotcuePads::COUNT],
+    pub main_cue: Option<i64>,
 }
 
 /// A vertical beat or bar line in the zoomed view.
@@ -356,6 +359,7 @@ impl ZoomWaveform {
             loop_end: deck.loop_end,
             looping: deck.looping,
             cues: std::array::from_fn(|i| deck.hotcues[i].unwrap_or(-1)),
+            main_cue: deck.main_cue,
         }
     }
 
@@ -431,6 +435,14 @@ impl ZoomWaveform {
     pub fn cue_xs(&self, view: &View) -> [Option<f64>; HotcuePads::COUNT] {
         let cues = self.binding.state().hotcues;
         std::array::from_fn(|i| cues[i].map(|f| view.x_of_frame(f)))
+    }
+
+    /// Main cue marker x, or `None` when unset.
+    pub fn main_cue_x(&self, view: &View) -> Option<f64> {
+        self.binding
+            .state()
+            .main_cue
+            .map(|frame| view.x_of_frame(frame))
     }
 }
 

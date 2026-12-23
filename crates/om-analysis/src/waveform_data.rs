@@ -97,9 +97,42 @@ fn coarsen(fine: &WaveformLevel, factor: usize) -> WaveformLevel {
     }
 }
 
+/// How many coarser levels a base of `points` gets, down to [`OVERVIEW_POINTS`].
+fn pyramid_levels(mut points: usize) -> usize {
+    let mut extra = 0;
+    while points > OVERVIEW_POINTS {
+        points = points.div_ceil(LEVEL_FACTOR);
+        extra += 1;
+    }
+    extra
+}
+
 impl WaveformData {
     /// Builds the pyramid from `base`. An empty or zero-resolution base gives invalid data.
     pub fn new(sample_rate: f64, num_samples: i64, base: WaveformLevel) -> Self {
+        let extra = pyramid_levels(base.points.len());
+        Self::with_levels(sample_rate, num_samples, base, extra)
+    }
+
+    /// Builds a partial wave's pyramid with the same level resolutions the full track would
+    /// have (`full_points` is the full base level's point count), so zooming does not pick a finer
+    /// level while early prefixes are shorter than the overview threshold.
+    pub fn new_partial(
+        sample_rate: f64,
+        num_samples: i64,
+        base: WaveformLevel,
+        full_points: usize,
+    ) -> Self {
+        let extra = pyramid_levels(full_points.max(base.points.len()));
+        Self::with_levels(sample_rate, num_samples, base, extra)
+    }
+
+    fn with_levels(
+        sample_rate: f64,
+        num_samples: i64,
+        base: WaveformLevel,
+        extra_levels: usize,
+    ) -> Self {
         let mut data = Self {
             sample_rate,
             num_samples,
@@ -110,7 +143,7 @@ impl WaveformData {
             return data;
         }
         data.levels.push(base);
-        while data.levels[data.levels.len() - 1].points.len() > OVERVIEW_POINTS {
+        for _ in 0..extra_levels {
             let next = coarsen(&data.levels[data.levels.len() - 1], LEVEL_FACTOR);
             data.levels.push(next);
         }

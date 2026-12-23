@@ -4,15 +4,187 @@
 
 mod library_common;
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use library_common::*;
-use om_analysis::hash_file_content;
+use om_analysis::{
+    hash_file_content, AnalysisContext, Analyzer, AudioClip, PartialWaveform, WaveformData,
+    WaveformLevel, WaveformPoint, PARTIAL_WAVEFORM_VERSION,
+};
 use om_engine::DjEngine;
 use om_library::{PrepStatus, TrackRecord};
 use om_testing::wait::{wait_until, DEFAULT_POLL};
-use om_ui::library::{ImportStatus, LibraryServices, LoadError, TrackLoader};
+use om_ui::library::{ImportStatus, LibraryServices, LoadError, TrackLoader, WaveformState};
 use om_ui::widgets::deck_header::{format_key, KeyNotation};
+
+/// A waveform analyser that publishes a first prefix, waits for the test to release it, then
+/// returns the full payload. Its own state is shared so the test can watch both transitions.
+struct PacedWaveform {
+    started: Arc<AtomicBool>,
+    release: Arc<AtomicBool>,
+}
+
+impl PacedWaveform {
+    fn new() -> (Arc<Self>, Arc<AtomicBool>, Arc<AtomicBool>) {
+        let started = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(AtomicBool::new(false));
+        (
+            Arc::new(Self {
+                started: Arc::clone(&started),
+                release: Arc::clone(&release),
+            }),
+            started,
+            release,
+        )
+    }
+}
+
+fn waveform_payload(points: usize) -> WaveformData {
+    WaveformData::new(
+        8000.0,
+        64 * 64,
+        WaveformLevel {
+            samples_per_point: 64,
+            points: vec![
+                WaveformPoint {
+                    min: -0.5,
+                    max: 0.5,
+                    loudness: 0.4,
+                    low: 0.5,
+                    mid: 0.2,
+                    high: 0.1,
+                };
+                points
+            ],
+        },
+    )
+}
+
+impl Analyzer for PacedWaveform {
+    fn id(&self) -> &str {
+        "waveform"
+    }
+
+    fn version(&self) -> i32 {
+        1
+    }
+
+    fn analyze(&self, _clip: &AudioClip, context: &dyn AnalysisContext) -> Option<String> {
+        context.publish_waveform(PartialWaveform {
+            version: PARTIAL_WAVEFORM_VERSION,
+            attempt: 0,
+            revision: 1,
+            progress: 0.5,
+            data: Arc::new(waveform_payload(16)),
+        });
+        context.publish_waveform(PartialWaveform {
+            version: PARTIAL_WAVEFORM_VERSION,
+            attempt: 0,
+            revision: 1,
+            progress: 0.5,
+            data: Arc::new(waveform_payload(32)),
+        });
+        self.started.store(true, Ordering::SeqCst);
+        while !self.release.load(Ordering::SeqCst) && !context.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        if context.is_cancelled() {
+            return None;
+        }
+        Some(waveform_payload(64).to_json())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum RetryMode {
+    Fail,
+    Cancel,
+}
+
+/// Fails or waits for cancellation on its first attempt, then succeeds on retry with a full
+/// format-3 waveform.
+struct RetryWaveform {
+    mode: RetryMode,
+    attempts: AtomicUsize,
+    started: AtomicBool,
+}
+
+impl RetryWaveform {
+    fn new(mode: RetryMode) -> Arc<Self> {
+        Arc::new(Self {
+            mode,
+            attempts: AtomicUsize::new(0),
+            started: AtomicBool::new(false),
+        })
+    }
+}
+
+impl Analyzer for RetryWaveform {
+    fn id(&self) -> &str {
+        "waveform"
+    }
+
+    fn version(&self) -> i32 {
+        3
+    }
+
+    fn analyze(&self, _clip: &AudioClip, context: &dyn AnalysisContext) -> Option<String> {
+        let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
+        if attempt == 0 {
+            match self.mode {
+                RetryMode::Fail => return None,
+                RetryMode::Cancel => {
+                    self.started.store(true, Ordering::SeqCst);
+                    while !context.is_cancelled() {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    return None;
+                }
+            }
+        }
+        Some(waveform_payload(64).to_json())
+    }
+}
+
+#[derive(Default)]
+struct MidWaveform {
+    started: AtomicBool,
+    release: AtomicBool,
+}
+
+impl Analyzer for MidWaveform {
+    fn id(&self) -> &str {
+        "waveform"
+    }
+
+    fn version(&self) -> i32 {
+        3
+    }
+
+    fn analyze(&self, _clip: &AudioClip, context: &dyn AnalysisContext) -> Option<String> {
+        self.started.store(true, Ordering::SeqCst);
+        let mut revision = 0u64;
+        while !self.release.load(Ordering::SeqCst) && !context.is_cancelled() {
+            if context.wants_waveform() {
+                revision += 1;
+                context.publish_waveform(PartialWaveform {
+                    version: PARTIAL_WAVEFORM_VERSION,
+                    attempt: 0,
+                    revision,
+                    progress: (revision as f32 / 100.0).min(1.0),
+                    data: Arc::new(waveform_payload(16)),
+                });
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if context.is_cancelled() {
+            return None;
+        }
+        Some(waveform_payload(64).to_json())
+    }
+}
 
 struct LoaderRig {
     dir: tempfile::TempDir,
@@ -279,6 +451,30 @@ fn a_hotcue_set_on_the_deck_is_saved_and_a_clear_deletes_it() {
     rig.engine.deck(0).clear_hotcue(3);
     rig.loader.pump(&rig.engine, &rig.services);
     assert!(saved_cues(&rig, id).is_empty());
+}
+
+#[test]
+fn a_main_cue_is_saved_restored_and_cleared() {
+    let mut rig = LoaderRig::new();
+    let id = rig.add_file("main.wav", "8A", true);
+    assert!(rig.load(0, id).is_ok());
+    assert_eq!(rig.engine.deck(0).main_cue(), None);
+
+    rig.engine.deck(0).set_main_cue(44_100);
+    rig.loader.pump(&rig.engine, &rig.services);
+    assert_eq!(
+        saved_cues(&rig, id),
+        vec![(om_library::MAIN_CUE_SLOT, 44_100)]
+    );
+
+    assert!(rig.load(0, id).is_ok());
+    assert_eq!(rig.engine.deck(0).main_cue(), Some(44_100));
+    rig.loader.pump(&rig.engine, &rig.services);
+    assert_eq!(saved_cues(&rig, id).len(), 1, "restored, not rewritten");
+
+    rig.engine.deck(0).clear_main_cue();
+    rig.loader.pump(&rig.engine, &rig.services);
+    assert!(saved_cues(&rig, id).is_empty(), "clear deletes the row");
 }
 
 #[test]
@@ -755,6 +951,18 @@ fn a_format_one_waveform_shows_a_silhouette_and_rebuilds_with_the_spectrum() {
     assert!(om_analysis::ResultCache::store(
         &cache, &hash, "waveform", 1, &v1
     ));
+    let bpm = om_analysis::BpmResult {
+        bpm: 120.0,
+        confidence: 1.0,
+        grid: om_analysis::BeatGridModel::constant(120.0, 8000.0, 0.0, 4),
+    };
+    assert!(om_analysis::ResultCache::store(
+        &cache,
+        &hash,
+        "bpm",
+        1,
+        &bpm.to_json()
+    ));
 
     assert!(rig.load(0, id).is_ok(), "the track loads at once");
     assert_eq!(
@@ -1126,4 +1334,253 @@ fn a_failed_load_keeps_the_live_deck_registered() {
         "the deck still plays the first track"
     );
     assert_eq!(rig.loader.live_id(0), Some(1));
+}
+
+fn pump_paced(rig: &mut LoaderRig, mut done: impl FnMut(&LoaderRig) -> bool) -> bool {
+    wait_until(Duration::from_secs(8), DEFAULT_POLL, || {
+        rig.services.pump();
+        rig.loader.pump(&rig.engine, &rig.services);
+        done(rig)
+    })
+}
+
+#[test]
+fn the_deck_fills_from_a_live_prefix_and_lands_bpm_and_grid_on_completion() {
+    let (paced, started, release) = PacedWaveform::new();
+    let mut options = memory_options();
+    options.analyzers = Some(registry_with(Some(paced)));
+    let mut rig = LoaderRig::with_options(options);
+    let id = rig.add_file("paced.wav", "8A", true);
+    rig.load(0, id).expect("loads");
+    assert_eq!(
+        rig.loader.waveform_progress(0).state,
+        WaveformState::Pending
+    );
+    assert!(rig.loader.waveform(0).is_none());
+    assert!(pump_paced(&mut rig, |rig| {
+        started.load(Ordering::SeqCst)
+            && rig.loader.waveform_progress(0).state == WaveformState::Partial
+    }));
+    assert!(started.load(Ordering::SeqCst));
+    let progress = rig.loader.waveform_progress(0);
+    assert_eq!(progress.coverage, 0.25);
+    assert_eq!(progress.version, PARTIAL_WAVEFORM_VERSION);
+    assert_eq!(progress.revision, 1, "a repeated revision is ignored");
+    assert!(progress.attempt > 0);
+    let partial = rig.loader.waveform(0).expect("prefix shown");
+    assert_eq!(partial.levels()[0].points.len(), 16);
+    assert!(
+        rig.engine.deck_control(0).grid().is_none(),
+        "metadata waits for the analysis job"
+    );
+    assert_eq!(rig.loader.track_info(0).bpm, 0.0);
+
+    release.store(true, Ordering::SeqCst);
+    assert!(pump_paced(&mut rig, |rig| {
+        rig.loader.waveform_progress(0).state == WaveformState::Complete
+    }));
+    let done = rig.loader.waveform_progress(0);
+    assert_eq!(done.coverage, 1.0);
+    assert_eq!(
+        rig.loader.waveform(0).expect("full").levels()[0]
+            .points
+            .len(),
+        64
+    );
+    assert!((rig.loader.track_info(0).bpm - 128.0).abs() < 1e-9);
+    let grid = rig.engine.deck_control(0).grid().expect("grid landed");
+    assert!((grid.bpm() - 128.0).abs() < 1e-9);
+}
+
+#[test]
+fn switching_tracks_never_shows_the_previous_tracks_prefix() {
+    let (paced, _started, release) = PacedWaveform::new();
+    let mut options = memory_options();
+    options.analyzers = Some(registry_with(Some(paced)));
+    let mut rig = LoaderRig::with_options(options);
+    let first = rig.add_file("first.wav", "8A", true);
+    let second = rig.add_file("second.wav", "8A", true);
+    rig.load(0, first).expect("first loads");
+    assert!(pump_paced(&mut rig, |rig| {
+        rig.loader.waveform_progress(0).state == WaveformState::Partial
+    }));
+    let first_attempt = rig.loader.waveform_progress(0).attempt;
+    rig.load(0, second).expect("second loads");
+    let switched = rig.loader.waveform_progress(0);
+    assert_eq!(switched.state, WaveformState::Pending);
+    assert!(rig.loader.waveform(0).is_none());
+    assert!(pump_paced(&mut rig, |rig| {
+        let progress = rig.loader.waveform_progress(0);
+        progress.state == WaveformState::Partial && progress.attempt > first_attempt
+    }));
+    release.store(true, Ordering::SeqCst);
+    assert!(pump_paced(&mut rig, |rig| {
+        rig.loader.waveform_progress(0).state == WaveformState::Complete
+    }));
+    assert_eq!(
+        rig.loader.waveform(0).expect("second full").levels()[0]
+            .points
+            .len(),
+        64
+    );
+}
+
+fn retry_after_complete_waveform(mode: RetryMode) {
+    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_path = cache_dir.path().join("analysis.db");
+    let waveform = RetryWaveform::new(mode);
+    let mut options = memory_options();
+    options.cache_path = cache_path.to_string_lossy().into_owned();
+    options.analyzers = Some(registry_with(Some(waveform.clone())));
+    let mut rig = LoaderRig::with_options(options);
+    let id = rig.add_file("retry.wav", "8A", true);
+    let hash = rig.loader_hash(id);
+    let cache = om_analysis::SqliteResultCache::open(&cache_path.to_string_lossy()).unwrap();
+    assert!(om_analysis::ResultCache::store(
+        &cache,
+        &hash,
+        "waveform",
+        1,
+        &legacy_waveform_json(),
+    ));
+
+    rig.load(0, id).expect("loads with legacy silhouette");
+    assert_eq!(
+        rig.loader.waveform_progress(0).state,
+        WaveformState::Complete
+    );
+    assert_eq!(has_spectrum(&rig, 0), Some(false), "legacy silhouette");
+    assert_eq!(rig.loader.track_info(0).bpm, 0.0);
+    assert!(rig.engine.deck_control(0).grid().is_none());
+
+    // The first job fails or is cancelled; the legacy waveform stays complete and analysis is
+    // still pending a successful result.
+    if matches!(mode, RetryMode::Cancel) {
+        assert!(pump_paced(&mut rig, |_| waveform
+            .started
+            .load(Ordering::SeqCst)));
+        rig.services.prep_queue_mut().cancel(id);
+    }
+    let target = match mode {
+        RetryMode::Fail => PrepStatus::Failed,
+        RetryMode::Cancel => PrepStatus::Cancelled,
+    };
+    assert!(wait_until(Duration::from_secs(8), DEFAULT_POLL, || {
+        rig.services.pump();
+        rig.loader.pump(&rig.engine, &rig.services);
+        rig.services.prep_queue().list().unwrap()[0].status == target
+    }));
+    rig.services.pump();
+    rig.loader.pump(&rig.engine, &rig.services);
+    assert_eq!(
+        rig.loader.waveform_progress(0).state,
+        WaveformState::Complete,
+        "the legacy complete waveform survives the failed attempt"
+    );
+    assert_eq!(has_spectrum(&rig, 0), Some(false));
+    assert_eq!(rig.loader.track_info(0).bpm, 0.0);
+    assert!(rig.engine.deck_control(0).grid().is_none());
+
+    // Retrying re-arms the deck; Done must refresh metadata, grid and the replacement waveform.
+    rig.services.prep_queue_mut().enqueue(id, true).unwrap();
+    assert!(pump_paced(&mut rig, |rig| {
+        rig.loader.waveform_progress(0).state == WaveformState::Complete
+            && has_spectrum(rig, 0) == Some(true)
+            && (rig.loader.track_info(0).bpm - 128.0).abs() < 1e-9
+    }));
+    assert_eq!(
+        rig.loader.waveform(0).expect("replacement").levels()[0]
+            .points
+            .len(),
+        64
+    );
+    assert_eq!(rig.loader.track_info(0).camelot, "8A");
+    assert_eq!(rig.loader.track_info(0).key, "Am");
+    let grid = rig.engine.deck_control(0).grid().expect("grid landed");
+    assert!((grid.bpm() - 128.0).abs() < 1e-9);
+    assert_eq!(waveform.attempts.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn loading_a_track_mid_analysis_turns_on_its_partial_waveform_stream() {
+    let mid = Arc::new(MidWaveform::default());
+    let mut options = memory_options();
+    options.analyzers = Some(registry_with(Some(mid.clone())));
+    let mut rig = LoaderRig::with_options(options);
+    let id = rig.add_file("mid.wav", "8A", true);
+
+    rig.services.prep_queue_mut().enqueue(id, true).unwrap();
+    assert!(wait_until(Duration::from_secs(8), DEFAULT_POLL, || {
+        rig.services.pump();
+        mid.started.load(Ordering::SeqCst)
+    }));
+    assert!(!rig.services.prep_queue().is_watched(id));
+    let running = rig
+        .services
+        .prep_queue()
+        .running_job(id)
+        .expect("in flight");
+    assert!(
+        running.partial_waveform().is_none(),
+        "a background job starts without partials"
+    );
+
+    rig.load(0, id).expect("loads mid-analysis");
+    assert!(rig.services.prep_queue().is_watched(id));
+    assert!(pump_paced(&mut rig, |rig| {
+        rig.loader.waveform_progress(0).state == WaveformState::Partial
+            && rig.loader.waveform(0).is_some()
+    }));
+    assert_eq!(rig.loader.waveform(0).unwrap().levels()[0].points.len(), 16);
+
+    mid.release.store(true, Ordering::SeqCst);
+    assert!(pump_paced(&mut rig, |rig| {
+        rig.loader.waveform_progress(0).state == WaveformState::Complete
+            && rig
+                .loader
+                .waveform(0)
+                .is_some_and(|w| w.levels()[0].points.len() == 64)
+    }));
+    assert!((rig.loader.track_info(0).bpm - 128.0).abs() < 1e-9);
+    assert!(rig.engine.deck_control(0).grid().is_some());
+}
+
+#[test]
+fn retrying_after_a_failure_refreshes_metadata_grid_and_replacement_waveform() {
+    retry_after_complete_waveform(RetryMode::Fail);
+}
+
+#[test]
+fn retrying_after_a_cancellation_refreshes_metadata_grid_and_replacement_waveform() {
+    retry_after_complete_waveform(RetryMode::Cancel);
+}
+
+#[test]
+fn cancelling_analysis_clears_the_prefix_and_keeps_it_from_coming_back() {
+    let (paced, _started, release) = PacedWaveform::new();
+    let mut options = memory_options();
+    options.analyzers = Some(registry_with(Some(paced)));
+    let mut rig = LoaderRig::with_options(options);
+    let id = rig.add_file("paced.wav", "8A", true);
+    rig.load(0, id).expect("loads");
+    assert!(pump_paced(&mut rig, |rig| {
+        rig.loader.waveform_progress(0).state == WaveformState::Partial
+    }));
+    rig.services.prep_queue_mut().cancel(id);
+    rig.services.pump();
+    rig.loader.pump(&rig.engine, &rig.services);
+    let cancelled = rig.loader.waveform_progress(0);
+    assert_eq!(cancelled.state, WaveformState::Failed);
+    assert_eq!(cancelled.coverage, 0.0);
+    assert!(rig.loader.waveform(0).is_none());
+    release.store(true, Ordering::SeqCst);
+    assert!(wait_until(Duration::from_secs(8), DEFAULT_POLL, || {
+        rig.services.pump();
+        rig.loader.pump(&rig.engine, &rig.services);
+        rig.services.prep_queue().list().unwrap()[0].status == PrepStatus::Cancelled
+    }));
+    rig.services.pump();
+    rig.loader.pump(&rig.engine, &rig.services);
+    assert_eq!(rig.loader.waveform_progress(0).state, WaveformState::Failed);
+    assert!(rig.loader.waveform(0).is_none());
 }

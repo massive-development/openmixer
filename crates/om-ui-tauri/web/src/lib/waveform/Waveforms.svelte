@@ -17,11 +17,20 @@
     type StripInk,
     type ZoomPlan,
   } from '../ipc';
+  import { hotcueTint } from '../deck/pads';
+  import { readableInk } from '../contrast';
   import { PeakSync } from '../peaks';
   import type { DeckFrame, Snapshot } from '../packet';
   import { WaveGl, laneInk, type LaneInk, type LanePaint, type PeakTexture } from './gl';
   import { ticker } from '../ticker';
   import { laneKey } from './lanekeys';
+  import {
+    coveredFraction,
+    effectiveProgress,
+    keepsPeaksWhileFetching,
+    showsPendingRemainder,
+    uploadedCoverage,
+  } from './progress';
   import { Scrub } from './scrub';
   import { SectionLayer } from './sectionLayer';
   import { LaneSliders } from './sliders.svelte';
@@ -36,6 +45,7 @@
     firstLabelledBar,
     frameToX,
     laneRect,
+    markerInLane,
     nearestZoomStep,
     pickLevel,
     sameZoomPlan,
@@ -62,7 +72,12 @@
     peaks: PeakTexture | null;
     /** The level layout of the uploaded peaks, which may be older than `info` for a moment. */
     levels: PeakLevel[];
+    /** Metadata of each requested peaks generation, so a late answer unpacks with its own layout. */
+    peakMeta: Map<number, { levels: PeakLevel[]; numSamples: number }>;
     sync: PeakSync;
+    /** Identity of the track and analysis attempt the lane's peaks belong to. */
+    sourceKey: string;
+    sourceAttempt: number;
     ink: LaneInk | null;
     dto: StripInk | null;
     request: number;
@@ -81,6 +96,9 @@
     flags: HTMLElement[];
     flagX: Float64Array;
     flagOn: Uint8Array;
+    mainCue: HTMLElement | undefined;
+    mainCueX: number;
+    mainCueOn: boolean;
     /** Visible cue-flag rows, reserved above section labels (Tauri draws one row today). */
     flagRows: number;
     /** Structure bands, start edges and labels with their element bindings and layout cache. */
@@ -93,6 +111,13 @@
   const BAR_SLOTS = Array.from({ length: 64 }, (_, j) => j);
   // Hot cues 1..8, as `deck_info` lists them.
   const CUE_SLOTS = Array.from({ length: 8 }, (_, j) => j);
+  // Width of the main cue's top tab, read from the theme's density scale (CSS px).
+  let mainCueReach = 0;
+
+  function measureMainCueReach(): void {
+    const px = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--om-density-space-4'));
+    if (Number.isFinite(px) && px > 0) mainCueReach = px;
+  }
 
   let { snapshot, fpsCap = 60, sliders = new LaneSliders() }: Props = $props();
 
@@ -114,6 +139,7 @@
       : `Scrolling waveforms of ${boxes.map((_, i) => deckName(i)).join(' and ')}, top to bottom, zoom ${zoomLabel(zoomPlan, zoomStep)}`,
   );
   let inks: (StripInk | null)[] = $state.raw([]);
+  let infos: (DeckInfo | null)[] = $state.raw([]);
 
   let wgl: WaveGl | null = null;
   let latest: Snapshot | null = null;
@@ -152,7 +178,10 @@
       info: null,
       peaks: null,
       levels: [],
+      peakMeta: new Map(),
       sync: new PeakSync(),
+      sourceKey: '',
+      sourceAttempt: -1,
       ink: null,
       dto: null,
       request: 0,
@@ -170,6 +199,9 @@
       flags: [],
       flagX: new Float64Array(CUE_SLOTS.length).fill(NaN),
       flagOn: new Uint8Array(CUE_SLOTS.length),
+      mainCue: undefined,
+      mainCueX: NaN,
+      mainCueOn: false,
       flagRows: 0,
       sectionLayer: new SectionLayer(),
       sectionLayout: {
@@ -195,6 +227,7 @@
     for (let i = first; i < count; i++) lanes[i] = newLane(i);
     positions = new Float64Array(count);
     inks = lanes.map((lane) => lane.dto);
+    infos = lanes.map((lane) => lane.info);
     sectionLists = lanes.map(() => []);
     sliders.values = lanes.map((_, i) => sliders.values[i] ?? { seconds: 0, total: 0 });
     for (let i = first; i < count; i++) {
@@ -212,16 +245,46 @@
     try {
       const info = await deckInfo(deck);
       if (request !== lane.request || lanes[deck] !== lane) return;
+      const previous = lane.info;
       lane.info = info;
+      infos = lanes.map((lane) => lane.info);
       // Never clear the section element arrays: Svelte reuses index-keyed DOM nodes on a count-
       // preserving refresh and bind:this does not run again, which would leave the arrays empty.
       lane.sectionLayer.setSections(info.sections);
       sectionLists = lanes.map((l) => l.info?.sections ?? []);
       refreshZoomPlan();
       dirty = true;
-      const fetch = lane.sync.onInfo(info.peaksGeneration, info.levels.length > 0);
-      // A different waveform (or none) now: the old track's peaks are not shown under it.
-      if (lane.sync.showsOlder() || info.levels.length === 0) setPeaks(lane, null, []);
+      const progress = effectiveProgress(info.waveformProgress);
+      const previousProgress = effectiveProgress(previous?.waveformProgress);
+      const key = info.trackId !== null ? `id:${info.trackId}` : `title:${info.title}`;
+      const sameTrack = lane.sourceKey === key;
+      const sameSource = sameTrack && lane.sourceAttempt === (progress?.attempt ?? 0);
+      lane.sourceKey = key;
+      lane.sourceAttempt = progress?.attempt ?? 0;
+      const hasLevels = info.levels.length > 0;
+      // Keep the previous prefix on screen while the next prefix (or the full completion) is
+      // fetched, so a filling waveform does not blink to an empty placeholder every update.
+      const growing =
+        lane.peaks !== null &&
+        hasLevels &&
+        keepsPeaksWhileFetching(
+          sameTrack,
+          sameSource,
+          previousProgress?.state,
+          progress?.state,
+          true,
+        );
+      lane.peakMeta.set(info.peaksGeneration, {
+        levels: info.levels,
+        numSamples: info.numSamples,
+      });
+      if (lane.peakMeta.size > 32) {
+        const oldest = lane.peakMeta.keys().next().value;
+        if (oldest !== undefined) lane.peakMeta.delete(oldest);
+      }
+      const fetch = lane.sync.onInfo(info.peaksGeneration, hasLevels);
+      // A different track or waveform (or none) now: the old track's peaks are not shown under it.
+      if ((lane.sync.showsOlder() && !growing) || !hasLevels) setPeaks(lane, null, []);
       if (fetch) void loadPeaks(deck, lane, info.peaksGeneration);
     } catch (error) {
       console.error(`openmixer: deck ${deck} info`, error);
@@ -229,15 +292,25 @@
   }
 
   async function loadPeaks(deck: number, lane: Lane, requested: number): Promise<void> {
+    let next: number | null = null;
     try {
       const peaks = await deckPeaks(deck);
-      if (lanes[deck] !== lane || !lane.sync.onPeaks(requested, peaks.generation)) return;
-      const levels = lane.info?.levels ?? [];
-      setPeaks(lane, wgl && levels.length > 0 ? wgl.upload(levels, peaks.bytes) : null, levels);
+      if (lanes[deck] !== lane) return;
+      if (lane.sync.onPeaks(requested, peaks.generation)) {
+        const meta = lane.peakMeta.get(peaks.generation) ??
+          lane.peakMeta.get(requested) ?? {
+            levels: lane.info?.levels ?? [],
+            numSamples: lane.info?.numSamples ?? 0,
+          };
+        setPeaks(lane, wgl && meta.levels.length > 0 ? wgl.upload(meta.levels, peaks.bytes) : null, meta.levels);
+      }
     } catch (error) {
       lane.sync.onFailed(requested);
       console.error(`openmixer: deck ${deck} peaks`, error);
+    } finally {
+      if (lanes[deck] === lane) next = lane.sync.takeNext();
     }
+    if (next !== null) void loadPeaks(deck, lane, next);
   }
 
   function setPeaks(lane: Lane, peaks: PeakTexture | null, levels: PeakLevel[]): void {
@@ -284,6 +357,7 @@
   }
 
   async function loadInk(deck: number): Promise<void> {
+    measureMainCueReach();
     try {
       const dto = await stripInk(deck);
       const lane = lanes[deck];
@@ -368,6 +442,7 @@
     wgl.draw(paint);
     placeBars(lane, deck);
     placeFlags(lane);
+    placeMainCue(lane);
     placeSections(lane, i);
   }
 
@@ -430,7 +505,11 @@
     p.scale = Math.max(1, Math.round(scale));
     p.fill = fill;
     p.minHalfPx = minHalfPx;
+    const progress = effectiveProgress(lane.info?.waveformProgress);
+    p.coverage = coveredFraction(progress);
     fillLevel(p, lane);
+    p.coverage = uploadedCoverage(p.coverage, lane.levels, lane.peaks !== null, lane.info?.numSamples ?? 0);
+    p.placeholder = showsPendingRemainder(progress, p.coverage, lane.peaks !== null);
     fillGrid(p, lane, deck);
     return p;
   }
@@ -458,8 +537,8 @@
   function blankPaint(ink: LaneInk): LanePaint {
     return {
       originY: 0, width: 0, height: 0, centre: 0, spp: 0, length: 0, peaks: null, level: -1,
-      count: 0, spPoint: 0, beatLen: 0, firstBeat: 0, beatLines: false, scale: 1, ink, fill: 1,
-      minHalfPx: 0,
+      count: 0, spPoint: 0, coverage: 1, placeholder: false, beatLen: 0, firstBeat: 0,
+      beatLines: false, scale: 1, ink, fill: 1, minHalfPx: 0,
     };
   }
 
@@ -490,7 +569,7 @@
     for (let j = 0; j < lane.flags.length; j++) {
       const cue = cues[j] ?? null;
       const x = cue === null || lane.spp <= 0 ? NaN : frameToX(cue, lane.shown, lane.spp, devWidth) / scale;
-      const on = x + width >= 0 && x <= cssWidth;
+      const on = markerInLane(x, width, cssWidth);
       show(lane.flags[j], lane.flagOn, j, on);
       if (on) {
         place(lane.flags[j], lane.flagX, j, x, null, 0);
@@ -525,6 +604,24 @@
     layout.barNumberInsetPx = dto.barNumberInset;
     layout.minLabelWidthPx = dto.sectionLabelMinWidthPx;
     lane.sectionLayer.place(layout);
+  }
+
+  // The main cue shows as a full-height line with a top tab, or not at all when unset or offscreen.
+  function placeMainCue(lane: Lane): void {
+    const el = lane.mainCue;
+    if (!el) return;
+    const cue = lane.info?.mainCue ?? null;
+    const x = cue === null || lane.spp <= 0 ? NaN : frameToX(cue, lane.shown, lane.spp, devWidth) / scale;
+    const width = mainCueReach || lane.dto?.cueFlagWidth || 0;
+    const on = markerInLane(x, width, cssWidth);
+    if (lane.mainCueOn !== on) {
+      lane.mainCueOn = on;
+      el.style.display = on ? 'block' : '';
+    }
+    if (on && lane.mainCueX !== x) {
+      lane.mainCueX = x;
+      el.style.transform = `translate3d(${x}px,0,0)`;
+    }
   }
 
   function show(el: HTMLElement | undefined, shown: Uint8Array, j: number, on: boolean): void {
@@ -581,6 +678,7 @@
   }
 
   onMount(() => {
+    measureMainCueReach();
     wgl = WaveGl.create(canvas);
     const observer = new ResizeObserver(([entry]) => {
       cssWidth = entry.contentRect.width;
@@ -635,7 +733,7 @@
     {#if i > 0}
       <div class="separator" style:top="{box.top}px" style:transform="translateY(-100%)"></div>
     {/if}
-    <!-- Bar numbers, cue flags and the deck letter repeat what the pads and headers already say. -->
+    <!-- Bar numbers, cue flags, the main cue and the deck letter repeat what the pads and headers say. -->
     <div
       class="lane"
       class:focused={sliders.focused === i}
@@ -676,16 +774,22 @@
         ></span>
       {/each}
       {#each CUE_SLOTS as j (j)}
+        {@const colour = hotcueTint(infos[i]?.hotcueMeta?.[j]?.colour, inks[i]?.cues[j])}
+        {@const ink = readableInk(colour, inks[i]?.textPrimary, inks[i]?.onAccent)}
         <div class="flag" bind:this={lanes[i].flags[j]}>
           <div class="guide" style:background={inks[i]?.cueGuide} style:opacity={inks[i]?.cueGuideAlpha}></div>
           <span
             class="tab num"
-            style:background={inks[i]?.cues[j]}
+            style:background={colour}
+            style:color={ink}
             style:width={inks[i] ? `${inks[i]?.cueFlagWidth}px` : null}
             style:height={inks[i] ? `${inks[i]?.cueFlagHeight}px` : null}>{j + 1}</span
           >
         </div>
       {/each}
+      <div class="main-cue" bind:this={lanes[i].mainCue} style:background={inks[i]?.mainCue}>
+        <div class="main-cue-cap" style:background={inks[i]?.mainCue}></div>
+      </div>
       <span class="letter"><DeckTag deck={i} /></span>
     </div>
   {/each}
@@ -791,6 +895,25 @@
     left: 0;
     width: var(--om-cue-marker-width);
     height: 100%;
+  }
+
+  .main-cue {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--om-playhead-width);
+    height: 100%;
+    display: none;
+  }
+
+  .main-cue-cap {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--om-density-space-4);
+    height: var(--om-density-space-2);
+    border-top-right-radius: var(--om-control-radius);
+    border-bottom-right-radius: var(--om-control-radius);
   }
 
   .tab {

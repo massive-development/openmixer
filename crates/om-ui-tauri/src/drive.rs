@@ -136,6 +136,7 @@ pub struct DeckState {
     pub loop_start: i64,
     pub loop_end: i64,
     pub hotcues: Vec<Option<i64>>,
+    pub main_cue: Option<i64>,
     pub bpm: Option<f64>,
 }
 
@@ -186,6 +187,7 @@ fn deck_state(deck: &DeckSnapshot, bpm: Option<f64>) -> DeckState {
         loop_start: deck.loop_start,
         loop_end: deck.loop_end,
         hotcues: deck.hotcues.to_vec(),
+        main_cue: deck.main_cue,
         bpm,
     }
 }
@@ -332,6 +334,7 @@ mod tests {
         deck.loop_start = 100;
         deck.loop_end = 200;
         deck.hotcues[2] = Some(48_000);
+        deck.main_cue = Some(4_000);
         snapshot.mixer.channels[1].eq = [-3.0, 0.0, 6.0];
         snapshot.mixer.crossfader = 0.25;
         snapshot
@@ -354,6 +357,7 @@ mod tests {
             "loop_start",
             "loop_end",
             "hotcues",
+            "main_cue",
             "bpm",
         ] {
             assert!(deck.get(field).is_some(), "deck field {field}");
@@ -361,6 +365,7 @@ mod tests {
         assert_eq!(deck["playing"], json!(true));
         assert_eq!(deck["hotcues"][2], json!(48_000));
         assert_eq!(deck["hotcues"][0], serde_json::Value::Null);
+        assert_eq!(deck["main_cue"], json!(4_000));
         assert_eq!(deck["bpm"], json!(124.0));
         assert_eq!(value["decks"][1]["bpm"], serde_json::Value::Null);
         assert_eq!(value["channels"][1]["eq"], json!([-3.0, 0.0, 6.0]));

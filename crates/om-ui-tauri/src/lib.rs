@@ -41,7 +41,8 @@ pub use commands::RunConfig;
 pub use control_loop::CONTROL_THREAD;
 pub use controls::{control_dtos, ControlDto};
 pub use deck_info::{
-    DeckInfo, PeakLevelDto, SectionHintDto, ZoomLevelDto, ZoomPlanDto, PEAKS_HEADER_LEN,
+    DeckInfo, HotcueMetaDto, PeakLevelDto, SectionHintDto, WaveformProgressDto, WaveformStateDto,
+    ZoomLevelDto, ZoomPlanDto, PEAKS_HEADER_LEN,
 };
 pub use decks::{DeckChanged, DeckLibrary, LibrarySetup, LoadFailed};
 pub use devices::{
@@ -98,7 +99,7 @@ use std::thread::JoinHandle;
 use stream_slot::StreamSlot;
 use tauri::{App, Emitter, Manager};
 
-/// The event the front end hears when a deck's track, waveform or hot cues change.
+/// The event the front end hears when a deck's track, waveform or cues change.
 pub const DECK_CHANGED_EVENT: &str = "deck-changed";
 /// Event the control thread emits when a load the front end asked for did not happen.
 pub const LOAD_FAILED_EVENT: &str = "load-failed";
@@ -386,6 +387,7 @@ impl Shared {
             notifier,
             artwork: Arc::clone(&self.artwork),
             artwork_runtime: None,
+            cue_meta: crate::decks::CueMetaCache::default(),
         };
         let handle = app.handle().clone();
         let emit = move |change: DeckChanged| {

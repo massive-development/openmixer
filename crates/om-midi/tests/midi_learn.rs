@@ -253,6 +253,10 @@ fn defaults_follow_the_target_id() {
         LearnType::Button
     );
     assert_eq!(
+        LearnRequest::for_target("deck.0.cue").learn_type,
+        LearnType::Button
+    );
+    assert_eq!(
         LearnRequest::for_target("mixer.ch0.fader").learn_type,
         LearnType::Auto
     );

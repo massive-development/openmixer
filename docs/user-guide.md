@@ -118,7 +118,7 @@ The window has two decks (A and B), a mixer, waveform lanes, an optional sampler
 - The tempo fader spans 0.92 to 1.08 (default 1.0) and does not reset on double-click. Read-outs show BPM, Pitch and Elapsed.
 - **Cues** tab: eight hot-cue pads. Click an empty pad to set it at the playhead or a set pad to jump to it; Shift-click, Alt-click, Ctrl-click or Delete/Backspace on a focused pad clears it. Loop sizes run from 1/4, 1/2, 1, 2, 4, 8, 16 to 32 beats (on narrow deck columns they wrap into two rows); clicking a lit size ends its loop.
 - **Stems** tab: see [Stems](#stems).
-- Transport: **Cue** (stops the deck and returns to the start; there is no main-cue point in the engine yet), **Play/Pause**, and **Sync**. Double-clicking knobs and most faders restores their default; Shift drags knobs finely.
+- Transport: **Cue** (stopped, it sets the deck's main cue at the playhead; playing, it jumps back to that cue, or the start when none is set, and pauses; the cue is saved with the library track), **Play/Pause**, and **Sync**. Double-clicking knobs and most faders restores their default; Shift drags knobs finely.
 
 ### Mixer
 

@@ -8,6 +8,7 @@ import {
   fallbackZoomPlan,
   firstLabelledBar,
   frameToX,
+  markerInLane,
   laneRect,
   nearestZoomStep,
   pickLevel,
@@ -200,4 +201,13 @@ test('laneRect splits the height evenly with separators between lanes', () => {
   expect(laneRect(0, 1, 120, 1)).toEqual({ top: 0, height: 120 });
   expect(laneRect(0, 2, 1, 1)).toEqual({ top: 0, height: 0 });
   expect(laneRect(0, 0, 100, 1)).toEqual({ top: 0, height: 0 });
+});
+
+test('a marker is visible while any part of its line or tab reaches the lane', () => {
+  expect(markerInLane(-13, 13, 800)).toBe(true);
+  expect(markerInLane(-13.01, 13, 800)).toBe(false);
+  expect(markerInLane(400, 13, 800)).toBe(true);
+  expect(markerInLane(800, 13, 800)).toBe(true);
+  expect(markerInLane(800.01, 13, 800)).toBe(false);
+  expect(markerInLane(NaN, 13, 800)).toBe(false);
 });

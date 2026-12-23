@@ -4,7 +4,10 @@
 //! pool marks the job done (progress 1.0) or cancelled when the runner returns.
 
 use crate::job::JobOutput;
-use crate::{AnalysisContext, Analyzer, AnalyzerRegistry, AudioClip, ClipSource, ResultCache};
+use crate::{
+    AnalysisContext, Analyzer, AnalyzerRegistry, AudioClip, ClipSource, PartialGate,
+    PartialWaveform, ResultCache,
+};
 use om_core::jobs::JobCtx;
 use std::sync::Arc;
 
@@ -15,6 +18,8 @@ const LOAD_END: f32 = 0.2;
 struct Run<'a> {
     ctx: &'a JobCtx,
     out: &'a JobOutput,
+    /// Whether this job's partial waveform is watched (a loaded deck), so it may publish prefixes.
+    gate: &'a PartialGate,
 }
 
 impl Run<'_> {
@@ -39,9 +44,13 @@ impl Run<'_> {
     }
 }
 
-/// Maps a step's 0..1 progress into its slice of the job's progress.
+/// Maps a step's 0..1 progress into its slice of the job's progress and tags waveform snapshots
+/// with the job's attempt.
 struct StepContext<'a> {
     ctx: &'a JobCtx,
+    out: &'a JobOutput,
+    analyzer_id: &'a str,
+    gate: &'a PartialGate,
     base: f32,
     span: f32,
 }
@@ -55,10 +64,32 @@ impl AnalysisContext for StepContext<'_> {
         self.ctx
             .set_progress(self.base + self.span * fraction.clamp(0.0, 1.0));
     }
+
+    fn publish_waveform(&self, mut partial: PartialWaveform) {
+        if self.analyzer_id != "waveform" || !self.gate.is_enabled() {
+            return;
+        }
+        partial.attempt = self.out.attempt();
+        self.out.publish_partial(partial);
+    }
+
+    fn wants_waveform(&self) -> bool {
+        self.analyzer_id == "waveform" && self.gate.is_enabled()
+    }
+}
+
+/// Drops the job's partial waveform when the run ends, including by panic or cancellation.
+struct ClearPartial<'a>(&'a JobOutput);
+
+impl Drop for ClearPartial<'_> {
+    fn drop(&mut self) {
+        self.0.clear_partial();
+    }
 }
 
 /// Runs `analyzer_ids` against `source`, writing into `out`. Results already in `cache` are reused;
-/// new results are stored there. Listeners are the caller's business.
+/// new results are stored there. Listeners are the caller's business. Background jobs do not publish
+/// partial waveforms; use [`run_analysis_job_watched`] for a track a deck is showing.
 pub fn run_analysis_job(
     ctx: &JobCtx,
     out: &JobOutput,
@@ -67,7 +98,36 @@ pub fn run_analysis_job(
     registry: &AnalyzerRegistry,
     cache: Option<&dyn ResultCache>,
 ) {
-    let run = Run { ctx, out };
+    let gate = PartialGate::disabled();
+    run_analysis_job_with(ctx, out, source, analyzer_ids, registry, cache, &gate);
+}
+
+/// Like [`run_analysis_job`], with a shared gate controlling partial waveform publication.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_analysis_job_watched(
+    ctx: &JobCtx,
+    out: &JobOutput,
+    source: &mut dyn ClipSource,
+    analyzer_ids: &[String],
+    registry: &AnalyzerRegistry,
+    cache: Option<&dyn ResultCache>,
+    gate: &PartialGate,
+) {
+    run_analysis_job_with(ctx, out, source, analyzer_ids, registry, cache, gate);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_analysis_job_with(
+    ctx: &JobCtx,
+    out: &JobOutput,
+    source: &mut dyn ClipSource,
+    analyzer_ids: &[String],
+    registry: &AnalyzerRegistry,
+    cache: Option<&dyn ResultCache>,
+    gate: &PartialGate,
+) {
+    let _clear = ClearPartial(out);
+    let run = Run { ctx, out, gate };
     match resolve(analyzer_ids, registry) {
         Ok(analyzers) => process(&run, source, &analyzers, cache),
         Err(missing) => run.fail(format!("unknown analyzer: {missing}")),
@@ -131,6 +191,9 @@ fn analyse_missing(
 ) {
     let load_step = StepContext {
         ctx: run.ctx,
+        out: run.out,
+        analyzer_id: "",
+        gate: run.gate,
         base: HASH_END,
         span: LOAD_END - HASH_END,
     };
@@ -157,6 +220,9 @@ fn run_analyzers(
     for (index, analyzer) in analyzers.iter().enumerate() {
         let step = StepContext {
             ctx: run.ctx,
+            out: run.out,
+            analyzer_id: analyzer.id(),
+            gate: run.gate,
             base: LOAD_END + span * index as f32,
             span,
         };

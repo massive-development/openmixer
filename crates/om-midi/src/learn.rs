@@ -99,8 +99,10 @@ impl LearnRequest {
             ],
         ) {
             r.learn_type = LearnType::Toggle;
-        } else if ends_with_any(id, &[".pfl", ".clear", ".loop.exit", ".loop.reloop"])
-            || id.contains(".hotcue")
+        } else if ends_with_any(
+            id,
+            &[".pfl", ".clear", ".loop.exit", ".loop.reloop", ".cue"],
+        ) || id.contains(".hotcue")
             || id.contains(".loop.quantized.")
         {
             r.learn_type = LearnType::Button;
