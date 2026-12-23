@@ -6,6 +6,7 @@
 //! hub is not `Send`, so it lives on this thread alone; nothing here runs on the audio thread or
 //! waits on a plugin.
 
+use crate::artwork::{ArtworkChanged, ArtworkRuntime, ArtworkStore};
 use crate::decks::{DeckChanged, Decks, LibrarySetup, LoadFailed, PublishedDeck};
 use crate::drive::{drive_state, write_json_atomic};
 use crate::header::{TickSetup, Ticker};
@@ -41,6 +42,9 @@ pub(crate) struct ControlLoop {
     pub(crate) drive_state: Option<PathBuf>,
     /// The sampler and stems the front end drives; reported through `instrument`.
     pub(crate) instruments: Arc<Instruments>,
+    /// Cover-art views shared with the commands; the worker is built with the library.
+    pub(crate) artwork: Arc<ArtworkStore>,
+    pub(crate) artwork_runtime: Option<ArtworkRuntime>,
 }
 
 impl ControlLoop {
@@ -51,10 +55,11 @@ impl ControlLoop {
         emit: impl Fn(DeckChanged) + Send + 'static,
         failed: impl Fn(LoadFailed) + Send + 'static,
         instrument: impl Fn(InstrumentEvent) + Send + 'static,
+        artwork_changed: impl Fn(ArtworkChanged) + Send + 'static,
     ) -> std::io::Result<JoinHandle<()>> {
         std::thread::Builder::new()
             .name(CONTROL_THREAD.into())
-            .spawn(move || self.run(emit, failed, instrument))
+            .spawn(move || self.run(emit, failed, instrument, artwork_changed))
     }
 
     fn run(
@@ -62,6 +67,7 @@ impl ControlLoop {
         emit: impl Fn(DeckChanged),
         failed: impl Fn(LoadFailed),
         instrument: impl Fn(InstrumentEvent),
+        artwork_changed: impl Fn(ArtworkChanged),
     ) {
         let mut reported = Reported::default();
         let mut panel = self.attach_library(&emit);
@@ -77,6 +83,7 @@ impl ControlLoop {
             let (failures, changes) = self.step(panel.as_mut(), ticker.as_mut(), now);
             failures.into_iter().for_each(&failed);
             changes.into_iter().for_each(&emit);
+            self.pump_artwork().into_iter().for_each(&artwork_changed);
             let events = self.instruments.tick(panel.as_mut(), &mut reported);
             events.into_iter().for_each(&instrument);
             if ticks.is_multiple_of(STATE_EVERY) {
@@ -145,12 +152,25 @@ impl ControlLoop {
         }
     }
 
+    // Forwards the queued cover requests to the worker and publishes what it finished.
+    fn pump_artwork(&self) -> Vec<ArtworkChanged> {
+        self.artwork_runtime
+            .as_ref()
+            .map(ArtworkRuntime::pump)
+            .unwrap_or_default()
+    }
+
     // The hub is built here because it cannot move between threads; the decks the loader already
     // holds are reported at once.
     fn attach_library(&mut self, emit: &impl Fn(DeckChanged)) -> Option<LibraryPanel> {
         let library = self.setup.take().and_then(|setup| setup())?;
         let hub = LibraryHub::from_parts(library.services, library.loader);
         hub.borrow_mut().stem_host = library.stems;
+        let db_path = hub.borrow().services.db_path().to_owned();
+        self.artwork_runtime = Some(crate::artwork::runtime_for_library(
+            &db_path,
+            Arc::clone(&self.artwork),
+        ));
         let panel = LibraryPanel::new(hub, Arc::clone(&self.engine));
         let changes = self
             .decks
@@ -185,6 +205,8 @@ mod tests {
             stop: Arc::new(AtomicBool::new(false)),
             drive_state: None,
             instruments: Arc::new(Instruments::new(None, Vec::new())),
+            artwork: Arc::default(),
+            artwork_runtime: None,
         }
     }
 
@@ -199,7 +221,7 @@ mod tests {
             let name = std::thread::current().name().map(str::to_owned);
             sink.lock().unwrap().push((c, name));
         };
-        let handle = control.spawn(emit, |_| {}, |_| {}).unwrap();
+        let handle = control.spawn(emit, |_| {}, |_| {}, |_| {}).unwrap();
         engine.deck(0).set_hotcue(0, 1_000);
         let emitted = || !seen.lock().unwrap().is_empty();
         assert!(wait_until(
@@ -229,7 +251,7 @@ mod tests {
         let mut control = control(&engine, None);
         control.drive_state = Some(path.clone());
         let stop = Arc::clone(&control.stop);
-        let handle = control.spawn(|_| {}, |_| {}, |_| {}).unwrap();
+        let handle = control.spawn(|_| {}, |_| {}, |_| {}, |_| {}).unwrap();
         let written = || {
             std::fs::read(&path)
                 .is_ok_and(|b| serde_json::from_slice::<serde_json::Value>(&b).is_ok())
@@ -276,7 +298,7 @@ mod tests {
             })
         }));
         let stop = Arc::clone(&control.stop);
-        let handle = control.spawn(|_| {}, |_| {}, |_| {}).unwrap();
+        let handle = control.spawn(|_| {}, |_| {}, |_| {}, |_| {}).unwrap();
         let stepped = || steps.lock().unwrap().len() >= 3;
         assert!(wait_until(
             Duration::from_secs(5),
@@ -301,7 +323,7 @@ mod tests {
         });
         let control = control(&engine, Some(setup));
         let stop = Arc::clone(&control.stop);
-        let handle = control.spawn(|_| {}, |_| {}, |_| {}).unwrap();
+        let handle = control.spawn(|_| {}, |_| {}, |_| {}, |_| {}).unwrap();
         assert!(wait_until(
             Duration::from_secs(5),
             Duration::from_millis(2),
@@ -343,7 +365,7 @@ mod tests {
         let engine = Arc::new(DjEngine::new(2).0);
         let control = control(&engine, Some(two_tracks()));
         let (stop, queue) = (Arc::clone(&control.stop), Arc::clone(&control.library));
-        let handle = control.spawn(|_| {}, |_| {}, |_| {}).unwrap();
+        let handle = control.spawn(|_| {}, |_| {}, |_| {}, |_| {}).unwrap();
         let first = queue
             .call(|panel| {
                 let name = std::thread::current().name().map(str::to_owned);
@@ -369,7 +391,12 @@ mod tests {
             })
             .unwrap();
         assert_eq!(found.row_count, 1);
-        assert_eq!(found.rows[0].cells[0], "High");
+        let title_at = found
+            .columns
+            .iter()
+            .position(|c| c.title == "Title")
+            .expect("title column");
+        assert_eq!(found.rows[0].cells[title_at], "High");
         // Selecting a row shows its analysis, and a window past the end is empty, not an error.
         let picked = queue
             .call(|panel| {
@@ -390,7 +417,7 @@ mod tests {
         let engine = Arc::new(DjEngine::new(2).0);
         let control = control(&engine, None);
         let (stop, queue) = (Arc::clone(&control.stop), Arc::clone(&control.library));
-        let handle = control.spawn(|_| {}, |_| {}, |_| {}).unwrap();
+        let handle = control.spawn(|_| {}, |_| {}, |_| {}, |_| {}).unwrap();
         assert_eq!(queue.call(|_| ()), Err("no library is open".to_owned()));
         stop.store(true, Ordering::Release);
         handle.join().unwrap();
@@ -428,7 +455,7 @@ mod tests {
             Arc::clone(&control.library),
             Arc::clone(&control.decks),
         );
-        let handle = control.spawn(|_| {}, |_| {}, |_| {}).unwrap();
+        let handle = control.spawn(|_| {}, |_| {}, |_| {}, |_| {}).unwrap();
         let id = queue
             .call(|panel| panel.row(0).map(|row| row.track_id))
             .unwrap()

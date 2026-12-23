@@ -16,6 +16,8 @@ use std::sync::Arc;
 #[serde(rename_all = "camelCase")]
 pub struct DeckInfo {
     pub title: String,
+    /// The library track loaded in the deck, for its cover art; null when empty or not from a library.
+    pub track_id: Option<i64>,
     /// The title as GPUI's deck header prints it: the track's, or its empty-deck words.
     pub title_text: String,
     /// The key as GPUI's deck header prints it (its default notation), or `--`.
@@ -129,6 +131,7 @@ fn info_of(view: DeckView, grid: Option<&dyn BeatGrid>, hotcues: Vec<Option<i64>
         key: (!track.key.is_empty()).then_some(track.key),
         first_beat_frame: grid.map(|g| g.frame_at_beat(0.0)),
         title: track.title,
+        track_id: view.track_id,
         title_text: String::new(),
         key_text: String::new(),
         artist: track.artist,
@@ -194,6 +197,7 @@ mod tests {
         DeckView {
             generation: 3,
             peaks_generation: 2,
+            track_id: Some(7),
             track: TrackInfo {
                 title: "Loop".into(),
                 artist: "Gen".into(),
@@ -231,9 +235,13 @@ mod tests {
     #[test]
     fn without_a_grid_the_track_bpm_is_used_and_unknowns_are_none() {
         let info = info_of(view(), None, Vec::new());
+        assert_eq!(info.track_id, Some(7));
         assert_eq!((info.bpm, info.first_beat_frame), (Some(124.0), None));
         let empty = info_of(DeckView::default(), None, Vec::new());
-        assert_eq!((empty.bpm, empty.key, empty.levels.len()), (None, None, 0));
+        assert_eq!(
+            (empty.track_id, empty.bpm, empty.key, empty.levels.len()),
+            (None, None, None, 0)
+        );
         assert!(!empty.spectral);
     }
 
@@ -247,6 +255,7 @@ mod tests {
             "samplesPerPoint",
             "hotcues",
             "peaksGeneration",
+            "trackId",
         ] {
             assert!(json.contains(name), "{name} missing from {json}");
         }
