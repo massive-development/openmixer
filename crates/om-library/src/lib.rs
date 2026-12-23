@@ -20,7 +20,10 @@
 //! A build of SQLite without FTS5 cannot run those triggers, so every insert, update or delete of a
 //! track fails on it. Such a build therefore refuses to open a database that has the triggers
 //! ([`LibraryError::Fts5Required`]), for read-only opens too, rather than failing later on a write.
-//! Use a build with FTS5 (the bundled SQLite has it) for any library a no-FTS5 build might open.
+//! Migration 7 is skipped on a no-FTS5 build, while later migrations that do not need FTS5 still
+//! apply, so a fresh no-FTS5 library has every column and works with LIKE search; opening it again
+//! with an FTS5 build applies the skipped index step. Use a build with FTS5 (the bundled SQLite has
+//! it) for any library a no-FTS5 build might open.
 
 #![forbid(unsafe_code)]
 
@@ -39,6 +42,7 @@ mod error;
 mod file_url;
 mod import_cues;
 mod import_fields;
+mod import_grid;
 mod import_merge;
 mod import_model;
 mod import_source;
@@ -66,6 +70,7 @@ mod search_fields;
 mod search_keys;
 mod search_parser;
 mod search_query;
+mod serato_beatgrid;
 mod serato_crates;
 mod serato_database;
 mod serato_drive;
@@ -80,6 +85,7 @@ mod track_key;
 mod track_record;
 mod track_stems_dao;
 mod traktor_cues;
+mod traktor_grid;
 mod traktor_importer;
 mod traktor_playlists;
 mod virtualdj_importer;
@@ -97,7 +103,8 @@ pub use file_url::file_url_to_path;
 pub use import_cues::{import_cues, ASSUMED_SAMPLE_RATE, FIRST_MEMORY_SLOT};
 pub use import_merge::merge_track_record;
 pub use import_model::{
-    CueKind, ImportReport, ImportedCue, ImportedLibrary, ImportedPlaylist, ImportedTrack,
+    CueKind, ImportReport, ImportedBeatGrid, ImportedBeatMarker, ImportedCue, ImportedLibrary,
+    ImportedPlaylist, ImportedTrack,
 };
 pub use import_source::ImportSource;
 pub use import_writer::ImportWriter;

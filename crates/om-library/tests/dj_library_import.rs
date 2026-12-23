@@ -180,6 +180,14 @@ fn traktor_track_fields() {
         ..TrackRecord::default()
     };
     assert_eq!(data.tracks[0].record, want);
+    assert_eq!(data.tracks[0].record.colour_argb, 0);
+    let grid = data.tracks[0].beat_grid.as_ref().expect("AutoGrid");
+    assert_eq!(grid.beats_per_bar, 4);
+    assert_eq!(grid.markers.len(), 1);
+    assert!((grid.markers[0].start_sec - 0.0965).abs() < 1e-9);
+    assert!((grid.markers[0].bpm - 125.5).abs() < 1e-9);
+    assert_eq!(grid.markers[0].beat_in_bar, Some(1));
+    assert!(data.tracks[1].beat_grid.is_none()); // junk TEMPO and no grid marker
     let paths: Vec<_> = data.tracks.iter().map(|t| t.record.path.clone()).collect();
     assert_eq!(paths[1], native("C:/Music/House/Paper Lanterns.mp3"));
     assert_eq!(paths[2], native("/Volumes/USBSTICK/Sets/stick.flac"));
@@ -231,6 +239,13 @@ fn traktor_import_writes_cues_and_ordered_playlists() {
     assert_eq!(stored_cues(&lib, id), want);
     let roll = (2, 2_646_000, 3_318_525, "Roll".to_owned());
     assert_eq!(stored_loops(&lib, id), vec![roll]);
+    let stored_glass = stored(&lib, GLASS);
+    assert_eq!(stored_glass.colour_argb, 0);
+    let grid = stored_glass.beat_grid.expect("imported grid");
+    assert!(grid.is_manual());
+    assert!((grid.bpm() - 125.5).abs() < 1e-9);
+    assert_eq!(grid.beats_per_bar(), 4);
+    assert!((grid.markers()[0].frame - 0.0965 * 44_100.0).abs() < 0.01);
     let peak = ["Paper Lanterns", "On The Stick", "Glass Harbour"];
     let want = vec![
         ("/Club".to_owned(), vec![]),
@@ -289,10 +304,18 @@ fn virtualdj_track_fields() {
         play_count: 7,
         date_added_ms: 1_583_298_367_000,
         last_played_ms: Some(1_583_384_767_000),
+        colour_argb: 0xffff_0000,
         ..TrackRecord::default()
     };
     assert_eq!(data.tracks[0].record, want);
+    let grid = data.tracks[0].beat_grid.as_ref().expect("beatgrid Poi");
+    assert_eq!(grid.beats_per_bar, 4);
+    assert_eq!(grid.markers.len(), 1);
+    assert!((grid.markers[0].start_sec - 0.05).abs() < 1e-9);
+    assert!((grid.markers[0].bpm - 128.0).abs() < 1e-9);
+    assert_eq!(grid.markers[0].beat_in_bar, Some(1));
     assert!(data.playlists.is_empty());
+    assert!(data.tracks[1].beat_grid.is_none());
 }
 
 #[test]
@@ -343,6 +366,11 @@ fn virtualdj_import_writes_cues_and_loops() {
         (2, 5_292_000, 5_490_450, String::new()),
     ];
     assert_eq!(stored_loops(&lib, id), want);
+    let stored_comet = stored(&lib, COMET);
+    assert_eq!(stored_comet.colour_argb, 0xffff_0000);
+    let grid = stored_comet.beat_grid.expect("imported grid");
+    assert!((grid.bpm() - 128.0).abs() < 1e-9);
+    assert!((grid.markers()[0].frame - 0.05 * 44_100.0).abs() < 0.01);
 }
 
 /// Neither format gives a sample rate, and cues are stored in the file's own frames.
@@ -371,4 +399,86 @@ fn cues_use_the_sample_rate_of_the_audio_file() {
 #[test]
 fn virtualdj_reimport_adds_nothing() {
     assert_reimport_adds_nothing(VIRTUALDJ);
+}
+
+#[test]
+fn virtualdj_grid_falls_back_to_tags_bpm_and_keeps_a_negative_anchor() {
+    let xml = r#"<VirtualDJ_Database Version="8.2">
+      <Song FilePath="/music/a.wav">
+        <Scan Bpm="0"/>
+        <Tags Bpm="0.5"/>
+        <Poi Type="beatgrid" Pos="-0.05"/>
+      </Song>
+    </VirtualDJ_Database>"#;
+    let (data, report) = parse_text(&VirtualDjImporter, xml);
+    assert_eq!(report.errors, 0, "{report:?}");
+    let grid = data.tracks[0].beat_grid.as_ref().expect("grid");
+    assert_eq!(grid.markers.len(), 1);
+    assert!((grid.markers[0].start_sec + 0.05).abs() < 1e-9);
+    assert!((grid.markers[0].bpm - 120.0).abs() < 1e-9);
+}
+
+#[test]
+fn multiple_grid_markers_use_the_audio_files_sample_rate_end_to_end() {
+    let dir = TempDir::new().unwrap();
+    let wav = write_wav(&dir.path().join("a.wav"), 1.0, &Tags::default(), 440.0);
+    let path = wav.to_string_lossy().into_owned();
+
+    let vdj = format!(
+        r#"<VirtualDJ_Database><Song FilePath="{path}">
+          <Scan Bpm="0.5"/>
+          <Poi Type="beatgrid" Pos="-0.05"/>
+          <Poi Type="beatgrid" Pos="1.5" Bpm="90"/>
+        </Song></VirtualDJ_Database>"#
+    );
+    let vdj_path = dir.path().join("database.xml");
+    std::fs::write(&vdj_path, vdj).unwrap();
+    let lib = memory_library();
+    let mut report = ImportReport::default();
+    import_library_file(
+        &lib,
+        &LibraryImporterRegistry::with_defaults(),
+        &vdj_path,
+        &mut report,
+    )
+    .unwrap();
+    let row = stored(&lib, &path);
+    let grid = row.beat_grid.expect("grid");
+    assert_eq!(grid.markers().len(), 2);
+    assert!((grid.markers()[0].frame + 0.05 * RATE as f64).abs() < 0.01);
+    assert!((grid.markers()[1].frame - 1.5 * RATE as f64).abs() < 0.01);
+    assert!((grid.bpm_at_frame(0.0) - 120.0).abs() < 1e-9);
+    assert!((grid.bpm_at_frame(2.0 * RATE as f64) - 90.0).abs() < 1e-9);
+    assert_eq!(row.bpm, Some(120.0));
+
+    let parent = wav.parent().unwrap().to_string_lossy().into_owned();
+    let dir_body = parent.trim_matches('/').replace('/', "/:");
+    let dir_traktor = format!("/:{dir_body}/:");
+    let nml = format!(
+        r#"<NML><COLLECTION><ENTRY TITLE="X">
+          <LOCATION DIR="{dir_traktor}" FILE="a.wav" VOLUME=""></LOCATION>
+          <TEMPO BPM="125"/>
+          <CUE_V2 TYPE="4" START="-100" HOTCUE="-1"/>
+          <CUE_V2 TYPE="4" START="2000" HOTCUE="-1"><GRID BPM="130"/></CUE_V2>
+        </ENTRY></COLLECTION></NML>"#
+    );
+    let nml_path = dir.path().join("collection.nml");
+    std::fs::write(&nml_path, nml).unwrap();
+    let lib = memory_library();
+    let mut report = ImportReport::default();
+    import_library_file(
+        &lib,
+        &LibraryImporterRegistry::with_defaults(),
+        &nml_path,
+        &mut report,
+    )
+    .unwrap();
+    let row = stored(&lib, &path);
+    let grid = row.beat_grid.expect("grid");
+    assert_eq!(grid.markers().len(), 2);
+    assert!((grid.markers()[0].frame + 0.1 * RATE as f64).abs() < 0.01);
+    assert!((grid.markers()[1].frame - 2.0 * RATE as f64).abs() < 0.01);
+    assert!((grid.bpm_at_frame(0.0) - 125.0).abs() < 1e-9);
+    assert!((grid.bpm_at_frame(3.0 * RATE as f64) - 130.0).abs() < 1e-9);
+    assert_eq!(row.bpm, Some(125.0));
 }

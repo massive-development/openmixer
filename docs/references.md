@@ -1,5 +1,7 @@
 # References
 
+- User guide: [docs/user-guide.md](user-guide.md)
+- Packaging and release audit: [docs/packaging.md](packaging.md)
 - Design (historical): `openmixer-workbench/docs/superpowers/specs/2026-10-18-rust-rewrite-design.md`
 - ADR 0004 (Rust with GPUI; the GPUI part is superseded by ADR 0009): `docs/adr/0004-stack-rust-gpui.md`
 - cpal: https://docs.rs/cpal

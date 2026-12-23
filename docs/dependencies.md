@@ -13,8 +13,8 @@
 
 Added for the web front end (ADR 0009, accepted 2026-11-16; `om-ui-tauri`, the `gui-tauri` feature of `openmixer`):
 
-- `tauri` 2 and `tauri-build` 2 (build dependency), with `serde` for the command payloads; Linux needs `libwebkit2gtk-4.1-dev`.
-- Front-end toolchain in `crates/om-ui-tauri/web` (npm, pinned in `package-lock.json`): `@tauri-apps/api` 2.12.4; dev only: `svelte` 5.57.3, `@sveltejs/vite-plugin-svelte` 7.3.1, `vite` 8.3.5, `vitest` 5.0.5, `typescript` 5.9.3, `svelte-check` 4.7.7. Needs Node 22.12 or newer.
+- `tauri` 2 and `tauri-build` 2 (build dependency), with `serde` for the command payloads; `tauri-plugin-dialog` 2.8 with `@tauri-apps/plugin-dialog` 2.8.4 for the system file and folder dialogs; Linux needs `libwebkit2gtk-4.1-dev`.
+- Front-end toolchain in `crates/om-ui-tauri/web` (npm, pinned in `package-lock.json`): `@tauri-apps/api` 2.12.4 and `@tauri-apps/plugin-dialog` 2.8.4; dev only: `@tauri-apps/cli` 2.12.4, `svelte` 5.57.3, `@sveltejs/vite-plugin-svelte` 7.3.1, `vite` 8.3.5, `vitest` 5.0.5, `typescript` 5.9.3, `svelte-check` 4.7.7. Needs Node 22.12 or newer on an even release (22, 24 or 26+); Vite 8 and Vitest 5 refuse 23 and 25.
 - Lucide icons (ISC), five glyphs copied into `web/src/lib/icons/icons.ts` with their licence.
 - `notify-rust` 4.19 (`default-features = false`, feature `z`, so zbus and no system libdbus on Linux) for the Tauri window's OS notifications when a recording stops and when the stem queue empties (`crates/om-ui-tauri/src/notifications.rs`). It replaced the notify-rust that GPUI linked internally; delivery runs on its own worker thread and fails soft when no notification service is reachable.
 - `notify` 9.0.1 (CC0-1.0; `notify-types` MIT/Apache-2.0, `xxhash-rust` BSL-1.0) in `om-library` for OS filesystem events in `watch_folders.rs`, debounced into one scan after a quiet window and falling back to interval polling when a watcher cannot start or fails.

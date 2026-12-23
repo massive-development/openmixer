@@ -6,7 +6,7 @@ use super::*;
 use crate::test_signals::{add_noise, click_track, silence, RATE};
 use crate::{
     make_engine_grid, AnalysedBeatGrid, AnalysisJob, AnalysisService, AnalyzerRegistry,
-    BeatGridModel, JobStatus, MemoryClipSource, NullAnalysisContext,
+    BeatGridModel, JobStatus, MemoryClipSource, NullAnalysisContext, TempoMarker,
 };
 use om_engine::grid::{BeatGrid, FixedTempoGrid};
 use om_engine::quantizer::snap_to_nearest;
@@ -166,6 +166,51 @@ fn constant_grid_maps_beats_and_frames() {
 }
 
 #[test]
+fn imported_markers_build_a_grid_and_reject_bad_order() {
+    let markers = vec![
+        TempoMarker {
+            frame: 1000.0,
+            beat: 1.0,
+            bpm: 120.0,
+        },
+        TempoMarker {
+            frame: 1000.0 + RATE * 60.0 / 120.0 * 3.0,
+            beat: 4.0,
+            bpm: 90.0,
+        },
+    ];
+    let grid = BeatGridModel::from_tempo_markers(RATE, 4, markers.clone(), true).expect("valid");
+    assert!(grid.is_valid() && grid.is_manual());
+    assert_eq!(grid.beats_per_bar(), 4);
+    assert_near(grid.frame_at_beat(0.0), 1000.0 - RATE * 0.5);
+    assert_near(grid.beat_at_frame(1000.0 + RATE), 3.0);
+
+    let mut reversed = markers.clone();
+    reversed.reverse();
+    assert!(BeatGridModel::from_tempo_markers(RATE, 4, reversed, true).is_none());
+    let mut bad_bpm = markers;
+    bad_bpm[1].bpm = 0.0;
+    assert!(BeatGridModel::from_tempo_markers(RATE, 4, bad_bpm, true).is_none());
+    assert!(BeatGridModel::from_tempo_markers(RATE, 4, Vec::new(), true).is_none());
+}
+
+#[test]
+fn bpm_bounds_are_inclusive_at_ten_and_one_thousand() {
+    assert!(BeatGridModel::constant(10.0, RATE, 0.0, 4).is_valid());
+    assert!(BeatGridModel::constant(1000.0, RATE, 0.0, 4).is_valid());
+    assert!(!BeatGridModel::constant(9.999, RATE, 0.0, 4).is_valid());
+    assert!(!BeatGridModel::constant(1000.001, RATE, 0.0, 4).is_valid());
+    let marker = |bpm| TempoMarker {
+        frame: 0.0,
+        beat: 0.0,
+        bpm,
+    };
+    assert!(BeatGridModel::from_tempo_markers(RATE, 4, vec![marker(1000.0)], false).is_some());
+    assert!(BeatGridModel::from_tempo_markers(RATE, 4, vec![marker(1000.001)], false).is_none());
+    assert!(BeatGridModel::from_tempo_markers(RATE, 4, vec![marker(10.0)], false).is_some());
+}
+
+#[test]
 fn manual_corrections() {
     let mut grid = BeatGridModel::constant(120.0, RATE, 0.0, 4);
     grid.shift(441.0);
@@ -258,6 +303,9 @@ fn analysed_grid_drives_sync_and_quantize_through_the_engine() {
         position: 0,
         rate: 1.0,
         playing: true,
+        looping: false,
+        length_frames: 0,
+        reposition_pending: false,
     };
     let rate = sync.step(&[playing, playing])[1].expect("follower syncs to the analysed leader");
     assert!((rate - 128.0 / 120.0).abs() < 0.01, "rate {rate}");

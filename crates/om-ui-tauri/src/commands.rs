@@ -98,6 +98,8 @@ pub struct RunConfig {
     pub fx_open: bool,
     /// Start deck A on its stems tab.
     pub stems_tab: bool,
+    /// Open the settings overlay on this page at start (`--settings[=TAB]`); null keeps it closed.
+    pub settings_tab: Option<String>,
 }
 
 /// The run's smoke, bench and frame-cap settings.
@@ -568,8 +570,8 @@ impl PacketSink for ChannelSink {
 mod tests {
     use super::*;
 
-    fn config(banner: Option<&str>) -> String {
-        let config = RunConfig {
+    fn config_for(settings_tab: Option<&str>, banner: Option<&str>) -> RunConfig {
+        RunConfig {
             smoke: false,
             bench_seconds: None,
             fps_cap: 60,
@@ -579,8 +581,12 @@ mod tests {
             sampler_open: false,
             fx_open: false,
             stems_tab: false,
-        };
-        serde_json::to_string(&config).unwrap()
+            settings_tab: settings_tab.map(str::to_owned),
+        }
+    }
+
+    fn config(banner: Option<&str>) -> String {
+        serde_json::to_string(&config_for(None, banner)).unwrap()
     }
 
     #[test]
@@ -589,5 +595,12 @@ mod tests {
         assert!(config(None).contains("\"banner\":null"));
         assert!(config(None).contains("\"hud\":true"));
         assert!(config(None).contains("\"drive\":false"));
+        assert!(config(None).contains("\"settingsTab\":null"));
+    }
+
+    #[test]
+    fn the_run_config_passes_the_settings_tab_to_the_front_end() {
+        let json = serde_json::to_string(&config_for(Some("midi"), None)).unwrap();
+        assert!(json.contains("\"settingsTab\":\"midi\""), "{json}");
     }
 }

@@ -48,14 +48,14 @@ impl AutomixController {
         let dt = (now - run.last_now).max(0.0);
         let slack = self.cfg.seek_slack_beats;
         let moved = beat - run.last_beat;
-        let expected = dt * run.out_info.bpm * out.rate.abs() / 60.0;
+        let expected = dt * run.out_info.bpm * out.effective_rate.abs() / 60.0;
         if !ended && (moved < -0.5 || moved > expected * 1.5 + slack) {
             return Some(CancelReason::Seek(run.out));
         }
         if let (Some(prev), Some(info)) = (run.last_in_beat, &run.inc_info) {
             if let Some(now_beat) = beat_of(info, &inc).filter(|_| inc.playing) {
                 let moved = now_beat - prev;
-                let expected = dt * info.bpm * inc.rate.abs() / 60.0;
+                let expected = dt * info.bpm * inc.effective_rate.abs() / 60.0;
                 if moved < -0.5 || moved > expected * 1.5 + slack {
                     return Some(CancelReason::Seek(run.inc));
                 }

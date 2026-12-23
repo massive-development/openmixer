@@ -9,6 +9,10 @@ use std::sync::Arc;
 /// Version written to and required from the JSON form.
 const FORMAT_VERSION: f64 = 1.0;
 
+/// Range accepted for a grid tempo, inclusive at both ends. Shared with import validation.
+pub const MIN_GRID_BPM: f64 = 10.0;
+pub const MAX_GRID_BPM: f64 = 1000.0;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TempoMarker {
     pub frame: f64,
@@ -17,7 +21,7 @@ pub struct TempoMarker {
 }
 
 fn valid_bpm(bpm: f64) -> bool {
-    bpm.is_finite() && bpm > 1.0 && bpm < 1000.0
+    bpm.is_finite() && (MIN_GRID_BPM..=MAX_GRID_BPM).contains(&bpm)
 }
 
 /// Value type; not thread-safe in the sense that edits need `&mut`. Copy it, or hand an
@@ -62,6 +66,36 @@ impl BeatGridModel {
 
     pub fn is_valid(&self) -> bool {
         !self.markers.is_empty() && self.sample_rate > 0.0
+    }
+
+    /// Grid from already validated tempo markers, in time and beat order. `manual` marks it as
+    /// kept across re-analysis (true for an imported grid). `None` when a marker or the rate is
+    /// unusable or the order is wrong.
+    pub fn from_tempo_markers(
+        sample_rate: f64,
+        beats_per_bar: i32,
+        markers: Vec<TempoMarker>,
+        manual: bool,
+    ) -> Option<Self> {
+        if sample_rate <= 0.0 || markers.is_empty() {
+            return None;
+        }
+        for (i, m) in markers.iter().enumerate() {
+            if !valid_bpm(m.bpm) || !m.frame.is_finite() || !m.beat.is_finite() {
+                return None;
+            }
+            if let Some(prev) = i.checked_sub(1).map(|p| markers[p]) {
+                if m.frame <= prev.frame || m.beat <= prev.beat {
+                    return None;
+                }
+            }
+        }
+        Some(Self {
+            markers,
+            sample_rate,
+            beats_per_bar: beats_per_bar.max(1),
+            manual,
+        })
     }
 
     pub fn is_manual(&self) -> bool {

@@ -2,7 +2,7 @@
 
 This is the short, ordered version of the alpha gate in issue #128. Run it on a native Linux install with a real sound card and headphones or monitors, on the installed package or `cargo run --release -p openmixer`. Tick a box only after you saw or heard it. Write what you saw next to any failure and open an issue per failure. The longer checklist for optional features is [hardware-checklist.md](hardware-checklist.md).
 
-The Tauri window is the only window (the GPUI window was removed). It has the decks, mixer and meters, Load by dialog or drop, the library browser, the Automix bar and the Record button, the stems and sampler, and the settings pages, including the headphone cue output (Audio), Library (watch folders, scanning and DJ-library import), MIDI and Mapping. The loudness meter is in the top bar but has not yet been compared with another meter.
+The Tauri window is the only window (the GPUI window was removed). It has the decks, mixer, FX strip and meters, Load by dialog or drop, the library browser with cover art and DJ-library import, offline and live stems, sampler, Automix bar and Record button, loudness meter and latency readout, media keys/now-playing, system notifications, and the settings pages (Audio, Appearance, Library, Sync, Automix, Recording, MIDI, Mapping, Plugins, Stems). The loudness meter is in the top bar but has not yet been compared with another meter.
 
 Use scratch data so your own files stay untouched:
 
@@ -19,7 +19,7 @@ Have two or three real tracks of different tempo and key ready (WAV, FLAC or MP3
 - [ ] `openmixer --version` prints the version you expect.
 - [ ] `openmixer --headless --smoke` exits 0.
 - [ ] The window opens with no "mock device" banner. If the banner shows, note the message: the output did not open (#135).
-- [ ] The window opens at 1600 x 780 and fits a 1080p display without clipping.
+- [ ] The window opens at 1600 x 960 and fits a 1080p display without clipping.
 
 ## 2. Two decks to a real device (#135, #128)
 
@@ -33,8 +33,9 @@ Have two or three real tracks of different tempo and key ready (WAV, FLAC or MP3
 
 - [ ] Crossfader and channel faders move the right deck; the meters follow.
 - [ ] EQ low, mid and high kill their bands; filter sweeps cleanly, no zipper noise.
-- [ ] Pitch fader changes speed; key-lock on keeps the pitch steady.
+- [ ] Pitch fader changes speed; key-lock on keeps the pitch steady and keeps the displayed position and sync aligned across loops, seeks and rate changes.
 - [ ] Sync two tracks: beats stay locked for a full minute. Nudge and listen for flams.
+- [ ] On Settings → Sync, try Beat, Bar, Phrase and Tempo-only modes; phrase mode steers within the bar (one-step re-alignment is still #313).
 - [ ] Hot cues and loops: set, trigger, and loop wrap are seamless.
 - [ ] Waveform scrolls smoothly (no stutter) with both decks playing.
 
@@ -47,14 +48,16 @@ Have two or three real tracks of different tempo and key ready (WAV, FLAC or MP3
 - [ ] Quit and restart: nothing crashes, the window state is sane.
 - [ ] Unplug the output device while playing, then plug it in again. Note what happens (the app must not crash).
 
-## 6. Stems, Automix, sampler, recording (all four are in the Tauri window) (#131, #132, #147, #148)
+## 6. Stems, Automix, sampler, recording and FX (all four are in the Tauri window) (#131, #132, #147, #148)
 
-Stems are in each deck's Stems tab and the sampler is in the drawer; Automix and recording are in the top bar. The htdemucs model downloads from Settings, Stems. Needs `cargo run --release -p openmixer --features onnx` and the htdemucs model.
+Stems are in each deck's Stems tab and the sampler is in the drawer; Automix, recording and the FX button are in the top bar. The htdemucs model downloads from Settings, Stems. Needs `cargo run --release -p openmixer --features onnx` and the htdemucs model.
 
 - [ ] Stems: separate one real track; listen for seams and clicks, mute and solo each stem.
-- [ ] Automix: one transition on real decks, listen for phase, EQ and bass swap.
+- [ ] Live stems: with live stems on, load a decoded track and check the countdown/Live chip and pad changes queued while pending; listen for the change from fallback to separated audio (not yet listened to).
+- [ ] Automix: one transition on real decks, listen for phase, EQ and bass swap; check it starts on a bar.
 - [ ] Sampler: 8 pads, latency and clicks, loop latch and gate.
 - [ ] Recording: record 30 s of a mix, open the file, check level and no glitches.
+- [ ] FX: open the FX strip, try units and mix/parameter/tempo controls, and check gate/flanger/phaser cycles lock to the beat grid.
 
 ## 7. Headphone cue and MIDI (#135, #146)
 
@@ -67,7 +70,8 @@ Stems are in each deck's Stems tab and the sampler is in the drawer; Automix and
 - [ ] Add, change and remove cover art in a watched folder; confirm the deck header and library thumbnail refresh after the scan settles (deleted art shows the placeholder).
 - [ ] Leave a watch folder open, drop in a new audio file without pressing **Scan now**, and confirm it appears after a short quiet debounce; sustained writes scan once they stop.
 - [ ] Change scan-on-start and the interval, restart with the scratch preferences, and confirm the saved values persist.
-- [ ] Import a DJ-library export with both the file and folder pickers; check progress, imported tracks/playlists/cues, and the bounded problems report for invalid entries.
+- [ ] Import a DJ-library export with both the file and folder pickers (including Serato's `_Serato_` folder or Engine DJ's `Engine Library` folder); check progress, imported tracks/playlists/cues, and the bounded problems report for invalid entries.
+- [ ] Check cover art in the deck headers and the library Art column; missing covers show the placeholder, and a changed cover stays cached until restart (#153 known gap).
 - [ ] Start a rescan of a large watch folder and begin an import while it is still running; confirm the import waits for the scan.
 - [ ] During the merge, request another rescan; confirm it runs after the import finishes.
 

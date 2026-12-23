@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, test } from 'vitest';
 import { decodeSnapshot, firstSnapshot, packetLen, PACKET_MAGIC, tryDecode, type Snapshot, type StartStream } from './packet';
 
-const golden = readFileSync(new URL('../../../../../fixtures/ui-bridge/snapshot-v2.bin', import.meta.url));
+const golden = readFileSync(new URL('../../../../../fixtures/ui-bridge/snapshot-v3.bin', import.meta.url));
 const buf = golden.buffer.slice(golden.byteOffset, golden.byteOffset + golden.byteLength) as ArrayBuffer;
 
 test('decodes the golden packet', () => {
@@ -12,10 +12,13 @@ test('decodes the golden packet', () => {
     position: 441000,
     length: 11025000,
     rate: 1.02,
+    effectiveRate: 1.12,
     fileRate: 44100,
     loaded: true,
     playing: true,
     looping: true,
+    sync: true,
+    syncState: 3,
     loopStart: 440000,
     loopEnd: 450000,
   });
@@ -31,9 +34,9 @@ test('decodes the golden packet', () => {
   expect(s.receivedAt).toBe(1000);
 });
 
-test('the golden packet is 216 bytes and starts with the little-endian magic', () => {
-  expect(packetLen(2, 2)).toBe(216);
-  expect(buf.byteLength).toBe(216);
+test('the golden packet is 232 bytes and starts with the little-endian magic', () => {
+  expect(packetLen(2, 2)).toBe(232);
+  expect(buf.byteLength).toBe(232);
   expect(new Uint8Array(buf).slice(0, 4)).toEqual(new Uint8Array([0x31, 0x53, 0x4d, 0x4f]));
   expect(new DataView(buf).getUint32(0, true)).toBe(PACKET_MAGIC);
 });
@@ -45,8 +48,8 @@ test('rejects a bad magic and a short buffer', () => {
   expect(() => decodeSnapshot(buf.slice(0, 20), 0)).toThrow('bad packet');
 });
 
-test('rejects a wrong version, including the loop-less version 1', () => {
-  for (const version of [1, 3]) {
+test('rejects a wrong version, including the loop-less version 1 and packet version 2', () => {
+  for (const version of [1, 2, 4]) {
     const bad = buf.slice(0);
     new DataView(bad).setUint16(4, version, true);
     expect(() => decodeSnapshot(bad, 0)).toThrow('bad packet');
@@ -54,7 +57,7 @@ test('rejects a wrong version, including the loop-less version 1', () => {
 });
 
 test('rejects a buffer shorter than its own deck and channel counts imply', () => {
-  expect(() => decodeSnapshot(buf.slice(0, 215), 0)).toThrow('bad packet');
+  expect(() => decodeSnapshot(buf.slice(0, 231), 0)).toThrow('bad packet');
   const more = buf.slice(0);
   new Uint8Array(more)[6] = 3;
   expect(() => decodeSnapshot(more, 0)).toThrow('bad packet');
