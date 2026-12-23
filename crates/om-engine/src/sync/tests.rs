@@ -1007,7 +1007,92 @@ fn realign_stays_in_an_active_loop_and_refuses_a_loop_race() {
     };
     let target = action.realign_to_frame.expect("state asked for a jump");
     assert!(follower.set_loop(beat_loop));
-    assert!(!follower.realign_at(target));
+    let revision = follower.control_revision();
+    assert!(!follower.realign_at(target, revision));
     assert_eq!(follower.reposition_count(), requested);
     assert!(follower.is_looping(), "the loop is not exited");
+}
+
+fn phrase_pair_for_realign(path: &Path) -> (Sync, Deck, Deck) {
+    let follower = loaded_deck(path).0;
+    let leader = Deck::new(1 << 12).0;
+    leader.play();
+    follower.play();
+    let sync = Sync::new(2);
+    sync.watch(0, leader.touches());
+    sync.watch(1, follower.touches());
+    sync.set_grid(0, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
+    sync.set_grid(1, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
+    sync.set_phrase(
+        0,
+        Some(PhraseGrid {
+            first_beat: 0.0,
+            beats: 16,
+        }),
+    );
+    sync.set_phrase(
+        1,
+        Some(PhraseGrid {
+            first_beat: 4.0,
+            beats: 16,
+        }),
+    );
+    sync.set_leader(Some(0));
+    sync.set_enabled(1, true);
+    sync.set_mode(SyncMode::Phrase);
+    (sync, leader, follower)
+}
+
+#[test]
+fn a_user_seek_between_plan_and_apply_is_not_overwritten() {
+    let (_dir, path) = real_track();
+    let (sync, leader, follower) = phrase_pair_for_realign(&path);
+    let pairs = [Some(&leader), Some(&follower)];
+    let (states, revisions) = sync.collect_states(&pairs);
+    let actions = sync.plan(&states);
+    let DeckAction::Follow(action) = actions[1] else {
+        panic!("expected the follower to act");
+    };
+    let target = action.realign_to_frame.expect("plan asks for a jump");
+    let revision = revisions[1].expect("follower revision");
+    let requested = follower.reposition_count();
+    follower.seek(1234);
+    let sought = follower.reposition_count();
+    assert_eq!(sought, requested + 1);
+    assert!(
+        !follower.realign_at(target, revision),
+        "a stale sync revision cannot claim a reposition after the user seek"
+    );
+    assert_eq!(follower.pending_target(), 1234);
+    sync.apply_actions(&pairs, &revisions, actions);
+    assert_eq!(
+        follower.reposition_count(),
+        sought,
+        "stale sync realignment does not issue a second reposition"
+    );
+    assert_eq!(
+        follower.pending_target(),
+        1234,
+        "the user seek target is kept"
+    );
+}
+
+#[test]
+fn a_load_between_plan_and_apply_is_not_overwritten() {
+    let (_dir, path) = real_track();
+    let (sync, leader, follower) = phrase_pair_for_realign(&path);
+    let pairs = [Some(&leader), Some(&follower)];
+    let (states, revisions) = sync.collect_states(&pairs);
+    let actions = sync.plan(&states);
+    let requested = follower.reposition_count();
+    follower.load(&path).expect("reload");
+    let loaded = follower.reposition_count();
+    assert_eq!(loaded, requested + 1);
+    sync.apply_actions(&pairs, &revisions, actions);
+    assert_eq!(
+        follower.reposition_count(),
+        loaded,
+        "stale sync realignment does not overwrite the load reposition"
+    );
+    assert_eq!(follower.pending_target(), 0, "the load target is kept");
 }

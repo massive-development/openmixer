@@ -230,47 +230,77 @@ impl Sync {
         (0..decks.len()).map(|d| st.plan(decks, d)).collect()
     }
 
-    /// Convenience for real decks (same order as the grids). `None` entries are skipped.
-    ///
-    /// Followers get a temporary rate correction; a released deck returns to its tempo fader.
-    /// A playhead alignment moves the deck without counting as a user move and never exits a loop.
-    pub fn apply(&self, decks: &[Option<&Deck>]) {
-        let states: Vec<SyncDeckState> = decks
-            .iter()
-            .map(|d| match d {
-                Some(d) => SyncDeckState {
-                    position: d.position_frames(),
-                    rate: d.effective_rate(),
-                    playing: d.is_playing(),
-                    looping: d.is_looping(),
-                    length_frames: d.length_frames(),
-                    reposition_pending: d.reposition_pending(),
-                },
-                None => SyncDeckState::default(),
-            })
-            .collect();
-        let actions = self.plan(&states);
-        for (action, deck) in actions.into_iter().zip(decks) {
+    fn collect_states(&self, decks: &[Option<&Deck>]) -> (Vec<SyncDeckState>, Vec<Option<u64>>) {
+        let mut states = Vec::with_capacity(decks.len());
+        let mut revisions = Vec::with_capacity(decks.len());
+        for deck in decks {
+            match deck {
+                Some(deck) => {
+                    revisions.push(Some(deck.control_revision()));
+                    states.push(SyncDeckState {
+                        position: deck.position_frames(),
+                        rate: deck.effective_rate(),
+                        playing: deck.is_playing(),
+                        looping: deck.is_looping(),
+                        length_frames: deck.length_frames(),
+                        reposition_pending: deck.reposition_pending(),
+                    });
+                }
+                None => {
+                    revisions.push(None);
+                    states.push(SyncDeckState::default());
+                }
+            }
+        }
+        (states, revisions)
+    }
+
+    fn apply_actions(
+        &self,
+        decks: &[Option<&Deck>],
+        revisions: &[Option<u64>],
+        actions: Vec<DeckAction>,
+    ) {
+        for ((action, deck), revision) in actions.into_iter().zip(decks).zip(revisions) {
             let Some(deck) = deck else {
                 continue;
             };
             match action {
                 DeckAction::Follow(action) => {
+                    let Some(revision) = *revision else {
+                        continue;
+                    };
                     let fader = deck.rate();
                     let correction = if fader.is_finite() && fader > 1e-9 {
                         action.rate / fader
                     } else {
                         1.0
                     };
-                    deck.set_rate_correction(correction);
+                    // A user move between the snapshot and here changed the revision; leave the
+                    // deck alone until the next control tick sees its touches.
+                    if !deck.apply_sync_rate(correction, revision) {
+                        continue;
+                    }
                     if let Some(frame) = action.realign_to_frame {
-                        deck.realign_at(frame);
+                        deck.realign_at(frame, revision);
                     }
                 }
                 DeckAction::Release => deck.set_rate_correction(1.0),
                 DeckAction::Hold => {}
             }
         }
+    }
+
+    /// Convenience for real decks (same order as the grids). `None` entries are skipped.
+    ///
+    /// Followers get a temporary rate correction; a released deck returns to its tempo fader.
+    /// A playhead alignment moves the deck without counting as a user move and never exits a loop.
+    /// A control move between the snapshot and the apply makes the stale action skip, so a user
+    /// seek or load is never overwritten.
+    pub fn apply(&self, decks: &[Option<&Deck>]) {
+        let (states, revisions) = self.collect_states(decks);
+        let actions = self.plan(&states);
+        self.apply_actions(decks, &revisions, actions);
     }
 
     /// What `follower` should do with the decks as they are; `None` when it cannot sync. Reads

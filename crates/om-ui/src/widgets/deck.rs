@@ -112,7 +112,8 @@ impl TrackHeader {
         base * self.binding.state().effective_rate
     }
 
-    /// Labels for the current state. Elapsed and remaining come from the file's sample rate.
+    /// Labels for the current state. Elapsed comes from the file's sample rate; remaining is
+    /// counted at the rate the deck sounds at (`effective_rate`, including sync correction).
     pub fn text(&self) -> HeaderText {
         let deck = self.binding.state();
         let file_rate = deck.file_sample_rate;
@@ -124,6 +125,12 @@ impl TrackHeader {
         } else {
             (0.0, 0.0)
         };
+        let speed = if deck.effective_rate.is_finite() && deck.effective_rate > 0.0 {
+            deck.effective_rate
+        } else {
+            1.0
+        };
+        let remaining = (length - position) / speed;
         let loop_frame = LoopFrame::from_state(&deck, self.binding.control().grid().as_deref());
         let loop_label = (deck.looping && loop_frame.length_beats > 0.0)
             .then(|| deck_header::loop_label(loop_frame.length_beats));
@@ -139,11 +146,11 @@ impl TrackHeader {
             bpm: format_bpm(self.effective_bpm()),
             elapsed: format_time(position, false),
             remaining: if length > 0.0 {
-                format_time(length - position, true)
+                format_time(remaining, true)
             } else {
                 "--".to_owned()
             },
-            remaining_warn: deck_header::remaining_warning(length - position, length),
+            remaining_warn: deck_header::remaining_warning(remaining, length),
             sync: deck.sync,
             master: deck.sync_master,
             loop_label,
