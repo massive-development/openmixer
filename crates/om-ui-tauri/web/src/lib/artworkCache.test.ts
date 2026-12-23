@@ -4,7 +4,7 @@ import { ARTWORK_HEADER_LEN } from './artwork';
 vi.mock('./ipc', () => ({ artwork: vi.fn(), onArtworkChanged: vi.fn() }));
 
 const { artwork, onArtworkChanged } = await import('./ipc');
-const { ArtworkCache } = await import('./artwork.svelte');
+const { ArtworkCache } = await import('./artworkCache.svelte');
 
 interface Deferred {
   promise: Promise<ArrayBuffer>;

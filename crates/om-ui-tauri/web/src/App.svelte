@@ -10,7 +10,7 @@
   import LoudnessMeter from './lib/header/LoudnessMeter.svelte';
   import RecordButton from './lib/header/RecordButton.svelte';
   import { DeckData } from './lib/decks.svelte';
-  import { artworks } from './lib/artwork.svelte';
+  import { artworks } from './lib/artworkCache.svelte';
   import { Instruments } from './lib/instruments.svelte';
   import FxStrip from './lib/fx/FxStrip.svelte';
   import { unitsOn } from './lib/fx/fx';

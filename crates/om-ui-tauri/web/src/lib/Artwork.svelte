@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { artworks } from './artwork.svelte';
+  import { artworks } from './artworkCache.svelte';
 
   interface Props {
     /** The library track whose cover to show; null for an empty deck or no track yet. */
