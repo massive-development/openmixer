@@ -82,6 +82,13 @@ impl Rig {
 
     /// Starts the import and stops where it may write but cannot: another connection has the lock.
     fn import_stuck_in_its_merge(&mut self) -> WriteLock {
+        // Let the initial track's analysis settle first. The prep queue writes its own status, so
+        // holding the test lock while it is pending makes the owner pump wait on that lock.
+        assert!(self
+            .services
+            .prep_queue_mut()
+            .pump_until_idle(Duration::from_secs(5)));
+        self.services.pump();
         let xml = self.collection();
         self.services.start_import(xml).expect("import starts");
         assert_eq!(*self.services.import_status(), ImportStatus::Reading);

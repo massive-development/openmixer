@@ -73,6 +73,12 @@ pub enum ImportError {
     /// The document parsed but is not an iTunes property list.
     #[error("Not an iTunes property list")]
     Plist,
+    /// A known format in a version, or with a layout, that the importer does not know.
+    #[error("Unsupported library version: {what}")]
+    Unsupported { what: String },
+    /// A library kept in SQLite cannot be opened or read.
+    #[error("Cannot read the library database: {0}")]
+    Database(#[from] rusqlite::Error),
     /// No registered importer recognises the document root.
     #[error("Unrecognised library format: {file}")]
     Unrecognised { file: String },
