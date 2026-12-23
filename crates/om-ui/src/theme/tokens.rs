@@ -121,6 +121,8 @@ pub struct ThemeTokens {
     pub cue: Colour,
     /// The main cue marker on the waveform and overview.
     pub main_cue: Colour,
+    /// Vocal-activity overlay on the waveform and overview.
+    pub vocal_region: Colour,
     /// Loop chrome.
     pub loop_mark: Colour,
     /// Sync engaged.
@@ -317,6 +319,7 @@ impl ThemeTokens {
             playhead: Colour::from_argb(0xFFEF_5A3F),
             cue: Colour::from_argb(0xFFEC_E8DF),
             main_cue: Colour::from_argb(0xFFFF_9C78),
+            vocal_region: Colour::from_argb(0xFFB6_9CFF),
             loop_mark: Colour::from_argb(0xFF9D_978B),
             sync_on: Colour::from_argb(0xFFEC_E8DF),
             warning: Colour::from_argb(0xFFEC_E8DF),

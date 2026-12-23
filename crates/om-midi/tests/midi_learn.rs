@@ -235,6 +235,21 @@ fn cancel_disarms_and_lets_messages_through() {
 }
 
 #[test]
+fn sampler_pad_settings_learn_with_their_ranges() {
+    let f = fixture();
+    let mode = f.learn(LearnRequest::for_target("sampler.pad2.mode"), "B0 30 7F");
+    assert_eq!(mode.target, "sampler.pad2.mode");
+    assert_eq!((mode.min, mode.max), (0.0, 2.0));
+    f.replay(&["B0 30 00", "B0 30 7F"]);
+    assert_near(f.t.last("sampler.pad2.mode"), 2.0);
+
+    let volume = LearnRequest::for_target("sampler.pad2.volume");
+    assert_eq!((volume.min, volume.max, volume.initial), (0.0, 1.5, 1.0));
+    let pitch = LearnRequest::for_target("sampler.pad2.pitch");
+    assert_eq!((pitch.min, pitch.max), (-12.0, 12.0));
+}
+
+#[test]
 fn defaults_follow_the_target_id() {
     assert_eq!(
         LearnRequest::for_target("deck.0.play").learn_type,
@@ -264,6 +279,14 @@ fn defaults_follow_the_target_id() {
     assert_eq!(eq.min, -48.0);
     assert_eq!(eq.max, 6.0);
     assert_eq!(LearnRequest::for_target("mixer.master").max, 2.0);
+    let volume = LearnRequest::for_target("sampler.pad3.volume");
+    assert_eq!((volume.min, volume.max, volume.initial), (0.0, 1.5, 1.0));
+    let pitch = LearnRequest::for_target("sampler.pad3.pitch");
+    assert_eq!((pitch.min, pitch.max, pitch.initial), (-12.0, 12.0, 0.0));
+    let mode = LearnRequest::for_target("sampler.pad3.mode");
+    assert_eq!((mode.min, mode.max), (0.0, 2.0));
+    let trigger = LearnRequest::for_target("sampler.pad3.trigger");
+    assert_eq!((trigger.min, trigger.max), (0.0, 1.0));
 }
 
 #[test]

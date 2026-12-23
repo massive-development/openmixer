@@ -381,7 +381,7 @@ fn density_sets_hold_the_design_metrics_in_every_built_in_theme() {
 
 #[test]
 fn every_built_in_theme_sets_every_colour_and_faceplate_key() {
-    const COLOURS: [&str; 28] = [
+    const COLOURS: [&str; 29] = [
         "ground",
         "surface",
         "surfaceRaised",
@@ -401,6 +401,7 @@ fn every_built_in_theme_sets_every_colour_and_faceplate_key() {
         "meterHigh",
         "playhead",
         "cue",
+        "vocalRegion",
         "loopMark",
         "syncOn",
         "warning",

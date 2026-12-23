@@ -77,6 +77,16 @@ export interface SectionHint {
   endFrame: number;
 }
 
+/** One vocal-activity region on the track, in source frames. */
+export interface VocalRegionHint {
+  startFrame: number;
+  endFrame: number;
+  /** 0..1 confidence from the analyser. */
+  confidence: number;
+  /** True for a full-mix estimate rather than a separated-stem detection. */
+  fallback: boolean;
+}
+
 /** One zoom step: its span and the words that name it. */
 export interface ZoomLevel {
   seconds: number;
@@ -128,6 +138,8 @@ export interface DeckInfo {
   hotcueMeta: HotcueMeta[];
   /** Structure sections on the track; empty until its structure is known. */
   sections: SectionHint[];
+  /** Vocal-activity regions on the track; empty when none are cached. */
+  vocalRegions: VocalRegionHint[];
   /** The zoom levels for the track, from the shell. */
   zoom: ZoomPlan;
   /** Counts every change to the deck: track, waveform, hot and main cues, stored cue label/colour, structure. */
@@ -204,6 +216,10 @@ export interface StripInk {
   sectionLabelSize: number;
   sectionLabelGap: number;
   sectionLabelMinWidthPx: number;
+  /** Vocal-activity overlay wash and edge, from the theme's vocal-region token. */
+  vocalRegion: string;
+  vocalRegionFillAlpha: number;
+  vocalRegionEdgeAlpha: number;
   barNumberSize: number;
   barNumberInset: number;
   barNumberMinSpacingPx: number;

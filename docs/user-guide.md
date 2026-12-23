@@ -148,7 +148,7 @@ Automix is described under [Automix](#automix). The Record button writes a strea
 
 ## Settings
 
-Open **Settings** in the top bar. The overlay has these pages, in this order: Audio, Appearance, Library, Sync, Automix, Recording, Broadcast, Turntables, Video, MIDI, Mapping, Plugins, Stems. Close with Escape, the Close button or a click on the scrim. Changes are saved to the preferences file and pushed to the running app where the subsystem allows it. The old `--settings=TAB` flag is not wired to this window; use the button.
+Open **Settings** in the top bar. The overlay has these pages, in this order: Audio, Appearance, Library, Sync, Automix, Recording, Broadcast, Turntables, Video, MIDI, Mapping, Plugins, Stems. Close with Escape, the Close button or a click on the scrim. Changes are saved to the preferences file and pushed to the running app where the subsystem allows it. On launch, `--settings[=TAB]` opens the overlay at the named page (for example `--settings=midi`; the Turntables page is `dvs`); the Settings button also works.
 
 ### Audio
 
@@ -196,7 +196,7 @@ Turn on **Mix video clips with decks A and B**, then give each deck a clip: a PN
 
 - **Input devices:** **All inputs** is on by default; turn it off to choose devices individually. The list is polled so a controller plugged in while the page is open appears within about a second. If the MIDI backend failed to start, the page says MIDI is unavailable and points at the terminal.
 - **Controller map:** shows the map file in use; **Load map file…** (JSON), **Load the current map**, **Use the default map**. Default map: `<user config>/OpenMixer/controller_map.json`; learned bindings go to `<user config>/OpenMixer/midi-user-map.json` when no map file is set.
-- **MIDI learn:** pick a target, press **Learn**, then move a control on the controller; a finished learn saves the live map and reports where or why no control arrived. **Cancel learn** stops waiting. Learnable targets cover deck transport/tempo, mixer channel controls, sync, sampler pads and stem controls.
+- **MIDI learn:** pick a target, press **Learn**, then move a control on the controller; a finished learn saves the live map and reports where or why no control arrived. **Cancel learn** stops waiting. Learnable targets cover deck transport/tempo, mixer channel controls, sync, stem controls and every sampler pad's trigger, gate, volume, pitch and mode. Learned sampler pad targets default to useful ranges (volume 0..1.5, pitch -12..12, mode 0..2); MIDI changes to pad settings last for the session, while pad edits in the drawer store them in `sampler.json`.
 
 ### Mapping
 
@@ -260,4 +260,4 @@ The waveform palette names (`low-band`, `colour`, `three-band`, `mono`, `colour-
 - **Platforms.** Linux is first. Windows and macOS packages are built in CI; only a first start has been observed in CI, not hand-verified on those systems. WSL needs `WAYLAND_DISPLAY=`.
 - **Packaging.** No stable release is published yet; packaged artifacts are unsigned unless keys/secrets are configured, macOS is not notarised without credentials, and the app inside the Windows installer is not signed even when the installer is. See [docs/packaging.md](packaging.md).
 - **Unheard features.** Stems and live stems, Automix, recording, sampler playback and varispeed/key-lock have not been judged by ear. Media keys may show next/previous/seek buttons the app ignores. System notifications require a desktop notification service. Plugin own-window support is unverified on a display.
-- **Core gaps.** Headphone cue routing is configurable on the Audio page, but per-channel cue controls are not in the Tauri window. Phrase sync does not phrase-align a playing deck yet. Plugin latency is not compensated. Real stem separation requires `--features onnx` and a downloaded model; CLAP requires `--features clap`; both are off in packages built by `tools/package.sh`. Stem GPU providers are not built in. The `--settings` parser is not wired to the window. The old GPUI-only flags `--demo-automix` and `--demo-record` stage nothing here.
+- **Core gaps.** Headphone cue routing is configurable on the Audio page, but per-channel cue controls are not in the Tauri window. Phrase sync does not phrase-align a playing deck yet. Plugin latency is not compensated. Real stem separation requires `--features onnx` and a downloaded model; CLAP requires `--features clap`; both are off in packages built by `tools/package.sh`. Stem GPU providers are not built in. The old GPUI-only flags `--demo-automix` and `--demo-record` stage nothing here (they run as mock/scratch demo runs).

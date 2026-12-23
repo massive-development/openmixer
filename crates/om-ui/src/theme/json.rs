@@ -284,6 +284,7 @@ colour_keys! {
     "playhead" => playhead;
     "cue" => cue;
     "mainCue" => main_cue;
+    "vocalRegion" => vocal_region;
     "loopMark" => loop_mark;
     "syncOn" => sync_on;
     "warning" => warning;

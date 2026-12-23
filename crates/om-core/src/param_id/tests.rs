@@ -108,6 +108,7 @@ const GOLDEN: &[&str] = &[
     "sampler.pad7.volume",
     "sampler.pad3.gate",
     "sampler.pad1.pitch",
+    "sampler.pad2.mode",
     "sampler.pad2.trigger",
     "sampler.pad4.trigger",
     "sampler.pad5.gate",

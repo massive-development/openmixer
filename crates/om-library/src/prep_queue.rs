@@ -129,6 +129,9 @@ pub struct PrepQueue<L: Borrow<Library>, S: Borrow<AnalysisService>> {
     next_generation: i64,
     /// Track ids currently shown on a deck; only their jobs publish partial waveforms.
     watched: Arc<WatchedTracks>,
+    /// Analyzer subset for a focused refresh queued by a stem completion, keyed by track id. A
+    /// running job finishes first, then the subset runs. Owner thread only.
+    focused: HashMap<i64, Vec<String>>,
 }
 
 impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
@@ -146,6 +149,7 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
             draining: Vec::new(),
             next_generation: 1,
             watched: Arc::new(WatchedTracks::default()),
+            focused: HashMap::new(),
         };
         if let Some(e) = reset {
             queue.error(&e.to_string());
@@ -175,6 +179,39 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
         dao.enqueue(track_id)?;
         if urgent {
             dao.prioritise(track_id)?;
+        }
+        self.notify(track_id);
+        Ok(())
+    }
+
+    /// Queues `track_id` to run only `analyzer_ids` on its next run (a stale vocal-activity refresh
+    /// after a stem job). A job already running finishes first, then the focused run follows.
+    pub fn enqueue_analyzers(
+        &mut self,
+        track_id: i64,
+        analyzer_ids: Vec<String>,
+        urgent: bool,
+    ) -> Result<()> {
+        if analyzer_ids.is_empty() {
+            return Ok(());
+        }
+        self.focused.insert(track_id, analyzer_ids);
+        if self.in_flight.contains_key(&track_id) {
+            return Ok(());
+        }
+        let result = {
+            let dao = self.lib.borrow().prep_queue();
+            dao.enqueue(track_id).and_then(|()| {
+                if urgent {
+                    dao.prioritise(track_id)
+                } else {
+                    Ok(())
+                }
+            })
+        };
+        if let Err(error) = result {
+            self.focused.remove(&track_id);
+            return Err(error);
         }
         self.notify(track_id);
         Ok(())
@@ -335,28 +372,71 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
             _ => return,
         }
         self.in_flight.remove(&finished.track_id);
-        let dao = self.lib.borrow().prep_queue();
+        let pending_focused = self.focused.remove(&finished.track_id);
+        let mut status_error = None;
         match finished.status {
             JobStatus::Done => {
-                if let Err(e) = apply_prep_results(
-                    &self.lib.borrow().tracks(),
-                    finished.track_id,
-                    &finished.results,
-                ) {
-                    return self.fail(finished.track_id, &e.to_string());
-                }
-                if let Err(e) = dao.set_status(finished.track_id, PrepStatus::Done, "") {
-                    self.error(&e.to_string());
+                let apply_error = {
+                    let dao = self.lib.borrow().prep_queue();
+                    match apply_prep_results(
+                        &self.lib.borrow().tracks(),
+                        finished.track_id,
+                        &finished.results,
+                    ) {
+                        Ok(()) => {
+                            status_error = dao
+                                .set_status(finished.track_id, PrepStatus::Done, "")
+                                .err()
+                                .map(|e| e.to_string());
+                            None
+                        }
+                        Err(e) => Some(e.to_string()),
+                    }
+                };
+                if let Some(message) = apply_error {
+                    self.fail(finished.track_id, &message);
+                    self.requeue_focused(finished.track_id, pending_focused);
+                    return;
                 }
             }
             JobStatus::Cancelled => {
-                if let Err(e) = dao.set_status(finished.track_id, PrepStatus::Cancelled, "") {
-                    self.error(&e.to_string());
-                }
+                let dao = self.lib.borrow().prep_queue();
+                status_error = dao
+                    .set_status(finished.track_id, PrepStatus::Cancelled, "")
+                    .err()
+                    .map(|e| e.to_string());
             }
-            _ => return self.fail(finished.track_id, &finished.error),
+            _ => {
+                let message = finished.error;
+                self.fail(finished.track_id, &message);
+                self.requeue_focused(finished.track_id, pending_focused);
+                return;
+            }
+        }
+        if let Some(message) = status_error {
+            self.error(&message);
         }
         self.notify(finished.track_id);
+        self.requeue_focused(finished.track_id, pending_focused);
+    }
+
+    /// Puts a focused refresh back in the queue after the track's previous job finished.
+    fn requeue_focused(&mut self, track_id: i64, analyzer_ids: Option<Vec<String>>) {
+        let Some(analyzer_ids) = analyzer_ids else {
+            return;
+        };
+        self.focused.insert(track_id, analyzer_ids);
+        let result = {
+            let dao = self.lib.borrow().prep_queue();
+            dao.enqueue(track_id)
+                .and_then(|()| dao.prioritise(track_id))
+        };
+        if let Err(error) = result {
+            self.focused.remove(&track_id);
+            self.error(&error.to_string());
+            return;
+        }
+        self.notify(track_id);
     }
 
     fn fail(&mut self, track_id: i64, message: &str) {
@@ -410,9 +490,13 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
                 let listener: Option<PrepListener> = Some(Box::new(move |job: &AnalysisJob| {
                     post(&inbox, id, generation, job)
                 }));
+                let analyzer_ids = self
+                    .focused
+                    .remove(&id)
+                    .unwrap_or_else(|| self.opts.analyzer_ids.clone());
                 let job = self.service.borrow().submit_with_gate(
                     Some(source),
-                    self.opts.analyzer_ids.clone(),
+                    analyzer_ids,
                     listener,
                     gate,
                 );

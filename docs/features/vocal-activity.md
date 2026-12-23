@@ -98,14 +98,47 @@ the fallback is a best effort until stems are prepared.
 - **APIs.** `LibraryServices::vocal_activity_for(track)` returns the decoded result,
   `LibraryServices::analysis_for(track).vocal_activity` includes it for deck loads,
   `LibraryServices::vocal_activity_outdated(track)` says the result is missing or a different
-  valid stem than the one it recorded, and `TrackLoader::vocal_activity(deck)` exposes the loaded
-  deck's regions. The track loader queues a fresh analysis for a missing result (including tracks
-  analysed before this analyser existed) or an outdated stem identity on load, and refreshes the
-  deck's copy when the analysis finishes.
+  valid stem than the one it recorded, `LibraryServices::refresh_vocal_activity(track_id)` queues
+  only the stale `vocal-activity` analyser for that track, and `TrackLoader::vocal_activity(deck)`
+  exposes the loaded deck's regions. The track loader queues a fresh analysis for a missing result
+  (including tracks analysed before this analyser existed) or an outdated stem identity on load,
+  and refreshes the deck's copy when the analysis finishes.
 - **Stems prepared later.** Because the default prep queue runs before stems, a track auto-prepared
-  after its first analysis initially stores the fallback. It upgrades on the next load or manual
-  Analyze action (the staleness check above). Hooking stem-job completion to enqueue that refresh
-  immediately is a small follow-up; today the fallback remains clearly marked until then.
+  after its first analysis initially stores the fallback. When a stem job finishes and caches a
+  vocal stem, the hub calls `refresh_vocal_activity` for that track: an up-to-date result queues
+  nothing, a stale one runs only the `vocal-activity` analyser through the prep queue
+  (`PrepQueue::enqueue_analyzers`, ahead of anything queued), and the usual prep completion event
+  refreshes any loaded deck. Corrupt or misaligned stems still fall back with the attempted stem
+  id, so the refresh converges and does not loop. The next load or manual Analyze path remains as a
+  backstop.
+
+## Consumers
+
+- **Automix.** `openmixer`'s `automix_host.rs` converts `VocalActivityResult` regions to beats on
+  the deck grid and sets `DeckInfo::vocal_regions` (`om_automix::VocalRegion`: start/end beat,
+  confidence, `stem_derived`). The planner checks whether an eligible outgoing region (stem-derived,
+  confidence at least `VOCAL_OVERLAP_MIN_CONFIDENCE = 0.5`) overlaps an eligible incoming region in
+  the transition window, with the incoming cue mapped by sync onto the outgoing beat clock. When
+  both decks have cached stems and both sides overlap, it appends the existing `vocals_out` equal
+  power fade on the outgoing deck across the transition and restores that vocal gain in cleanup
+  (and on stem cancel through the normal stem plan). It never changes a full-mix fallback region
+  into a stem move, leaves low-confidence regions and decks without cached stems unchanged, and
+  keeps the plan deterministic.
+- **Waveform overlay.** `PublishedDeck` and `DeckView` carry the `TrackLoader`'s
+  `VocalActivityResult`, and `DeckInfo::vocal_regions` exposes `VocalRegionDto` (`startFrame`,
+  `endFrame`, confidence, fallback) in source frames for the front end. The theme has a
+  `vocalRegion` colour token (CSS `--om-vocal-region`, `StripInk::vocal_region` and the
+  `StripInkDto` overlay colours/alphas); the Svelte lanes paint clipped bands and start edges
+  behind the section bands and markers, the overview paints them behind cue ticks and the playhead,
+  and fallback regions render dimmer than stem detections. Zoom, cue flags, sections and partial
+  waveforms are untouched.
+- **Automatic cues (deferred).** The repository still has no automatic-cue generator or
+  suggested-cue surface: cues are user-authored `CueDao` rows restored on load into engine hotcues
+  and the main cue, and `StructureResult`'s `mix_in_seconds`/`mix_out_seconds` feed Automix only.
+  Writing suggested cues from vocal entries directly into the user's cue table would overwrite user
+  data without an acceptance UI or a merge rule, so this stays deferred until a suggested-cue model
+  and UI exist. The read APIs (`TrackAnalysis.vocal_activity`, `TrackLoader::vocal_activity`) are
+  ready for it, and fallback confidence must gate any future suggestions as described above.
 
 ## Clean-room note
 
@@ -116,29 +149,6 @@ datasets, model weights or product identifiers were copied or consulted; the env
 share, hysteresis and region constants above are our own and are covered by synthetic tests in
 `crates/om-analysis/src/vocal_activity/tests.rs` and `crates/om-ui/tests/vocal_activity.rs`.
 The 250 Hz..3.5 kHz voice band is a general acoustics choice, not taken from another DJ program.
-
-## Consumers still to wire (follow-ups)
-
-The analyser, cache, registry and read APIs are done. The consumer features named in the issue are
-larger follow-ups:
-
-1. **Automatic cues.** There is no automatic cue generator in the repo yet. A future one can read
-   `TrackAnalysis.vocal_activity` / `TrackLoader::vocal_activity` to place suggested cues outside
-   vocal regions or at vocal entries, with the fallback confidence used to avoid confident
-   suggestions from full-mix guesses.
-2. **Automix.** The planner (`om-automix`) currently knows grids, keys, sections and stems, not
-   vocal regions. The next step is to convert regions to beats in the host (`openmixer`
-   `automix_host.rs`, where sections already convert via the deck grid), carry them in `DeckInfo`,
-   detect overlap between the outgoing mix window and the incoming cued window, and apply the
-   existing `vocals_out` stem fade or shift the start when both sides overlap. Without cached
-   stems the planner should keep its current behaviour (and the fallback regions can inform only
-   cue choice, not a stem move).
-3. **Waveform overlay.** The regions are exposed through the services and loader; the Tauri
-   `PublishedDeck`/`DeckInfo` DTO and the Svelte WebGL lanes do not carry or paint them yet. Wiring
-   needs a serialisable region DTO, a themed overlay colour token (no literal colour) and a
-   screenshot reviewed as a DJ would.
-4. **Immediate refresh after stem separation.** As noted above, requeue vocal-activity (only the
-   stale analyzer) when a stem job finishes, instead of waiting for the next load or Analyze.
 
 ## Verification
 
@@ -156,4 +166,21 @@ larger follow-ups:
 - `crates/om-ui/tests/vocal_activity.rs`: validated `vocals.wav` preferred over the full mix, 48 kHz
   end-to-end, later stem upgrading a fallback, newer separator replacement, malformed/broken rows
   skipped for an older valid row, corrupt stem falling back without requeueing on load, legacy
-  tracks lacking vocal activity analysed on load without looping, and loader refresh on a new stem.
+  tracks lacking vocal activity analysed on load without looping, loader refresh on a new stem, and
+  a finished stem job refreshing stale vocal activity through the hub without a deck load.
+- `crates/om-automix/src/planner/tests.rs`: stem-derived vocal overlap adds the outgoing
+  `vocals_out` fade (with snapshot gain restoration), non-overlapping/absent regions leave the plan
+  alone, fallback/low-confidence/stemless regions never move stems, and BassSwap keeps its bass
+  moves alongside the vocal fade.
+- `crates/openmixer/src/automix_host.rs`: vocal regions convert to beats and keep stem/fallback
+  provenance.
+- `crates/om-library/tests/library_prep_queue.rs`: focused refresh runs only its requested
+  analyser, converges after one run, and follows a job that was already running.
+- `crates/om-ui-tauri/src/strip_ink.rs`, `crates/om-ui/src/waveform/markers.rs`,
+  `crates/om-ui/tests/theme_json.rs`: the `vocalRegion` token resolves through `StripInk`, keeps
+  line contrast on the well on every built-in theme, and the DTO carries it with separate alphas.
+- `crates/om-ui-tauri/src/deck_info.rs`, `crates/om-ui-tauri/src/decks.rs`: vocal region frame
+  conversion and camelCase serialisation, `vocalRegions` in `DeckInfo`, and vocal-activity
+  refreshes bumping a deck's generation without refetching peaks.
+- `crates/om-ui-tauri/web/src/lib/waveform/vocalRegions.test.ts`: overlay band clipping, confidence
+  and fallback opacity, overview percentages, cell reuse and cached style writes.

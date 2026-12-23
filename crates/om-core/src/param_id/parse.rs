@@ -306,6 +306,7 @@ fn parse_sampler(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {
                 "volume" => SamplerParam::Volume,
                 "gate" => SamplerParam::Gate,
                 "pitch" => SamplerParam::Pitch,
+                "mode" => SamplerParam::Mode,
                 _ => return Err(unknown(id)),
             },
         }),

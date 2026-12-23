@@ -2,7 +2,8 @@ use super::*;
 use crate::fixtures::{info, LENGTH_BEATS};
 use crate::plan::{PlanOptions, Route, Style, EQ_KILL_DB};
 use crate::readback::blank_snapshot;
-use om_core::param_id::{ChannelParam, DeckParam, EqBand, FxParam, FxRack, MixerParam};
+use crate::types::VocalRegion;
+use om_core::param_id::{ChannelParam, DeckParam, EqBand, FxParam, FxRack, MixerParam, StemParam};
 use om_core::ParamId;
 use proptest::prelude::*;
 
@@ -653,4 +654,140 @@ fn the_planned_rate_is_the_half_or_double_sync_will_set() {
     let p = plan(&out, &inc, Style::Cut).unwrap();
     assert!((p.tempo_plan.follower_rate - 87.0 / 86.0).abs() < 1e-12);
     assert!(p.tempo_plan.bpm_distance > 1.0, "still judged a wide gap");
+}
+
+fn vocal(start: f64, end: f64, confidence: f32, stem_derived: bool) -> VocalRegion {
+    VocalRegion {
+        start_beat: start,
+        end_beat: end,
+        confidence,
+        stem_derived,
+    }
+}
+
+fn vocal_fades(
+    plan: &TransitionPlan,
+) -> Vec<(om_core::param_id::StemParam, u8, f64, f64, f64, f64)> {
+    plan.stem_plan
+        .as_ref()
+        .into_iter()
+        .flat_map(|s| s.fades())
+        .filter(|f| f.stem == crate::stem_fade::VOCALS && f.param == StemParam::Volume)
+        .map(|f| (f.param, f.deck, f.from, f.to, f.start_beat, f.length_beats))
+        .collect()
+}
+
+#[test]
+fn overlapping_stem_vocal_regions_fade_the_outgoing_vocals() {
+    let (mut out, mut inc) = (info(0, 124.0, "8A", true), info(1, 126.0, "8A", true));
+    // Outgoing sings 400..408; incoming starts cued at 0 with vocals 1..9, so 401..409 in
+    // outgoing beats: they overlap the outgoing vocal region inside the transition window.
+    out.vocal_regions = vec![vocal(400.0, 408.0, 0.9, true)];
+    inc.vocal_regions = vec![vocal(1.0, 9.0, 0.8, true)];
+    let mut snap = blank_snapshot(2);
+    snap.stems[0][usize::from(crate::stem_fade::VOCALS)].gain = 0.7;
+    let opts = PlanOptions {
+        snapshot: Some(&snap),
+        ..PlanOptions::default()
+    };
+    let p = DefaultPlanner
+        .plan(&out, &inc, Style::Crossfade, &opts)
+        .unwrap();
+    let fades = vocal_fades(&p);
+    assert_eq!(fades.len(), 1, "one outgoing vocal fade");
+    let (_, deck, from, to, at, length) = fades[0];
+    assert_eq!((deck, to), (0, 0.0));
+    assert!((from - 0.7).abs() < 1e-6);
+    assert_eq!((at, length), (p.start_beat, p.length_beats));
+    assert!(p.cleanup.iter().any(|(id, v)| *id
+        == ParamId::Stem {
+            deck: 0,
+            stem: crate::stem_fade::VOCALS,
+            p: StemParam::Volume
+        }
+        && (*v - 0.7).abs() < 1e-6));
+    assert_eq!(
+        p,
+        DefaultPlanner
+            .plan(&out, &inc, Style::Crossfade, &opts)
+            .unwrap()
+    );
+}
+
+#[test]
+fn non_overlapping_or_absent_vocal_regions_leave_the_plan_alone() {
+    let (mut out, mut inc) = (info(0, 124.0, "8A", true), info(1, 126.0, "8A", true));
+    out.vocal_regions = vec![vocal(400.0, 408.0, 0.9, true)];
+    // Incoming vocals fall after the outgoing region (and outside the transition window).
+    inc.vocal_regions = vec![vocal(20.0, 28.0, 0.9, true)];
+    let p = plan(&out, &inc, Style::Crossfade).unwrap();
+    assert!(p.stem_plan.is_none());
+    assert!(vocal_fades(&p).is_empty());
+
+    // Regions exist only before the mix-out point; no overlap in the mix window.
+    out.vocal_regions = vec![vocal(100.0, 108.0, 0.9, true)];
+    inc.vocal_regions = vec![vocal(0.0, 8.0, 0.9, true)];
+    let p = plan(&out, &inc, Style::Crossfade).unwrap();
+    assert!(p.stem_plan.is_none());
+
+    // No regions at all: the same plain crossfade as before.
+    out.vocal_regions.clear();
+    inc.vocal_regions.clear();
+    let p = plan(&out, &inc, Style::Crossfade).unwrap();
+    assert!(p.stem_plan.is_none());
+}
+
+#[test]
+fn fallback_low_confidence_and_stemless_vocal_regions_never_move_stems() {
+    let (mut out, mut inc) = (info(0, 124.0, "8A", true), info(1, 126.0, "8A", true));
+    // Same overlapping span as the positive test, but from the full-mix fallback.
+    out.vocal_regions = vec![vocal(400.0, 408.0, 0.9, false)];
+    inc.vocal_regions = vec![vocal(1.0, 9.0, 0.9, true)];
+    assert!(plan(&out, &inc, Style::Crossfade)
+        .unwrap()
+        .stem_plan
+        .is_none());
+
+    // Stem-derived but below the confidence floor.
+    out.vocal_regions = vec![vocal(400.0, 408.0, 0.2, true)];
+    inc.vocal_regions = vec![vocal(1.0, 9.0, 0.9, true)];
+    assert!(plan(&out, &inc, Style::Crossfade)
+        .unwrap()
+        .stem_plan
+        .is_none());
+
+    // Both sides overlap and are confident, but the decks have no cached stems.
+    out.vocal_regions = vec![vocal(400.0, 408.0, 0.9, true)];
+    inc.vocal_regions = vec![vocal(1.0, 9.0, 0.9, true)];
+    out.has_stems = false;
+    inc.has_stems = false;
+    assert!(plan(&out, &inc, Style::Crossfade)
+        .unwrap()
+        .stem_plan
+        .is_none());
+    let p = plan(&out, &inc, Style::BassSwap).unwrap();
+    assert_eq!(p.style, Style::Crossfade);
+    assert!(p.stem_plan.is_none());
+}
+
+#[test]
+fn a_vocal_overlap_keeps_the_bass_swap_and_adds_the_vocal_fade() {
+    let (mut out, mut inc) = (info(0, 124.0, "8A", true), info(1, 126.0, "8A", true));
+    out.vocal_regions = vec![vocal(400.0, 408.0, 0.9, true)];
+    inc.vocal_regions = vec![vocal(1.0, 9.0, 0.9, true)];
+    let p = plan(&out, &inc, Style::BassSwap).unwrap();
+    let stems = p.stem_plan.as_ref().expect("stem plan");
+    assert!(stems
+        .fades()
+        .iter()
+        .any(|f| f.stem == crate::stem_fade::BASS));
+    let vocals = vocal_fades(&p);
+    assert_eq!(vocals.len(), 1);
+    assert_eq!(vocals[0].1, 0);
+    assert!(p.cleanup.iter().any(|(id, _)| id
+        == &ParamId::Stem {
+            deck: 0,
+            stem: crate::stem_fade::VOCALS,
+            p: StemParam::Volume
+        }));
 }

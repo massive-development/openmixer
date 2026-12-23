@@ -24,6 +24,7 @@
     "playhead": "#FFEF5A3F",
     "cue": "#FFECE8DF",
     "mainCue": "#FFFF9C78",
+    "vocalRegion": "#FFB69CFF",
     "loopMark": "#FF9D978B",
     "syncOn": "#FFECE8DF",
     "warning": "#FFECE8DF",

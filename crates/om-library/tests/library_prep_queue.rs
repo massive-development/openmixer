@@ -24,6 +24,7 @@ struct FakeAnalyzer {
     name: String,
     payload: String,
     delay_ms: AtomicU64,
+    runs: AtomicU64,
     order: Mutex<Vec<i64>>,
     running: AtomicI32,
     peak: AtomicI32,
@@ -35,6 +36,7 @@ impl FakeAnalyzer {
             name: name.to_owned(),
             payload,
             delay_ms: AtomicU64::new(0),
+            runs: AtomicU64::new(0),
             order: Mutex::new(Vec::new()),
             running: AtomicI32::new(0),
             peak: AtomicI32::new(0),
@@ -52,6 +54,7 @@ impl Analyzer for FakeAnalyzer {
     }
 
     fn analyze(&self, clip: &AudioClip, _context: &dyn AnalysisContext) -> Option<String> {
+        self.runs.fetch_add(1, Ordering::SeqCst);
         let now = self.running.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(now, Ordering::SeqCst);
         if self.name == "bpm" {
@@ -131,6 +134,7 @@ fn key_json(tonic: i32, minor: bool, tonal: bool) -> String {
 
 struct Fixture {
     bpm: Arc<FakeAnalyzer>,
+    vocal: Arc<FakeAnalyzer>,
     registry: Arc<AnalyzerRegistry>,
     lib: Library,
     service: AnalysisService,
@@ -158,17 +162,17 @@ impl Fixture {
         registry
             .add(Arc::new(FakeAnalyzer::new("structure", "{}".into())))
             .unwrap();
-        registry
-            .add(Arc::new(FakeAnalyzer::new(
-                "vocal-activity",
-                r#"{"version":1,"source":"full-mix","fallback":true,"limitations":[],"regions":[]}"#
-                    .into(),
-            )))
-            .unwrap();
+        let vocal = Arc::new(FakeAnalyzer::new(
+            "vocal-activity",
+            r#"{"version":1,"source":"full-mix","fallback":true,"limitations":[],"regions":[]}"#
+                .into(),
+        ));
+        registry.add(vocal.clone()).unwrap();
         let lib = Library::open(path, OpenMode::ReadWrite, core_migrations()).unwrap();
         let service = AnalysisService::new(Arc::clone(&registry), None, workers);
         Self {
             bpm,
+            vocal,
             registry,
             lib,
             service,
@@ -405,6 +409,54 @@ fn prep_queue_processes_all_tracks_and_writes_back_bpm_and_key() {
         assert_eq!(e.progress, 1.0);
     }
     assert!(f.errors.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_focused_refresh_runs_only_its_analyzer_and_converges() {
+    let mut f = Fixture::new(1);
+    let a = f.add_track(None);
+    let mut q = PrepQueue::new(&f.lib, &f.service, f.options(1));
+    q.enqueue(a, false).unwrap();
+    assert!(q.pump_until_idle(WAIT));
+    assert_eq!(f.bpm.runs.load(Ordering::SeqCst), 1);
+    assert_eq!(f.vocal.runs.load(Ordering::SeqCst), 1);
+
+    q.enqueue_analyzers(a, vec!["vocal-activity".to_owned()], true)
+        .unwrap();
+    assert!(q.pump_until_idle(WAIT));
+    assert_eq!(
+        f.bpm.runs.load(Ordering::SeqCst),
+        1,
+        "other analyzers do not rerun"
+    );
+    assert_eq!(f.vocal.runs.load(Ordering::SeqCst), 2);
+    assert_eq!(f.status_of(a), PrepStatus::Done);
+
+    // Nothing else queued or stale: another pump starts no job.
+    assert!(q.pump_until_idle(WAIT));
+    assert_eq!(f.bpm.runs.load(Ordering::SeqCst), 1);
+    assert_eq!(f.vocal.runs.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_focused_refresh_queued_during_a_running_job_follows_it() {
+    let mut f = Fixture::new(1);
+    f.bpm.delay_ms.store(150, Ordering::SeqCst);
+    let a = f.add_track(None);
+    let mut q = PrepQueue::new(&f.lib, &f.service, f.options(1));
+    q.enqueue(a, false).unwrap();
+    assert!(q.pump());
+    // The running job's override is taken by submit_next; queuing now keeps a pending focused run.
+    q.enqueue_analyzers(a, vec!["vocal-activity".to_owned()], true)
+        .unwrap();
+    assert!(q.pump_until_idle(WAIT));
+    assert_eq!(f.bpm.runs.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        f.vocal.runs.load(Ordering::SeqCst),
+        2,
+        "the focused run followed the running full job"
+    );
+    assert_eq!(f.status_of(a), PrepStatus::Done);
 }
 
 #[test]

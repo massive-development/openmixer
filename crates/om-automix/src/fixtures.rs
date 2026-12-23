@@ -26,6 +26,7 @@ pub fn info(deck: u8, bpm: f64, camelot: &str, stems: bool) -> DeckInfo {
         grid: Some(Arc::new(FixedGrid::new(bpm, 44_100.0, 0))),
         camelot: camelot.to_owned(),
         sections: sections(),
+        vocal_regions: Vec::new(),
         mix_out: Some(400.0),
         mix_in: Some(0.0),
         has_stems: stems,

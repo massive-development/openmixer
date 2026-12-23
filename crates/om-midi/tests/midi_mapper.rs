@@ -291,7 +291,7 @@ fn sampler_pad_map_triggers_pads_with_velocity_and_gates_through_the_router() {
     m.set_target(router.clone());
     m.load_from_file(&data_dir().join("sampler_map.json"))
         .unwrap();
-    assert_eq!(m.num_mappings(), 11);
+    assert_eq!(m.num_mappings(), 12);
 
     let sample =
         Arc::new(om_engine::Sample::from_mono("pad", 48_000.0, &vec![0.5; 48_000]).unwrap());
@@ -317,12 +317,20 @@ fn sampler_pad_map_triggers_pads_with_velocity_and_gates_through_the_router() {
     assert_eq!(render(&mut audio), 0.0);
     assert_eq!(engine.sampler().snapshot().voices_active, 0);
 
-    // Volume and pitch CCs.
+    // Volume, pitch and mode CCs: mode 0/1/2 selects one-shot/gate/loop.
     m.handle_message(&control_change(10, 20, 127));
     m.handle_message(&control_change(10, 21, 127));
     let pad = engine.sampler().snapshot().pads[0];
     assert_near(f64::from(pad.gain), 1.5);
     assert_near(f64::from(pad.pitch), 12.0);
+    for (cc, mode) in [
+        (0, PadMode::OneShot),
+        (64, PadMode::Gate),
+        (127, PadMode::Loop),
+    ] {
+        m.handle_message(&control_change(10, 22, cc));
+        assert_eq!(engine.sampler().snapshot().pads[0].mode, mode, "CC {cc}");
+    }
     assert_eq!(router.unknown_count(), 0);
 }
 
@@ -340,7 +348,7 @@ fn every_id_in_sampler_map_json_is_valid() {
     let snapshot = engine.snapshot();
 
     let mappings = json["mappings"].as_array().unwrap();
-    assert_eq!(mappings.len(), 11);
+    assert_eq!(mappings.len(), 12);
     let mut triggers = std::collections::BTreeSet::new();
     for m in mappings {
         let target = m["target"].as_str().unwrap();

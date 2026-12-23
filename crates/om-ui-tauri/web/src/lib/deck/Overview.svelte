@@ -19,6 +19,7 @@
   import { seekValue } from '../waveform/view';
   import { hotcueTint } from './pads';
   import { levelOffset, overviewColumns, overviewLevel, packedCoverage } from './overview';
+  import { overviewVocalBands } from '../waveform/vocalRegions';
 
   interface Props {
     deck: number;
@@ -61,6 +62,14 @@
   // A tick per set hot cue, at its share of the track.
   const cues = $derived(cueTicks(info, ink));
   const mainCue = $derived(mainCueTick(info, ink));
+  // Vocal-activity spans behind the cue ticks and playhead, dimmer for fallback estimates.
+  const vocalBands = $derived(
+    overviewVocalBands(
+      info?.vocalRegions ?? [],
+      info?.numSamples ?? 0,
+      ink?.vocalRegionFillAlpha ?? 0,
+    ),
+  );
 
   function cueTicks(i: DeckInfo | null, k: StripInk | null): { left: string; colour: string }[] {
     if (!i || !k || !(i.numSamples > 0)) return [];
@@ -330,6 +339,15 @@
   onkeydown={onKeyDown}
 >
   <canvas bind:this={canvas} aria-hidden="true"></canvas>
+  {#each vocalBands as band (band.index)}
+    <div
+      class="vocal"
+      style:left="{band.leftPercent}%"
+      style:width="{band.widthPercent}%"
+      style:background={ink?.vocalRegion}
+      style:opacity={band.opacity}
+    ></div>
+  {/each}
   <div
     class="played"
     bind:this={played}
@@ -393,6 +411,13 @@
     position: absolute;
     top: 0;
     width: var(--om-cue-marker-width);
+    height: 100%;
+    pointer-events: none;
+  }
+
+  .vocal {
+    position: absolute;
+    top: 0;
     height: 100%;
     pointer-events: none;
   }

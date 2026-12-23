@@ -464,7 +464,7 @@ fn sampler_is_driven_by_the_router_and_fills_the_snapshot_and_state_reads() {
     let router = ParameterRouter::new();
     engine.register(&router);
     engine.sampler().assign(2, sampler_dc(5000, 0.25)).unwrap();
-    engine.sampler().set_mode(2, PadMode::Gate);
+    assert!(router.set_parameter("sampler.pad2.mode", 1.0));
     assert!(router.set_parameter("sampler.pad2.volume", 0.5));
     assert!(router.set_parameter("sampler.pad2.pitch", -3.0));
     assert!(router.set_parameter("sampler.pad2.trigger", 1.0));
@@ -489,6 +489,7 @@ fn sampler_is_driven_by_the_router_and_fills_the_snapshot_and_state_reads() {
     // Hostile values never reach the audio thread.
     for bad in [f64::NAN, f64::INFINITY] {
         assert!(!router.set_parameter("sampler.pad2.volume", bad));
+        assert!(!router.set_parameter("sampler.pad2.mode", bad));
     }
     assert!(!router.set_parameter("sampler.pad8.trigger", 1.0));
 }

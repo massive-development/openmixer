@@ -15,6 +15,7 @@
     type PeakLevel,
     type SectionHint,
     type StripInk,
+    type VocalRegionHint,
     type ZoomPlan,
   } from '../ipc';
   import { hotcueTint } from '../deck/pads';
@@ -35,6 +36,7 @@
   import { SectionLayer } from './sectionLayer';
   import { LaneSliders } from './sliders.svelte';
   import type { SectionLayout } from './sections';
+  import { VocalLayer, type VocalLayout } from './vocalRegions';
   import {
     BEATS_PER_BAR,
     EMERGENCY_ZOOM_PLAN,
@@ -101,6 +103,10 @@
     mainCueOn: boolean;
     /** Visible cue-flag rows, reserved above section labels (Tauri draws one row today). */
     flagRows: number;
+    /** Vocal-activity bands and edges, drawn behind sections and markers. */
+    vocalLayer: VocalLayer;
+    /** Reused input for VocalLayer.place, so a moving frame does not allocate a layout. */
+    vocalLayout: VocalLayout;
     /** Structure bands, start edges and labels with their element bindings and layout cache. */
     sectionLayer: SectionLayer;
     /** Reused input for SectionLayer.place, so a moving frame does not allocate a layout. */
@@ -129,6 +135,7 @@
   // Each lane's sections, replaced when the lane's info changes so the template renders them;
   // the bound elements live on each lane's SectionLayer and are never cleared by a refresh.
   let sectionLists: SectionHint[][] = $state.raw([]);
+  let vocalLists: VocalRegionHint[][] = $state.raw([]);
   let fallbackZoom: ZoomPlan = $state.raw(EMERGENCY_ZOOM_PLAN);
   let zoomPlan: ZoomPlan = $state.raw(EMERGENCY_ZOOM_PLAN);
   let zoomStep = $state(EMERGENCY_ZOOM_PLAN.defaultStep);
@@ -161,9 +168,10 @@
     if (snap) untrack(() => receive(snap));
   });
 
-  // Section elements bind after the template renders a changed sectionLists; the next frame styles them.
+  // Section and vocal elements bind after the template renders changed lists; the next frame styles them.
   $effect(() => {
     sectionLists;
+    vocalLists;
     dirty = true;
   });
 
@@ -203,6 +211,13 @@
       mainCueX: NaN,
       mainCueOn: false,
       flagRows: 0,
+      vocalLayer: new VocalLayer(),
+      vocalLayout: {
+        widthPx: 0,
+        centreFrame: 0,
+        samplesPerPixel: 0,
+        fillAlpha: 0,
+      },
       sectionLayer: new SectionLayer(),
       sectionLayout: {
         widthPx: 0,
@@ -229,6 +244,7 @@
     inks = lanes.map((lane) => lane.dto);
     infos = lanes.map((lane) => lane.info);
     sectionLists = lanes.map(() => []);
+    vocalLists = lanes.map(() => []);
     sliders.values = lanes.map((_, i) => sliders.values[i] ?? { seconds: 0, total: 0 });
     for (let i = first; i < count; i++) {
       void loadInfo(i);
@@ -252,6 +268,8 @@
       // preserving refresh and bind:this does not run again, which would leave the arrays empty.
       lane.sectionLayer.setSections(info.sections);
       sectionLists = lanes.map((l) => l.info?.sections ?? []);
+      lane.vocalLayer.setRegions(info.vocalRegions ?? []);
+      vocalLists = lanes.map((l) => l.info?.vocalRegions ?? []);
       refreshZoomPlan();
       dirty = true;
       const progress = effectiveProgress(info.waveformProgress);
@@ -443,6 +461,7 @@
     placeBars(lane, deck);
     placeFlags(lane);
     placeMainCue(lane);
+    placeVocalRegions(lane);
     placeSections(lane, i);
   }
 
@@ -578,6 +597,23 @@
       }
     }
     lane.flagRows = rows;
+  }
+
+  // Vocal-activity bands and start edges: painted behind sections and markers. Geometry is cached
+  // on the lane's VocalLayer and only recomputed when it changes.
+  function placeVocalRegions(lane: Lane): void {
+    const dto = lane.dto;
+    const regions = lane.info?.vocalRegions ?? [];
+    if (!dto || regions.length === 0 || lane.spp <= 0 || cssWidth <= 0) {
+      lane.vocalLayer.hide();
+      return;
+    }
+    const layout = lane.vocalLayout;
+    layout.widthPx = cssWidth;
+    layout.centreFrame = lane.shown;
+    layout.samplesPerPixel = lane.spp * scale;
+    layout.fillAlpha = dto.vocalRegionFillAlpha;
+    lane.vocalLayer.place(layout);
   }
 
   // Structure bands and labels: painted behind the markers; labels stay in a clear band and
@@ -743,6 +779,19 @@
       style:height="{box.height}px"
       aria-hidden="true"
     >
+      {#each vocalLists[i] ?? [] as _, j (j)}
+        <div
+          class="vocal-band"
+          bind:this={lanes[i].vocalLayer.bands[j]}
+          style:background={inks[i]?.vocalRegion}
+        ></div>
+        <div
+          class="vocal-edge"
+          bind:this={lanes[i].vocalLayer.edges[j]}
+          style:background={inks[i]?.vocalRegion}
+          style:opacity={inks[i]?.vocalRegionEdgeAlpha}
+        ></div>
+      {/each}
       {#each sectionLists[i] ?? [] as section, j (j)}
         <div
           class="section-band"
@@ -843,6 +892,8 @@
     left: var(--om-inner-gap);
   }
 
+  .vocal-band,
+  .vocal-edge,
   .section-band,
   .section-edge,
   .section-label {
@@ -853,11 +904,14 @@
     pointer-events: none;
   }
 
+  .vocal-band,
+  .vocal-edge,
   .section-band,
   .section-edge {
     height: 100%;
   }
 
+  .vocal-edge,
   .section-edge {
     width: var(--om-border-width);
   }
