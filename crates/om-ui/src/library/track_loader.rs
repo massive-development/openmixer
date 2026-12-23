@@ -34,6 +34,7 @@ use om_library::{
 use super::cue_saver::{CueSaver, Cues};
 use super::play_tracker::PlayTracker;
 use super::services::{LibraryEvent, LibraryServices, TrackAnalysis};
+use super::waveform_progress::{WaveformDisplay, WaveformProgress, WaveformState};
 use crate::stems::{LiveRegistration, LiveStemProvider, LiveStemsState};
 use crate::widgets::deck::TrackInfo;
 
@@ -108,7 +109,8 @@ struct Slot {
     track: Option<TrackRecord>,
     /// Queued for analysis; refreshed when the queue reports it done.
     awaiting_analysis: bool,
-    waveform: Option<Arc<WaveformData>>,
+    /// The cached waveform or the running analyser's prefix, with its progress state.
+    waveform: WaveformDisplay,
     /// The cached structure for `track`, unaligned to the grid; refreshed when analysis finishes.
     structure: Option<Arc<StructureResult>>,
     /// What the deck was given for `track`; put back if a later load fails.
@@ -564,6 +566,7 @@ impl TrackLoader {
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
+        self.poll_waveform(services);
         self.retry_live(engine);
         let now = Instant::now();
         let elapsed = self
@@ -656,18 +659,49 @@ impl TrackLoader {
     }
 
     fn on_prep_entry(&mut self, engine: &DjEngine, services: &LibraryServices, entry: &PrepEntry) {
-        if entry.status != PrepStatus::Done {
-            return;
-        }
         for deck in 0..self.slots.len() {
             let track = self.slots[deck].track.as_ref();
             if track.is_none_or(|t| t.id != entry.track_id) {
                 continue;
             }
-            if self.slots[deck].awaiting_analysis {
-                self.refresh_from_library(engine, services, deck);
-            } else {
-                self.refresh_phrase(engine, services, deck);
+            match entry.status {
+                PrepStatus::Done => {
+                    if self.slots[deck].awaiting_analysis {
+                        self.refresh_from_library(engine, services, deck);
+                    } else {
+                        self.refresh_phrase(engine, services, deck);
+                    }
+                }
+                PrepStatus::Failed | PrepStatus::Cancelled => {
+                    self.slots[deck].awaiting_analysis = false;
+                    self.slots[deck].waveform.fail();
+                }
+                PrepStatus::Queued | PrepStatus::Running => {
+                    // A structure-only renewal keeps its complete waveform and grid; only a track
+                    // still waiting for stats or retried after a failure pends again.
+                    if self.slots[deck].waveform.progress.state != WaveformState::Complete {
+                        self.slots[deck].awaiting_analysis = true;
+                        self.slots[deck].waveform.requeued();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reads the running analysis job's latest partial waveform for each deck whose track is in
+    /// analysis. The control thread polls this; the worker only swaps one bounded snapshot, so no
+    /// work ever waits on the audio thread or blocks the UI.
+    fn poll_waveform(&mut self, services: &LibraryServices) {
+        for slot in &mut self.slots {
+            let Some(track_id) = slot.track.as_ref().map(|t| t.id) else {
+                continue;
+            };
+            let Some(job) = services.prep_queue().running_job(track_id) else {
+                continue;
+            };
+            slot.waveform.begin_job(job.attempt());
+            if let Some(partial) = job.partial_waveform() {
+                slot.waveform.accept_partial(&partial);
             }
         }
     }
@@ -708,9 +742,18 @@ impl TrackLoader {
         self.slots.get(deck)?.track.as_ref()
     }
 
-    /// The cached waveform of the track in `deck`, once it is known.
+    /// The cached or in-progress waveform of the track in `deck`, once there is one.
     pub fn waveform(&self, deck: usize) -> Option<&Arc<WaveformData>> {
-        self.slots.get(deck)?.waveform.as_ref()
+        self.slots.get(deck)?.waveform.waveform.as_ref()
+    }
+
+    /// The waveform progress state of the track in `deck` (none, pending, partial, complete or
+    /// failed), with coverage and snapshot order.
+    pub fn waveform_progress(&self, deck: usize) -> WaveformProgress {
+        self.slots
+            .get(deck)
+            .map(|slot| slot.waveform.progress)
+            .unwrap_or_default()
     }
 
     /// The cached structure of the track in `deck`, once it is known.
@@ -805,7 +848,13 @@ fn apply(
         phrase,
     };
     slot.timing.give_to(engine, deck);
-    slot.waveform = found.waveform.clone();
+    let awaiting = slot.awaiting_analysis;
+    slot.waveform.show_analysis(
+        found.waveform.as_ref(),
+        found.waveform_cached,
+        found.analysed,
+        awaiting,
+    );
     replace_structure(slot, structure);
     slot.track = Some(track.clone());
 }

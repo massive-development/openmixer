@@ -23,6 +23,8 @@ pub const BEAT_LINE_WIDTH: f32 = 1.0;
 pub const BAR_LINE_WIDTH: f32 = 1.0;
 /// The grid and bar number colour of the earlier styles, on their always-dark [`super::WAVE_WELL`].
 pub const GRID_COLOUR: Colour = Colour::from_argb(0xFFFF_FFFF);
+/// Opacity of the dim placeholder drawn for the missing part of a waveform still being analysed.
+pub const PENDING_ALPHA: f32 = 0.35;
 /// Alpha of the earlier styles' bar numbers in [`GRID_COLOUR`].
 pub const LEGACY_NUMBER_ALPHA: f32 = 0.85;
 /// Bar numbers are at least this tall, in px.
@@ -98,6 +100,8 @@ pub struct StripInk {
     pub number: Colour,
     /// The deck colour, at least [`LINE_CONTRAST`] on the well: low band, cue flags, loop.
     pub deck: Colour,
+    /// Dim placeholder for the part of a waveform that is still being analysed.
+    pub pending: Colour,
     /// Text on a deck-colour flag.
     pub on_deck: Colour,
     /// Signal red, at least [`LINE_CONTRAST`] on the well.
@@ -135,6 +139,7 @@ impl StripInk {
                 GRID_COLOUR.with_alpha(LEGACY_NUMBER_ALPHA)
             },
             deck: deck_colour,
+            pending: if low_band { t.text_muted } else { GRID_COLOUR },
             on_deck: clearer_on(deck_colour, t.on_accent, well),
             playhead: ensure_contrast(t.playhead, well, LINE_CONTRAST),
             playhead_width: t.playhead_width,

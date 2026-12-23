@@ -58,6 +58,8 @@ pub enum LibraryEvent {
 #[derive(Clone, Default)]
 pub struct TrackAnalysis {
     pub waveform: Option<Arc<WaveformData>>,
+    /// The cache holds a current-version waveform entry (even an empty one).
+    pub waveform_cached: bool,
     /// `None` when no pulse was found.
     pub grid: Option<Arc<dyn BeatGrid>>,
     pub analysed: bool,
@@ -372,7 +374,8 @@ impl LibraryServices {
             ..TrackAnalysis::default()
         };
         let current = wave.and_then(|json| WaveformData::from_json(&json));
-        let shown = current.or_else(|| self.legacy_silhouette(&hash));
+        let shown = current.clone().or_else(|| self.legacy_silhouette(&hash));
+        out.waveform_cached = current.is_some();
         out.waveform = shown.filter(WaveformData::is_valid).map(Arc::new);
         if let Some(result) = bpm.and_then(|json| BpmResult::from_json(&json)) {
             out.grid = make_engine_grid(&result.grid);
