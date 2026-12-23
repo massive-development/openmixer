@@ -1,9 +1,12 @@
-//! Hotcues and saved loops per track. Positions are engine frames (same unit as the deck's hotcue
-//! bank). Non-owning view of a `Database`; use from the thread that owns it.
+//! Hotcues, the main cue and saved loops per track. Positions are engine frames (same unit as the
+//! deck's hotcue bank). Non-owning view of a `Database`; use from the thread that owns it.
 
 use crate::database::Database;
-use crate::error::Result;
+use crate::error::{LibraryError, Result};
 use rusqlite::params;
+
+/// Reserved cue-table slot for a track's main cue; outside the hotcue and memory-cue ranges.
+pub const MAIN_CUE_SLOT: i32 = i32::MAX;
 
 /// A hotcue: one slot of a track.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -32,13 +35,56 @@ pub struct CueDao<'a> {
     db: &'a Database,
 }
 
+fn reject_reserved_slot(slot: i32) -> Result<()> {
+    if slot == MAIN_CUE_SLOT {
+        Err(LibraryError::Rejected("reserved main cue slot"))
+    } else {
+        Ok(())
+    }
+}
+
 impl<'a> CueDao<'a> {
     pub fn new(db: &'a Database) -> Self {
         Self { db }
     }
 
-    /// Inserts or replaces the cue in (track_id, slot). Fails for an unknown track.
+    /// Inserts or replaces a hotcue or memory cue in (track_id, slot). Fails for an unknown track
+    /// or the reserved main-cue slot.
     pub fn set_cue(&self, cue: &CuePoint) -> Result<()> {
+        reject_reserved_slot(cue.slot)?;
+        self.write_cue(cue)
+    }
+
+    /// Deletes a hotcue or memory cue. Fails for the reserved main-cue slot.
+    pub fn clear_cue(&self, track_id: i64, slot: i32) -> Result<()> {
+        reject_reserved_slot(slot)?;
+        self.delete_slot(track_id, slot)
+    }
+
+    /// Stores the track's main cue at the reserved slot, keeping any existing row's colour and label.
+    pub fn set_main_cue(&self, track_id: i64, position_frames: i64) -> Result<()> {
+        let existing = self
+            .cues(track_id)?
+            .into_iter()
+            .find(|c| c.slot == MAIN_CUE_SLOT);
+        let (colour_argb, label) = existing
+            .map(|c| (c.colour_argb, c.label))
+            .unwrap_or_default();
+        self.write_cue(&CuePoint {
+            track_id,
+            slot: MAIN_CUE_SLOT,
+            position_frames,
+            colour_argb,
+            label,
+        })
+    }
+
+    /// Deletes the track's main cue row, if any.
+    pub fn clear_main_cue(&self, track_id: i64) -> Result<()> {
+        self.delete_slot(track_id, MAIN_CUE_SLOT)
+    }
+
+    fn write_cue(&self, cue: &CuePoint) -> Result<()> {
         self.db.connection().execute(
             "INSERT OR REPLACE INTO cues (track_id, slot, position_frames, colour_argb, label) \
              VALUES (?1,?2,?3,?4,?5);",
@@ -50,18 +96,21 @@ impl<'a> CueDao<'a> {
                 cue.label,
             ],
         )?;
+        self.db.cue_written();
         Ok(())
     }
 
-    pub fn clear_cue(&self, track_id: i64, slot: i32) -> Result<()> {
+    fn delete_slot(&self, track_id: i64, slot: i32) -> Result<()> {
         self.db.connection().execute(
             "DELETE FROM cues WHERE track_id=?1 AND slot=?2;",
             params![track_id, slot],
         )?;
+        self.db.cue_written();
         Ok(())
     }
 
-    /// The track's hotcues, ordered by slot.
+    /// The track's cues (hotcues and memory cues; the main cue, when set, is the row at
+    /// [`MAIN_CUE_SLOT`]), ordered by slot.
     pub fn cues(&self, track_id: i64) -> Result<Vec<CuePoint>> {
         self.db.query_rows(
             "SELECT slot, position_frames, colour_argb, label FROM cues WHERE track_id=?1 ORDER BY slot;",

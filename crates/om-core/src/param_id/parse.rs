@@ -130,6 +130,7 @@ fn parse_deck(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {
 fn parse_deck_param(id: &str, tail: &[&str]) -> Result<DeckParam, ParamError> {
     let p = match tail {
         ["play"] => DeckParam::Play,
+        ["cue"] => DeckParam::Cue,
         ["rate"] => DeckParam::Rate,
         ["keylock"] => DeckParam::Keylock,
         ["seek"] => DeckParam::Seek,

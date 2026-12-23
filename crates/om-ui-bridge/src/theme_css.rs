@@ -101,7 +101,7 @@ fn css_colour(c: Colour) -> String {
 }
 
 // A new colour token must be added here; `every_numeric_and_colour_field_is_emitted` checks it.
-fn colour_fields(t: &ThemeTokens) -> [(&'static str, Colour); 28] {
+fn colour_fields(t: &ThemeTokens) -> [(&'static str, Colour); 29] {
     [
         ("ground", t.ground),
         ("surface", t.surface),
@@ -122,6 +122,7 @@ fn colour_fields(t: &ThemeTokens) -> [(&'static str, Colour); 28] {
         ("meter_high", t.meter_high),
         ("playhead", t.playhead),
         ("cue", t.cue),
+        ("main_cue", t.main_cue),
         ("loop_mark", t.loop_mark),
         ("sync_on", t.sync_on),
         ("warning", t.warning),
@@ -274,6 +275,7 @@ mod tests {
         assert!(css.starts_with(":root {"));
         assert!(css.contains("--om-ground: #121211;"));
         assert!(css.contains("--om-playhead: #ef5a3f;"));
+        assert!(css.contains("--om-main-cue: #ff9c78;"));
         assert!(css.contains("--om-accent-0: #e3a24f;"));
         assert!(css.contains("--om-accent-1: #86a9cb;"));
     }

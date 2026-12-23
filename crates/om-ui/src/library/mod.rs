@@ -31,10 +31,12 @@ mod cue_saver;
 mod import_job;
 mod play_tracker;
 mod track_loader;
+mod waveform_progress;
 
 pub use browser::{LibraryBrowser, LoadHandler, SearchFeed, SEARCH_PLACEHOLDER};
 pub use control::{import_summary, scan_summary};
-pub use cue_saver::{CueSaver, Cues};
+pub use cue_saver::{CueSaver, Cues, DeckCues};
 pub use import_job::ImportStatus;
 pub use play_tracker::{PlayTracker, MAX_STEP, PLAY_THRESHOLD};
 pub use track_loader::{LoadError, StemSource, TrackLoader};
+pub use waveform_progress::{WaveformProgress, WaveformState};

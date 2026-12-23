@@ -1,4 +1,5 @@
 import type { StripInk } from '../ipc';
+import { placeholderGeometry, PLACEHOLDER_DIM } from './placeholder';
 import { FRAGMENT_SHADER, MAX_TAPS, TEXTURE_WIDTH, VERTEX_SHADER } from './shader';
 import type { LevelSize } from './view';
 
@@ -11,6 +12,8 @@ export interface LaneInk {
   body: Float32Array;
   highs: Float32Array;
   highsAlpha: number;
+  pending: Float32Array;
+  pendingAlpha: number;
   gridBar: Float32Array;
   gridBeat: Float32Array;
   playhead: Float32Array;
@@ -40,6 +43,10 @@ export interface LanePaint {
   level: number;
   count: number;
   spPoint: number;
+  /** Share of the track with peaks, 0..1; the rest is the pending placeholder. */
+  coverage: number;
+  /** Draw the dim placeholder where the audio has no peaks yet. */
+  placeholder: boolean;
   beatLen: number;
   firstBeat: number;
   beatLines: boolean;
@@ -56,6 +63,8 @@ const UNIFORMS = [
   'u_spPoint', 'u_taps', 'u_fill', 'u_minHalf', 'u_beatLen', 'u_firstBeat', 'u_beatLines', 'u_lineWidth', 'u_well',
   'u_body', 'u_highs', 'u_highsAlpha', 'u_gridBar',
   'u_gridBeat', 'u_playhead', 'u_playheadWidth', 'u_halo', 'u_haloWidth',
+  'u_coverage', 'u_placeholder', 'u_pending', 'u_pendingAlpha',
+  'u_pendingPeriod', 'u_pendingStripe', 'u_pendingHalf', 'u_pendingDim',
 ] as const;
 type UniformName = (typeof UNIFORMS)[number];
 type Uniforms = Record<UniformName, WebGLUniformLocation | null>;
@@ -82,6 +91,8 @@ export function laneInk(ink: StripInk): LaneInk {
     body: rgb(ink.body),
     highs: rgb(ink.highs),
     highsAlpha: ink.highsAlpha,
+    pending: rgb(ink.pending),
+    pendingAlpha: ink.pendingAlpha,
     gridBar: rgba(ink.gridBar, ink.gridBarAlpha),
     gridBeat: rgba(ink.gridBeat, ink.gridBeatAlpha),
     playhead: rgb(ink.playhead),
@@ -89,6 +100,14 @@ export function laneInk(ink: StripInk): LaneInk {
     haloWidth: ink.playheadHalo === null ? 0 : ink.playheadHaloWidth,
     playheadWidth: ink.playheadWidth,
   };
+}
+
+/** The placeholder uniforms one lane's draw uses, from the shared placeholder geometry. */
+export function placeholderUniforms(
+  lane: Pick<LanePaint, 'height' | 'scale' | 'fill' | 'minHalfPx'>,
+): { period: number; stripe: number; half: number; dim: number } {
+  const geometry = placeholderGeometry(lane.height, lane.scale, lane.fill, lane.minHalfPx);
+  return { ...geometry, dim: PLACEHOLDER_DIM };
 }
 
 /** The first texture row of each level, and the rows they take together. */
@@ -211,6 +230,13 @@ export class WaveGl {
     gl.uniform1f(u.u_spPoint, has ? lane.spPoint : 1);
     const taps = has ? Math.ceil(lane.spp / lane.spPoint) + 1 : 1;
     gl.uniform1i(u.u_taps, Math.min(Math.max(taps, 1), MAX_TAPS));
+    gl.uniform1f(u.u_coverage, Math.min(Math.max(lane.coverage, 0), 1));
+    gl.uniform1i(u.u_placeholder, lane.placeholder ? 1 : 0);
+    const pending = placeholderUniforms(lane);
+    gl.uniform1f(u.u_pendingPeriod, pending.period);
+    gl.uniform1f(u.u_pendingStripe, pending.stripe);
+    gl.uniform1f(u.u_pendingHalf, pending.half);
+    gl.uniform1f(u.u_pendingDim, pending.dim);
     gl.uniform1f(u.u_fill, lane.fill);
     gl.uniform1f(u.u_minHalf, lane.minHalfPx * lane.scale);
   }
@@ -222,6 +248,8 @@ export class WaveGl {
     gl.uniform3fv(u.u_body, ink.body);
     gl.uniform3fv(u.u_highs, ink.highs);
     gl.uniform1f(u.u_highsAlpha, ink.highsAlpha);
+    gl.uniform3fv(u.u_pending, ink.pending);
+    gl.uniform1f(u.u_pendingAlpha, ink.pendingAlpha);
     gl.uniform4fv(u.u_gridBar, ink.gridBar);
     gl.uniform4fv(u.u_gridBeat, ink.gridBeat);
     gl.uniform3fv(u.u_playhead, ink.playhead);

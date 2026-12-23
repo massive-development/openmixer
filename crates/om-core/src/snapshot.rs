@@ -76,6 +76,8 @@ pub struct DeckSnapshot {
     pub loop_start: i64,
     pub loop_end: i64,
     pub hotcues: [Option<i64>; HOTCUES_PER_DECK as usize],
+    /// The deck's main cue point in source frames, or `None` when unset.
+    pub main_cue: Option<i64>,
     /// Live stem separation on this deck. `Off` while the deck plays a plain file or file stems.
     pub stems_live: LiveStemState,
 }

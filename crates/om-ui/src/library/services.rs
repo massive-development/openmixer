@@ -15,7 +15,6 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -58,6 +57,8 @@ pub enum LibraryEvent {
 #[derive(Clone, Default)]
 pub struct TrackAnalysis {
     pub waveform: Option<Arc<WaveformData>>,
+    /// The cache holds a current-version waveform entry (even an empty one).
+    pub waveform_cached: bool,
     /// `None` when no pulse was found.
     pub grid: Option<Arc<dyn BeatGrid>>,
     pub analysed: bool,
@@ -70,6 +71,8 @@ pub struct Options {
     /// Empty: `<db_path>.analysis`, or `:memory:` for an in-memory library.
     pub cache_path: String,
     pub watch_folders: bool,
+    /// Use OS filesystem events for watch folders (polling remains the fallback/reconciliation).
+    pub watch_events: bool,
     pub scan_on_start: bool,
     pub scan_interval_ms: i64,
     pub analysis_workers: usize,
@@ -86,6 +89,7 @@ impl Options {
             db_path: db_path.into(),
             cache_path: String::new(),
             watch_folders: true,
+            watch_events: true,
             scan_on_start: true,
             scan_interval_ms: 5 * 60 * 1000,
             analysis_workers: 2,
@@ -137,15 +141,42 @@ struct Outbox {
     errors: Vec<String>,
 }
 
+/// One lock covers a finished pass's count, summary and changed cover ids, so `pump` can never see
+/// the new count without the artwork ids recorded with it.
+#[derive(Default)]
+struct ScanCompletion {
+    count: usize,
+    last: Option<IngestSummary>,
+    artwork: Vec<i64>,
+}
+
+impl ScanCompletion {
+    fn record(&mut self, summary: &IngestSummary) {
+        self.last = Some(summary.clone());
+        self.artwork.extend_from_slice(&summary.artwork_changed);
+        self.count += 1;
+    }
+
+    /// Returns the new artwork ids when `seen` is behind `count` and writes are not held.
+    fn take_new(&mut self, seen: &mut usize, held: bool) -> Option<Vec<i64>> {
+        if held || self.count == *seen {
+            return None;
+        }
+        *seen = self.count;
+        Some(std::mem::take(&mut self.artwork))
+    }
+}
+
 pub struct LibraryServices {
     db_path: String,
     on_error: Option<ErrorHandler>,
     outbox: Rc<RefCell<Outbox>>,
     /// Errors raised on the scan thread; moved to the outbox by `pump`.
     scan_errors: Arc<Mutex<Vec<String>>>,
-    finished_scans: Arc<AtomicUsize>,
     seen_scans: usize,
-    last_scan: Arc<Mutex<Option<IngestSummary>>>,
+    scan_done: Arc<Mutex<ScanCompletion>>,
+    /// Cover invalidations waiting for the window's artwork cache.
+    pending_artwork: Vec<i64>,
     listeners: Vec<Sender<LibraryEvent>>,
     importers: Arc<LibraryImporterRegistry>,
     import: Option<ImportJob>,
@@ -153,6 +184,9 @@ pub struct LibraryServices {
     watch_paused_for_import: bool,
     /// Tracks to analyse (and whether first) once an import stops writing.
     held_analysis: Vec<(i64, bool)>,
+    /// Counts library-change notifications, so cached cue presentation also refreshes after a
+    /// worker connection (import, scan) wrote the database.
+    revision: u64,
     analyzers: Arc<AnalyzerRegistry>,
     cache: Option<Arc<dyn ResultCache>>,
     library: Arc<Library>,
@@ -228,20 +262,24 @@ impl LibraryServices {
             },
         );
 
-        let finished_scans = Arc::new(AtomicUsize::new(0));
+        let scan_done = Arc::new(Mutex::new(ScanCompletion::default()));
         let scan_errors = Arc::new(Mutex::new(Vec::new()));
-        let last_scan = Arc::new(Mutex::new(None));
+        let ignored_paths = if !in_memory && cache_path != MEMORY_PATH {
+            vec![PathBuf::from(&cache_path)]
+        } else {
+            Vec::new()
+        };
         let mut watch = None;
         if options.watch_folders && !in_memory {
-            let scans = Arc::clone(&finished_scans);
+            let done = Arc::clone(&scan_done);
             let errors = Arc::clone(&scan_errors);
-            let last = Arc::clone(&last_scan);
             let watch_options = WatchFolderOptions {
                 interval_ms: options.scan_interval_ms,
+                use_events: options.watch_events,
+                ignore_paths: ignored_paths,
                 scan_on_start: options.scan_on_start,
                 on_scan_done: Some(Arc::new(move |summary| {
-                    *last.lock_unpoisoned() = Some(*summary);
-                    scans.fetch_add(1, Ordering::SeqCst);
+                    done.lock_unpoisoned().record(summary);
                 })),
                 on_error: Some(Arc::new(move |message: &str| {
                     if let Ok(mut list) = errors.lock() {
@@ -265,15 +303,16 @@ impl LibraryServices {
             on_error,
             outbox,
             scan_errors,
-            finished_scans,
             seen_scans: 0,
-            last_scan,
+            scan_done,
+            pending_artwork: Vec::new(),
             listeners: Vec::new(),
             importers: Arc::new(LibraryImporterRegistry::with_defaults()),
             import: None,
             import_status: ImportStatus::Idle,
             watch_paused_for_import: false,
             held_analysis: Vec::new(),
+            revision: 0,
             analyzers,
             cache,
             library,
@@ -296,7 +335,13 @@ impl LibraryServices {
 
     /// Tells subscribers that tracks or playlists changed.
     pub fn notify_library_changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
         self.broadcast(&LibraryEvent::LibraryChanged);
+    }
+
+    /// Counts library-change notifications; caches of library presentation refresh when it moves.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn library(&self) -> &Library {
@@ -350,7 +395,21 @@ impl LibraryServices {
 
     /// What the last finished watch-folder scan found.
     pub fn last_scan(&self) -> Option<IngestSummary> {
-        *self.last_scan.lock_unpoisoned()
+        self.scan_done.lock_unpoisoned().last.clone()
+    }
+
+    /// Track ids whose cached cover art must be dropped because a rescan changed or removed it.
+    /// The window drains this after `pump` and asks its artwork cache to reload them.
+    pub fn take_artwork_invalidations(&mut self) -> Vec<i64> {
+        std::mem::take(&mut self.pending_artwork)
+    }
+
+    /// A direct write (loading a file or seeding demo covers) changed `track_id`'s cover; queue
+    /// the same invalidation a rescan would.
+    pub fn note_artwork_changed(&mut self, track_id: i64) {
+        if track_id > 0 && !self.pending_artwork.contains(&track_id) {
+            self.pending_artwork.push(track_id);
+        }
     }
 
     pub fn importers(&self) -> &LibraryImporterRegistry {
@@ -370,14 +429,16 @@ impl LibraryServices {
         let stored = stored_grid(track);
         let cached_bpm = bpm.as_deref().and_then(BpmResult::from_json);
         let current = wave.and_then(|json| WaveformData::from_json(&json));
-        let shown = current.or_else(|| self.legacy_silhouette(&hash));
-        let wave_present = shown.as_ref().is_some_and(WaveformData::is_valid);
+        // Only a current-format waveform counts: a legacy silhouette is shown while it rebuilds.
+        let wave_present = current.as_ref().is_some_and(WaveformData::is_valid);
         let mut out = TrackAnalysis {
             // A stored grid already answers the tempo question; waveform still has to exist,
             // so a missing waveform still queues analysis.
             analysed: wave_present && (stored.is_some() || cached_bpm.is_some()),
+            waveform_cached: current.is_some(),
             ..TrackAnalysis::default()
         };
+        let shown = current.or_else(|| self.legacy_silhouette(&hash));
         out.waveform = shown.filter(WaveformData::is_valid).map(Arc::new);
         if let Some(grid) = stored {
             out.grid = make_engine_grid(&grid);
@@ -511,13 +572,16 @@ impl LibraryServices {
             self.queue_held_analysis();
             self.prep.pump()
         };
-        let scans = self.finished_scans.load(Ordering::SeqCst);
-        if !held && scans != self.seen_scans {
-            self.seen_scans = scans;
+        let changed_art = self
+            .scan_done
+            .lock_unpoisoned()
+            .take_new(&mut self.seen_scans, held);
+        if let Some(changed_art) = changed_art {
             // Tracks the scan found are analysed in the background, behind anything queued.
             if let Err(error) = self.prep.enqueue_unanalysed() {
                 self.report(&format!("could not queue new tracks for analysis: {error}"));
             }
+            self.pending_artwork.extend(changed_art);
             self.notify_library_changed();
         }
         let scan_errors: Vec<String> = match self.scan_errors.lock() {
@@ -673,6 +737,78 @@ mod tests {
     use std::ffi::OsStr;
 
     #[test]
+    fn artwork_invalidations_from_a_finished_scan_are_delivered_and_cleared() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut options =
+            Options::for_path(dir.path().join("library.db").to_string_lossy().into_owned());
+        options.watch_events = false;
+        options.scan_on_start = false;
+        let mut services = LibraryServices::create(options).expect("file library opens");
+        let summary = IngestSummary {
+            artwork_changed: vec![11, 12],
+            ..IngestSummary::default()
+        };
+        services
+            .scan_done
+            .lock()
+            .expect("scan done")
+            .record(&summary);
+        services.pump();
+        assert_eq!(services.take_artwork_invalidations(), vec![11, 12]);
+        assert!(services.take_artwork_invalidations().is_empty());
+    }
+
+    #[test]
+    fn pump_waits_for_the_scan_lock_so_artwork_ids_are_never_stranded() {
+        let scan = Arc::new(Mutex::new(ScanCompletion::default()));
+        let (holding_tx, holding_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let writer = {
+            let scan = Arc::clone(&scan);
+            std::thread::spawn(move || {
+                let mut done = scan.lock().expect("scan lock");
+                // Simulate the old split: the count changes while the same lock is held before
+                // the artwork ids are finalized. A pump must not see count=1 without the ids.
+                done.count += 1;
+                holding_tx.send(()).expect("signal");
+                release_rx.recv().expect("release");
+                done.artwork.extend([21, 22]);
+            })
+        };
+        holding_rx.recv().expect("writer holds the lock");
+        let (drained_tx, drained_rx) = channel();
+        let reader = {
+            let scan = Arc::clone(&scan);
+            std::thread::spawn(move || {
+                let mut seen = 0;
+                let taken = scan.lock().expect("scan lock").take_new(&mut seen, false);
+                drained_tx.send(taken).expect("drain result");
+            })
+        };
+        // The reader is blocked on the same lock; releasing the writer commits count and ids
+        // together, so the drain sees both.
+        assert!(drained_rx.recv_timeout(Duration::from_millis(30)).is_err());
+        release_tx.send(()).expect("release writer");
+        let taken = drained_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("reader finished")
+            .expect("new scan seen");
+        writer.join().expect("writer");
+        reader.join().expect("reader");
+        assert_eq!(taken, vec![21, 22]);
+    }
+
+    #[test]
+    fn direct_artwork_changes_are_queued_for_the_window() {
+        let mut services = LibraryServices::create(Options::for_path(MEMORY_PATH))
+            .expect("in-memory library opens");
+        services.note_artwork_changed(7);
+        services.note_artwork_changed(7);
+        services.note_artwork_changed(0);
+        assert_eq!(services.take_artwork_invalidations(), vec![7]);
+    }
+
+    #[test]
     fn library_env_override_wins_over_both_folders() {
         let dir = tempfile::tempdir().expect("dir");
         let path = library_file_from(
@@ -689,6 +825,18 @@ mod tests {
         assert!(
             empty.ends_with("OpenMixer/library.db") || empty.ends_with("OpenMixer\\library.db")
         );
+    }
+
+    #[test]
+    fn library_change_notifications_move_the_revision() {
+        let mut options = Options::for_path(MEMORY_PATH);
+        options.analysis_workers = 1;
+        let mut services = LibraryServices::create(options).expect("services");
+        let before = services.revision();
+        services.notify_library_changed();
+        assert_eq!(services.revision(), before + 1);
+        services.notify_library_changed();
+        assert_eq!(services.revision(), before + 2);
     }
 
     #[test]

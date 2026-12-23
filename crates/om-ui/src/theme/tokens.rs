@@ -119,6 +119,8 @@ pub struct ThemeTokens {
     /// waveform's cue flags and loop region take the deck colour (comp 4a), not these.
     /// Cue chrome.
     pub cue: Colour,
+    /// The main cue marker on the waveform and overview.
+    pub main_cue: Colour,
     /// Loop chrome.
     pub loop_mark: Colour,
     /// Sync engaged.
@@ -314,6 +316,7 @@ impl ThemeTokens {
             meter_high: Colour::from_argb(0xFFEF_5A3F),
             playhead: Colour::from_argb(0xFFEF_5A3F),
             cue: Colour::from_argb(0xFFEC_E8DF),
+            main_cue: Colour::from_argb(0xFFFF_9C78),
             loop_mark: Colour::from_argb(0xFF9D_978B),
             sync_on: Colour::from_argb(0xFFEC_E8DF),
             warning: Colour::from_argb(0xFFEC_E8DF),

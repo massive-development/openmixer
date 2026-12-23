@@ -6,8 +6,8 @@
 //! [`Self::track_info`]); the beat grid is set on the engine, which owns the clock. The loader holds
 //! a subscription to the services and must be pumped ([`Self::pump`]) after the services are.
 //!
-//! A load also restores the track's saved hotcues into the deck, and each pump writes the hotcue
-//! edits back ([`CueSaver`]) and counts playing time for the play history ([`PlayTracker`]).
+//! A load also restores the track's saved cues (hotcues and main cue) into the deck, and each pump
+//! writes cue edits back ([`CueSaver`]) and counts playing time for the play history ([`PlayTracker`]).
 //!
 //! Stems on load (ADR 0010): the track's cached stem set when there is one (and `stems.autoLoad`
 //! is on), else live stems when the live provider is ready (the track is registered for live
@@ -21,7 +21,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use om_analysis::WaveformData;
+use om_analysis::{StructureResult, WaveformData};
 use om_core::param_id::HOTCUES_PER_DECK;
 use om_core::{Command, CommandSink, StemSetRef};
 use om_engine::deck::STEM_FILES;
@@ -29,11 +29,13 @@ use om_engine::grid::{BeatGrid, PhraseGrid};
 use om_engine::DjEngine;
 use om_library::{
     Ingestor, Library, LibraryError, MetadataReaderRegistry, PrepEntry, PrepStatus, TrackRecord,
+    MAIN_CUE_SLOT,
 };
 
-use super::cue_saver::{CueSaver, Cues};
+use super::cue_saver::{CueSaver, DeckCues};
 use super::play_tracker::PlayTracker;
 use super::services::{LibraryEvent, LibraryServices, TrackAnalysis};
+use super::waveform_progress::{WaveformDisplay, WaveformProgress, WaveformState};
 use crate::stems::{LiveRegistration, LiveStemProvider, LiveStemsState};
 use crate::widgets::deck::TrackInfo;
 
@@ -108,7 +110,10 @@ struct Slot {
     track: Option<TrackRecord>,
     /// Queued for analysis; refreshed when the queue reports it done.
     awaiting_analysis: bool,
-    waveform: Option<Arc<WaveformData>>,
+    /// The cached waveform or the running analyser's prefix, with its progress state.
+    waveform: WaveformDisplay,
+    /// The cached structure for `track`, unaligned to the grid; refreshed when analysis finishes.
+    structure: Option<Arc<StructureResult>>,
     /// What the deck was given for `track`; put back if a later load fails.
     timing: Timing,
     /// Why the track's stems did not load after the last load, for the status line.
@@ -446,18 +451,14 @@ impl TrackLoader {
         self.cues.bind(deck, track.id, saved);
         self.plays[deck].reset(Some(track.id));
         let found = services.analysis_for(track);
+        let phrase = services.phrase_for(track);
+        let structure = services.structure_for(track);
         let slot = &mut self.slots[deck];
         slot.track = Some(track.clone());
         slot.awaiting_analysis = !found.analysed;
         slot.stem_note = None;
-        apply(
-            engine,
-            slot,
-            deck,
-            track,
-            &found,
-            services.phrase_for(track),
-        );
+        apply(engine, slot, deck, track, &found, phrase, structure);
+        self.sync_watched(services);
         self.auto_load_stems(engine, services.library(), deck, track);
         // An outdated structure still serves automix, so the deck does not wait for the new one.
         if !found.analysed || services.structure_outdated(track) {
@@ -469,7 +470,7 @@ impl TrackLoader {
     /// Loads the audio file at `path` into `deck`. A file the library already holds (matched by
     /// its path) loads as that track, with its analysis, cues and play history. Any other file
     /// loads plainly: the deck plays it, with no metadata, grid, waveform or cues, and the old
-    /// track's hotcue edits are still saved first. `force` and the failure cases are as in
+    /// track's cue edits are still saved first. `force` and the failure cases are as in
     /// [`Self::load_track`].
     pub fn load_path(
         &mut self,
@@ -520,12 +521,16 @@ impl TrackLoader {
             return Err(LoadError::FileMissing);
         }
         let readers = MetadataReaderRegistry::with_defaults();
-        let stored = match Ingestor::new(services.library(), &readers).ingest_one(path) {
-            Ok(stored) => stored,
-            // A new file cannot be added while an import writes; nothing is wrong with the file.
-            Err(_) if services.writes_held() => return Err(LibraryError::Busy.into()),
-            Err(error) => return Err(error.into()),
-        };
+        let (stored, artwork_changed) =
+            match Ingestor::new(services.library(), &readers).ingest_one_with_artwork(path) {
+                Ok(result) => result,
+                // A new file cannot be added while an import writes; nothing is wrong with the file.
+                Err(_) if services.writes_held() => return Err(LibraryError::Busy.into()),
+                Err(error) => return Err(error.into()),
+            };
+        if let Some(track_id) = artwork_changed {
+            services.note_artwork_changed(track_id);
+        }
         self.load_path(engine, services, deck, &stored, force)
     }
 
@@ -551,12 +556,13 @@ impl TrackLoader {
         self.cues.unbind(deck);
         self.plays[deck].reset(None);
         self.slots[deck] = Slot::default();
+        self.sync_watched(services);
         self.start_live(engine, deck, path);
         Ok(())
     }
 
     /// Applies analysis completions delivered since the last call, then does the control-side
-    /// bookkeeping for playback: plays, and hotcue edits to write back.
+    /// bookkeeping for playback: plays, and cue edits to write back.
     pub fn pump(&mut self, engine: &DjEngine, services: &LibraryServices) {
         loop {
             match self.events.try_recv() {
@@ -567,6 +573,8 @@ impl TrackLoader {
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
+        self.sync_watched(services);
+        self.poll_waveform(services);
         self.retry_live(engine);
         let now = Instant::now();
         let elapsed = self
@@ -581,7 +589,7 @@ impl TrackLoader {
             return;
         }
         if let Err(error) = self.cues.save_parked(services.library()) {
-            eprintln!("library: could not save hotcues: {error}");
+            eprintln!("library: could not save cues: {error}");
         }
         self.flush_plays(services.library());
         self.observe_playback(engine, services.library(), elapsed);
@@ -619,7 +627,7 @@ impl TrackLoader {
 
     /// One control tick of playback bookkeeping. `elapsed` is the wall time since the previous
     /// tick. Each deck that has played its loaded track for 30 s gets one play recorded, and each
-    /// deck's hotcue edits are written to its track. [`Self::pump`] calls this; it is public so a
+    /// deck's cue edits are written to its track. [`Self::pump`] calls this; it is public so a
     /// host with its own clock, and the tests, can drive it.
     pub fn observe_playback(&mut self, engine: &DjEngine, library: &Library, elapsed: Duration) {
         for deck in 0..self.slots.len() {
@@ -642,48 +650,99 @@ impl TrackLoader {
                     }
                 }
             }
-            if let Err(error) = self.cues.save_changes(deck, snapshot.hotcues, library) {
-                eprintln!("library: could not save hotcues: {error}");
+            if let Err(error) =
+                self.cues
+                    .save_changes(deck, DeckCues::from_snapshot(&snapshot), library)
+            {
+                eprintln!("library: could not save cues: {error}");
             }
         }
     }
 
-    /// Writes the deck's hotcue edits to the track it holds (before the deck's bank changes).
+    /// Writes the deck's cue edits to the track it holds (before the deck's cues change).
     fn save_cue_edits(&mut self, engine: &DjEngine, library: &Library, deck: usize) {
-        let cues = hotcues_of(engine, deck);
+        let cues = deck_cues_of(engine, deck);
         match self.cues.save_changes(deck, cues, library) {
             Ok(_) => {}
             Err(LibraryError::Busy) => self.cues.park(deck, cues),
-            Err(error) => eprintln!("library: could not save hotcues: {error}"),
+            Err(error) => eprintln!("library: could not save cues: {error}"),
         }
     }
 
     fn on_prep_entry(&mut self, engine: &DjEngine, services: &LibraryServices, entry: &PrepEntry) {
-        if entry.status != PrepStatus::Done {
-            return;
-        }
         for deck in 0..self.slots.len() {
             let track = self.slots[deck].track.as_ref();
             if track.is_none_or(|t| t.id != entry.track_id) {
                 continue;
             }
-            if self.slots[deck].awaiting_analysis {
-                self.refresh_from_library(engine, services, deck);
-            } else {
-                self.refresh_phrase(engine, services, deck);
+            match entry.status {
+                PrepStatus::Done => {
+                    if self.slots[deck].awaiting_analysis {
+                        self.refresh_from_library(engine, services, deck);
+                    } else {
+                        self.refresh_phrase(engine, services, deck);
+                    }
+                }
+                PrepStatus::Failed | PrepStatus::Cancelled => {
+                    // A preserved complete waveform keeps whether a successful retry must refresh
+                    // metadata and grid; only a cleared pending/partial display stops awaiting.
+                    if self.slots[deck].waveform.fail() {
+                        self.slots[deck].awaiting_analysis = false;
+                    }
+                }
+                PrepStatus::Queued | PrepStatus::Running => {
+                    // A structure-only renewal keeps its complete waveform and grid; a track still
+                    // waiting for stats or retried after a failure pends again and remembers that
+                    // its Done refresh must read the library.
+                    if self.slots[deck].waveform.progress.state != WaveformState::Complete {
+                        self.slots[deck].awaiting_analysis = true;
+                        self.slots[deck].waveform.requeued();
+                    }
+                }
             }
         }
     }
 
-    /// A renewed structure changes only the phrase. The grid stays as it is, because setting it
-    /// again would make sync choose the tempo multiple of a playing deck anew.
+    /// Tells the prep queue which tracks a deck is showing, so only their jobs publish partial
+    /// waveform snapshots while background library analysis stays cheap.
+    fn sync_watched(&self, services: &LibraryServices) {
+        services.prep_queue().set_watched_tracks(
+            self.slots
+                .iter()
+                .filter_map(|slot| slot.track.as_ref().map(|track| track.id)),
+        );
+    }
+
+    /// Reads the running analysis job's latest partial waveform for each deck whose track is in
+    /// analysis. The control thread polls this; the worker only swaps one bounded snapshot, so no
+    /// work ever waits on the audio thread or blocks the UI.
+    fn poll_waveform(&mut self, services: &LibraryServices) {
+        for slot in &mut self.slots {
+            let Some(track_id) = slot.track.as_ref().map(|t| t.id) else {
+                continue;
+            };
+            let Some(job) = services.prep_queue().running_job(track_id) else {
+                continue;
+            };
+            slot.waveform.begin_job(job.attempt());
+            if let Some(partial) = job.partial_waveform() {
+                slot.waveform.accept_partial(&partial);
+            }
+        }
+    }
+
+    /// A renewed structure changes the phrase and the cached sections. The grid stays as it is,
+    /// because setting it again would make sync choose the tempo multiple of a playing deck anew.
     fn refresh_phrase(&mut self, engine: &DjEngine, services: &LibraryServices, deck: usize) {
         let slot = &mut self.slots[deck];
-        let phrase = slot.track.as_ref().and_then(|t| services.phrase_for(t));
+        let track = slot.track.as_ref();
+        let phrase = track.and_then(|t| services.phrase_for(t));
+        let structure = track.and_then(|t| services.structure_for(t));
         if slot.timing.phrase != phrase {
             slot.timing.phrase = phrase;
             engine.set_phrase(deck, phrase);
         }
+        replace_structure(slot, structure);
     }
 
     /// Re-reads the row (analysis wrote bpm and key back) and the cache, then updates the deck.
@@ -695,16 +754,11 @@ impl TrackLoader {
             return;
         };
         let found = services.analysis_for(&fresh);
+        let phrase = services.phrase_for(&fresh);
+        let structure = services.structure_for(&fresh);
         let slot = &mut self.slots[deck];
         slot.awaiting_analysis = !found.analysed;
-        apply(
-            engine,
-            slot,
-            deck,
-            &fresh,
-            &found,
-            services.phrase_for(&fresh),
-        );
+        apply(engine, slot, deck, &fresh, &found, phrase, structure);
         slot.track = Some(fresh);
     }
 
@@ -713,9 +767,23 @@ impl TrackLoader {
         self.slots.get(deck)?.track.as_ref()
     }
 
-    /// The cached waveform of the track in `deck`, once it is known.
+    /// The cached or in-progress waveform of the track in `deck`, once there is one.
     pub fn waveform(&self, deck: usize) -> Option<&Arc<WaveformData>> {
-        self.slots.get(deck)?.waveform.as_ref()
+        self.slots.get(deck)?.waveform.waveform.as_ref()
+    }
+
+    /// The waveform progress state of the track in `deck` (none, pending, partial, complete or
+    /// failed), with coverage and snapshot order.
+    pub fn waveform_progress(&self, deck: usize) -> WaveformProgress {
+        self.slots
+            .get(deck)
+            .map(|slot| slot.waveform.progress)
+            .unwrap_or_default()
+    }
+
+    /// The cached structure of the track in `deck`, once it is known.
+    pub fn structure(&self, deck: usize) -> Option<&Arc<StructureResult>> {
+        self.slots.get(deck)?.structure.as_ref()
     }
 
     /// Header metadata for `deck`; empty when nothing is loaded.
@@ -798,31 +866,58 @@ fn apply(
     track: &TrackRecord,
     found: &TrackAnalysis,
     phrase: Option<PhraseGrid>,
+    structure: Option<StructureResult>,
 ) {
     slot.timing = Timing {
         grid: found.grid.clone(),
         phrase,
     };
     slot.timing.give_to(engine, deck);
-    slot.waveform = found.waveform.clone();
+    let awaiting = slot.awaiting_analysis;
+    slot.waveform.show_analysis(
+        found.waveform.as_ref(),
+        found.waveform_cached,
+        found.analysed,
+        awaiting,
+    );
+    replace_structure(slot, structure);
     slot.track = Some(track.clone());
 }
 
-/// The deck's hotcue bank as the engine reports it; empty when the deck is unknown.
-fn hotcues_of(engine: &DjEngine, deck: usize) -> Cues {
-    engine
-        .deck_snapshot(deck)
-        .map_or([None; HOTCUES_PER_DECK as usize], |s| s.hotcues)
+/// Keeps the existing `Arc` when a prep refresh reads the same structure again, so the deck's
+/// generation (which compares the address) does not move for identical content.
+fn replace_structure(slot: &mut Slot, structure: Option<StructureResult>) {
+    let unchanged = match (&slot.structure, &structure) {
+        (None, None) => true,
+        (Some(old), Some(new)) => old.as_ref() == new,
+        _ => false,
+    };
+    if !unchanged {
+        slot.structure = structure.map(Arc::new);
+    }
 }
 
-/// Puts the track's saved hotcues into the deck's bank and returns the bank that results. Slots
-/// outside the bank are skipped. An unreadable cue table loads the track without cues.
-fn restore_cues(engine: &DjEngine, library: &Library, deck: usize, track_id: i64) -> Cues {
+/// The deck's cues as the engine reports them; empty when the deck is unknown.
+fn deck_cues_of(engine: &DjEngine, deck: usize) -> DeckCues {
+    engine
+        .deck_snapshot(deck)
+        .map_or(DeckCues::default(), |s| DeckCues::from_snapshot(&s))
+}
+
+/// Puts the track's saved cues into the deck and returns what results. Hotcue slots outside the
+/// bank are skipped. An unreadable cue table loads the track without cues.
+fn restore_cues(engine: &DjEngine, library: &Library, deck: usize, track_id: i64) -> DeckCues {
     let saved = library.cues().cues(track_id).unwrap_or_else(|error| {
-        eprintln!("library: could not read the saved hotcues: {error}");
+        eprintln!("library: could not read the saved cues: {error}");
         Vec::new()
     });
     for cue in saved {
+        if cue.slot == MAIN_CUE_SLOT {
+            if cue.position_frames >= 0 {
+                engine.deck(deck).set_main_cue(cue.position_frames);
+            }
+            continue;
+        }
         let Ok(index) = usize::try_from(cue.slot) else {
             continue;
         };
@@ -830,7 +925,7 @@ fn restore_cues(engine: &DjEngine, library: &Library, deck: usize, track_id: i64
             engine.deck(deck).set_hotcue(index, cue.position_frames);
         }
     }
-    hotcues_of(engine, deck)
+    deck_cues_of(engine, deck)
 }
 
 /// Wall-clock time as Unix milliseconds, for the play history.
@@ -844,4 +939,54 @@ fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use om_analysis::Section;
+
+    fn structure(label: &str) -> StructureResult {
+        StructureResult {
+            sections: vec![Section {
+                start_seconds: 0.0,
+                end_seconds: 4.0,
+                energy: 0.5,
+                label: label.to_owned(),
+            }],
+            ..StructureResult::default()
+        }
+    }
+
+    #[test]
+    fn an_unchanged_structure_keeps_the_same_arc_and_a_changed_one_replaces_it() {
+        let mut slot = Slot::default();
+        replace_structure(&mut slot, Some(structure("intro")));
+        let first = Arc::as_ptr(slot.structure.as_ref().unwrap());
+        replace_structure(&mut slot, Some(structure("intro")));
+        assert_eq!(
+            Arc::as_ptr(slot.structure.as_ref().unwrap()),
+            first,
+            "identical content does not bump the deck generation"
+        );
+        replace_structure(&mut slot, Some(structure("main")));
+        assert_ne!(
+            Arc::as_ptr(slot.structure.as_ref().unwrap()),
+            first,
+            "changed content replaces the structure"
+        );
+        let changed_arc = slot.structure.clone().expect("structure");
+        let changed = Arc::as_ptr(&changed_arc);
+        replace_structure(&mut slot, None);
+        assert!(slot.structure.is_none());
+        replace_structure(&mut slot, None);
+        assert!(slot.structure.is_none(), "none stays none");
+        replace_structure(&mut slot, Some(structure("main")));
+        assert_ne!(
+            Arc::as_ptr(slot.structure.as_ref().unwrap()),
+            changed,
+            "a structure after none is a new allocation"
+        );
+        drop(changed_arc);
+    }
 }

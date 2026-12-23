@@ -1,15 +1,119 @@
 //! The deck data the front end asks for: a deck's track info and its packed waveform peaks. Built
 //! on Tauri's IPC threads from the shared deck state and the engine's control side.
 
-use crate::decks::{DeckView, Decks};
+use crate::decks::{DeckView, Decks, HotcueMeta};
+use om_analysis::{arrange, StructureResult};
 use om_core::ParameterTarget;
-use om_engine::grid::BeatGrid;
+use om_engine::grid::{BeatGrid, PhraseGrid};
 use om_engine::DjEngine;
 use om_ui::binding::DeckBinding;
+use om_ui::library::{WaveformProgress, WaveformState};
+use om_ui::waveform::{ZoomPlan, ZoomSource};
 use om_ui::widgets::deck::TrackHeader;
-use om_ui_bridge::{pack_peaks, peak_levels, PeakLevel};
+use om_ui_bridge::{pack_partial_peaks, pack_peaks, peak_levels, PeakLevel};
 use serde::Serialize;
 use std::sync::Arc;
+
+/// One analysed structure section on the deck's track, in source frames.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SectionHintDto {
+    /// Analysis label: "intro", "build", "drop", "main", "breakdown" or "outro".
+    pub label: String,
+    pub start_frame: i64,
+    pub end_frame: i64,
+}
+
+/// One zoom step: its width and the words that name it.
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ZoomLevelDto {
+    pub seconds: f64,
+    pub label: String,
+}
+
+/// A deck's zoom steps: the track's phrases or bars, else fixed seconds.
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ZoomPlanDto {
+    pub levels: Vec<ZoomLevelDto>,
+    pub default_step: usize,
+    /// "phrase", "bar" or "seconds".
+    pub source: String,
+}
+
+impl From<&ZoomPlan> for ZoomPlanDto {
+    fn from(plan: &ZoomPlan) -> Self {
+        Self {
+            levels: plan
+                .levels
+                .iter()
+                .map(|level| ZoomLevelDto {
+                    seconds: level.seconds,
+                    label: level.label.clone(),
+                })
+                .collect(),
+            default_step: plan.default_step,
+            source: match plan.source {
+                ZoomSource::Phrase => "phrase",
+                ZoomSource::Bar => "bar",
+                ZoomSource::Seconds => "seconds",
+            }
+            .to_owned(),
+        }
+    }
+}
+
+/// The fixed-seconds plan a lane uses before a track's grid or phrase is known.
+pub fn fallback_zoom_plan() -> ZoomPlanDto {
+    ZoomPlanDto::from(&ZoomPlan::fallback())
+}
+
+/// Where a deck's waveform display stands on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum WaveformStateDto {
+    #[default]
+    None,
+    Pending,
+    Partial,
+    Complete,
+    Failed,
+}
+
+/// The waveform progress the deck reports: state, covered share and snapshot order.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WaveformProgressDto {
+    pub state: WaveformStateDto,
+    /// Share of the track shown by the waveform, 0..1.
+    pub coverage: f64,
+    /// Snapshot contract version; 0 when no progress is known.
+    pub version: u32,
+    /// Analysis attempt that produced the shown waveform; higher is newer.
+    pub attempt: u64,
+    /// Snapshot revision within the attempt; higher is newer.
+    pub revision: u64,
+}
+
+impl From<WaveformProgress> for WaveformProgressDto {
+    fn from(progress: WaveformProgress) -> Self {
+        let state = match progress.state {
+            WaveformState::None => WaveformStateDto::None,
+            WaveformState::Pending => WaveformStateDto::Pending,
+            WaveformState::Partial => WaveformStateDto::Partial,
+            WaveformState::Complete => WaveformStateDto::Complete,
+            WaveformState::Failed => WaveformStateDto::Failed,
+        };
+        Self {
+            state,
+            coverage: progress.coverage,
+            version: progress.version,
+            attempt: progress.attempt,
+            revision: progress.revision,
+        }
+    }
+}
 
 /// A deck's track as the front end shows it; camelCase on the wire.
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
@@ -33,10 +137,46 @@ pub struct DeckInfo {
     pub spectral: bool,
     pub levels: Vec<PeakLevelDto>,
     pub hotcues: Vec<Option<i64>>,
-    /// Counts every change to the deck: track, waveform, hot cues.
+    /// The deck's main cue point in source frames, or null when unset.
+    pub main_cue: Option<i64>,
+    /// Stored colour and label per hot cue slot, aligned with `hotcues`.
+    pub hotcue_meta: Vec<HotcueMetaDto>,
+    /// Structure sections on the track, aligned to the deck's grid when it has one; empty when the
+    /// track has no structure or no known sample rate.
+    pub sections: Vec<SectionHintDto>,
+    /// The zoom steps for the track: phrases, bars, else fixed seconds.
+    pub zoom: ZoomPlanDto,
+    /// Counts every change to the deck: track, waveform, hot and main cues, stored cue
+    /// label/colour, structure, grid, phrase.
     pub generation: u64,
     /// Counts waveform changes only; the peaks need fetching again only when it moves.
     pub peaks_generation: u64,
+    /// Whether the waveform is complete, filling in, pending, failed or absent.
+    pub waveform_progress: WaveformProgressDto,
+}
+
+/// A hot cue's stored presentation; camelCase on the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotcueMetaDto {
+    /// The stored colour as `#rrggbb`; `None` keeps the pad on its palette slot.
+    pub colour: Option<String>,
+    /// The stored label; empty when the cue has none.
+    pub label: String,
+}
+
+impl From<&HotcueMeta> for HotcueMetaDto {
+    fn from(meta: &HotcueMeta) -> Self {
+        Self {
+            colour: stored_colour(meta.colour_argb),
+            label: meta.label.clone(),
+        }
+    }
+}
+
+/// `#rrggbb` for an ARGB colour; `None` when the cue has no visible stored colour (no alpha).
+fn stored_colour(argb: u32) -> Option<String> {
+    (argb & 0xFF00_0000 != 0).then(|| format!("#{:06x}", argb & 0x00FF_FFFF))
 }
 
 /// Bytes before the peaks in a `deck_peaks` answer: the peaks generation, u64 little-endian.
@@ -67,15 +207,28 @@ pub(crate) fn deck_info(
 ) -> Result<DeckInfo, String> {
     let view = read(decks, engine, deck)?;
     let grid = engine.deck_control(deck).grid();
-    let hotcues = engine
-        .deck_snapshot(deck)
-        .map(|s| s.hotcues.to_vec())
-        .unwrap_or_default();
+    let snapshot = engine.deck_snapshot(deck);
+    let hotcues = snapshot.map(|s| s.hotcues.to_vec()).unwrap_or_default();
+    let main_cue = snapshot.and_then(|s| s.main_cue);
+    let phrase = engine.sync().phrase(deck);
+    let file_rate = snapshot.map_or(0.0, |s| s.file_sample_rate);
+    let source_rate = if file_rate > 0.0 {
+        file_rate
+    } else {
+        view.waveform.as_ref().map_or(0.0, |w| w.sample_rate())
+    };
     let words = header_words(engine, deck, &view);
     Ok(DeckInfo {
         title_text: words.0,
         key_text: words.1,
-        ..info_of(view, grid.as_deref(), hotcues)
+        ..info_of(
+            view,
+            grid.as_deref(),
+            hotcues,
+            main_cue,
+            phrase,
+            source_rate,
+        )
     })
 }
 
@@ -101,7 +254,14 @@ impl ParameterTarget for NoWrites {
 /// recognised); no peak bytes while it has no waveform.
 pub(crate) fn deck_peaks(decks: &Decks, engine: &DjEngine, deck: usize) -> Result<Vec<u8>, String> {
     let view = read(decks, engine, deck)?;
-    let bytes = view.waveform.map(|w| pack_peaks(&w).bytes);
+    let partial = view.waveform_progress.state == WaveformState::Partial;
+    let bytes = view.waveform.map(|w| {
+        if partial {
+            pack_partial_peaks(&w).bytes
+        } else {
+            pack_peaks(&w).bytes
+        }
+    });
     Ok(tagged(view.peaks_generation, &bytes.unwrap_or_default()))
 }
 
@@ -121,9 +281,26 @@ fn read(decks: &Decks, engine: &DjEngine, deck: usize) -> Result<DeckView, Strin
 }
 
 // A beat grid on the deck takes precedence for the BPM, as in the GPUI header.
-fn info_of(view: DeckView, grid: Option<&dyn BeatGrid>, hotcues: Vec<Option<i64>>) -> DeckInfo {
+fn info_of(
+    view: DeckView,
+    grid: Option<&dyn BeatGrid>,
+    hotcues: Vec<Option<i64>>,
+    main_cue: Option<i64>,
+    phrase: Option<PhraseGrid>,
+    source_rate: f64,
+) -> DeckInfo {
+    let sections = sections_of(view.structure.as_deref(), grid, source_rate);
+    let zoom = ZoomPlanDto::from(&ZoomPlan::for_track(grid, phrase, source_rate));
     let track = view.track;
     let waveform = view.waveform.as_deref();
+    let hotcue_meta = (0..hotcues.len())
+        .map(|slot| {
+            view.hotcue_meta
+                .get(slot)
+                .map(HotcueMetaDto::from)
+                .unwrap_or_default()
+        })
+        .collect();
     DeckInfo {
         bpm: grid
             .map(BeatGrid::bpm)
@@ -145,15 +322,57 @@ fn info_of(view: DeckView, grid: Option<&dyn BeatGrid>, hotcues: Vec<Option<i64>
             .map(PeakLevelDto::from)
             .collect(),
         hotcues,
+        main_cue,
+        hotcue_meta,
+        sections,
+        zoom,
         generation: view.generation,
         peaks_generation: view.peaks_generation,
+        waveform_progress: view.waveform_progress.into(),
     }
+}
+
+/// The track's sections in source frames, aligned to `grid` when there is one. Sections stay as
+/// analysed without a grid; without a structure or a usable rate there is nothing to draw.
+fn sections_of(
+    structure: Option<&StructureResult>,
+    grid: Option<&dyn BeatGrid>,
+    source_rate: f64,
+) -> Vec<SectionHintDto> {
+    let usable_rate = source_rate.is_finite() && source_rate > 0.0;
+    let Some(structure) = structure.filter(|_| usable_rate) else {
+        return Vec::new();
+    };
+    arrange(structure, grid, source_rate)
+        .sections
+        .into_iter()
+        .filter_map(|section| {
+            let start = frame_at_seconds(section.start_seconds, source_rate)?;
+            let end = frame_at_seconds(section.end_seconds, source_rate)?;
+            (end > start).then_some(SectionHintDto {
+                label: section.label,
+                start_frame: start,
+                end_frame: end,
+            })
+        })
+        .collect()
+}
+
+/// Source frame for `seconds` at `rate`, or `None` when either is unusable or the frame would not
+/// fit in an `i64` (the cast saturates at the bounds, which would invent oversized bands).
+fn frame_at_seconds(seconds: f64, rate: f64) -> Option<i64> {
+    let frame = (seconds * rate).round();
+    const LIMIT: f64 = i64::MAX as f64;
+    if !frame.is_finite() || frame < i64::MIN as f64 || frame >= LIMIT {
+        return None;
+    }
+    Some(frame as i64)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decks::PublishedDeck;
+    use crate::decks::{HotcueMeta, PublishedDeck};
     use om_analysis::{WaveformData, WaveformLevel, WaveformPoint};
     use om_engine::grid::FixedTempoGrid;
     use om_ui::widgets::deck::TrackInfo;
@@ -172,7 +391,10 @@ mod tests {
         let loaded = PublishedDeck {
             track_id: Some(7),
             waveform: Some(waveform),
+            waveform_progress: WaveformProgress::default(),
+            structure: None,
             track: TrackInfo::default(),
+            hotcue_meta: Arc::new(Vec::new()),
         };
         vec![loaded, PublishedDeck::default()]
     }
@@ -206,13 +428,23 @@ mod tests {
                 bpm: 124.0,
             },
             waveform: Some(waveform()),
+            waveform_progress: WaveformProgress::default(),
+            structure: None,
+            hotcue_meta: Arc::new(Vec::new()),
         }
     }
 
     #[test]
     fn a_loaded_deck_reports_track_grid_and_levels() {
         let grid = FixedTempoGrid::new(126.0, 48_000.0, 1_000);
-        let info = info_of(view(), Some(&grid), vec![Some(5), None]);
+        let info = info_of(
+            view(),
+            Some(&grid),
+            vec![Some(5), None],
+            Some(2_500),
+            None,
+            48_000.0,
+        );
         assert_eq!((info.title.as_str(), info.artist.as_str()), ("Loop", "Gen"));
         assert_eq!(info.bpm, Some(126.0), "the grid wins");
         assert_eq!(info.key.as_deref(), Some("Am"));
@@ -228,37 +460,269 @@ mod tests {
                 len: 10
             }]
         );
-        assert_eq!((info.hotcues, info.generation), (vec![Some(5), None], 3));
+        assert_eq!(
+            (info.hotcues, info.main_cue, info.generation),
+            (vec![Some(5), None], Some(2_500), 3)
+        );
+        assert_eq!(info.hotcue_meta, vec![HotcueMetaDto::default(); 2]);
         assert_eq!(info.peaks_generation, 2);
     }
 
     #[test]
+    fn a_deck_reports_stored_cue_colours_and_labels_with_palette_fallback() {
+        let mut view = view();
+        view.hotcue_meta = Arc::new(vec![
+            HotcueMeta {
+                colour_argb: 0xFF28_E214,
+                label: "Drop".into(),
+            },
+            HotcueMeta::default(),
+        ]);
+        let info = info_of(
+            view,
+            None,
+            vec![Some(5), Some(9), None],
+            None,
+            None,
+            48_000.0,
+        );
+        assert_eq!(
+            info.hotcue_meta,
+            vec![
+                HotcueMetaDto {
+                    colour: Some("#28e214".into()),
+                    label: "Drop".into(),
+                },
+                HotcueMetaDto::default(),
+                HotcueMetaDto::default(),
+            ]
+        );
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["hotcueMeta"][0]["colour"], "#28e214");
+        assert_eq!(json["hotcueMeta"][0]["label"], "Drop");
+        assert_eq!(json["hotcueMeta"][1]["colour"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn stored_black_is_a_colour_while_transparent_or_zero_is_none() {
+        assert_eq!(stored_colour(0xFF00_0000).as_deref(), Some("#000000"));
+        assert_eq!(stored_colour(0x00FF_0000), None, "alpha 0 is invisible");
+        assert_eq!(stored_colour(0), None);
+    }
+
+    #[test]
     fn without_a_grid_the_track_bpm_is_used_and_unknowns_are_none() {
-        let info = info_of(view(), None, Vec::new());
+        let info = info_of(view(), None, Vec::new(), None, None, 48_000.0);
         assert_eq!(info.track_id, Some(7));
         assert_eq!((info.bpm, info.first_beat_frame), (Some(124.0), None));
-        let empty = info_of(DeckView::default(), None, Vec::new());
+        let empty = info_of(DeckView::default(), None, Vec::new(), None, None, 0.0);
         assert_eq!(
             (empty.track_id, empty.bpm, empty.key, empty.levels.len()),
             (None, None, None, 0)
         );
         assert!(!empty.spectral);
+        assert!(empty.sections.is_empty(), "no structure, no hints");
+        assert_eq!(empty.zoom.source, "seconds");
     }
 
     #[test]
     fn the_wire_names_are_camel_case() {
-        let json = serde_json::to_string(&info_of(view(), None, vec![None])).unwrap();
+        let json = serde_json::to_string(&info_of(view(), None, vec![None], None, None, 48_000.0))
+            .unwrap();
         for name in [
             "firstBeatFrame",
             "sampleRate",
             "numSamples",
             "samplesPerPoint",
             "hotcues",
+            "mainCue",
+            "hotcueMeta",
+            "colour",
+            "label",
+            "sections",
+            "zoom",
+            "defaultStep",
             "peaksGeneration",
             "trackId",
+            "waveformProgress",
         ] {
             assert!(json.contains(name), "{name} missing from {json}");
         }
+    }
+
+    #[test]
+    fn waveform_progress_reports_state_and_camel_case_fields() {
+        let mut view = view();
+        view.waveform_progress = WaveformProgress {
+            state: WaveformState::Partial,
+            coverage: 0.5,
+            version: 1,
+            attempt: 9,
+            revision: 3,
+        };
+        let info = info_of(view, None, Vec::new(), None, None, 48_000.0);
+        assert_eq!(info.waveform_progress.state, WaveformStateDto::Partial);
+        assert_eq!(info.waveform_progress.coverage, 0.5);
+        let json = serde_json::to_string(&info.waveform_progress).unwrap();
+        assert!(json.contains("\"state\":\"partial\""), "{json}");
+        assert!(json.contains("\"coverage\":0.5"), "{json}");
+        assert!(json.contains("\"version\":1"), "{json}");
+        assert!(json.contains("\"attempt\":9"), "{json}");
+        assert!(json.contains("\"revision\":3"), "{json}");
+        let empty = info_of(DeckView::default(), None, Vec::new(), None, None, 0.0);
+        assert_eq!(empty.waveform_progress.state, WaveformStateDto::None);
+        assert_eq!(empty.waveform_progress.coverage, 0.0);
+    }
+
+    fn structure() -> Arc<StructureResult> {
+        // 120 BPM at 44.1 kHz: a bar is 88_200 frames (2 s).
+        Arc::new(StructureResult {
+            sections: vec![
+                om_analysis::Section {
+                    start_seconds: 0.0,
+                    end_seconds: 2.1,
+                    energy: 0.3,
+                    label: "intro".into(),
+                },
+                om_analysis::Section {
+                    start_seconds: 2.1,
+                    end_seconds: 4.0,
+                    energy: 0.9,
+                    label: "drop".into(),
+                },
+            ],
+            ..StructureResult::default()
+        })
+    }
+
+    #[test]
+    fn sections_align_to_the_grid_and_zoom_follows_the_phrase() {
+        let grid = FixedTempoGrid::new(120.0, 44_100.0, 0);
+        let mut view = view();
+        view.structure = Some(structure());
+        let phrase = PhraseGrid {
+            first_beat: 0.0,
+            beats: 32,
+        };
+        let info = info_of(view, Some(&grid), Vec::new(), None, Some(phrase), 44_100.0);
+        assert_eq!(info.sections.len(), 2);
+        assert_eq!(info.sections[0].label, "intro");
+        assert_eq!(info.sections[0].start_frame, 0);
+        assert_eq!(
+            info.sections[0].end_frame, 88_200,
+            "the 2.1 s change snaps to the 2 s bar"
+        );
+        assert_eq!(info.sections[1].start_frame, 88_200);
+        assert_eq!(info.sections[1].end_frame, 176_400);
+        assert_eq!(info.zoom.source, "phrase");
+        assert_eq!(info.zoom.default_step, 1);
+        assert_eq!(info.zoom.levels[1].label, "1 phrase");
+        assert!(
+            (info.zoom.levels[1].seconds - 16.0).abs() < 1e-9,
+            "32 beats at 120 BPM"
+        );
+    }
+
+    #[test]
+    fn without_a_grid_sections_stay_as_analysed_and_zoom_uses_bars_or_seconds() {
+        let mut view = view();
+        view.structure = Some(structure());
+        let gridless = info_of(view, None, Vec::new(), None, None, 44_100.0);
+        assert_eq!(gridless.sections.len(), 2);
+        assert_eq!(gridless.sections[0].end_frame, 92_610, "2.1 s as analysed");
+        assert_eq!(gridless.zoom.source, "seconds", "no grid, no bar levels");
+        assert_eq!(
+            gridless.zoom.levels[gridless.zoom.default_step].seconds,
+            8.0
+        );
+
+        let mut view = self::view();
+        view.structure = Some(structure());
+        let grid = FixedTempoGrid::new(120.0, 44_100.0, 0);
+        let bars = info_of(view, Some(&grid), Vec::new(), None, None, 44_100.0);
+        assert_eq!(bars.zoom.source, "bar");
+        assert_eq!(bars.zoom.levels[bars.zoom.default_step].label, "4 bars");
+    }
+
+    #[test]
+    fn extreme_section_times_are_skipped_before_the_i64_cast() {
+        let extreme = StructureResult {
+            sections: vec![
+                om_analysis::Section {
+                    start_seconds: 0.0,
+                    end_seconds: f64::INFINITY,
+                    energy: 0.3,
+                    label: "infinite".into(),
+                },
+                om_analysis::Section {
+                    start_seconds: 9.3e18,
+                    end_seconds: 9.4e18,
+                    energy: 0.3,
+                    label: "overflow".into(),
+                },
+                om_analysis::Section {
+                    start_seconds: -1.0e19,
+                    end_seconds: 0.0,
+                    energy: 0.3,
+                    label: "negative overflow".into(),
+                },
+                om_analysis::Section {
+                    start_seconds: 1.0,
+                    end_seconds: 2.0,
+                    energy: 0.3,
+                    label: "valid".into(),
+                },
+            ],
+            ..StructureResult::default()
+        };
+        let sections = sections_of(Some(&extreme), None, 1.0);
+        assert_eq!(
+            sections.len(),
+            1,
+            "only the finite in-range section survives"
+        );
+        assert_eq!(sections[0].label, "valid");
+        assert_eq!((sections[0].start_frame, sections[0].end_frame), (1, 2));
+        assert_eq!(frame_at_seconds(f64::NAN, 44_100.0), None);
+        assert_eq!(frame_at_seconds(1.0, 0.0), Some(0));
+        assert_eq!(frame_at_seconds(1.0, f64::MAX), None);
+        assert_eq!(frame_at_seconds(i64::MAX as f64, 1.0), None);
+    }
+
+    #[test]
+    fn grid_and_phrase_corrections_change_the_aligned_sections_and_zoom() {
+        let engine = Arc::new(DjEngine::new(2).0);
+        let decks = Decks::new(&engine);
+        let loaded = PublishedDeck {
+            track_id: Some(7),
+            waveform: Some(waveform()),
+            waveform_progress: WaveformProgress::default(),
+            structure: Some(structure()),
+            track: TrackInfo::default(),
+            hotcue_meta: Arc::new(Vec::new()),
+        };
+        decks.publish(&engine, vec![loaded, PublishedDeck::default()]);
+        let grid = Arc::new(FixedTempoGrid::new(120.0, 44_100.0, 0));
+        engine.set_grid(0, Some(grid));
+        assert_eq!(decks.tick(&engine).len(), 1);
+        let bars = deck_info(&decks, &engine, 0).unwrap();
+        assert_eq!(bars.zoom.source, "bar");
+        assert_eq!(bars.sections[0].end_frame, 88_200);
+        assert!(decks.tick(&engine).is_empty());
+
+        engine.set_phrase(
+            0,
+            Some(PhraseGrid {
+                first_beat: 0.0,
+                beats: 16,
+            }),
+        );
+        assert_eq!(decks.tick(&engine).len(), 1);
+        let phrase = deck_info(&decks, &engine, 0).unwrap();
+        assert_eq!(phrase.zoom.source, "phrase");
+        assert_eq!(phrase.zoom.levels[1].label, "1 phrase");
+        assert!((phrase.zoom.levels[1].seconds - 8.0).abs() < 1e-9);
+        assert!(decks.tick(&engine).is_empty(), "reported once");
     }
 
     #[test]
@@ -275,6 +739,12 @@ mod tests {
         assert_eq!(
             deck_info(&decks, &engine, 0).map(|i| i.hotcues.len()),
             Ok(cues)
+        );
+        assert_eq!(deck_info(&decks, &engine, 0).map(|i| i.main_cue), Ok(None));
+        engine.deck(0).set_main_cue(12_345);
+        assert_eq!(
+            deck_info(&decks, &engine, 0).map(|i| i.main_cue),
+            Ok(Some(12_345))
         );
     }
 

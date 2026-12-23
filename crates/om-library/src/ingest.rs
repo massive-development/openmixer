@@ -18,7 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use walkdir::WalkDir;
 
 /// Counts for one scan. Filled in even when the scan is stopped or fails part way.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IngestSummary {
     pub scanned: usize,
     pub added: usize,
@@ -29,6 +29,8 @@ pub struct IngestSummary {
     pub failed: usize,
     /// Tracks put on the prep queue for analysis by this scan.
     pub enqueued: usize,
+    /// Track ids whose stored cover was added, replaced or removed by this scan.
+    pub artwork_changed: Vec<i64>,
 }
 
 impl AddAssign for IngestSummary {
@@ -41,6 +43,7 @@ impl AddAssign for IngestSummary {
         self.missing += o.missing;
         self.failed += o.failed;
         self.enqueued += o.enqueued;
+        self.artwork_changed.extend(o.artwork_changed);
     }
 }
 
@@ -109,8 +112,11 @@ impl<'a> Ingestor<'a> {
             }
             seen.insert(path_text(path));
             summary.scanned += 1;
-            let (outcome, queued) = self.ingest_file(path);
+            let (outcome, queued, artwork_changed) = self.ingest_file(path);
             summary.enqueued += usize::from(queued);
+            if let Some(id) = artwork_changed {
+                summary.artwork_changed.push(id);
+            }
             match outcome {
                 Outcome::Added => summary.added += 1,
                 Outcome::Updated => summary.updated += 1,
@@ -127,6 +133,12 @@ impl<'a> Ingestor<'a> {
     /// Ingests the one file at `file` (added, refreshed or left as it is) and returns the path the
     /// library stores it under. Fails when the format is not supported or the file cannot be read.
     pub fn ingest_one(&self, file: &Path) -> Result<PathBuf> {
+        self.ingest_one_with_artwork(file).map(|(path, _)| path)
+    }
+
+    /// Like [`Self::ingest_one`], also returning the track id when the cover was added, replaced
+    /// or removed so a shell cache can invalidate it.
+    pub fn ingest_one_with_artwork(&self, file: &Path) -> Result<(PathBuf, Option<i64>)> {
         let path = full_path(file);
         if !path.is_file() || !self.readers.supports(&path) {
             return Err(LibraryError::Ingest(format!(
@@ -134,18 +146,20 @@ impl<'a> Ingestor<'a> {
                 path.display()
             )));
         }
-        match self.ingest_file(&path).0 {
+        let (outcome, _, artwork_changed) = self.ingest_file(&path);
+        match outcome {
             Outcome::Failed => Err(LibraryError::Ingest(format!(
                 "could not read {}",
                 path.display()
             ))),
-            _ => Ok(path),
+            _ => Ok((path, artwork_changed)),
         }
     }
 
-    /// The outcome, and whether the track was put on the prep queue.
-    fn ingest_file(&self, file: &Path) -> (Outcome, bool) {
-        let done = |outcome| (outcome, false);
+    /// The outcome, whether the track was put on the prep queue, and the track id when its cover
+    /// changed.
+    fn ingest_file(&self, file: &Path) -> (Outcome, bool, Option<i64>) {
+        let done = |outcome| (outcome, false, None);
         let tracks = self.library.tracks();
         let trackfiles = self.library.track_files();
         // A failed lookup is not "new file": it would duplicate or clobber rows.
@@ -180,17 +194,17 @@ impl<'a> Ingestor<'a> {
         file: &Path,
         existing: Option<TrackRecord>,
         stamp: FileStamp,
-    ) -> (Outcome, bool) {
+    ) -> (Outcome, bool, Option<i64>) {
         let hash = match om_analysis::hash_file_content(file) {
             Some(hash) if !hash.is_empty() => hash,
-            _ => return (Outcome::Failed, false),
+            _ => return (Outcome::Failed, false, None),
         };
         let Some(reader) = self.readers.find(file) else {
-            return (Outcome::Failed, false);
+            return (Outcome::Failed, false, None);
         };
         let mut meta = TrackMetadata::default();
         if reader.read(file, &mut meta).is_err() {
-            return (Outcome::Failed, false);
+            return (Outcome::Failed, false, None);
         }
 
         let mut record = to_record(file, &meta, hash.clone());
@@ -205,9 +219,15 @@ impl<'a> Ingestor<'a> {
         }
 
         match self.commit_record(&record, stamp, meta.artwork.as_ref(), content_changed) {
-            Ok(queued) if existing.is_some() => (Outcome::Updated, queued),
-            Ok(queued) => (Outcome::Added, queued),
-            Err(_) => (Outcome::Failed, false),
+            Ok((id, queued, artwork_changed)) => {
+                let outcome = if existing.is_some() {
+                    Outcome::Updated
+                } else {
+                    Outcome::Added
+                };
+                (outcome, queued, artwork_changed.then_some(id))
+            }
+            Err(_) => (Outcome::Failed, false, None),
         }
     }
 
@@ -219,19 +239,20 @@ impl<'a> Ingestor<'a> {
     /// content changed and its row is finished (done, failed or cancelled), since the old result
     /// no longer applies. A queued or running row is left alone, and so is a row of a track whose
     /// content did not change, so a file that cannot be analysed is not retried on every scan.
+    /// Returns the track id, whether it was queued, and whether its cover changed.
     fn commit_record(
         &self,
         record: &TrackRecord,
         stamp: FileStamp,
         artwork: Option<&Artwork>,
         content_changed: bool,
-    ) -> Result<bool> {
+    ) -> Result<(i64, bool, bool)> {
         let tx = Transaction::begin(self.library.database())?;
         let id = self.library.tracks().upsert_by_path(record)?;
         self.library
             .track_files()
             .set(id, stamp.mtime_ms, stamp.size_bytes)?;
-        self.store_artwork(id, &record.path, artwork)?;
+        let artwork_changed = self.store_artwork(id, &record.path, artwork)?;
         let has_grid = self
             .library
             .tracks()
@@ -251,27 +272,44 @@ impl<'a> Ingestor<'a> {
             queue.enqueue(id)?;
         }
         tx.commit()?;
-        Ok(queued)
+        Ok((id, queued, artwork_changed))
     }
 
-    fn store_artwork(&self, id: i64, path: &str, artwork: Option<&Artwork>) -> Result<()> {
+    /// Stores, keeps or deletes the track's cover; returns whether the stored cover changed.
+    fn store_artwork(&self, id: i64, path: &str, artwork: Option<&Artwork>) -> Result<bool> {
         let dao = self.library.artwork();
-        let Some(art) = artwork else {
-            return dao.delete(id);
+        let existing = dao.get(id)?;
+        let next = match artwork {
+            Some(art) if art.data.len() > MAX_ARTWORK_BYTES => {
+                tracing::debug!(
+                    path,
+                    bytes = art.data.len(),
+                    limit = MAX_ARTWORK_BYTES,
+                    "cover art too large to store; skipped"
+                );
+                None
+            }
+            Some(art) => Some(ArtworkRecord::new(art.mime_type.clone(), art.data.clone())),
+            None => None,
         };
-        if art.data.len() > MAX_ARTWORK_BYTES {
-            tracing::debug!(
-                path,
-                bytes = art.data.len(),
-                limit = MAX_ARTWORK_BYTES,
-                "cover art too large to store; skipped"
-            );
-            return dao.delete(id);
+        match next {
+            Some(record)
+                if existing
+                    .as_ref()
+                    .is_some_and(|old| old.mime == record.mime && old.data == record.data) =>
+            {
+                Ok(false)
+            }
+            Some(record) => {
+                dao.set(id, &record)?;
+                Ok(true)
+            }
+            None if existing.is_some() => {
+                dao.delete(id)?;
+                Ok(true)
+            }
+            None => Ok(false),
         }
-        dao.set(
-            id,
-            &ArtworkRecord::new(art.mime_type.clone(), art.data.clone()),
-        )
     }
 
     /// Flags tracks under `folder` that were not seen in this pass. A partial pass (stopped, or a

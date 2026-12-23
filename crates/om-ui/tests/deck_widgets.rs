@@ -5,8 +5,9 @@ mod common;
 
 use common::Rig;
 use om_core::DeckSnapshot;
+use om_engine::grid::PhraseGrid;
 use om_ui::binding::DeckBinding;
-use om_ui::waveform::{StripPlan, View};
+use om_ui::waveform::{StripPlan, View, ZoomSource};
 use om_ui::widgets::deck::{grid_lines_for, DeckWidget, TrackHeader, TrackInfo, WaveformMeta};
 use om_ui::widgets::hotcues::{HotcuePads, Modifiers};
 use om_ui::widgets::loops::{loop_param, LoopControls, LoopFrame, SIZES};
@@ -59,14 +60,18 @@ fn transport_buttons_route_their_ids_and_mirror_engine_state() {
 }
 
 #[test]
-fn cue_stops_and_returns_to_start() {
+fn cue_presses_the_main_cue_parameter() {
     let rig = Rig::new(2);
-    rig.engine.deck(0).play();
     let panel = TransportPanel::new(binding(&rig, 0));
-    panel.press(TransportButton::Cue);
-    assert!(rig.recorder.saw("deck.0.play", 0.0));
-    assert!(rig.recorder.saw("deck.0.seek", 0.0));
-    assert!(!rig.engine.deck(0).is_playing());
+    assert_eq!(panel.press(TransportButton::Cue), 1.0);
+    assert_eq!(panel.press(TransportButton::Cue), 1.0);
+    assert_eq!(
+        rig.recorder.calls(),
+        vec![
+            ("deck.0.cue".to_owned(), 1.0),
+            ("deck.0.cue".to_owned(), 1.0)
+        ]
+    );
 }
 
 #[test]
@@ -333,6 +338,58 @@ fn zoom_is_four_discrete_steps_in_seconds_and_the_wheel_stays_in_range() {
 }
 
 #[test]
+fn zoom_levels_follow_the_deck_phrase_when_it_has_one() {
+    let rig = Rig::new(2);
+    let mut deck = DeckWidget::new(binding(&rig, 0));
+    rig.engine.set_grid(0, Some(Rig::grid(120.0)));
+    rig.engine.set_phrase(
+        0,
+        Some(PhraseGrid {
+            first_beat: 0.0,
+            beats: 32,
+        }),
+    );
+    deck.zoom.set_waveform(Some(WaveformMeta {
+        sample_rate: 44_100.0,
+    }));
+    let plan = deck.zoom.zoom_plan();
+    assert_eq!(plan.source, ZoomSource::Phrase);
+    assert_eq!(plan.label_at(1), "1 phrase");
+    assert_eq!(deck.zoom.zoom_seconds(), 16.0, "32 beats at 120 BPM");
+    deck.zoom.set_zoom_step(3);
+    assert_eq!(deck.zoom.zoom_seconds(), 64.0, "4 phrases");
+}
+
+#[test]
+fn each_decks_plan_clamps_its_own_step_and_labels_its_own_span() {
+    let rig = Rig::new(2);
+    let mut phrase = DeckWidget::new(binding(&rig, 0));
+    let mut plain = DeckWidget::new(binding(&rig, 1));
+    rig.engine.set_grid(0, Some(Rig::grid(120.0)));
+    rig.engine.set_phrase(
+        0,
+        Some(PhraseGrid {
+            first_beat: 0.0,
+            beats: 32,
+        }),
+    );
+    for deck in [&mut phrase, &mut plain] {
+        deck.zoom.set_waveform(Some(WaveformMeta {
+            sample_rate: 44_100.0,
+        }));
+    }
+    // Phrase has five levels (half phrase to eight phrases); no grid falls back to four seconds levels.
+    phrase.zoom.set_zoom_step(4);
+    plain.zoom.set_zoom_step(4);
+    assert_eq!(phrase.zoom.zoom_step(), 4);
+    assert_eq!(plain.zoom.zoom_step(), 3, "fallback plan clamps at 32 s");
+    assert_eq!(phrase.zoom.zoom_seconds(), 128.0, "8 phrases of 4 s each");
+    assert_eq!(plain.zoom.zoom_seconds(), 32.0);
+    assert_eq!(phrase.zoom.zoom_plan().label_at(4), "8 phrases");
+    assert_eq!(plain.zoom.zoom_plan().label_at(3), "32 s");
+}
+
+#[test]
 fn bars_only_when_beats_are_too_dense_to_draw() {
     // 120 BPM at 44.1 kHz is 22050 frames per beat. At 4410 frames per pixel a beat is 5 px apart,
     // closer than the 8 px minimum, so only bars (every four beats) remain.
@@ -396,15 +453,23 @@ fn bars_carry_numbers_that_thin_out_before_they_touch() {
 #[test]
 fn hot_cues_reach_the_overview_markers_and_no_loop_means_no_region() {
     let rig = Rig::new(2);
-    let deck = DeckWidget::new(binding(&rig, 0));
+    let mut deck = DeckWidget::new(binding(&rig, 0));
     rig.engine.set_grid(0, Some(Rig::grid(120.0)));
     let view = deck.zoom.view(800.0);
     assert!(deck.zoom.loop_region(&view).is_none());
     assert!(deck.overview.markers(400.0).cues.is_empty());
+    assert!(deck.overview.markers(400.0).main_cue.is_none());
+    assert!(deck.zoom.main_cue_x(&view).is_none());
     rig.engine.deck(0).set_hotcue(1, 5000);
     let markers = deck.overview.markers(400.0);
     assert_eq!(markers.cues.len(), 1);
     assert_eq!(markers.cues[0].1, om_ui::waveform::cue_colour(1));
+    assert!(deck.zoom.refresh());
+    rig.engine.deck(0).set_main_cue(2_000);
+    let markers = deck.overview.markers(400.0);
+    assert!(markers.main_cue.is_some());
+    assert!(deck.zoom.main_cue_x(&view).is_some());
+    assert!(deck.zoom.refresh(), "a main cue change repaints the zoom");
 }
 
 #[test]

@@ -269,6 +269,7 @@ fn seed_demo_covers(services: &mut LibraryServices) -> Result<(), AppError> {
             colour,
             track.beat_grid.as_ref(),
         )?;
+        services.note_artwork_changed(track.id);
     }
     Ok(())
 }
@@ -437,5 +438,33 @@ mod tests {
         assert!(bytes.windows(4).any(|w| w == b"IART"));
         assert!(bytes.windows(5).any(|w| w == b"House"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn seeding_demo_covers_queues_artwork_invalidations() {
+        let mut services = LibraryServices::create(om_ui::library::Options::for_path(":memory:"))
+            .expect("in-memory library opens");
+        let mut ids = Vec::new();
+        for name in ["smoke_0.wav", "smoke_1.wav", "smoke_2.wav"] {
+            ids.push(
+                services
+                    .library()
+                    .tracks()
+                    .insert(&om_library::TrackRecord {
+                        path: format!("/demo/{name}"),
+                        title: name.to_owned(),
+                        ..Default::default()
+                    })
+                    .expect("insert track"),
+            );
+        }
+        seed_demo_covers(&mut services).expect("seed covers");
+        let mut queued = services.take_artwork_invalidations();
+        queued.sort_unstable();
+        ids.sort_unstable();
+        assert_eq!(queued, ids);
+        for id in ids {
+            assert!(services.library().artwork().get(id).unwrap().is_some());
+        }
     }
 }

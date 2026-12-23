@@ -67,9 +67,11 @@ Stems are in each deck's Stems tab and the sampler is in the drawer; Automix, re
 ## 8. Library settings and import
 
 - [ ] In Settings → Library, add and remove a watch folder with the folder picker and press **Scan now**; check the scan status and result.
+- [ ] Add, change and remove cover art in a watched folder; confirm the deck header and library thumbnail refresh after the scan settles (deleted art shows the placeholder).
+- [ ] Leave a watch folder open, drop in a new audio file without pressing **Scan now**, and confirm it appears after a short quiet debounce; sustained writes scan once they stop.
 - [ ] Change scan-on-start and the interval, restart with the scratch preferences, and confirm the saved values persist.
 - [ ] Import a DJ-library export with both the file and folder pickers (including Serato's `_Serato_` folder or Engine DJ's `Engine Library` folder); check progress, imported tracks/playlists/cues, and the bounded problems report for invalid entries.
-- [ ] Check cover art in the deck headers and the library Art column; missing covers show the placeholder, and a changed cover stays cached until restart (#153 known gap).
+- [ ] Check cover art in the deck headers and the library Art column; missing covers show the placeholder.
 - [ ] Start a rescan of a large watch folder and begin an import while it is still running; confirm the import waits for the scan.
 - [ ] During the merge, request another rescan; confirm it runs after the import finishes.
 

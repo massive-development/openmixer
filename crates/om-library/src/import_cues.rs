@@ -1,9 +1,10 @@
 //! Adds imported cues and loops to a track without disturbing local ones (merge policy in
-//! `import_merge`). Hotcue `num` n goes to slot n; memory cues and loops (`num` -1) go to the
-//! first free slot from 8 up. Times are seconds, converted to engine frames with the track's
-//! sample rate (44100 when unknown).
+//! `import_merge`). Hotcue `num` n goes to slot n (0..7); memory cues and loops (`num` -1) go to
+//! the first free slot from 8 up. The reserved main-cue row is ignored and out-of-range cue numbers
+//! are rejected. Times are seconds, converted to engine frames with the track's sample rate (44100
+//! when unknown).
 
-use crate::cue_dao::{CueDao, CuePoint, SavedLoop};
+use crate::cue_dao::{CueDao, CuePoint, SavedLoop, MAIN_CUE_SLOT};
 use crate::error::Result;
 use crate::import_fields::plausible_sample_rate;
 use crate::import_model::{CueKind, ImportReport, ImportedCue, ImportedTrack};
@@ -21,25 +22,34 @@ struct SlotPlan {
 
 impl SlotPlan {
     fn mark_used(&mut self, slot: i32, position: i64) {
+        if slot == MAIN_CUE_SLOT {
+            return;
+        }
         self.slots.insert(slot);
         self.positions.insert(position);
     }
 
     /// The slot to write, or `None` when local data already covers this cue.
     fn claim(&mut self, num: i32, position: i64) -> Option<i32> {
-        if self.positions.contains(&position) {
+        if self.positions.contains(&position) || !valid_num(num) {
             return None;
         }
         let mut slot = if num >= 0 { num } else { FIRST_MEMORY_SLOT };
         while num < 0 && self.slots.contains(&slot) {
-            slot += 1;
+            slot = slot.checked_add(1)?;
         }
-        if self.slots.contains(&slot) {
+        if self.slots.contains(&slot) || slot == MAIN_CUE_SLOT {
             return None;
         }
         self.mark_used(slot, position);
         Some(slot)
     }
+}
+
+/// Whether `num` is a hotcue slot (0..8) or a memory cue (-1). Anything else, including the
+/// reserved main-cue slot, is rejected.
+pub(crate) fn valid_num(num: i32) -> bool {
+    num == -1 || (0..FIRST_MEMORY_SLOT).contains(&num)
 }
 
 fn to_frames(seconds: f64, rate: f64) -> i64 {
@@ -48,7 +58,7 @@ fn to_frames(seconds: f64, rate: f64) -> i64 {
 
 fn is_valid(c: &ImportedCue, start: i64, end: i64) -> bool {
     let loop_ok = c.kind != CueKind::Loop || end > start;
-    start >= 0 && loop_ok && c.num >= -1
+    start >= 0 && loop_ok && valid_num(c.num)
 }
 
 /// Counts added cues in `report.cues_imported` and malformed ones in `report.errors`.
@@ -61,6 +71,9 @@ pub fn import_cues(
     let mut cue_plan = SlotPlan::default();
     let mut loop_plan = SlotPlan::default();
     for c in dao.cues(track_id)? {
+        if c.slot == MAIN_CUE_SLOT {
+            continue;
+        }
         cue_plan.mark_used(c.slot, c.position_frames);
     }
     for l in dao.loops(track_id)? {

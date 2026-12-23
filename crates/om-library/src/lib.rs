@@ -95,7 +95,7 @@ mod watch_folders;
 mod xml;
 
 pub use artwork_dao::{image_size, ArtworkDao, ArtworkRecord, MAX_ARTWORK_BYTES};
-pub use cue_dao::{CueDao, CuePoint, SavedLoop};
+pub use cue_dao::{CueDao, CuePoint, SavedLoop, MAIN_CUE_SLOT};
 pub use database::{Database, LibraryCapabilities, OpenMode, Transaction};
 pub use engine_importer::EngineImporter;
 pub use error::{ImportError, LibraryError, Result};
@@ -139,5 +139,8 @@ pub use track_stems_dao::{TrackStemsDao, TrackStemsRecord};
 pub use traktor_importer::TraktorImporter;
 pub use virtualdj_importer::VirtualDjImporter;
 pub use watch_folder_dao::WatchFolderDao;
-pub use watch_folders::{Clock, ErrorCallback, ScanDoneCallback, WatchFolderOptions, WatchFolders};
+pub use watch_folders::{
+    Clock, ErrorCallback, ScanDoneCallback, WatchBackend, WatchCallback, WatchErrorCallback,
+    WatchFolderOptions, WatchFolders,
+};
 pub use xml::{parse_xml, read_xml_file, XmlElement};

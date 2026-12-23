@@ -9,6 +9,8 @@ const GOLDEN: &[&str] = &[
     "deck.1.play",
     "deck.2.play",
     "deck.3.play",
+    "deck.0.cue",
+    "deck.1.cue",
     "deck.0.rate",
     "deck.1.rate",
     "deck.0.keylock",

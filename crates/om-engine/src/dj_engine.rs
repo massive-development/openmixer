@@ -329,6 +329,7 @@ impl DjEngine {
             loop_start: bounds.start,
             loop_end: bounds.end,
             hotcues: std::array::from_fn(|cue| deck.hotcue(cue)),
+            main_cue: deck.main_cue(),
             stems_live: deck.live_stems().state,
         }
     }

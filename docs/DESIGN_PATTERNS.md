@@ -292,9 +292,9 @@ pub trait AudioCallback: Send {
 
 ### Background rescan with injectable clock
 - **Where:** `om-library` watch folders (`watch_folders.rs` `WatchFolders`)
-- **Why:** a worker thread owns its own database connection and re-checks the folders on a short poll; tests drive time with a fake clock instead of sleeping.
+- **Why:** a worker thread owns its own database connection and rescans after a trailing debounce quiet window of OS filesystem events (via an injectable `WatchBackend`), with interval polling as fallback and slow reconciliation; tests drive time with a fake clock and fake backend instead of real event timing.
 - **Reuse when:** any periodic background task over the library (import refresh, analysis queue feeding).
-- **Notes:** `Clock` is a type alias for a closure returning the time in seconds (`Arc<dyn Fn() -> i64>`). The default is the system clock; tests inject a fixed one. The worker thread owns its own connection (WAL). `Drop` on the watcher signals the worker to stop and joins it.
+- **Notes:** `Clock` is a type alias for a closure returning monotonic milliseconds (`Arc<dyn Fn() -> i64>`). The default is the system clock; tests inject a fixed one. Backend setup/recursive watches run off the control thread; any watcher failure clears `events_active` and falls back to polling. The worker thread owns its own connection (WAL). `Drop` on the watcher signals the worker to stop, detaches the OS watcher worker (so large/network recursive watches do not stall shutdown), and joins the scan thread.
 
 ### Search field registry + compile-to-SQL (extension point)
 - **Where:** `om-library` search (`search_fields.rs` `SearchFieldRegistry`, `search_compiler.rs`, `search_parser.rs`; `proptest` covers the parser)

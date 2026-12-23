@@ -36,6 +36,7 @@ impl Rig {
         let dir = tempfile::tempdir().unwrap();
         let mut options = Options::for_path(db_path(dir.path()).to_string_lossy());
         options.analyzers = Some(fake_analyzers());
+        options.watch_events = false;
         options.scan_on_start = false;
         options.on_error = Some(Box::new(|m| panic!("unexpected library error: {m}")));
         let mut services = make_services(options);
@@ -457,6 +458,7 @@ fn clear_cache_is_refused_at_once_while_an_import_writes() {
     let dir = tempfile::tempdir().unwrap();
     let mut options = Options::for_path(db_path(dir.path()).to_string_lossy());
     options.analyzers = Some(fake_analyzers());
+    options.watch_events = false;
     options.scan_on_start = false;
     options.on_error = Some(Box::new(|m| panic!("unexpected library error: {m}")));
     let hub = LibraryHub::shared(make_services(options), 2);

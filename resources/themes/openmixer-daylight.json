@@ -23,6 +23,7 @@
     "meterHigh": "#FFC4301D",
     "playhead": "#FFC4301D",
     "cue": "#FF141310",
+    "mainCue": "#FFFF9C78",
     "loopMark": "#FF5F5A51",
     "syncOn": "#FF141310",
     "warning": "#FF141310",

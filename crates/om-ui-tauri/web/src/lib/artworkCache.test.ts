@@ -225,4 +225,52 @@ describe('ArtworkCache lifecycle', () => {
     expect(createUrl).not.toHaveBeenCalled();
     expect(revokeUrl).not.toHaveBeenCalled();
   });
+
+  it('keeps the shown cover when a reload returns generation 0, then revokes it when the cover is gone', async () => {
+    const covers = await cache();
+    const calls = mockRequests();
+    covers.acquire(14);
+    calls[0].answer.resolve(wire(1, 1, 4, 4, PNG));
+    await flush();
+    expect(covers.images[14]?.url).toBe('blob:test-1');
+
+    // A rescan invalidated the cover; the shell dropped it and answered 0 while it reloads.
+    emit?.({ trackId: 14, generation: 2 });
+    expect(calls).toHaveLength(2);
+    calls[1].answer.resolve(wire(0, 0, 0, 0, EMPTY));
+    await flush();
+    expect(covers.images[14]?.url).toBe('blob:test-1');
+    expect(revokeUrl).not.toHaveBeenCalled();
+
+    // The reload settled with no cover: the old URL is revoked and the placeholder returns.
+    emit?.({ trackId: 14, generation: 3 });
+    expect(calls).toHaveLength(3);
+    calls[2].answer.resolve(wire(3, 0, 0, 0, EMPTY));
+    await flush();
+    expect(revokeUrl).toHaveBeenCalledWith('blob:test-1');
+    expect(Object.hasOwn(covers.images, 14)).toBe(true);
+    expect(covers.images[14]).toBeNull();
+  });
+
+  it('reloads every subscribed cover on a coalesced resync event', async () => {
+    const covers = await cache();
+    const calls = mockRequests();
+    covers.acquire(15);
+    covers.acquire(16);
+    calls[0].answer.resolve(wire(1, 1, 4, 4, PNG));
+    calls[1].answer.resolve(wire(2, 1, 4, 4, PNG));
+    await flush();
+
+    emit?.({ trackId: 0, generation: 10 });
+    expect(calls).toHaveLength(4);
+    expect(calls.slice(2).map((call) => call.trackId)).toEqual([15, 16]);
+    calls[2].answer.resolve(wire(11, 1, 5, 5, PNG));
+    calls[3].answer.resolve(wire(12, 1, 6, 6, PNG));
+    await flush();
+    expect(covers.images[15]).toMatchObject({ width: 5, height: 5 });
+    expect(covers.images[16]).toMatchObject({ width: 6, height: 6 });
+
+    emit?.({ trackId: 0, generation: 10 });
+    expect(calls).toHaveLength(4);
+  });
 });

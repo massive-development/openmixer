@@ -182,8 +182,8 @@ impl OverviewWaveform {
         waveform::frame_to_x(deck.position_frames, deck.length_frames, width)
     }
 
-    /// Playhead, hot cues, loop and bar ticks across a strip `width` px wide, from one deck
-    /// state.
+    /// Playhead, hot cues, main cue, loop and bar ticks across a strip `width` px wide, from one
+    /// deck state.
     pub fn markers(&self, width: f64) -> waveform::OverviewMarkers {
         let deck = self.binding.state();
         let x = |frame: i64| waveform::frame_to_x(frame, deck.length_frames, width);
@@ -199,9 +199,11 @@ impl OverviewWaveform {
             .grid()
             .map(|g| waveform::overview_bar_ticks(g.as_ref(), deck.length_frames, width))
             .unwrap_or_default();
+        let main_cue = deck.main_cue.map(&x);
         waveform::OverviewMarkers {
             playhead_x: x(deck.position_frames),
             cues,
+            main_cue,
             loop_span: deck
                 .loop_valid()
                 .then(|| (x(deck.loop_start), x(deck.loop_end), deck.looping)),
@@ -224,6 +226,7 @@ pub struct ZoomShown {
     pub loop_end: i64,
     pub looping: bool,
     pub cues: [i64; HotcuePads::COUNT],
+    pub main_cue: Option<i64>,
 }
 
 /// A vertical beat or bar line in the zoomed view.
@@ -267,27 +270,42 @@ impl ZoomWaveform {
         }
     }
 
-    /// Index into [`waveform::ZOOM_SECONDS`].
+    /// Current step index in this deck's [`ZoomPlan`](waveform::ZoomPlan).
     pub fn zoom_step(&self) -> usize {
         self.zoom_step
     }
 
-    /// Seconds of track across the strip at the current step.
-    pub fn zoom_seconds(&self) -> f64 {
-        waveform::seconds_at(self.zoom_step)
+    /// This deck's zoom levels: its phrase, else its bars, else fixed seconds. The levels belong
+    /// to the deck (one plan per track) and are labelled for that track; a window showing several
+    /// lanes at one time scale chooses a single shared plan instead of mixing deck labels.
+    pub fn zoom_plan(&self) -> waveform::ZoomPlan {
+        let deck = self.binding.state();
+        let rate = if deck.file_sample_rate > 0.0 {
+            deck.file_sample_rate
+        } else {
+            self.waveform.map_or(0.0, |w| w.sample_rate)
+        };
+        let phrase = self.binding.sync().phrase(self.binding.index);
+        waveform::ZoomPlan::for_track(self.binding.control().grid().as_deref(), phrase, rate)
     }
 
-    /// Sets the zoom step (clamped). The caller applies the same step to every deck so they share
-    /// one time scale.
+    /// Seconds of track across the strip at the current step.
+    pub fn zoom_seconds(&self) -> f64 {
+        self.zoom_plan().seconds_at(self.zoom_step)
+    }
+
+    /// Sets the step for this deck, clamped to its own plan's levels (a deck with cleaner bars may
+    /// have a different step range than another).
     pub fn set_zoom_step(&mut self, step: usize) {
-        self.zoom_step = waveform::clamp_step(step);
+        self.zoom_step = self.zoom_plan().clamp_step(step);
         self.cache = None;
     }
 
     /// Mouse wheel: scrolling down zooms in, up zooms out, one step per notch. Returns the new
     /// step.
     pub fn wheel(&mut self, delta_y: f32) -> usize {
-        self.set_zoom_step(waveform::step_after_wheel(self.zoom_step, delta_y));
+        let plan = self.zoom_plan();
+        self.set_zoom_step(plan.step_after_wheel(self.zoom_step, delta_y));
         self.zoom_step
     }
 
@@ -341,6 +359,7 @@ impl ZoomWaveform {
             loop_end: deck.loop_end,
             looping: deck.looping,
             cues: std::array::from_fn(|i| deck.hotcues[i].unwrap_or(-1)),
+            main_cue: deck.main_cue,
         }
     }
 
@@ -416,6 +435,14 @@ impl ZoomWaveform {
     pub fn cue_xs(&self, view: &View) -> [Option<f64>; HotcuePads::COUNT] {
         let cues = self.binding.state().hotcues;
         std::array::from_fn(|i| cues[i].map(|f| view.x_of_frame(f)))
+    }
+
+    /// Main cue marker x, or `None` when unset.
+    pub fn main_cue_x(&self, view: &View) -> Option<f64> {
+        self.binding
+            .state()
+            .main_cue
+            .map(|frame| view.x_of_frame(frame))
     }
 }
 

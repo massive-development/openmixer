@@ -3,10 +3,17 @@
  * where frames land on screen and how far bar numbers thin out. Device pixels unless named CSS.
  */
 
+import type { ZoomPlan } from '../ipc';
+
 /** One peak level's resolution and length, as `deckInfo` reports it. */
 export interface LevelSize {
   samplesPerPoint: number;
   len: number;
+}
+
+/** Whether a marker at CSS `x` with visible `markerWidth` touches a lane `laneWidth` wide. */
+export function markerInLane(x: number, markerWidth: number, laneWidth: number): boolean {
+  return Number.isFinite(x) && x + markerWidth >= 0 && x <= laneWidth;
 }
 
 /** A lane's vertical place in the canvas, in device px from the top. */
@@ -15,13 +22,6 @@ export interface LaneRect {
   height: number;
 }
 
-/** Shortest and longest view, in seconds of track. */
-export const MIN_VISIBLE_SECONDS = 1;
-export const MAX_VISIBLE_SECONDS = 64;
-/** The view's length at start and after a reset, in seconds. */
-export const DEFAULT_VISIBLE_SECONDS = 8;
-/** One wheel notch zooms by this factor. */
-export const ZOOM_STEP = 1.15;
 /** Bars repeat every four beats from beat 0 (`om_ui::waveform::bar_number`). */
 export const BEATS_PER_BAR = 4;
 /** Beat lines closer than this many device px are left out; bar lines always show. */
@@ -72,10 +72,84 @@ export function firstLabelledBar(leftFrame: number, firstBeatFrame: number, fram
   return Math.max(0, bar);
 }
 
-/** `visibleSeconds` after one wheel event: longer for a downward scroll, inside 1..64 s. */
-export function zoomBy(visibleSeconds: number, deltaY: number): number {
-  const next = visibleSeconds * ZOOM_STEP ** Math.sign(deltaY);
-  return Math.min(Math.max(next, MIN_VISIBLE_SECONDS), MAX_VISIBLE_SECONDS);
+/** The fixed-seconds plan used when the shell's `waveformStyle()` call fails. */
+export function fallbackZoomPlan(): ZoomPlan {
+  return { levels: [4, 8, 16, 32].map((seconds) => ({ seconds, label: `${seconds} s` })), defaultStep: 1, source: 'seconds' };
+}
+
+/** A local failure fallback plan: drawing and lane keys stay usable before or without the shell's style answer. */
+export const EMERGENCY_ZOOM_PLAN: ZoomPlan = fallbackZoomPlan();
+
+/** The shell's style plan, or the local fixed-seconds fallback if it is missing or empty. */
+export function zoomPlanFromStyle(plan: ZoomPlan | null | undefined): ZoomPlan {
+  return plan && plan.levels.length > 0 ? plan : fallbackZoomPlan();
+}
+
+/** Clamps `step` into `plan`'s levels. */
+export function clampZoomStep(step: number, plan: ZoomPlan): number {
+  const last = Math.max(plan.levels.length - 1, 0);
+  return Math.min(Math.max(Math.trunc(step), 0), last);
+}
+
+/**
+ * `step` after one DOM wheel event: scrolling up (`deltaY < 0`, X button 4 / wheel notch up)
+ * narrows the view; scrolling down (`deltaY > 0`) widens it. Stays put at either end.
+ */
+export function zoomStepAfterWheel(step: number, plan: ZoomPlan, deltaY: number): number {
+  const at = clampZoomStep(step, plan);
+  if (deltaY < 0) return Math.max(at - 1, 0);
+  if (deltaY > 0) return clampZoomStep(at + 1, plan);
+  return at;
+}
+
+/** Seconds of track across the strip at `step` in `plan`. */
+export function zoomSeconds(plan: ZoomPlan, step: number): number {
+  return plan.levels[clampZoomStep(step, plan)]?.seconds ?? 0;
+}
+
+/** The words for `step`'s width in `plan`. */
+export function zoomLabel(plan: ZoomPlan, step: number): string {
+  return plan.levels[clampZoomStep(step, plan)]?.label ?? '';
+}
+
+/** The step whose span is closest to `seconds`. */
+export function nearestZoomStep(plan: ZoomPlan, seconds: number): number {
+  let best = 0;
+  let gap = Infinity;
+  for (let i = 0; i < plan.levels.length; i++) {
+    const distance = Math.abs(plan.levels[i].seconds - seconds);
+    if (distance < gap) {
+      gap = distance;
+      best = i;
+    }
+  }
+  return best;
+}
+
+/**
+ * The one shared zoom plan for all lanes: the highest-ranked loaded plan (phrase over bars over
+ * fixed seconds), with ties won by the earlier deck in lane order. Both lanes use this plan's
+ * spans and labels together, so one time scale and one label describe the shared view; a plan
+ * never mixes one deck's span with another deck's label.
+ */
+export function chooseZoomPlan(plans: readonly (ZoomPlan | null | undefined)[], fallback: ZoomPlan): ZoomPlan {
+  const rank = (plan: ZoomPlan): number => (plan.source === 'phrase' ? 2 : plan.source === 'bar' ? 1 : 0);
+  let best: ZoomPlan | null = null;
+  for (const plan of plans) {
+    if (!plan || plan.levels.length === 0) continue;
+    if (!best || rank(plan) > rank(best)) best = plan;
+  }
+  return best ?? fallback;
+}
+
+/** Whether two plans have the same source, default step and every level's span and label. */
+export function sameZoomPlan(a: ZoomPlan, b: ZoomPlan): boolean {
+  return (
+    a.source === b.source &&
+    a.defaultStep === b.defaultStep &&
+    a.levels.length === b.levels.length &&
+    a.levels.every((level, i) => level.seconds === b.levels[i].seconds && level.label === b.levels[i].label)
+  );
 }
 
 /** Whether an animation callback at `now` may draw under `fpsCap` (`0` is uncapped). */
