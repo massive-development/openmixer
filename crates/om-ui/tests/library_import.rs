@@ -8,13 +8,16 @@ use std::time::{Duration, Instant};
 
 use library_common::*;
 use om_analysis::hash_file_content;
+use om_core::jobs::JobHandle;
 use om_engine::DjEngine;
 use om_library::{core_migrations, Library, LibraryError, OpenMode, TrackRecord};
+use om_ui::library::hub::{HubStems, LibraryHub};
 use om_ui::library::{
     ImportStatus, LibraryEvent, LibraryServices, LoadError, Options, TrackLoader,
 };
 use om_ui::preferences::Preferences;
-use om_ui::settings::LibrarySettingsPage;
+use om_ui::settings::{LibrarySettingsPage, SettingsError, SettingsResult};
+use om_ui::stems::{ModelState, StemHost, StemJob};
 
 /// Well under the 5 s a write waits by default, well over what a slow machine needs to be refused.
 const AT_ONCE: Duration = Duration::from_secs(2);
@@ -273,6 +276,119 @@ fn what_cannot_wait_for_the_merge_is_refused_at_once() {
     rig.finish(lock);
     let mut page = LibrarySettingsPage::new(&mut prefs, &mut rig.services);
     page.add_watch_folder(music).expect("free again");
+}
+
+/// A stem host whose clear removes its cache file, so a test can see that nothing was removed.
+struct CacheHost {
+    file: PathBuf,
+    cleared: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl StemHost for CacheHost {
+    fn model_state(&self) -> ModelState {
+        ModelState::LicenceNotAccepted
+    }
+    fn licence(&self) -> Option<(String, String)> {
+        None
+    }
+    fn accept_and_download(&mut self) -> SettingsResult<()> {
+        Ok(())
+    }
+    fn cancel_download(&mut self) {}
+    fn separator(&self) -> (String, i32) {
+        ("htdemucs".into(), 1)
+    }
+    fn cache_bytes(&self) -> u64 {
+        0
+    }
+    fn clear_cache(&mut self) -> SettingsResult<usize> {
+        self.cleared
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::fs::remove_file(&self.file).expect("cache file removed");
+        Ok(1)
+    }
+    fn set_max_cache_bytes(&mut self, _bytes: u64) {}
+    fn auto_prepare(&self) -> bool {
+        false
+    }
+    fn set_auto_prepare(&mut self, _on: bool) {}
+    fn submit(&mut self, _job: StemJob) -> SettingsResult<JobHandle> {
+        unreachable!("the test never submits")
+    }
+}
+
+/// While an import writes, clearing the stem cache is refused at once and removes nothing;
+/// once the import is over it clears as before.
+#[test]
+fn clear_cache_is_refused_at_once_while_an_import_writes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut options = Options::for_path(db_path(dir.path()).to_string_lossy());
+    options.analyzers = Some(fake_analyzers());
+    options.scan_on_start = false;
+    options.on_error = Some(Box::new(|m| panic!("unexpected library error: {m}")));
+    let hub = LibraryHub::shared(make_services(options), 2);
+
+    // The import collection, as in Rig::collection.
+    let wav = write_wav(&dir.path().join("imported.wav"), 2.0, 330.0);
+    let xml = dir.path().join("collection.xml");
+    std::fs::write(
+        &xml,
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<DJ_PLAYLISTS Version="1.0.0">
+  <PRODUCT Name="test" Version="0" Company="none"/>
+  <COLLECTION Entries="1">
+    <TRACK TrackID="1" Name="Imported" TotalTime="2" Location="file://localhost{}"/>
+  </COLLECTION>
+  <PLAYLISTS/>
+</DJ_PLAYLISTS>"#,
+            wav.display()
+        ),
+    )
+    .unwrap();
+
+    let cache_file = dir.path().join("stem-cache/set.wav");
+    std::fs::create_dir_all(cache_file.parent().unwrap()).unwrap();
+    std::fs::write(&cache_file, b"stems").unwrap();
+    let cleared = std::sync::Arc::new(AtomicUsize::new(0));
+    hub.borrow_mut().stem_host = Some(Box::new(CacheHost {
+        file: cache_file.clone(),
+        cleared: std::sync::Arc::clone(&cleared),
+    }));
+
+    let lock = WriteLock::take(&db_path(dir.path()));
+    hub.borrow_mut()
+        .services
+        .start_import(xml)
+        .expect("import starts");
+    assert!(pump_until(
+        &mut hub.borrow_mut().services,
+        LibraryServices::writes_held
+    ));
+    assert!(hub.borrow().services.writes_held());
+
+    let start = Instant::now();
+    let refused = HubStems(std::rc::Rc::clone(&hub)).clear_cache();
+    assert!(start.elapsed() < AT_ONCE, "refused without waiting");
+    assert!(
+        matches!(refused, Err(SettingsError::Library(LibraryError::Busy))),
+        "{refused:?}"
+    );
+    assert!(cache_file.exists(), "nothing removed while held");
+    assert_eq!(cleared.load(Ordering::SeqCst), 0);
+
+    drop(lock);
+    assert!(pump_until(&mut hub.borrow_mut().services, |s| !s.writes_held()));
+    assert_eq!(
+        HubStems(std::rc::Rc::clone(&hub))
+            .clear_cache()
+            .expect("free again"),
+        1
+    );
+    assert!(!cache_file.exists(), "cleared once free");
+    assert_eq!(cleared.load(Ordering::SeqCst), 1);
 }
 
 /// Outside an import the owner waits for a scan's short write, as before.

@@ -21,7 +21,7 @@ use crate::widgets::deck::TrackInfo;
 use om_analysis::WaveformData;
 use om_core::jobs::JobHandle;
 use om_engine::DjEngine;
-use om_library::{PrepStatus, TrackRecord};
+use om_library::{LibraryError, PrepStatus, TrackRecord};
 use std::path::PathBuf;
 
 /// Auto-prepare: the tracks whose analysis finished this tick are queued for stems when the
@@ -106,6 +106,11 @@ impl StemHost for HubStems {
     }
 
     fn clear_cache(&mut self) -> SettingsResult<usize> {
+        // Why: clearing deletes files first and waits on the library after, so while an import
+        // writes it must refuse at once instead of deleting the cache and then stalling.
+        if self.0.borrow().services.writes_held() {
+            return Err(LibraryError::Busy.into());
+        }
         match self.0.borrow_mut().stem_host.as_deref_mut() {
             Some(host) => host.clear_cache(),
             None => Ok(0),
