@@ -283,6 +283,7 @@ colour_keys! {
     "meterHigh" => meter_high;
     "playhead" => playhead;
     "cue" => cue;
+    "mainCue" => main_cue;
     "loopMark" => loop_mark;
     "syncOn" => sync_on;
     "warning" => warning;

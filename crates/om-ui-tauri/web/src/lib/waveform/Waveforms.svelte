@@ -30,6 +30,7 @@
     firstLabelledBar,
     frameToX,
     laneRect,
+    markerInLane,
     pickLevel,
     seekValue,
     shouldDraw,
@@ -80,6 +81,13 @@
   const BAR_SLOTS = Array.from({ length: 64 }, (_, j) => j);
   // Hot cues 1..8, as `deck_info` lists them.
   const CUE_SLOTS = Array.from({ length: 8 }, (_, j) => j);
+  // Width of the main cue's top tab, read from the theme's density scale (CSS px).
+  let mainCueReach = 0;
+
+  function measureMainCueReach(): void {
+    const px = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--om-density-space-4'));
+    if (Number.isFinite(px) && px > 0) mainCueReach = px;
+  }
 
   let { snapshot, visibleSeconds = DEFAULT_VISIBLE_SECONDS, fpsCap = 60, sliders = new LaneSliders() }: Props =
     $props();
@@ -215,6 +223,7 @@
   });
 
   async function loadInk(deck: number): Promise<void> {
+    measureMainCueReach();
     try {
       const dto = await stripInk(deck);
       const lane = lanes[deck];
@@ -419,7 +428,7 @@
     for (let j = 0; j < lane.flags.length; j++) {
       const cue = cues[j] ?? null;
       const x = cue === null || lane.spp <= 0 ? NaN : frameToX(cue, lane.shown, lane.spp, devWidth) / scale;
-      const on = x + width >= 0 && x <= cssWidth;
+      const on = markerInLane(x, width, cssWidth);
       show(lane.flags[j], lane.flagOn, j, on);
       if (on) place(lane.flags[j], lane.flagX, j, x, null, 0);
     }
@@ -431,7 +440,8 @@
     if (!el) return;
     const cue = lane.info?.mainCue ?? null;
     const x = cue === null || lane.spp <= 0 ? NaN : frameToX(cue, lane.shown, lane.spp, devWidth) / scale;
-    const on = Number.isFinite(x) && x >= 0 && x <= cssWidth;
+    const width = mainCueReach || lane.dto?.cueFlagWidth || 0;
+    const on = markerInLane(x, width, cssWidth);
     if (lane.mainCueOn !== on) {
       lane.mainCueOn = on;
       el.style.display = on ? 'block' : '';
@@ -495,6 +505,7 @@
   }
 
   onMount(() => {
+    measureMainCueReach();
     seconds = visibleSeconds;
     wgl = WaveGl.create(canvas);
     const observer = new ResizeObserver(([entry]) => {

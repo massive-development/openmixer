@@ -192,9 +192,7 @@ impl OverviewWaveform {
             .grid()
             .map(|g| waveform::overview_bar_ticks(g.as_ref(), deck.length_frames, width))
             .unwrap_or_default();
-        let main_cue = deck
-            .main_cue
-            .map(|frame| (x(frame), waveform::MAIN_CUE_COLOUR));
+        let main_cue = deck.main_cue.map(&x);
         waveform::OverviewMarkers {
             playhead_x: x(deck.position_frames),
             cues,

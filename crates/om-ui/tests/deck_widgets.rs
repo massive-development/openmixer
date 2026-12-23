@@ -414,10 +414,7 @@ fn hot_cues_reach_the_overview_markers_and_no_loop_means_no_region() {
     assert!(deck.zoom.refresh());
     rig.engine.deck(0).set_main_cue(2_000);
     let markers = deck.overview.markers(400.0);
-    assert_eq!(
-        markers.main_cue.map(|(_, colour)| colour),
-        Some(om_ui::waveform::MAIN_CUE_COLOUR)
-    );
+    assert!(markers.main_cue.is_some());
     assert!(deck.zoom.main_cue_x(&view).is_some());
     assert!(deck.zoom.refresh(), "a main cue change repaints the zoom");
 }

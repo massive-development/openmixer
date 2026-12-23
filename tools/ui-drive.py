@@ -557,7 +557,26 @@ def buttons(dr, d):
     s = dr.wait(lambda s: not s["decks"][d]["playing"] and s["decks"][d]["position_frames"] <= 0.01 * rate)
     deck = dr.deck(d, s)
     ok = not deck["playing"] and deck["position_frames"] <= 0.01 * rate
-    dr.check(f"{cue} on a playing deck stops at the start", ok, "playing=false position<=10ms",
+    dr.check(f"{cue} on a playing deck with no main cue stops at the start", ok, "playing=false position<=10ms",
+             f"playing={deck['playing']} position={deck['position_frames']}")
+
+    s = seek_overview(dr, d, 0.3)
+    at = dr.deck(d, s)["position_frames"]
+    dr.click(cue)
+    s = dr.wait(lambda s: near(s["decks"][d]["main_cue"], at, 0.01 * rate))
+    main = dr.deck(d, s)["main_cue"]
+    dr.check(f"{cue} on a stopped deck sets the main cue at the playhead", near(main, at, 0.01 * rate),
+             f"{at} (+-10ms)", fmt(main))
+
+    seek_overview(dr, d, 0.7)
+    dr.click(play)
+    dr.wait(lambda s: s["decks"][d]["playing"])
+    time.sleep(0.2)
+    dr.click(cue)
+    s = dr.wait(lambda s: not s["decks"][d]["playing"] and near(s["decks"][d]["position_frames"], main, 0.01 * rate))
+    deck = dr.deck(d, s)
+    ok = not deck["playing"] and near(deck["position_frames"], main, 0.01 * rate)
+    dr.check(f"{cue} on a playing deck jumps to the main cue and pauses", ok, f"playing=false position~{main}",
              f"playing={deck['playing']} position={deck['position_frames']}")
 
 

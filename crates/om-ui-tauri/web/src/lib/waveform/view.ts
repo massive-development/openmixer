@@ -9,6 +9,11 @@ export interface LevelSize {
   len: number;
 }
 
+/** Whether a marker at CSS `x` with visible `markerWidth` touches a lane `laneWidth` wide. */
+export function markerInLane(x: number, markerWidth: number, laneWidth: number): boolean {
+  return Number.isFinite(x) && x + markerWidth >= 0 && x <= laneWidth;
+}
+
 /** A lane's vertical place in the canvas, in device px from the top. */
 export interface LaneRect {
   top: number;

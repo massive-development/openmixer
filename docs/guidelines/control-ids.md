@@ -13,7 +13,7 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 
 - `deck.<d>.cue` (value >= 0.5 presses Cue; < 0.5 is a no-op): stopped, it sets the deck's main cue at the playhead; playing, it jumps to the main cue (or the start when none is set) and pauses. A jump outside an active loop exits the loop. Loading or unloading a track clears it; seeking, play/pause and loop changes keep it.
 - `DeckSnapshot.main_cue` carries the frame or `None` (driver `DeckState.main_cue`, window `DeckInfo.mainCue`). The library persists it in the reserved `MAIN_CUE_SLOT` row of `cues`, alongside the hotcues, and restores it on load.
-- The state id `deck.<d>.cue` (MIDI feedback) stays the read-only "loaded and stopped" flag; the control id with the same spelling is the Cue button. `om-ui::widgets::transport::TransportPanel` sends the control id, and MIDI learn offers it per deck.
+- The state id `deck.<d>.cue` (MIDI feedback) stays the read-only "loaded and stopped" flag, not whether a main cue is set; the control id with the same spelling is the Cue button. `om-ui::widgets::transport::TransportPanel` sends the control id, and MIDI learn offers it per deck.
 
 ## Sync ids
 
