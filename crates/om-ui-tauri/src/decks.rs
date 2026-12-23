@@ -10,7 +10,7 @@ use crate::lock;
 use om_analysis::WaveformData;
 use om_core::param_id::HOTCUES_PER_DECK;
 use om_engine::DjEngine;
-use om_library::Library;
+use om_library::{Library, LibraryError};
 use om_ui::library::{Cues, LibraryServices, TrackLoader};
 use om_ui::widgets::deck::TrackInfo;
 use serde::Serialize;
@@ -38,43 +38,91 @@ pub struct HotcueMeta {
     pub label: String,
 }
 
+/// The longest saved cue label kept for display, in characters.
+pub(crate) const MAX_LABEL_CHARS: usize = 64;
+
 /// What one deck shows of its loaded track, copied off the loader by the control thread.
 #[derive(Debug, Clone, Default)]
 pub struct PublishedDeck {
     pub track_id: Option<i64>,
     pub waveform: Option<Arc<WaveformData>>,
     pub track: TrackInfo,
-    /// One entry per engine hot cue slot, in slot order; empty without a loaded track.
-    pub hotcue_meta: Vec<HotcueMeta>,
+    /// Saved cue presentation by slot, shared with the cache; empty without a loaded track.
+    pub hotcue_meta: Arc<Vec<HotcueMeta>>,
 }
 
 impl PublishedDeck {
-    /// What `loader` holds for `deck` right now, with the track's saved cue colour and label from
-    /// `library`.
-    pub fn of(loader: &TrackLoader, library: &Library, deck: usize) -> Self {
-        let track_id = loader.loaded_track(deck).map(|t| t.id);
+    /// What `loader` holds for `deck` right now, with the cached cue metadata.
+    pub fn of(loader: &TrackLoader, deck: usize, hotcue_meta: Arc<Vec<HotcueMeta>>) -> Self {
         Self {
-            track_id,
+            track_id: loader.loaded_track(deck).map(|t| t.id),
             waveform: loader.waveform(deck).cloned(),
             track: loader.track_info(deck),
-            hotcue_meta: track_id
-                .map(|track_id| saved_cue_meta(library, track_id))
-                .unwrap_or_default(),
+            hotcue_meta,
         }
     }
 }
 
-/// The saved hotcues' colour and label by slot, default for slots with no row.
-fn saved_cue_meta(library: &Library, track_id: i64) -> Vec<HotcueMeta> {
-    let mut slots = vec![HotcueMeta::default(); HOTCUES_PER_DECK as usize];
-    let cues = match library.cues().cues(track_id) {
-        Ok(cues) => cues,
-        Err(error) => {
-            eprintln!("library: could not read the saved hotcues: {error}");
-            return Vec::new();
+/// Per-deck cached cue metadata, refreshed only when the track, its cue bank or the cue table
+/// changed. Control thread only.
+#[derive(Debug, Default)]
+pub(crate) struct CueMetaCache {
+    decks: Vec<DeckCueCache>,
+}
+
+#[derive(Debug, Default)]
+struct DeckCueCache {
+    track_id: Option<i64>,
+    hotcues: Cues,
+    revision: Option<(u64, u64)>,
+    meta: Arc<Vec<HotcueMeta>>,
+}
+
+impl CueMetaCache {
+    /// The saved metadata for `deck`'s loaded track. A quiet tick returns the cached copy without
+    /// touching the database; a failed refresh keeps the previous metadata for the same track.
+    /// `revision` pairs the cue table's write count with the services' change count.
+    pub(crate) fn metadata(
+        &mut self,
+        deck: usize,
+        library: &Library,
+        track_id: Option<i64>,
+        hotcues: Cues,
+        revision: (u64, u64),
+    ) -> Arc<Vec<HotcueMeta>> {
+        if deck >= self.decks.len() {
+            self.decks.resize_with(deck + 1, DeckCueCache::default);
         }
-    };
-    for cue in cues {
+        let entry = &mut self.decks[deck];
+        let same_track = entry.track_id == track_id;
+        let changed = !same_track || entry.hotcues != hotcues || entry.revision != Some(revision);
+        if !changed {
+            return Arc::clone(&entry.meta);
+        }
+        entry.track_id = track_id;
+        entry.hotcues = hotcues;
+        entry.revision = Some(revision);
+        let Some(track_id) = track_id else {
+            entry.meta = Arc::new(Vec::new());
+            return Arc::clone(&entry.meta);
+        };
+        match saved_cue_meta(library, track_id) {
+            Ok(meta) => entry.meta = Arc::new(meta),
+            Err(error) => {
+                tracing::warn!(track_id, %error, "could not read saved hotcues");
+                if !same_track {
+                    entry.meta = Arc::new(Vec::new());
+                }
+            }
+        }
+        Arc::clone(&entry.meta)
+    }
+}
+
+/// The saved hotcues' colour and label by slot, default for slots with no row.
+fn saved_cue_meta(library: &Library, track_id: i64) -> Result<Vec<HotcueMeta>, LibraryError> {
+    let mut slots = vec![HotcueMeta::default(); HOTCUES_PER_DECK as usize];
+    for cue in library.cues().cues(track_id)? {
         let Some(slot) = usize::try_from(cue.slot)
             .ok()
             .and_then(|index| slots.get_mut(index))
@@ -83,10 +131,39 @@ fn saved_cue_meta(library: &Library, track_id: i64) -> Vec<HotcueMeta> {
         };
         *slot = HotcueMeta {
             colour_argb: cue.colour_argb,
-            label: cue.label,
+            label: sanitise_label(&cue.label),
         };
     }
-    slots
+    Ok(slots)
+}
+
+/// A cue label from the database as shown: no control or bidi characters, capped in length.
+fn sanitise_label(raw: &str) -> String {
+    let mut out = String::new();
+    let mut count = 0;
+    for ch in raw.chars() {
+        if is_bidi_control(ch) {
+            continue;
+        }
+        if count == MAX_LABEL_CHARS {
+            break;
+        }
+        let ch = if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
+            ' '
+        } else {
+            ch
+        };
+        out.push(ch);
+        count += 1;
+    }
+    out.trim().to_owned()
+}
+
+fn is_bidi_control(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// Payload of the `load-failed` event: the deck and why its load did not happen.
@@ -121,7 +198,7 @@ pub(crate) struct DeckView {
     pub(crate) track_id: Option<i64>,
     pub(crate) track: TrackInfo,
     pub(crate) waveform: Option<Arc<WaveformData>>,
-    pub(crate) hotcue_meta: Vec<HotcueMeta>,
+    pub(crate) hotcue_meta: Arc<Vec<HotcueMeta>>,
 }
 
 /// What a change is measured against: the track, the waveform's address, the hot cues.
@@ -130,7 +207,7 @@ struct Seen {
     track: Option<i64>,
     waveform: usize,
     hotcues: Cues,
-    hotcue_meta: Vec<HotcueMeta>,
+    hotcue_meta: Arc<Vec<HotcueMeta>>,
 }
 
 #[derive(Debug, Default)]
@@ -355,22 +432,69 @@ mod tests {
         let decks = Decks::new(&engine);
         let mut shown = vec![PublishedDeck::default(), PublishedDeck::default()];
         shown[0].track_id = Some(1);
-        shown[0].hotcue_meta = vec![HotcueMeta {
-            colour_argb: 0xFF28_E214,
-            label: "Drop".into(),
-        }];
+        shown[0].hotcue_meta = Arc::new(vec![
+            HotcueMeta {
+                colour_argb: 0xFF28_E214,
+                label: "Drop".into(),
+            },
+            HotcueMeta::default(),
+            HotcueMeta {
+                colour_argb: 0xFFFF_3B30,
+                label: "Intro".into(),
+            },
+        ]);
         let changes = decks.publish(&engine, shown.clone());
         assert_eq!(changes.iter().map(|c| c.deck).collect::<Vec<_>>(), [0]);
-        shown[0].hotcue_meta[0].label = "Break".into();
-        let changes = decks.publish(&engine, shown);
-        let watch = decks.read(0).unwrap();
-        assert_eq!((watch.generation, watch.peaks_generation), (2, 0));
+        let first = decks.read(0).unwrap();
+        assert_eq!((first.generation, first.peaks_generation), (1, 0));
+        assert_eq!(
+            (
+                first.hotcue_meta[0].label.as_str(),
+                first.hotcue_meta[2].label.as_str()
+            ),
+            ("Drop", "Intro"),
+            "slots keep their order"
+        );
+        shown[0].hotcue_meta = Arc::new(vec![
+            HotcueMeta {
+                colour_argb: 0xFF28_E214,
+                label: "Break".into(),
+            },
+            HotcueMeta::default(),
+            HotcueMeta {
+                colour_argb: 0xFFFF_3B30,
+                label: "Intro".into(),
+            },
+        ]);
+        let changes = decks.publish(&engine, shown.clone());
+        let label_changed = decks.read(0).unwrap();
+        assert_eq!(
+            (label_changed.generation, label_changed.peaks_generation),
+            (2, 0)
+        );
         assert_eq!(changes.len(), 1, "only the deck whose cue changed");
-        assert_eq!(watch.hotcue_meta[0].label, "Break");
+        assert_eq!(label_changed.hotcue_meta[0].label, "Break");
+        shown[0].hotcue_meta = Arc::new(vec![
+            HotcueMeta {
+                colour_argb: 0xFF00_00FF,
+                label: "Break".into(),
+            },
+            HotcueMeta::default(),
+            HotcueMeta {
+                colour_argb: 0xFFFF_3B30,
+                label: "Intro".into(),
+            },
+        ]);
+        decks.publish(&engine, shown);
+        let colour_changed = decks.read(0).unwrap();
+        assert_eq!(
+            (colour_changed.generation, colour_changed.peaks_generation),
+            (3, 0)
+        );
+        assert_eq!(colour_changed.hotcue_meta[0].colour_argb, 0xFF00_00FF);
     }
 
-    #[test]
-    fn saved_cue_colours_and_labels_are_read_by_slot() {
+    fn cue_library() -> (Library, i64) {
         let library = Library::open(":memory:", OpenMode::ReadWrite, core_migrations())
             .expect("open library");
         let track_id = library
@@ -380,16 +504,28 @@ mod tests {
                 ..TrackRecord::default()
             })
             .expect("track");
-        library
-            .cues()
-            .set_cue(&CuePoint {
-                track_id,
-                slot: 2,
-                position_frames: 4_410,
-                colour_argb: 0xFF28_E214,
-                label: "Drop".into(),
-            })
-            .expect("cue");
+        (library, track_id)
+    }
+
+    #[test]
+    fn saved_cue_colours_and_labels_are_read_by_slot() {
+        let (library, track_id) = cue_library();
+        for (slot, colour_argb, label) in [
+            (5, 0xFF00_00FF, "Break"),
+            (2, 0xFF28_E214, "Drop"),
+            (0, 0xFFFF_3B30, "Intro"),
+        ] {
+            library
+                .cues()
+                .set_cue(&CuePoint {
+                    track_id,
+                    slot,
+                    position_frames: 4_410,
+                    colour_argb,
+                    label: label.into(),
+                })
+                .expect("cue");
+        }
         library
             .cues()
             .set_cue(&CuePoint {
@@ -398,8 +534,15 @@ mod tests {
                 ..CuePoint::default()
             })
             .expect("out-of-range slot");
-        let meta = saved_cue_meta(&library, track_id);
+        let meta = saved_cue_meta(&library, track_id).expect("meta");
         assert_eq!(meta.len(), HOTCUES_PER_DECK as usize);
+        assert_eq!(
+            meta[0],
+            HotcueMeta {
+                colour_argb: 0xFFFF_3B30,
+                label: "Intro".into(),
+            }
+        );
         assert_eq!(
             meta[2],
             HotcueMeta {
@@ -407,11 +550,208 @@ mod tests {
                 label: "Drop".into(),
             }
         );
+        assert_eq!(
+            meta[5],
+            HotcueMeta {
+                colour_argb: 0xFF00_00FF,
+                label: "Break".into(),
+            }
+        );
         assert!(
             meta.iter()
                 .enumerate()
-                .all(|(slot, m)| slot == 2 || *m == HotcueMeta::default()),
+                .all(|(slot, m)| matches!(slot, 0 | 2 | 5) || *m == HotcueMeta::default()),
             "unset slots keep the palette fallback and empty label"
+        );
+    }
+
+    #[test]
+    fn cue_labels_are_sanitised_for_display() {
+        let (library, track_id) = cue_library();
+        library
+            .cues()
+            .set_cue(&CuePoint {
+                track_id,
+                slot: 1,
+                label: "  hi\u{0007}\n\u{202E}there\u{2066}  ".into(),
+                ..Default::default()
+            })
+            .expect("cue");
+        let long = "x".repeat(MAX_LABEL_CHARS + 10);
+        library
+            .cues()
+            .set_cue(&CuePoint {
+                track_id,
+                slot: 2,
+                label: long,
+                ..Default::default()
+            })
+            .expect("long cue");
+        let meta = saved_cue_meta(&library, track_id).expect("meta");
+        assert_eq!(meta[1].label, "hi  there");
+        assert_eq!(meta[2].label.chars().count(), MAX_LABEL_CHARS);
+    }
+
+    #[test]
+    fn cue_meta_cache_reads_once_and_refreshes_on_load_edit_and_cue_change() {
+        let (library, track_id) = cue_library();
+        library
+            .cues()
+            .set_cue(&CuePoint {
+                track_id,
+                slot: 0,
+                position_frames: 100,
+                colour_argb: 0xFF28_E214,
+                label: "Drop".into(),
+            })
+            .expect("cue");
+        let mut cache = CueMetaCache::default();
+        let mut hotcues = Cues::default();
+        hotcues[0] = Some(100);
+        let revision = (library.cue_revision(), 0);
+        let first = cache.metadata(0, &library, Some(track_id), hotcues, revision);
+        assert_eq!(first[0].label, "Drop");
+        // A cue edit moves the cue revision; holding the old revision proves a quiet read is cached.
+        library
+            .cues()
+            .set_cue(&CuePoint {
+                track_id,
+                slot: 0,
+                position_frames: 100,
+                colour_argb: 0xFF00_00FF,
+                label: "Break".into(),
+            })
+            .expect("edit");
+        let cached = cache.metadata(0, &library, Some(track_id), hotcues, revision);
+        assert!(Arc::ptr_eq(&cached, &first), "no query on a quiet tick");
+        assert_eq!(cached[0].label, "Drop");
+        let edited = cache.metadata(
+            0,
+            &library,
+            Some(track_id),
+            hotcues,
+            (library.cue_revision(), 0),
+        );
+        assert_eq!(edited[0].label, "Break");
+        assert_eq!(edited[0].colour_argb, 0xFF00_00FF);
+        // A library change notification refreshes the same track too.
+        library
+            .cues()
+            .set_cue(&CuePoint {
+                track_id,
+                slot: 0,
+                position_frames: 100,
+                colour_argb: 0xFF00_00FF,
+                label: "Library".into(),
+            })
+            .expect("edit");
+        let refreshed = cache.metadata(
+            0,
+            &library,
+            Some(track_id),
+            hotcues,
+            (library.cue_revision(), 1),
+        );
+        assert_eq!(refreshed[0].label, "Library");
+        // A cue-bank change refreshes even before the database revision moves.
+        library
+            .database()
+            .exec(&format!(
+                "UPDATE cues SET label='Raw', colour_argb=4294901760 WHERE track_id={track_id};"
+            ))
+            .expect("raw edit");
+        let mut moved = hotcues;
+        moved[1] = Some(200);
+        let after_move = cache.metadata(
+            0,
+            &library,
+            Some(track_id),
+            moved,
+            (library.cue_revision(), 1),
+        );
+        assert_eq!(after_move[0].label, "Raw");
+        // Loading another track reads its own cues.
+        let next_id = library
+            .tracks()
+            .insert(&TrackRecord {
+                path: "/m/b.wav".into(),
+                ..TrackRecord::default()
+            })
+            .expect("track b");
+        library
+            .cues()
+            .set_cue(&CuePoint {
+                track_id: next_id,
+                slot: 4,
+                label: "Next".into(),
+                ..Default::default()
+            })
+            .expect("cue b");
+        let next = cache.metadata(
+            0,
+            &library,
+            Some(next_id),
+            moved,
+            (library.cue_revision(), 1),
+        );
+        assert_eq!(next[4].label, "Next");
+        let unloaded = cache.metadata(
+            0,
+            &library,
+            None,
+            Cues::default(),
+            (library.cue_revision(), 1),
+        );
+        assert!(unloaded.is_empty());
+    }
+
+    #[test]
+    fn cue_meta_cache_preserves_metadata_when_a_refresh_fails() {
+        let (library, track_id) = cue_library();
+        library
+            .cues()
+            .set_cue(&CuePoint {
+                track_id,
+                slot: 2,
+                position_frames: 100,
+                colour_argb: 0xFF28_E214,
+                label: "Drop".into(),
+            })
+            .expect("cue");
+        let mut cache = CueMetaCache::default();
+        let mut hotcues = Cues::default();
+        hotcues[2] = Some(100);
+        let revision = (library.cue_revision(), 0);
+        let first = cache.metadata(0, &library, Some(track_id), hotcues, revision);
+        library
+            .database()
+            .exec("ALTER TABLE cues RENAME TO cues_broken;")
+            .expect("break cues table");
+        let mut moved = hotcues;
+        moved[1] = Some(200);
+        let kept = cache.metadata(0, &library, Some(track_id), moved, (revision.0 + 1, 0));
+        assert_eq!(kept.as_slice(), first.as_slice());
+        assert!(Arc::ptr_eq(&kept, &first), "previous metadata kept");
+        let again = cache.metadata(0, &library, Some(track_id), moved, (revision.0 + 1, 0));
+        assert!(Arc::ptr_eq(&again, &kept), "no retry on every tick");
+        // A quiet tick still does not read once the table is back; a revision moves it.
+        library
+            .database()
+            .exec(
+                "UPDATE cues_broken SET label='Recovered'; ALTER TABLE cues_broken RENAME TO cues;",
+            )
+            .expect("restore cues table");
+        let quiet = cache.metadata(0, &library, Some(track_id), moved, (revision.0 + 1, 0));
+        assert!(Arc::ptr_eq(&quiet, &kept), "quiet tick stays cached");
+        let recovered = cache.metadata(0, &library, Some(track_id), moved, (revision.0 + 2, 0));
+        assert_eq!(recovered[2].label, "Recovered");
+        let other_track =
+            cache.metadata(0, &library, Some(track_id + 1), moved, (revision.0 + 2, 0));
+        assert!(
+            other_track
+                .iter()
+                .all(|meta| *meta == HotcueMeta::default()),
+            "a new track never shows the old one's cues"
         );
     }
 

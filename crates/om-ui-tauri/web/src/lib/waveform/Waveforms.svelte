@@ -16,6 +16,7 @@
     type StripInk,
   } from '../ipc';
   import { hotcueTint } from '../deck/pads';
+  import { readableInk } from '../contrast';
   import { PeakSync } from '../peaks';
   import type { DeckFrame, Snapshot } from '../packet';
   import { WaveGl, laneInk, type LaneInk, type LanePaint, type PeakTexture } from './gl';
@@ -538,11 +539,14 @@
         ></span>
       {/each}
       {#each CUE_SLOTS as j (j)}
+        {@const colour = hotcueTint(infos[i]?.hotcueMeta?.[j]?.colour, inks[i]?.cues[j])}
+        {@const ink = readableInk(colour, inks[i]?.textPrimary, inks[i]?.onAccent)}
         <div class="flag" bind:this={lanes[i].flags[j]}>
           <div class="guide" style:background={inks[i]?.cueGuide} style:opacity={inks[i]?.cueGuideAlpha}></div>
           <span
             class="tab num"
-            style:background={hotcueTint(infos[i]?.hotcueMeta?.[j]?.colour, inks[i]?.cues[j])}
+            style:background={colour}
+            style:color={ink}
             style:width={inks[i] ? `${inks[i]?.cueFlagWidth}px` : null}
             style:height={inks[i] ? `${inks[i]?.cueFlagHeight}px` : null}>{j + 1}</span
           >

@@ -8,7 +8,7 @@
 //! waits on a plugin.
 
 use crate::artwork::{ArtworkChanged, ArtworkRuntime, ArtworkStore};
-use crate::decks::{DeckChanged, Decks, LibrarySetup, LoadFailed, PublishedDeck};
+use crate::decks::{CueMetaCache, DeckChanged, Decks, LibrarySetup, LoadFailed, PublishedDeck};
 use crate::drive::{drive_state, write_json_atomic};
 use crate::header::{TickSetup, Ticker};
 use crate::instruments::{InstrumentEvent, Instruments, Reported};
@@ -57,6 +57,8 @@ pub(crate) struct ControlLoop {
     /// Cover-art views shared with the commands; the worker is built with the library.
     pub(crate) artwork: Arc<ArtworkStore>,
     pub(crate) artwork_runtime: Option<ArtworkRuntime>,
+    /// Saved cue metadata per deck, refreshed only on track, cue or library changes.
+    pub(crate) cue_meta: CueMetaCache,
 }
 
 impl ControlLoop {
@@ -114,7 +116,7 @@ impl ControlLoop {
     // One tick: the library calls, the queued loads, the panel's own tick, the header's step
     // (automix), then what the decks show.
     fn step(
-        &self,
+        &mut self,
         panel: Option<&mut LibraryPanel>,
         ticker: Option<&mut Ticker>,
         now: f64,
@@ -131,7 +133,7 @@ impl ControlLoop {
         if let Some(ticker) = ticker {
             ticker(&self.engine, now);
         }
-        let shown = published(panel, self.engine.num_decks());
+        let shown = published(panel, &self.engine, &mut self.cue_meta);
         (failures, self.decks.publish(&self.engine, shown))
     }
 
@@ -228,19 +230,34 @@ impl ControlLoop {
             Arc::clone(&self.artwork),
         ));
         let panel = LibraryPanel::new(hub, Arc::clone(&self.engine));
-        let changes = self
-            .decks
-            .publish(&self.engine, published(&panel, self.engine.num_decks()));
+        let changes = self.decks.publish(
+            &self.engine,
+            published(&panel, &self.engine, &mut self.cue_meta),
+        );
         changes.into_iter().for_each(emit);
         Some(panel)
     }
 }
 
-/// Each deck's track, waveform and header text, copied off the loader.
-fn published(panel: &LibraryPanel, num_decks: usize) -> Vec<PublishedDeck> {
+/// Each deck's track, waveform, header text and cached cue metadata.
+fn published(
+    panel: &LibraryPanel,
+    engine: &DjEngine,
+    cache: &mut CueMetaCache,
+) -> Vec<PublishedDeck> {
     let hub = panel.hub().borrow();
-    (0..num_decks)
-        .map(|deck| PublishedDeck::of(&hub.loader, hub.services.library(), deck))
+    let library = hub.services.library();
+    let revision = (library.cue_revision(), hub.services.revision());
+    (0..engine.num_decks())
+        .map(|deck| {
+            let track_id = hub.loader.loaded_track(deck).map(|t| t.id);
+            let hotcues = engine
+                .deck_snapshot(deck)
+                .map(|s| s.hotcues)
+                .unwrap_or_default();
+            let meta = cache.metadata(deck, library, track_id, hotcues, revision);
+            PublishedDeck::of(&hub.loader, deck, meta)
+        })
         .collect()
 }
 
@@ -372,6 +389,7 @@ mod tests {
             notifier: Notifier::disabled(),
             artwork: Arc::default(),
             artwork_runtime: None,
+            cue_meta: CueMetaCache::default(),
         }
     }
 
@@ -911,6 +929,7 @@ mod tests {
             .unwrap();
         assert_eq!(view.rows[0].on_deck, Some(1));
         let loaded = decks.read(1).unwrap();
+        let generation = loaded.generation;
         assert_eq!(
             loaded.hotcue_meta[2],
             crate::decks::HotcueMeta {
@@ -918,6 +937,39 @@ mod tests {
                 label: "Drop".into(),
             },
             "the loaded track's saved cue reaches the deck DTO source"
+        );
+        queue
+            .call(move |panel| {
+                let hub = panel.hub();
+                let h = hub.borrow();
+                h.services
+                    .library()
+                    .cues()
+                    .set_cue(&om_library::CuePoint {
+                        track_id: id,
+                        slot: 2,
+                        position_frames: 1_000,
+                        colour_argb: 0xFF00_00FF,
+                        label: "Break".into(),
+                    })
+                    .map_err(|error| error.to_string())
+            })
+            .unwrap()
+            .unwrap();
+        let updated = || {
+            decks.read(1).is_some_and(|deck| {
+                deck.hotcue_meta[2].label == "Break"
+                    && deck.hotcue_meta[2].colour_argb == 0xFF00_00FF
+            })
+        };
+        assert!(wait_until(
+            Duration::from_secs(5),
+            Duration::from_millis(2),
+            updated
+        ));
+        assert!(
+            decks.read(1).unwrap().generation > generation,
+            "a cue label and colour edit bumps the generation"
         );
         stop.store(true, Ordering::Release);
         handle.join().unwrap();

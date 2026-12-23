@@ -22,6 +22,8 @@ const ink: StripInk = {
   cueGuideAlpha: 0.45,
   mainCue: '#ff9c78',
   cues: [],
+  textPrimary: '#ece8df',
+  onAccent: '#121211',
   barNumberSize: 12,
   barNumberMinSpacingPx: 48,
   cueFlagWidth: 18,

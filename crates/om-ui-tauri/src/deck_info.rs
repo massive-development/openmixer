@@ -60,9 +60,9 @@ impl From<&HotcueMeta> for HotcueMetaDto {
     }
 }
 
-/// `#rrggbb` for an ARGB colour; `None` when the cue has no stored colour.
+/// `#rrggbb` for an ARGB colour; `None` when the cue has no visible stored colour (no alpha).
 fn stored_colour(argb: u32) -> Option<String> {
-    (argb != 0).then(|| format!("#{:06x}", argb & 0x00FF_FFFF))
+    (argb & 0xFF00_0000 != 0).then(|| format!("#{:06x}", argb & 0x00FF_FFFF))
 }
 
 /// Bytes before the peaks in a `deck_peaks` answer: the peaks generation, u64 little-endian.
@@ -208,7 +208,7 @@ mod tests {
             track_id: Some(7),
             waveform: Some(waveform),
             track: TrackInfo::default(),
-            hotcue_meta: Vec::new(),
+            hotcue_meta: Arc::new(Vec::new()),
         };
         vec![loaded, PublishedDeck::default()]
     }
@@ -242,7 +242,7 @@ mod tests {
                 bpm: 124.0,
             },
             waveform: Some(waveform()),
-            hotcue_meta: Vec::new(),
+            hotcue_meta: Arc::new(Vec::new()),
         }
     }
 
@@ -273,13 +273,13 @@ mod tests {
     #[test]
     fn a_deck_reports_stored_cue_colours_and_labels_with_palette_fallback() {
         let mut view = view();
-        view.hotcue_meta = vec![
+        view.hotcue_meta = Arc::new(vec![
             HotcueMeta {
                 colour_argb: 0xFF28_E214,
                 label: "Drop".into(),
             },
             HotcueMeta::default(),
-        ];
+        ]);
         let info = info_of(view, None, vec![Some(5), Some(9), None]);
         assert_eq!(
             info.hotcue_meta,
@@ -299,8 +299,9 @@ mod tests {
     }
 
     #[test]
-    fn stored_black_is_a_colour_while_zero_is_none() {
+    fn stored_black_is_a_colour_while_transparent_or_zero_is_none() {
         assert_eq!(stored_colour(0xFF00_0000).as_deref(), Some("#000000"));
+        assert_eq!(stored_colour(0x00FF_0000), None, "alpha 0 is invisible");
         assert_eq!(stored_colour(0), None);
     }
 

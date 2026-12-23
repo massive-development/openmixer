@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { hotcueKeys, hotcueLabel, hotcueTint, loopButtons, loopBeats } from './pads';
+import { hotcueKeys, hotcueLabel, hotcueMetaFor, hotcueTint, loopButtons, loopBeats } from './pads';
 
 const spec = {
   id: '',
@@ -58,4 +58,18 @@ test('a hot cue label is trimmed and its whitespace runs collapsed', () => {
   expect(hotcueLabel('a very long cue name stays intact for the CSS to clip')).toBe(
     'a very long cue name stays intact for the CSS to clip',
   );
+});
+
+test('empty pads ignore stale stored metadata while set pads keep it', () => {
+  const info = {
+    hotcueMeta: [
+      { colour: '#ff0000', label: '  Stale\nname ' },
+      { colour: '#28e214', label: ' Drop ' },
+    ],
+  } as unknown as import('../ipc').DeckInfo;
+  expect(hotcueMetaFor(info, 0, false)).toBeNull();
+  expect(hotcueMetaFor(info, 0, true)).toEqual({ colour: '#ff0000', label: 'Stale name' });
+  expect(hotcueMetaFor(info, 1, true)).toEqual({ colour: '#28e214', label: 'Drop' });
+  expect(hotcueMetaFor(info, 5, true)).toBeNull();
+  expect(hotcueMetaFor(null, 0, true)).toBeNull();
 });

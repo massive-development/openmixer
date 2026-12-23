@@ -95,7 +95,7 @@ export interface DeckInfo {
   hotcues: (number | null)[];
   /** Stored colour and label per hot cue slot, aligned with `hotcues`. */
   hotcueMeta: HotcueMeta[];
-  /** Counts every change to the deck: track, waveform, hot cues, structure. */
+  /** Counts every change to the deck: track, waveform, hot cues, stored cue label/colour, structure. */
   generation: number;
   /** Counts waveform changes only; the peaks are fetched again only when it moves. */
   peaksGeneration: number;
@@ -148,6 +148,9 @@ export interface StripInk {
   mainCue: string;
   /** Hot cue 1..8 colours. */
   cues: string[];
+  /** Theme tokens a cue flag picks readable text from against a stored cue colour. */
+  textPrimary: string;
+  onAccent: string;
   barNumberSize: number;
   barNumberMinSpacingPx: number;
   cueFlagWidth: number;

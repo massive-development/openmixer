@@ -249,6 +249,26 @@ mod library_cues {
     }
 
     #[test]
+    fn cue_revision_moves_only_on_writes() {
+        let lib = memory_library();
+        let id = add_track(&lib, "/m/a.wav");
+        let before = lib.cue_revision();
+        lib.cues().cues(id).unwrap();
+        assert_eq!(lib.cue_revision(), before, "reads stay quiet");
+        lib.cues()
+            .set_cue(&CuePoint {
+                track_id: id,
+                slot: 1,
+                position_frames: 100,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(lib.cue_revision(), before + 1);
+        lib.cues().clear_cue(id, 1).unwrap();
+        assert_eq!(lib.cue_revision(), before + 2);
+    }
+
+    #[test]
     fn loops_round_trip_and_reject_inverted_range() {
         let lib = memory_library();
         let id = add_track(&lib, "/m/a.wav");

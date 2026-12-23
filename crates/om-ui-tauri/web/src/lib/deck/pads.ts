@@ -1,4 +1,4 @@
-import type { Controls } from '../ipc';
+import type { Controls, DeckInfo, HotcueMeta } from '../ipc';
 
 /** One loop size button: its control key, length in beats and printed name. */
 export interface LoopButton {
@@ -50,4 +50,14 @@ export function hotcueTint(stored: string | null | undefined, palette: string | 
 /** A pad's stored name: trimmed with its whitespace runs collapsed; empty when it has none. */
 export function hotcueLabel(label: string | null | undefined): string {
   return (label ?? '').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The stored presentation for pad `slot`, only while the pad holds a cue. An empty engine pad
+ * must not show a stale label or colour from the library (for example while an import holds writes).
+ */
+export function hotcueMetaFor(info: DeckInfo | null, slot: number, active: boolean): HotcueMeta | null {
+  if (!active) return null;
+  const meta = info?.hotcueMeta?.[slot];
+  return meta ? { colour: meta.colour, label: hotcueLabel(meta.label) } : null;
 }

@@ -4,7 +4,7 @@
   import { formatTime } from '../format';
   import Icon from '../icons/Icon.svelte';
   import { control, type Controls, type DeckInfo, type StripInk } from '../ipc';
-  import { hotcueKeys, hotcueLabel, hotcueTint } from './pads';
+  import { hotcueKeys, hotcueMetaFor, hotcueTint } from './pads';
 
   interface Props {
     deck: number;
@@ -52,9 +52,9 @@
 <div class="pads" role="group" aria-label="Hot cues">
   {#each pads as pad, n (pad.set)}
     {@const cue = cueAt(n)}
-    {@const meta = info?.hotcueMeta?.[n]}
-    {@const name = hotcueLabel(meta?.label)}
-    {@const tint = hotcueTint(meta?.colour, ink?.cues[n] ?? null)}
+    {@const meta = hotcueMetaFor(info, n, cue !== null)}
+    {@const name = meta?.label ?? ''}
+    {@const tint = cue === null ? null : hotcueTint(meta?.colour, ink?.cues[n] ?? null)}
     <Button
       on={cue !== null}
       tint={tint}
