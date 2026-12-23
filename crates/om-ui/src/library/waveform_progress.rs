@@ -71,12 +71,16 @@ pub(crate) struct WaveformDisplay {
     pub(crate) waveform: Option<Arc<WaveformData>>,
     pub(crate) progress: WaveformProgress,
     job_attempt: Option<u64>,
+    /// An older-format silhouette shown while the format-3 rebuild runs; the first new prefix
+    /// may replace it so a legacy track fills in too.
+    legacy_rebuild: bool,
 }
 
 impl WaveformDisplay {
     /// What analysis/cache holds for a freshly loaded or finished track. Any cached waveform
     /// (current or legacy silhouette) counts as complete; an analysed empty track is complete with
-    /// no points, and a track still awaiting analysis starts pending.
+    /// no points, and a track still awaiting analysis starts pending. A legacy silhouette stays
+    /// complete-shaped until the format-3 analyser publishes its first prefix.
     pub(crate) fn show_analysis(
         &mut self,
         waveform: Option<&Arc<WaveformData>>,
@@ -85,6 +89,7 @@ impl WaveformDisplay {
         awaiting: bool,
     ) {
         self.job_attempt = None;
+        self.legacy_rebuild = waveform.is_some() && !waveform_cached;
         self.waveform = waveform.cloned();
         self.progress = if waveform.is_some() || waveform_cached || analysed {
             WaveformProgress::complete()
@@ -111,9 +116,18 @@ impl WaveformDisplay {
     }
 
     /// Takes a published snapshot when its version is supported and it is newer than what is
-    /// shown (higher attempt, else higher revision of the same attempt). True when applied.
+    /// shown (higher attempt, else higher revision of the same attempt). Only a pending/partial
+    /// display or a legacy silhouette being rebuilt accepts prefixes; failed and complete displays
+    /// do not. True when applied.
     pub(crate) fn accept_partial(&mut self, partial: &PartialWaveform) -> bool {
-        if self.progress.state == WaveformState::Complete || !partial.is_supported() {
+        if !partial.is_supported() {
+            return false;
+        }
+        let accepts = matches!(
+            self.progress.state,
+            WaveformState::Pending | WaveformState::Partial
+        ) || (self.progress.state == WaveformState::Complete && self.legacy_rebuild);
+        if !accepts {
             return false;
         }
         if self.job_attempt.is_some_and(|job| partial.attempt < job) {
@@ -136,11 +150,12 @@ impl WaveformDisplay {
             revision: partial.revision,
         };
         self.job_attempt = Some(partial.attempt);
+        self.legacy_rebuild = false;
         true
     }
 
     /// The analysis attempt failed or was cancelled. A pending or partial display is cleared and
-    /// marked failed; a complete waveform stays complete.
+    /// marked failed; a complete waveform (including a legacy silhouette) stays complete.
     pub(crate) fn fail(&mut self) -> bool {
         self.job_attempt = None;
         if !matches!(
@@ -157,6 +172,7 @@ impl WaveformDisplay {
             attempt: self.progress.attempt,
             revision: self.progress.revision,
         };
+        self.legacy_rebuild = false;
         true
     }
 
@@ -169,6 +185,7 @@ impl WaveformDisplay {
             self.waveform = None;
             self.progress = WaveformProgress::pending(0, 0);
             self.job_attempt = None;
+            self.legacy_rebuild = false;
         }
     }
 }
@@ -256,6 +273,55 @@ mod tests {
         assert_eq!(empty.progress.state, WaveformState::Complete);
         assert!(empty.waveform.is_none());
         assert!(!empty.progress.state.shows_placeholder());
+    }
+
+    #[test]
+    fn failed_and_none_displays_reject_late_prefixes() {
+        let mut shown = WaveformDisplay::default();
+        shown.show_analysis(None, false, false, true);
+        shown.begin_job(1);
+        assert!(shown.accept_partial(&partial(1, 1, 2)));
+        assert!(shown.fail());
+        assert_eq!(shown.progress.state, WaveformState::Failed);
+        assert!(
+            !shown.accept_partial(&partial(1, 2, 4)),
+            "a late snapshot cannot revive a failed display"
+        );
+        assert!(!shown.accept_partial(&partial(2, 1, 4)));
+        assert_eq!(shown.progress.state, WaveformState::Failed);
+        assert!(shown.waveform.is_none());
+
+        let mut none = WaveformDisplay::default();
+        assert_eq!(none.progress.state, WaveformState::None);
+        assert!(!none.accept_partial(&partial(5, 1, 2)));
+        assert_eq!(none.progress.state, WaveformState::None);
+        assert!(none.waveform.is_none());
+    }
+
+    #[test]
+    fn a_legacy_silhouette_fills_in_while_its_format_three_rebuild_runs() {
+        let silhouette = waveform(16, 128 * 8);
+        let mut shown = WaveformDisplay::default();
+        shown.show_analysis(Some(&silhouette), false, false, true);
+        assert_eq!(shown.progress.state, WaveformState::Complete);
+        shown.begin_job(9);
+        assert!(
+            shown.accept_partial(&partial(9, 1, 2)),
+            "a legacy silhouette being rebuilt accepts the new prefix"
+        );
+        assert_eq!(shown.progress.state, WaveformState::Partial);
+        assert_eq!(shown.waveform.as_ref().unwrap().levels()[0].points.len(), 2);
+        assert!(shown.accept_partial(&partial(9, 2, 8)));
+        assert_eq!(shown.progress.coverage, 1.0);
+
+        let cached = waveform(8, 128 * 8);
+        let mut fresh = WaveformDisplay::default();
+        fresh.show_analysis(Some(&cached), true, true, false);
+        fresh.begin_job(9);
+        assert!(
+            !fresh.accept_partial(&partial(9, 1, 2)),
+            "a current cached waveform still wins over partials"
+        );
     }
 
     #[test]

@@ -16,7 +16,7 @@ use crate::track_record::TrackRecord;
 use om_analysis::{AnalysisJob, AnalysisService, ClipSource, FileClipSource, JobStatus};
 use om_core::sync::LockExt;
 use std::borrow::Borrow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -72,6 +72,8 @@ struct InFlight {
     reported: f32,
 }
 
+type PrepListener = Box<dyn FnOnce(&AnalysisJob) + Send>;
+
 pub struct PrepQueue<L: Borrow<Library>, S: Borrow<AnalysisService>> {
     lib: L,
     service: S,
@@ -83,6 +85,8 @@ pub struct PrepQueue<L: Borrow<Library>, S: Borrow<AnalysisService>> {
     /// Cancelled jobs still unwinding; their results are ignored.
     draining: Vec<InFlight>,
     next_generation: i64,
+    /// Track ids currently shown on a deck; only their jobs publish partial waveforms.
+    watched: Mutex<HashSet<i64>>,
 }
 
 impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
@@ -99,11 +103,30 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
             in_flight: BTreeMap::new(),
             draining: Vec::new(),
             next_generation: 1,
+            watched: Mutex::new(HashSet::new()),
         };
         if let Some(e) = reset {
             queue.error(&e.to_string());
         }
         queue
+    }
+
+    /// Replaces the set of tracks a deck is showing. Only jobs started for one of these tracks
+    /// publish partial waveform snapshots; background library analysis skips that work.
+    pub fn set_watched_tracks(&self, ids: impl IntoIterator<Item = i64>) {
+        let mut watched = self.watched.lock_unpoisoned();
+        watched.clear();
+        watched.extend(ids);
+    }
+
+    /// Marks one track as shown on a deck.
+    pub fn watch_track(&self, track_id: i64) {
+        self.watched.lock_unpoisoned().insert(track_id);
+    }
+
+    /// Whether a deck is currently showing `track_id`.
+    pub fn is_watched(&self, track_id: i64) -> bool {
+        self.watched.lock_unpoisoned().contains(&track_id)
     }
 
     /// Queues a track. `urgent` runs it before everything queued.
@@ -343,13 +366,16 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
                 self.next_generation += 1;
                 let source = self.make_source(&track);
                 let inbox = Arc::clone(&self.inbox);
-                let job = self.service.borrow().submit(
-                    Some(source),
-                    self.opts.analyzer_ids.clone(),
-                    Some(Box::new(move |job: &AnalysisJob| {
-                        post(&inbox, id, generation, job)
-                    })),
-                );
+                let watched = self.is_watched(id);
+                let listener: Option<PrepListener> = Some(Box::new(move |job: &AnalysisJob| {
+                    post(&inbox, id, generation, job)
+                }));
+                let service = self.service.borrow();
+                let job = if watched {
+                    service.submit_watched(Some(source), self.opts.analyzer_ids.clone(), listener)
+                } else {
+                    service.submit(Some(source), self.opts.analyzer_ids.clone(), listener)
+                };
                 self.in_flight.insert(
                     id,
                     InFlight {

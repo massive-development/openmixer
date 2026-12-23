@@ -457,6 +457,7 @@ impl TrackLoader {
         slot.awaiting_analysis = !found.analysed;
         slot.stem_note = None;
         apply(engine, slot, deck, track, &found, phrase, structure);
+        self.sync_watched(services);
         self.auto_load_stems(engine, services.library(), deck, track);
         // An outdated structure still serves automix, so the deck does not wait for the new one.
         if !found.analysed || services.structure_outdated(track) {
@@ -550,6 +551,7 @@ impl TrackLoader {
         self.cues.unbind(deck);
         self.plays[deck].reset(None);
         self.slots[deck] = Slot::default();
+        self.sync_watched(services);
         self.start_live(engine, deck, path);
         Ok(())
     }
@@ -566,6 +568,7 @@ impl TrackLoader {
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
+        self.sync_watched(services);
         self.poll_waveform(services);
         self.retry_live(engine);
         let now = Instant::now();
@@ -673,12 +676,16 @@ impl TrackLoader {
                     }
                 }
                 PrepStatus::Failed | PrepStatus::Cancelled => {
-                    self.slots[deck].awaiting_analysis = false;
-                    self.slots[deck].waveform.fail();
+                    // A preserved complete waveform keeps whether a successful retry must refresh
+                    // metadata and grid; only a cleared pending/partial display stops awaiting.
+                    if self.slots[deck].waveform.fail() {
+                        self.slots[deck].awaiting_analysis = false;
+                    }
                 }
                 PrepStatus::Queued | PrepStatus::Running => {
-                    // A structure-only renewal keeps its complete waveform and grid; only a track
-                    // still waiting for stats or retried after a failure pends again.
+                    // A structure-only renewal keeps its complete waveform and grid; a track still
+                    // waiting for stats or retried after a failure pends again and remembers that
+                    // its Done refresh must read the library.
                     if self.slots[deck].waveform.progress.state != WaveformState::Complete {
                         self.slots[deck].awaiting_analysis = true;
                         self.slots[deck].waveform.requeued();
@@ -686,6 +693,16 @@ impl TrackLoader {
                 }
             }
         }
+    }
+
+    /// Tells the prep queue which tracks a deck is showing, so only their jobs publish partial
+    /// waveform snapshots while background library analysis stays cheap.
+    fn sync_watched(&self, services: &LibraryServices) {
+        services.prep_queue().set_watched_tracks(
+            self.slots
+                .iter()
+                .filter_map(|slot| slot.track.as_ref().map(|track| track.id)),
+        );
     }
 
     /// Reads the running analysis job's latest partial waveform for each deck whose track is in

@@ -36,7 +36,25 @@ pub struct PeakBlob {
 /// Packs each level's points as body, low, mid, high bytes: the GPUI Low-Band body and band
 /// heights (0..=1, before `FILL`), normalised by the track's reference, times 255.
 pub fn pack_peaks(data: &WaveformData) -> PeakBlob {
-    let reference = Reference::of(&data.overview().points);
+    pack_peaks_with_reference(data, Reference::of(&data.overview().points))
+}
+
+/// Fixed reference for in-progress prefixes: normalising against the prefix's own percentile would
+/// rescale earlier columns every time a new louder slice arrives. Completion switches to the full
+/// track's reference.
+pub const PENDING_REFERENCE: Reference = Reference {
+    peak: 1.0,
+    loudness: 1.0,
+};
+
+/// Packs an in-progress prefix with [`PENDING_REFERENCE`], keeping the bytes of already-known
+/// points identical across partial updates.
+pub fn pack_partial_peaks(data: &WaveformData) -> PeakBlob {
+    pack_peaks_with_reference(data, PENDING_REFERENCE)
+}
+
+/// Packs `data` with an explicit height reference.
+pub fn pack_peaks_with_reference(data: &WaveformData, reference: Reference) -> PeakBlob {
     let spectral = data.has_spectrum();
     let total: usize = data.levels().iter().map(|l| l.points.len()).sum();
     let mut bytes = Vec::with_capacity(total * BYTES_PER_POINT);
@@ -226,6 +244,25 @@ mod tests {
     fn pack_peaks_clamps_out_of_range() {
         let blob = pack_peaks(&fixture_with_low(3.0));
         assert_eq!(byte(&blob, 0, 1), 255);
+    }
+
+    #[test]
+    fn partial_packing_keeps_prefix_heights_stable_as_more_audio_arrives() {
+        let all = ramp().levels()[0].points.clone();
+        let short = data_of(all[..400].to_vec());
+        let longer = data_of(all[..800].to_vec());
+        let a = pack_partial_peaks(&short);
+        let b = pack_partial_peaks(&longer);
+        assert_eq!(
+            &a.bytes[..],
+            &b.bytes[..a.bytes.len()],
+            "the same prefix packs to the same heights at every update"
+        );
+        assert_ne!(
+            pack_peaks(&short).bytes[..a.bytes.len()],
+            b.bytes[..a.bytes.len()],
+            "normalising by the prefix alone would have rescaled the old points"
+        );
     }
 
     #[test]

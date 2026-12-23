@@ -10,7 +10,7 @@ use om_ui::binding::DeckBinding;
 use om_ui::library::{WaveformProgress, WaveformState};
 use om_ui::waveform::{ZoomPlan, ZoomSource};
 use om_ui::widgets::deck::TrackHeader;
-use om_ui_bridge::{pack_peaks, peak_levels, PeakLevel};
+use om_ui_bridge::{pack_partial_peaks, pack_peaks, peak_levels, PeakLevel};
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -217,7 +217,14 @@ impl ParameterTarget for NoWrites {
 /// recognised); no peak bytes while it has no waveform.
 pub(crate) fn deck_peaks(decks: &Decks, engine: &DjEngine, deck: usize) -> Result<Vec<u8>, String> {
     let view = read(decks, engine, deck)?;
-    let bytes = view.waveform.map(|w| pack_peaks(&w).bytes);
+    let partial = view.waveform_progress.state == WaveformState::Partial;
+    let bytes = view.waveform.map(|w| {
+        if partial {
+            pack_partial_peaks(&w).bytes
+        } else {
+            pack_peaks(&w).bytes
+        }
+    });
     Ok(tagged(view.peaks_generation, &bytes.unwrap_or_default()))
 }
 

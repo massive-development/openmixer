@@ -115,6 +115,7 @@ fn partial_waveform(revision: u64, points: usize) -> PartialWaveform {
 struct PausingWaveform {
     started: AtomicBool,
     release: AtomicBool,
+    wants: AtomicBool,
 }
 
 impl Analyzer for PausingWaveform {
@@ -127,6 +128,7 @@ impl Analyzer for PausingWaveform {
     }
 
     fn analyze(&self, _clip: &AudioClip, context: &dyn AnalysisContext) -> Option<String> {
+        self.wants.store(context.wants_waveform(), Ordering::SeqCst);
         context.publish_waveform(partial_waveform(1, 2));
         context.publish_waveform(partial_waveform(2, 4));
         context.publish_waveform(partial_waveform(1, 8));
@@ -155,7 +157,26 @@ fn pausing_waveform() -> Arc<PausingWaveform> {
     Arc::new(PausingWaveform {
         started: AtomicBool::new(false),
         release: AtomicBool::new(false),
+        wants: AtomicBool::new(false),
     })
+}
+
+/// Publishes a partial, then panics to prove the drop guard clears the slot and the worker lives.
+struct PanicAfterPartial;
+
+impl Analyzer for PanicAfterPartial {
+    fn id(&self) -> &str {
+        "waveform"
+    }
+
+    fn version(&self) -> i32 {
+        1
+    }
+
+    fn analyze(&self, _clip: &AudioClip, context: &dyn AnalysisContext) -> Option<String> {
+        context.publish_waveform(partial_waveform(1, 2));
+        panic!("boom after partial");
+    }
 }
 
 struct Fixture {
@@ -226,8 +247,9 @@ fn partial_waveforms_are_live_bounded_and_never_cached_until_the_job_finishes() 
     let analyzer = pausing_waveform();
     f.registry.add(analyzer.clone()).expect("waveform");
     let service = AnalysisService::new(f.registry.clone(), Some(f.cache.clone()), 1);
-    let job = service.submit(clip_source(0.1), ids(&["waveform"]), None);
+    let job = service.submit_watched(clip_source(0.1), ids(&["waveform"]), None);
     wait_flag(&analyzer.started);
+    assert!(analyzer.wants.load(Ordering::SeqCst));
     let partial = job.partial_waveform().expect("live partial");
     assert_eq!(partial.version, PARTIAL_WAVEFORM_VERSION);
     assert_eq!(partial.attempt, job.attempt());
@@ -262,7 +284,7 @@ fn cancelling_a_job_clears_its_partial_and_leaves_the_cache_untouched() {
     let analyzer = pausing_waveform();
     f.registry.add(analyzer.clone()).expect("waveform");
     let service = AnalysisService::new(f.registry.clone(), Some(f.cache.clone()), 1);
-    let job = service.submit(clip_source(0.1), ids(&["waveform"]), None);
+    let job = service.submit_watched(clip_source(0.1), ids(&["waveform"]), None);
     wait_flag(&analyzer.started);
     assert!(job.partial_waveform().is_some());
     job.cancel();
@@ -271,6 +293,47 @@ fn cancelling_a_job_clears_its_partial_and_leaves_the_cache_untouched() {
     assert!(job.partial_waveform().is_none());
     let hash = job.content_hash();
     assert!(f.cache.find(&hash, "waveform", 1).is_none());
+}
+
+#[test]
+fn background_jobs_do_no_partial_waveform_work() {
+    let f = Fixture::new();
+    let analyzer = pausing_waveform();
+    f.registry.add(analyzer.clone()).expect("waveform");
+    let service = AnalysisService::new(f.registry.clone(), Some(f.cache.clone()), 1);
+    let job = service.submit(clip_source(0.1), ids(&["waveform"]), None);
+    wait_flag(&analyzer.started);
+    assert!(
+        !analyzer.wants.load(Ordering::SeqCst),
+        "a library job refuses partial snapshots"
+    );
+    assert!(job.partial_waveform().is_none());
+    analyzer.release.store(true, Ordering::SeqCst);
+    assert!(job.wait_until_finished(WAIT));
+    assert_eq!(job.status(), JobStatus::Done);
+    assert!(job.partial_waveform().is_none());
+}
+
+#[test]
+fn a_panic_after_a_partial_clears_it_and_leaves_the_cache_and_worker_alive() {
+    let f = Fixture::new();
+    f.registry
+        .add(Arc::new(PanicAfterPartial))
+        .expect("waveform");
+    let service = AnalysisService::new(f.registry.clone(), Some(f.cache.clone()), 1);
+    let job = service.submit_watched(clip_source(0.1), ids(&["waveform"]), None);
+    assert!(job.wait_until_finished(WAIT));
+    assert_eq!(job.status(), JobStatus::Failed);
+    assert!(
+        job.partial_waveform().is_none(),
+        "the drop guard cleared it"
+    );
+    let hash = job.content_hash();
+    assert!(f.cache.find(&hash, "waveform", 1).is_none());
+    let survivor = service.submit(clip_source(0.1), ids(&["count"]), None);
+    assert!(survivor.wait_until_finished(WAIT));
+    assert_eq!(survivor.status(), JobStatus::Done);
+    assert_eq!(survivor.results()["count"], "4410");
 }
 
 #[test]

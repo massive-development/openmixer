@@ -18,6 +18,8 @@ const LOAD_END: f32 = 0.2;
 struct Run<'a> {
     ctx: &'a JobCtx,
     out: &'a JobOutput,
+    /// Whether this job's partial waveform is watched (a loaded deck), so it may publish prefixes.
+    partials: bool,
 }
 
 impl Run<'_> {
@@ -48,6 +50,7 @@ struct StepContext<'a> {
     ctx: &'a JobCtx,
     out: &'a JobOutput,
     analyzer_id: &'a str,
+    partials: bool,
     base: f32,
     span: f32,
 }
@@ -63,7 +66,7 @@ impl AnalysisContext for StepContext<'_> {
     }
 
     fn publish_waveform(&self, mut partial: PartialWaveform) {
-        if self.analyzer_id != "waveform" {
+        if !self.partials || self.analyzer_id != "waveform" {
             return;
         }
         partial.attempt = self.out.attempt();
@@ -71,7 +74,7 @@ impl AnalysisContext for StepContext<'_> {
     }
 
     fn wants_waveform(&self) -> bool {
-        self.analyzer_id == "waveform"
+        self.partials && self.analyzer_id == "waveform"
     }
 }
 
@@ -85,7 +88,8 @@ impl Drop for ClearPartial<'_> {
 }
 
 /// Runs `analyzer_ids` against `source`, writing into `out`. Results already in `cache` are reused;
-/// new results are stored there. Listeners are the caller's business.
+/// new results are stored there. Listeners are the caller's business. Background jobs do not publish
+/// partial waveforms; use [`run_analysis_job_watched`] for a track a deck is showing.
 pub fn run_analysis_job(
     ctx: &JobCtx,
     out: &JobOutput,
@@ -94,8 +98,35 @@ pub fn run_analysis_job(
     registry: &AnalyzerRegistry,
     cache: Option<&dyn ResultCache>,
 ) {
+    run_analysis_job_with(ctx, out, source, analyzer_ids, registry, cache, false);
+}
+
+/// Like [`run_analysis_job`], with opt-in partial waveform publication for a watched deck.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_analysis_job_watched(
+    ctx: &JobCtx,
+    out: &JobOutput,
+    source: &mut dyn ClipSource,
+    analyzer_ids: &[String],
+    registry: &AnalyzerRegistry,
+    cache: Option<&dyn ResultCache>,
+    partials: bool,
+) {
+    run_analysis_job_with(ctx, out, source, analyzer_ids, registry, cache, partials);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_analysis_job_with(
+    ctx: &JobCtx,
+    out: &JobOutput,
+    source: &mut dyn ClipSource,
+    analyzer_ids: &[String],
+    registry: &AnalyzerRegistry,
+    cache: Option<&dyn ResultCache>,
+    partials: bool,
+) {
     let _clear = ClearPartial(out);
-    let run = Run { ctx, out };
+    let run = Run { ctx, out, partials };
     match resolve(analyzer_ids, registry) {
         Ok(analyzers) => process(&run, source, &analyzers, cache),
         Err(missing) => run.fail(format!("unknown analyzer: {missing}")),
@@ -161,6 +192,7 @@ fn analyse_missing(
         ctx: run.ctx,
         out: run.out,
         analyzer_id: "",
+        partials: false,
         base: HASH_END,
         span: LOAD_END - HASH_END,
     };
@@ -189,6 +221,7 @@ fn run_analyzers(
             ctx: run.ctx,
             out: run.out,
             analyzer_id: analyzer.id(),
+            partials: run.partials,
             base: LOAD_END + span * index as f32,
             span,
         };

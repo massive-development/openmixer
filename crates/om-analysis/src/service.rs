@@ -4,7 +4,7 @@
 //! hop to the UI thread for UI work. `submit` and `cancel_all` may be called from any thread.
 
 use crate::job::{AnalysisJob, JobOutput};
-use crate::job_runner::run_analysis_job;
+use crate::job_runner::run_analysis_job_watched;
 use crate::{AnalyzerRegistry, ClipSource, ResultCache};
 use om_core::jobs::{JobCtx, JobHandle, OnFinished, WorkerPool};
 use om_core::sync::LockExt;
@@ -18,6 +18,8 @@ struct Task {
     output: Arc<JobOutput>,
     source: Box<dyn ClipSource>,
     analyzer_ids: Vec<String>,
+    /// Only a watched deck needs partial waveform prefixes; background jobs skip that work.
+    partials: bool,
 }
 
 pub struct AnalysisService {
@@ -32,13 +34,14 @@ impl AnalysisService {
         workers: usize,
     ) -> Self {
         let pool = WorkerPool::new(workers, "analysis", move |ctx: &JobCtx, mut task: Task| {
-            run_analysis_job(
+            run_analysis_job_watched(
                 ctx,
                 &task.output,
                 task.source.as_mut(),
                 &task.analyzer_ids,
                 &registry,
                 cache.as_deref(),
+                task.partials,
             );
         });
         Self { pool }
@@ -52,6 +55,27 @@ impl AnalysisService {
         analyzer_ids: Vec<String>,
         listener: Option<Listener>,
     ) -> Arc<AnalysisJob> {
+        self.submit_impl(source, analyzer_ids, listener, false)
+    }
+
+    /// Queues a job whose partial waveform is visible on a loaded deck, so it publishes bounded
+    /// prefixes while the waveform analyser runs. Background library jobs use [`Self::submit`].
+    pub fn submit_watched(
+        &self,
+        source: Option<Box<dyn ClipSource>>,
+        analyzer_ids: Vec<String>,
+        listener: Option<Listener>,
+    ) -> Arc<AnalysisJob> {
+        self.submit_impl(source, analyzer_ids, listener, true)
+    }
+
+    fn submit_impl(
+        &self,
+        source: Option<Box<dyn ClipSource>>,
+        analyzer_ids: Vec<String>,
+        listener: Option<Listener>,
+        partials: bool,
+    ) -> Arc<AnalysisJob> {
         let Some(source) = source else {
             let handle = self.pool.submit_failed("no source");
             let output = Arc::new(JobOutput::default());
@@ -63,6 +87,7 @@ impl AnalysisService {
             output: Arc::clone(&output),
             source,
             analyzer_ids,
+            partials,
         };
         let handle = match listener {
             None => self.pool.submit(task),

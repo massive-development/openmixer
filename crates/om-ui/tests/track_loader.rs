@@ -4,7 +4,7 @@
 
 mod library_common;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -92,6 +92,57 @@ impl Analyzer for PacedWaveform {
         }
         if context.is_cancelled() {
             return None;
+        }
+        Some(waveform_payload(64).to_json())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum RetryMode {
+    Fail,
+    Cancel,
+}
+
+/// Fails or waits for cancellation on its first attempt, then succeeds on retry with a full
+/// format-3 waveform.
+struct RetryWaveform {
+    mode: RetryMode,
+    attempts: AtomicUsize,
+    started: AtomicBool,
+}
+
+impl RetryWaveform {
+    fn new(mode: RetryMode) -> Arc<Self> {
+        Arc::new(Self {
+            mode,
+            attempts: AtomicUsize::new(0),
+            started: AtomicBool::new(false),
+        })
+    }
+}
+
+impl Analyzer for RetryWaveform {
+    fn id(&self) -> &str {
+        "waveform"
+    }
+
+    fn version(&self) -> i32 {
+        3
+    }
+
+    fn analyze(&self, _clip: &AudioClip, context: &dyn AnalysisContext) -> Option<String> {
+        let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
+        if attempt == 0 {
+            match self.mode {
+                RetryMode::Fail => return None,
+                RetryMode::Cancel => {
+                    self.started.store(true, Ordering::SeqCst);
+                    while !context.is_cancelled() {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    return None;
+                }
+            }
         }
         Some(waveform_payload(64).to_json())
     }
@@ -1298,6 +1349,92 @@ fn switching_tracks_never_shows_the_previous_tracks_prefix() {
             .len(),
         64
     );
+}
+
+fn retry_after_complete_waveform(mode: RetryMode) {
+    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_path = cache_dir.path().join("analysis.db");
+    let waveform = RetryWaveform::new(mode);
+    let mut options = memory_options();
+    options.cache_path = cache_path.to_string_lossy().into_owned();
+    options.analyzers = Some(registry_with(Some(waveform.clone())));
+    let mut rig = LoaderRig::with_options(options);
+    let id = rig.add_file("retry.wav", "8A", true);
+    let hash = rig.loader_hash(id);
+    let cache = om_analysis::SqliteResultCache::open(&cache_path.to_string_lossy()).unwrap();
+    assert!(om_analysis::ResultCache::store(
+        &cache,
+        &hash,
+        "waveform",
+        1,
+        &legacy_waveform_json(),
+    ));
+
+    rig.load(0, id).expect("loads with legacy silhouette");
+    assert_eq!(
+        rig.loader.waveform_progress(0).state,
+        WaveformState::Complete
+    );
+    assert_eq!(has_spectrum(&rig, 0), Some(false), "legacy silhouette");
+    assert_eq!(rig.loader.track_info(0).bpm, 0.0);
+    assert!(rig.engine.deck_control(0).grid().is_none());
+
+    // The first job fails or is cancelled; the legacy waveform stays complete and analysis is
+    // still pending a successful result.
+    if matches!(mode, RetryMode::Cancel) {
+        assert!(pump_paced(&mut rig, |_| waveform
+            .started
+            .load(Ordering::SeqCst)));
+        rig.services.prep_queue_mut().cancel(id);
+    }
+    let target = match mode {
+        RetryMode::Fail => PrepStatus::Failed,
+        RetryMode::Cancel => PrepStatus::Cancelled,
+    };
+    assert!(wait_until(Duration::from_secs(8), DEFAULT_POLL, || {
+        rig.services.pump();
+        rig.loader.pump(&rig.engine, &rig.services);
+        rig.services.prep_queue().list().unwrap()[0].status == target
+    }));
+    rig.services.pump();
+    rig.loader.pump(&rig.engine, &rig.services);
+    assert_eq!(
+        rig.loader.waveform_progress(0).state,
+        WaveformState::Complete,
+        "the legacy complete waveform survives the failed attempt"
+    );
+    assert_eq!(has_spectrum(&rig, 0), Some(false));
+    assert_eq!(rig.loader.track_info(0).bpm, 0.0);
+    assert!(rig.engine.deck_control(0).grid().is_none());
+
+    // Retrying re-arms the deck; Done must refresh metadata, grid and the replacement waveform.
+    rig.services.prep_queue_mut().enqueue(id, true).unwrap();
+    assert!(pump_paced(&mut rig, |rig| {
+        rig.loader.waveform_progress(0).state == WaveformState::Complete
+            && has_spectrum(rig, 0) == Some(true)
+            && (rig.loader.track_info(0).bpm - 128.0).abs() < 1e-9
+    }));
+    assert_eq!(
+        rig.loader.waveform(0).expect("replacement").levels()[0]
+            .points
+            .len(),
+        64
+    );
+    assert_eq!(rig.loader.track_info(0).camelot, "8A");
+    assert_eq!(rig.loader.track_info(0).key, "Am");
+    let grid = rig.engine.deck_control(0).grid().expect("grid landed");
+    assert!((grid.bpm() - 128.0).abs() < 1e-9);
+    assert_eq!(waveform.attempts.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn retrying_after_a_failure_refreshes_metadata_grid_and_replacement_waveform() {
+    retry_after_complete_waveform(RetryMode::Fail);
+}
+
+#[test]
+fn retrying_after_a_cancellation_refreshes_metadata_grid_and_replacement_waveform() {
+    retry_after_complete_waveform(RetryMode::Cancel);
 }
 
 #[test]

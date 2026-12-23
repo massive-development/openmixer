@@ -11,10 +11,10 @@ pub trait AnalysisContext {
     /// live progress; never part of the cached result.
     fn publish_waveform(&self, _partial: crate::PartialWaveform) {}
 
-    /// Whether the context displays partial waveform snapshots; `false` lets direct builds skip
-    /// cloning prefixes no one reads.
+    /// Whether the context displays partial waveform snapshots. Off by default so background work
+    /// skips cloning prefixes no one reads; watched decks opt in through the job runner.
     fn wants_waveform(&self) -> bool {
-        true
+        false
     }
 }
 
