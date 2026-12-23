@@ -1,0 +1,116 @@
+# Connector (issue #261)
+
+The connector is an **opt-in local HTTP server** that lets programs the user
+runs themselves — a Discord bot, an OBS plugin, an Icecast re-streamer, any
+tool — observe and consume a running OpenMixer session. It is off by default
+and opens no socket until it is enabled in **Settings → Connector**.
+
+Modules: `om-connector` (server, auth, events, master audio tap and Ogg Opus
+stream, video MJPEG stream, state JSON), the `connector` tap slot in
+`om-engine`'s audio path, `openmixer::connector_service` (wiring, control ids,
+settings mapping), `om-ui` `ConnectorSettingsPage`, Settings → Connector
+(`--settings=connector`).
+
+## Scope decision (owner)
+
+OpenMixer does **not** host or ship a bot, does not log in to any service, and
+never makes an outbound connection from the connector. It provides only the
+local interface. The bot's operator or developer is responsible for any
+licences needed to play or broadcast music, and for the terms of service of
+whatever platform their bot runs on (Discord, Twitch, YouTube, Icecast, OBS,
+…). Nothing in the connector or the app is Discord-specific.
+
+A reference consumer that shows a user-run Discord bot reading events and
+streaming master audio lives in `examples/discord-bot/` (not compiled into the
+app, needs Discord credentials only at the operator's own runtime).
+
+## Endpoints
+
+The server binds to `127.0.0.1:8788` by default (host and port configurable).
+Every endpoint requires the auth token except `/healthz`. JSON bodies are
+versioned with `"v": 1`.
+
+| Path | Auth | Response |
+| --- | --- | --- |
+| `GET /healthz` | none | `{"ok":true,"v":1}` |
+| `GET /state` | token | full JSON state snapshot |
+| `GET /events` | token | `text/event-stream`, SSE change events |
+| `GET /audio.ogg` | token | live master output, Ogg Opus 48 kHz stereo |
+| `GET /video.mjpg` | token | live mixed video, multipart stream with `image/png` parts |
+| `GET /video.png` | token | latest mixed frame as a single PNG |
+
+Unknown paths answer `404`, missing or wrong tokens answer `401` (constant-time
+token comparison, token never logged), a stream that is not ready answers `503`
+with a JSON error and reason, and connections beyond `maxClients` are refused
+with `503`.
+
+Requests are HTTP/1.1 GET only; normal requests close after the response and
+only `/events` and the stream endpoints stay open. Slow consumers never block
+anyone: audio pages and video frames are dropped and counted per client when a
+client falls behind, and the tap drops frames (counted, `connector.dropped`)
+rather than stalling the audio thread.
+
+## Events
+
+The service polls the engine snapshot at ~10 Hz on its own thread and emits
+SSE events only on change (same-type events at most every ~200 ms):
+
+- `hello` — sent on connect, carries the full state of `/state`.
+- `deck` — deck id, track, play state, BPM; not emitted on every position tick
+  (read position from `/state`).
+- `mix` — crossfader, master gain.
+- `broadcast` — live/state changes.
+- `recording` — start/stop and elapsed time.
+
+Envelope: `{"v":1,"type":"…","atMs":<unix ms>,"data":{…}}`. The connector is
+read-only; control commands (skip, load, …) are a deliberate follow-up.
+
+## Audio
+
+The connector has its own master tap (`ConnectorTap`, added next to the
+recorder, loudness and broadcast taps) so it never competes with the broadcast
+ring. When enabled the audio callback does one relaxed atomic load and copies
+interleaved stereo f32 into an `rtrb` ring — no allocation, no locks, no I/O,
+no logging; a full ring drops and counts. One pump thread drains the ring,
+encodes it once to Ogg Opus 48 kHz stereo (the same encoder as broadcasting)
+and fans encoded pages out to the connected audio clients through bounded
+per-client queues. With no audio clients the pump drains the ring without
+encoding.
+
+## Video
+
+The mixed video output (deck A/B clips synced to track position, blended by the
+crossfader — see [video](video.md)) is served as a multipart stream: the
+connector pulls the latest mixed RGBA frame from the video service, PNG-encodes
+it once per frame tick (at most 15 fps while someone is watching, 2 fps
+otherwise) and writes each frame as a `multipart/x-mixed-replace` part with
+`Content-Length`. PNG keeps the encoder pure Rust under the project's
+permissive-licence rule; a JPEG path would need the IJG licence allowed in
+`deny.toml` and is a deliberate non-goal. While video is disabled or no frame
+is ready the video endpoints answer `503` with the reason, and an open stream
+stays quiet and resumes when video returns. `/video.png` returns the latest
+frame once, for bots that poll instead of streaming. An ffmpeg consumer strips
+the multipart framing (the parts carry `Content-Length`) and feeds the raw PNG
+bytes as `-f image2pipe -c:v png`; the reference bot in
+`examples/discord-bot/` shows exactly that.
+
+## Settings
+
+Settings → Connector: enable toggle (off by default), host and port, token
+display with rotate and copy, client cap, and live status (listening address,
+connected clients, audio drop counts). The token is stored in
+preferences next to the broadcast password (plain file, mode 0600, redacted in
+Debug output); it is shown on the page because the operator must copy it to
+their bot. The settings page reads status and errors from the service's
+settings commands (the `videoStatus` pattern) — the only control id is
+`connector.enable`, which toggles the running server for the session without
+changing the stored setting.
+
+## Limits
+
+- Tested against loopback clients only; no real Discord service is touched by
+  any test.
+- No outbound connections, no reconnection logic needed on the app side.
+- HTTP/1.1 GET only; no TLS (loopback by default — use an SSH tunnel if another
+  host must reach it, and treat the token as a secret).
+- Set start/end events and control commands are follow-ups.
