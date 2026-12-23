@@ -59,7 +59,8 @@ The window is the Tauri window with a Svelte front end; the GPUI window these ch
 
 ## 4. Desktop integration (#229)
 
-- [ ] File pickers: the Browse buttons for the recording folder, the controller map (Mapping and MIDI pages), sampler pads and track loading open the system file dialog (`tauri-plugin-dialog`, portal on Wayland) and return the chosen path. Watch folders and library XML import have no Tauri UI yet.
+- [ ] File pickers: the Browse buttons for the recording folder, the controller map (Mapping and MIDI pages), sampler pads, track loading, Library watch folders and Library import open the system file dialog (`tauri-plugin-dialog`, portal on Wayland) and return the chosen path.
+- [ ] Library settings: add and remove a watch folder, run **Scan now**, and check the scan result; change scan-on-start and interval, restart, and check persistence. Import a DJ library from both a file and a folder; check progress and the bounded problems report.
 - [ ] Copy: the Copy button and Ctrl/Cmd+C copy the selected tracks; paste into a text editor to check the text.
 - [ ] System notifications when a recording stops and when the stem queue empties: not ported to the Tauri window yet (no notification code in `om-ui-tauri`); check once ported.
 - [ ] Media keys and the desktop now-playing widget (MPRIS): not ported; `souvlaki` and the media-key module went with the GPUI window. Check once ported, on Linux, Windows and macOS.
