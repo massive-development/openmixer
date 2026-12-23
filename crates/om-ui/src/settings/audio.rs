@@ -320,9 +320,12 @@ mod tests {
 
     #[test]
     fn stats_show_latency_load_and_xruns_for_a_running_device() {
-        let text = stats_text(&running(), "");
-        assert!(text.contains("Latency 5.3 ms, round trip 10.6 ms at 48000 Hz / 256 samples"));
+        let stats = running();
+        let text = stats_text(&stats, "");
+        // The block adds 256 / 48000 = 5.3 ms to the 5.3 ms the device reports.
+        assert!(text.contains("Latency 10.6 ms, round trip 10.6 ms at 48000 Hz / 256 samples"));
         assert!(text.contains("CPU 25% (peak 1.50 ms of 5.33 ms), dropouts 2"));
+        assert_eq!(stats.output_latency_ms, 5.3, "the device figure is kept");
     }
 
     #[test]
