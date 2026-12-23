@@ -22,6 +22,7 @@ mod library_commands;
 mod library_settings;
 mod live_dto;
 mod media_keys;
+mod notifications;
 mod pacer;
 mod plugin_window;
 mod settings;
@@ -132,6 +133,10 @@ pub struct RunOptions {
     /// Registers with the OS media controls (media keys, now-playing). Off for `--smoke`, bench
     /// and drive runs.
     pub media_keys: bool,
+    /// Send a desktop notification when a recording stops and when the stem queue empties. The
+    /// binary turns it off for `--smoke`, `--ui-bench`, `--ui-drive-out` and demo runs; tests leave
+    /// it off.
+    pub notifications: bool,
 }
 
 impl Default for RunOptions {
@@ -148,6 +153,7 @@ impl Default for RunOptions {
             fx_open: false,
             stems_tab: false,
             media_keys: true,
+            notifications: false,
         }
     }
 }
@@ -221,7 +227,20 @@ pub fn run(
         smoke::spawn_watchdog(app.handle().clone(), wait, smoke::bench_timeout(seconds))?;
     }
     let drive_state = options.drive_out.as_ref().map(|d| d.state.clone());
-    let control = shared.spawn_control(&app, engine, library, tick, drive_state, media)?;
+    let notifier = if options.notifications {
+        notifications::Notifier::system()
+    } else {
+        notifications::Notifier::disabled()
+    };
+    let control = shared.spawn_control(
+        &app,
+        engine,
+        library,
+        tick,
+        drive_state,
+        media,
+        notifier,
+    )?;
     let code = app.run_return(|_, _| {});
     settings::uninstall();
     shared.shut_down(control);
@@ -339,6 +358,7 @@ impl Shared {
         tick: Option<TickSetup>,
         drive_state: Option<PathBuf>,
         media: Option<MediaSession>,
+        notifier: notifications::Notifier,
     ) -> Result<JoinHandle<()>, ShellError> {
         let control = ControlLoop {
             engine,
@@ -352,6 +372,7 @@ impl Shared {
             instruments: Arc::clone(&self.instruments),
             media,
             media_lead: None,
+            notifier,
             artwork: Arc::clone(&self.artwork),
             artwork_runtime: None,
         };
