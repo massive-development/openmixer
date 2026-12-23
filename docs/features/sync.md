@@ -41,4 +41,4 @@ Nobody leads while no deck has sync on. A deck that lost the lead does not take 
 
 ## Settings
 
-Stored in the `sync` section of the preferences (`mode`, `keepOnPause`, `keepOnJump`, `keepOnLoad`). A file without it reads with the defaults, so the schema version did not change.
+Stored in the `sync` section of the preferences (`mode`, `keepOnPause`, `keepOnJump`, `keepOnLoad`). A file without it reads with the defaults, so the schema version did not change. The Tauri Settings → Sync page shows and edits the mode and the keep-sync-on flags through `om_ui::settings::sync` (`docs/features/tauri-trial.md`); a MIDI map can change them for the session without saving.
