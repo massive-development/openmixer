@@ -512,6 +512,7 @@ fn build_app(
             library_commands::library_activate,
             library_commands::library_load,
             library_commands::library_history_load,
+            library_commands::library_history_more,
             library_commands::library_analyse,
             library_commands::library_stems,
             library_commands::library_name,

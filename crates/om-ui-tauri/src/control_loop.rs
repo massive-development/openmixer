@@ -833,9 +833,31 @@ mod tests {
             .unwrap();
         let history = history.history.expect("history view payload");
         assert_eq!(history.entries.len(), 1);
+        assert_eq!(history.total, 1);
+        assert!(history.error.is_none());
         assert_eq!(history.entries[0].title, "Low");
         assert_eq!(history.entries[0].played_ms, 1_234);
         assert_eq!(history.entries[0].deck, Some(1));
+
+        // A history read failure is a DTO error and an error status, never an empty history.
+        let broken = queue
+            .call(|panel| {
+                panel
+                    .hub()
+                    .borrow()
+                    .services
+                    .library()
+                    .database()
+                    .connection()
+                    .execute_batch("ALTER TABLE play_history RENAME TO play_history_gone;")
+                    .unwrap();
+                crate::library::view(panel, 0, 10)
+            })
+            .unwrap();
+        let broken_history = broken.history.expect("history payload still present");
+        assert!(broken_history.error.is_some());
+        assert!(broken.status_is_error);
+        assert!(broken.status.contains("Couldn't read play history"));
         stop.store(true, Ordering::Release);
         handle.join().unwrap();
         // With the control thread gone, a call fails at once instead of waiting.

@@ -273,6 +273,7 @@ fn sidebar_lists_all_tracks_playlists_watch_folders_and_the_prep_queue() {
     assert_eq!(nodes[2].children.len(), 2);
     assert_eq!(nodes[2].children[0].label, "Sets");
     assert_eq!(nodes[2].children[0].kind, SidebarKind::Folder);
+    assert!(nodes[2].children[0].is_selectable());
     assert_eq!(nodes[2].children[0].children.len(), 1);
     assert_eq!(nodes[2].children[0].children[0].label, "Warmup");
     assert_eq!(nodes[2].children[1].label, "Peak");
@@ -935,6 +936,42 @@ fn dragging_a_duplicate_row_moves_that_entry() {
         after.iter().map(|e| e.track_id).collect::<Vec<_>>(),
         [a, a, b]
     );
+}
+
+#[test]
+fn selecting_a_folder_shows_it_with_no_rows_and_keeps_its_rename_target() {
+    let mut rig = BrowserRig::new();
+    let folder = rig
+        .browser
+        .new_folder(&mut rig.services, None, "Sets")
+        .unwrap();
+    let playlist = rig
+        .browser
+        .create_playlist(&mut rig.services, "Warm")
+        .unwrap();
+    rig.browser
+        .add_tracks_to_playlist(&mut rig.services, playlist, &[rig.ids[0]]);
+    assert!(rig
+        .browser
+        .select_sidebar(&rig.services, SidebarKind::Folder, folder, ""));
+    assert_eq!(rig.rows(), 0, "a folder has no tracks of its own");
+    assert_eq!(rig.browser.status(), "Folder: Sets");
+    assert_eq!(
+        rig.browser.selected_folder().map(|f| f.playlist_id),
+        Some(folder)
+    );
+    // A flattened-tree change must not retarget a later click by identity.
+    rig.services
+        .library()
+        .playlists()
+        .create("Ahead", None, false)
+        .unwrap();
+    rig.browser.refresh(&rig.services);
+    assert!(rig
+        .browser
+        .select_sidebar(&rig.services, SidebarKind::Playlist, playlist, ""));
+    assert_eq!(rig.browser.selected_playlist(), Some(playlist));
+    assert_eq!(rig.rows(), 1);
 }
 
 #[test]

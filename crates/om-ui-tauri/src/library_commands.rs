@@ -35,12 +35,11 @@ pub fn library_view(window: Window, state: State<'_, ShellState>) -> Result<Libr
     act(&state, window, |_| {})
 }
 
-/// The search box's text changed on the wire. The front end debounces keystrokes, so it wants this
-/// query applied now: `commit` is kept for Enter's meaning, but both run the query at once.
+/// The search box's text changed. The front end debounces and commits (Enter) on its side, so the
+/// shell applies the query now and answers with matching rows.
 #[tauri::command(async)]
 pub fn library_search(
     text: String,
-    _commit: bool,
     window: Window,
     state: State<'_, ShellState>,
 ) -> Result<LibraryView, String> {
@@ -58,16 +57,19 @@ pub fn library_clear_search(
     act(&state, window, |panel| panel.clear_query())
 }
 
-/// A click on sidebar line `index` (a heading does nothing).
+/// A click on sidebar line `kind`/`playlist_id`/`path` (a heading does nothing). The stable
+/// identity is used rather than the flattened index, which can move when the tree changes.
 #[tauri::command(async)]
 pub fn library_select_sidebar(
-    index: usize,
+    kind: String,
+    playlist_id: i64,
+    path: String,
     window: Window,
     state: State<'_, ShellState>,
 ) -> Result<LibraryView, String> {
     act(&state, window, move |panel| {
-        if let Some(line) = panel.sidebar_lines().into_iter().nth(index) {
-            panel.select_sidebar(&line.node);
+        if let Some(kind) = library::sidebar_kind(&kind) {
+            panel.select_sidebar_kind(kind, playlist_id, &path);
         }
     })
 }
@@ -141,7 +143,7 @@ pub fn library_load(
     })
 }
 
-/// A double-click or Enter on a history play: loads its track into the suggested deck.
+/// A double-click, Enter or Load in the history view: loads its track into the suggested deck.
 #[tauri::command(async)]
 pub fn library_history_load(
     track_id: i64,
@@ -150,6 +152,17 @@ pub fn library_history_load(
 ) -> Result<LibraryView, String> {
     act(&state, window, move |panel| {
         let _ = panel.activate_history_track(track_id);
+    })
+}
+
+/// History "Load more": raises the loaded history limit by one page.
+#[tauri::command(async)]
+pub fn library_history_more(
+    window: Window,
+    state: State<'_, ShellState>,
+) -> Result<LibraryView, String> {
+    act(&state, window, |panel| {
+        panel.load_more_history();
     })
 }
 

@@ -9,7 +9,7 @@
 
 use crate::lock;
 use om_library::{PrepEntry, PrepStatus, TrackRecord};
-use om_ui::library::hub::{HistoryRow, LibraryPanel, RowView, HISTORY_LIMIT};
+use om_ui::library::hub::{HistoryRow, LibraryPanel, RowView};
 use om_ui::library::{columns, Column, MixLevel, SEARCH_PLACEHOLDER, STEMS_COLUMN};
 use om_ui::sidebar::SidebarKind;
 use serde::Serialize;
@@ -70,13 +70,15 @@ impl LibraryQueue {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SidebarDto {
-    /// Position in the flattened tree; `library_select_sidebar` takes it back.
+    /// Position in the flattened tree; the list key, not used to target selection.
     pub index: usize,
     pub depth: usize,
     /// `all`, `history`, `playlists`, `folder`, `playlist`, `watches`, `watch` or `prep`.
     pub kind: &'static str,
     pub label: String,
     pub playlist_id: i64,
+    /// Watch-folder path; empty for other kinds.
+    pub path: String,
     pub selected: bool,
     pub selectable: bool,
 }
@@ -173,12 +175,15 @@ pub struct HistoryEntryDto {
     pub error: Option<&'static str>,
 }
 
-/// The history view: the newest plays, up to `limit`.
+/// The history view: the newest plays, up to `limit`, out of `total`, or the read error.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryDto {
     pub limit: usize,
+    pub total: usize,
     pub entries: Vec<HistoryEntryDto>,
+    /// Why the history could not be read; absent when it could.
+    pub error: Option<String>,
 }
 
 /// The selected track's full metadata, for the detail pane.
@@ -248,6 +253,13 @@ pub(crate) fn view(panel: &mut LibraryPanel, first: usize, count: usize) -> Libr
         .map(|row| row_dto(row, &shown, &prep))
         .collect();
     let history = history(panel);
+    let history_failed = history.as_ref().is_some_and(|h| h.error.is_some());
+    let status = if history_failed {
+        "Couldn't read play history".to_owned()
+    } else {
+        om_ui::labels::library_status(panel.browser.status(), row_count)
+    };
+    let status_is_error = history_failed || panel.browser.status_is_error();
     let detail = panel.selected_track().map(|track| track_detail(&track));
     LibraryView {
         sidebar: sidebar(panel),
@@ -258,8 +270,8 @@ pub(crate) fn view(panel: &mut LibraryPanel, first: usize, count: usize) -> Libr
             prompt: n.prompt(),
             text: n.text.clone(),
         }),
-        status: om_ui::labels::library_status(panel.browser.status(), row_count),
-        status_is_error: panel.browser.status_is_error(),
+        status,
+        status_is_error,
         row_count,
         selected: panel.browser.selected_rows(),
         sort: panel.sort_indicator(),
@@ -273,18 +285,17 @@ pub(crate) fn view(panel: &mut LibraryPanel, first: usize, count: usize) -> Libr
     }
 }
 
-fn history(panel: &LibraryPanel) -> Option<HistoryDto> {
+fn history(panel: &mut LibraryPanel) -> Option<HistoryDto> {
     if !panel.is_history() {
         return None;
     }
-    let entries = panel
-        .history_rows(HISTORY_LIMIT)
-        .into_iter()
-        .map(history_entry)
-        .collect();
+    let read = panel.history_read();
+    let entries = read.rows.into_iter().map(history_entry).collect();
     Some(HistoryDto {
-        limit: HISTORY_LIMIT,
+        limit: read.limit,
+        total: read.total,
         entries,
+        error: read.error,
     })
 }
 
@@ -369,6 +380,7 @@ fn sidebar(panel: &LibraryPanel) -> Vec<SidebarDto> {
             selectable: line.node.is_selectable(),
             label: line.node.label,
             playlist_id: line.node.playlist_id,
+            path: line.node.path,
             selected: line.selected,
         })
         .collect()
@@ -384,6 +396,21 @@ fn kind_name(kind: SidebarKind) -> &'static str {
         SidebarKind::WatchGroup => "watches",
         SidebarKind::WatchFolder => "watch",
         SidebarKind::PrepQueue => "prep",
+    }
+}
+
+/// The sidebar kind a wire name names; `None` for anything else.
+pub(crate) fn sidebar_kind(name: &str) -> Option<SidebarKind> {
+    match name {
+        "all" => Some(SidebarKind::AllTracks),
+        "history" => Some(SidebarKind::History),
+        "playlists" => Some(SidebarKind::PlaylistGroup),
+        "folder" => Some(SidebarKind::Folder),
+        "playlist" => Some(SidebarKind::Playlist),
+        "watches" => Some(SidebarKind::WatchGroup),
+        "watch" => Some(SidebarKind::WatchFolder),
+        "prep" => Some(SidebarKind::PrepQueue),
+        _ => None,
     }
 }
 
@@ -540,5 +567,22 @@ mod tests {
         assert_eq!(preparing(&entry(PrepStatus::Running, 1.5)), Some(1.0));
         assert_eq!(preparing(&entry(PrepStatus::Done, 1.0)), None);
         assert_eq!(preparing(&entry(PrepStatus::Failed, 0.2)), None);
+    }
+
+    #[test]
+    fn sidebar_kinds_round_trip_wire_names() {
+        for kind in [
+            SidebarKind::AllTracks,
+            SidebarKind::History,
+            SidebarKind::PlaylistGroup,
+            SidebarKind::Folder,
+            SidebarKind::Playlist,
+            SidebarKind::WatchGroup,
+            SidebarKind::WatchFolder,
+            SidebarKind::PrepQueue,
+        ] {
+            assert_eq!(sidebar_kind(kind_name(kind)), Some(kind));
+        }
+        assert_eq!(sidebar_kind("unknown"), None);
     }
 }

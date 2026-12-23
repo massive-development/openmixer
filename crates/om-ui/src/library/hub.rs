@@ -15,13 +15,13 @@ use crate::library::{
     MixLevel, SearchFeed, TrackLoader, STEMS_COLUMN,
 };
 use crate::settings::{SettingsError, SettingsResult};
-use crate::sidebar::SidebarNode;
+use crate::sidebar::{SidebarKind, SidebarNode};
 use crate::stems::{ModelState, StemHost, StemJob, StemQueue};
 use crate::widgets::deck::TrackInfo;
 use om_analysis::WaveformData;
 use om_core::jobs::{JobHandle, JobStatus};
 use om_engine::DjEngine;
-use om_library::{LibraryError, PrepStatus, TrackRecord};
+use om_library::{LibraryError, PlayedTrack, PrepStatus, TrackRecord};
 
 /// Auto-prepare: the tracks whose analysis finished this tick are queued for stems when the
 /// preference is on (see `StemQueue::on_analysed`). Failures are logged, not shown.
@@ -246,8 +246,25 @@ pub struct HistoryRow {
     pub track: TrackRecord,
 }
 
-/// How many recent plays the history view carries.
-pub const HISTORY_LIMIT: usize = 100;
+/// One read of the history view: the loaded rows, total in the table, current limit, and any read
+/// error instead of an empty history.
+pub struct HistoryRead {
+    pub rows: Vec<HistoryRow>,
+    pub total: usize,
+    pub limit: usize,
+    pub error: Option<String>,
+}
+
+/// Cached joined history rows, rebuilt only when the play table changes or the limit grows.
+struct HistorySnapshot {
+    rows: Vec<PlayedTrack>,
+    total: usize,
+    limit: usize,
+    revision: (usize, i64),
+}
+
+/// How many plays one history page adds to the view.
+pub const HISTORY_PAGE_SIZE: usize = 100;
 
 pub struct LibraryPanel {
     hub: SharedHub,
@@ -262,6 +279,10 @@ pub struct LibraryPanel {
     shown_reference: String,
     /// Tracks whose last load failed on the file, with the reason in words.
     unplayable: Rc<RefCell<HashMap<i64, &'static str>>>,
+    /// How many recent plays the history view currently loads (grows with Load more).
+    history_limit: usize,
+    /// The joined history rows from the last query, reused while the play table is unchanged.
+    history_cache: Option<HistorySnapshot>,
 }
 
 impl LibraryPanel {
@@ -310,6 +331,8 @@ impl LibraryPanel {
             sort: None,
             shown_reference: String::new(),
             unplayable,
+            history_limit: HISTORY_PAGE_SIZE,
+            history_cache: None,
         }
     }
 
@@ -351,24 +374,74 @@ impl LibraryPanel {
             .and_then(|row| self.browser.model.row_at(row as isize).cloned())
     }
 
-    /// The recent play history, newest first, with each play's track row and live deck mark.
-    pub fn history_rows(&self, limit: usize) -> Vec<HistoryRow> {
+    /// Reads the history view: joined rows newest first, the total count, the current limit, or the
+    /// library error that prevented reading instead of pretending the history is empty. The joined
+    /// rows are cached by the play table's revision and limit, so the poll does not re-sort them.
+    pub fn history_read(&mut self) -> HistoryRead {
         if !self.is_history() {
-            return Vec::new();
+            return HistoryRead {
+                rows: Vec::new(),
+                total: 0,
+                limit: self.history_limit,
+                error: None,
+            };
+        }
+        let limit = self.history_limit;
+        let revision = {
+            let h = self.hub.borrow();
+            match h.services.library().tracks().play_history_revision() {
+                Ok(revision) => revision,
+                Err(error) => {
+                    return HistoryRead {
+                        rows: Vec::new(),
+                        total: 0,
+                        limit,
+                        error: Some(error.to_string()),
+                    };
+                }
+            }
+        };
+        let stale = self
+            .history_cache
+            .as_ref()
+            .is_none_or(|snapshot| snapshot.revision != revision || snapshot.limit != limit);
+        if stale {
+            let loaded = {
+                let h = self.hub.borrow();
+                let tracks = h.services.library().tracks();
+                tracks.play_history_count().and_then(|total| {
+                    tracks
+                        .recent_plays_with_tracks(limit)
+                        .map(|rows| HistorySnapshot {
+                            rows,
+                            total,
+                            limit,
+                            revision,
+                        })
+                })
+            };
+            match loaded {
+                Ok(snapshot) => self.history_cache = Some(snapshot),
+                Err(error) => {
+                    return HistoryRead {
+                        rows: Vec::new(),
+                        total: 0,
+                        limit,
+                        error: Some(error.to_string()),
+                    };
+                }
+            }
         }
         let h = self.hub.borrow();
-        let Ok(plays) = h
-            .services
-            .library()
-            .tracks()
-            .recent_plays_with_tracks(limit)
-        else {
-            return Vec::new();
-        };
+        let snapshot = self
+            .history_cache
+            .as_ref()
+            .expect("the history snapshot was filled above");
         let unplayable = self.unplayable.borrow();
         let num_decks = self.engine.num_decks();
-        plays
-            .into_iter()
+        let rows = snapshot
+            .rows
+            .iter()
             .map(|played| HistoryRow {
                 play_id: played.play.id,
                 played_ms: played.play.played_ms,
@@ -379,12 +452,40 @@ impl LibraryPanel {
                         .is_some_and(|track| track.id == played.track.id)
                 }),
                 error: unplayable.get(&played.track.id).copied(),
-                track: played.track,
+                track: played.track.clone(),
             })
-            .collect()
+            .collect();
+        HistoryRead {
+            rows,
+            total: snapshot.total,
+            limit: snapshot.limit,
+            error: None,
+        }
     }
 
-    /// Double-click or Enter in the history view: loads that play's track into the suggested deck.
+    /// Loads the next page of history by raising its limit to the next step (up to the total).
+    /// Returns whether the limit grew.
+    pub fn load_more_history(&mut self) -> bool {
+        let total = self
+            .history_cache
+            .as_ref()
+            .map_or(0, |snapshot| snapshot.total);
+        if self.history_limit >= total {
+            return false;
+        }
+        let next = self
+            .history_limit
+            .saturating_add(HISTORY_PAGE_SIZE)
+            .min(total);
+        if next == self.history_limit {
+            return false;
+        }
+        self.history_limit = next;
+        true
+    }
+
+    /// Double-click, Enter or Load in the history view: loads that play's track into the suggested
+    /// deck. A missing or unreadable track leaves a status error instead of being dropped.
     pub fn activate_history_track(&mut self, track_id: i64) -> Result<(), LoadError> {
         let deck = self.browser.default_deck.as_ref().map_or(0, |f| f());
         self.load_track_id(deck, track_id)
@@ -618,9 +719,15 @@ impl LibraryPanel {
 
     /// Selects a sidebar node. Groups are not selectable; returns whether the node was selected.
     pub fn select_sidebar(&mut self, node: &SidebarNode) -> bool {
+        self.select_sidebar_kind(node.kind, node.playlist_id, &node.path)
+    }
+
+    /// Selects a sidebar node by its stable identity (kind, playlist/folder id, path), not by its
+    /// position in the flattened tree, so a tree change between render and click cannot retarget it.
+    pub fn select_sidebar_kind(&mut self, kind: SidebarKind, playlist_id: i64, path: &str) -> bool {
         let h = self.hub.borrow();
         self.browser
-            .select_sidebar(&h.services, node.kind, node.playlist_id, &node.path)
+            .select_sidebar(&h.services, kind, playlist_id, path)
     }
 
     pub fn select_row(&mut self, row: usize) {
@@ -659,15 +766,27 @@ impl LibraryPanel {
         self.browser.click_load(deck);
     }
 
-    /// Loads a track by id into `deck` and reports the outcome in the browser's status line.
+    /// Loads a track by id into `deck` and reports the outcome in the browser's status line. A
+    /// missing or unreadable track also leaves its reason there instead of being dropped.
     pub fn load_track_id(&mut self, deck: usize, track_id: i64) -> Result<(), LoadError> {
-        let track = {
+        let found = {
             let h = self.hub.borrow();
-            h.services
-                .library()
-                .tracks()
-                .find_by_id(track_id)?
-                .ok_or(LoadError::UnknownTrack(track_id))?
+            h.services.library().tracks().find_by_id(track_id)
+        };
+        let track = match found {
+            Ok(Some(track)) => track,
+            Ok(None) => {
+                let error = LoadError::UnknownTrack(track_id);
+                self.browser
+                    .set_status(format!("Couldn't load track {track_id}: {error}"), true);
+                return Err(error);
+            }
+            Err(error) => {
+                let error = LoadError::from(error);
+                self.browser
+                    .set_status(format!("Couldn't load track {track_id}: {error}"), true);
+                return Err(error);
+            }
         };
         self.browser.request_load(deck, &track)
     }

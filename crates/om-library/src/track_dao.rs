@@ -229,6 +229,26 @@ impl<'a> TrackDao<'a> {
         )
     }
 
+    /// How many plays the history holds, for the history view's total and Load more.
+    pub fn play_history_count(&self) -> Result<usize> {
+        let count: i64 =
+            self.db
+                .connection()
+                .query_row("SELECT COUNT(*) FROM play_history;", [], |row| row.get(0))?;
+        Ok(usize::try_from(count).unwrap_or(0))
+    }
+
+    /// A cheap fingerprint of the history table: (row count, highest id). The history view caches
+    /// its joined rows while this stays the same.
+    pub fn play_history_revision(&self) -> Result<(usize, i64)> {
+        let (count, max_id): (i64, i64) = self.db.connection().query_row(
+            "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM play_history;",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok((usize::try_from(count).unwrap_or(0), max_id))
+    }
+
     /// Every recorded play of one track, newest first.
     pub fn plays_for(&self, track_id: i64) -> Result<Vec<PlayEntry>> {
         self.db.query_rows(

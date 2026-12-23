@@ -83,6 +83,30 @@ fn recent_plays_with_tracks_joins_the_track_row() {
     let one = lib.tracks().recent_plays_with_tracks(1).unwrap();
     assert_eq!(one.len(), 1);
     assert_eq!(one[0].play.track_id, b);
+    assert_eq!(lib.tracks().play_history_count().unwrap(), 2);
+    assert_eq!(lib.tracks().play_history_revision().unwrap().0, 2);
+    lib.tracks().record_play(a, Some(0), 400).unwrap();
+    let (count, max_id) = lib.tracks().play_history_revision().unwrap();
+    assert_eq!(count, 3);
+    assert_eq!(max_id, 3);
+}
+
+#[test]
+fn recent_play_history_has_an_index_for_the_history_order() {
+    let lib = memory_library();
+    let indexes: Vec<String> = lib
+        .database()
+        .connection()
+        .prepare("SELECT name FROM pragma_index_list('play_history');")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(|name| name.unwrap())
+        .collect();
+    assert!(
+        indexes.iter().any(|name| name == "idx_play_history_recent"),
+        "{indexes:?}"
+    );
 }
 
 #[test]

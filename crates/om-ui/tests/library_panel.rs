@@ -10,7 +10,7 @@ use std::sync::Arc;
 use om_engine::DjEngine;
 use om_library::TrackRecord;
 use om_testing::wav::write_pcm16_wav;
-use om_ui::library::hub::{KeyOutcome, LibraryHub, LibraryPanel, SharedHub, HISTORY_LIMIT};
+use om_ui::library::hub::{KeyOutcome, LibraryHub, LibraryPanel, SharedHub, HISTORY_PAGE_SIZE};
 use om_ui::library::{describe_track_drag, LibraryServices, Options};
 use om_ui::sidebar::SidebarKind;
 use tempfile::TempDir;
@@ -202,10 +202,11 @@ fn history_shows_recorded_plays_refreshes_and_loads_them() {
     assert!(panel.select_sidebar(&history));
     assert!(panel.is_history());
     assert_eq!(panel.browser.status(), "Recent plays");
-    assert!(
-        panel.history_rows(HISTORY_LIMIT).is_empty(),
-        "empty history"
-    );
+    let read = panel.history_read();
+    assert!(read.error.is_none());
+    assert!(read.rows.is_empty(), "empty history");
+    assert_eq!(read.total, 0);
+    assert_eq!(read.limit, HISTORY_PAGE_SIZE);
 
     {
         let hub = panel.hub().borrow();
@@ -220,16 +221,18 @@ fn history_shows_recorded_plays_refreshes_and_loads_them() {
             .record_play(alpha, Some(0), 3_000)
             .unwrap();
     }
-    let rows = panel.history_rows(HISTORY_LIMIT);
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].track.title, "Alpha", "newest first");
-    assert_eq!(rows[0].deck, Some(0));
-    assert_eq!(rows[1].track.title, "Bravo");
-    assert_eq!(rows[0].on_deck, None);
+    let read = panel.history_read();
+    assert_eq!(read.rows.len(), 2);
+    assert_eq!(read.total, 2);
+    assert_eq!(read.rows[0].track.title, "Alpha", "newest first");
+    assert_eq!(read.rows[0].deck, Some(0));
+    assert_eq!(read.rows[1].track.title, "Bravo");
+    assert_eq!(read.rows[0].on_deck, None);
 
     assert!(panel.activate_history_track(alpha).is_ok());
-    let rows = panel.history_rows(HISTORY_LIMIT);
-    let loaded = rows
+    let read = panel.history_read();
+    let loaded = read
+        .rows
         .iter()
         .find(|row| row.track.id == alpha)
         .expect("play still listed");
@@ -244,10 +247,101 @@ fn history_shows_recorded_plays_refreshes_and_loads_them() {
             .record_play(bravo, Some(1), 4_000)
             .unwrap();
     }
-    let rows = panel.history_rows(HISTORY_LIMIT);
-    assert_eq!(rows.len(), 3);
-    assert_eq!(rows[0].track.id, bravo);
-    assert_eq!(rows[0].played_ms, 4_000);
+    let read = panel.history_read();
+    assert_eq!(read.rows.len(), 3);
+    assert_eq!(read.total, 3);
+    assert_eq!(read.rows[0].track.id, bravo);
+    assert_eq!(read.rows[0].played_ms, 4_000);
+}
+
+#[test]
+fn history_read_errors_surface_instead_of_an_empty_history() {
+    let fx = fixture("history-error");
+    add(&fx, "Alpha", "8A", true);
+    let (mut panel, _engine) = panel(&fx);
+    panel.tick();
+    let history = panel
+        .sidebar_lines()
+        .into_iter()
+        .find(|line| line.node.kind == SidebarKind::History)
+        .expect("history node")
+        .node;
+    assert!(panel.select_sidebar(&history));
+    panel
+        .hub()
+        .borrow()
+        .services
+        .library()
+        .database()
+        .connection()
+        .execute_batch("ALTER TABLE play_history RENAME TO play_history_gone;")
+        .unwrap();
+    let read = panel.history_read();
+    let error = read.error.expect("read error is reported");
+    assert!(!error.is_empty());
+    assert!(read.rows.is_empty());
+    assert_eq!(read.total, 0);
+}
+
+#[test]
+fn history_pages_cap_then_load_more_reaches_older_plays() {
+    let fx = fixture("history-pages");
+    let id = add(&fx, "Loop", "8A", true);
+    let (mut panel, _engine) = panel(&fx);
+    panel.tick();
+    let history = panel
+        .sidebar_lines()
+        .into_iter()
+        .find(|line| line.node.kind == SidebarKind::History)
+        .expect("history node")
+        .node;
+    assert!(panel.select_sidebar(&history));
+    {
+        let hub = panel.hub().borrow();
+        for play in 0..(HISTORY_PAGE_SIZE + 5) {
+            hub.services
+                .library()
+                .tracks()
+                .record_play(id, Some(0), (play + 1) as i64)
+                .unwrap();
+        }
+    }
+    let first = panel.history_read();
+    assert_eq!(first.total, HISTORY_PAGE_SIZE + 5);
+    assert_eq!(first.limit, HISTORY_PAGE_SIZE);
+    assert_eq!(first.rows.len(), HISTORY_PAGE_SIZE);
+    let newest = first.rows[0].played_ms;
+    assert_eq!(newest, (HISTORY_PAGE_SIZE + 5) as i64);
+    assert!(panel.load_more_history());
+    let all = panel.history_read();
+    assert_eq!(all.limit, HISTORY_PAGE_SIZE + 5);
+    assert_eq!(all.rows.len(), HISTORY_PAGE_SIZE + 5);
+    assert_eq!(all.rows[0].played_ms, newest);
+    assert_eq!(all.rows.last().unwrap().played_ms, 1);
+    assert!(!panel.load_more_history(), "nothing older to load");
+}
+
+#[test]
+fn a_stale_history_track_leaves_an_error_status() {
+    let fx = fixture("history-missing");
+    let id = add(&fx, "Gone", "8A", false);
+    let (mut panel, _engine) = panel(&fx);
+    panel.tick();
+    panel
+        .hub()
+        .borrow()
+        .services
+        .library()
+        .tracks()
+        .remove(id)
+        .unwrap();
+    assert!(panel.activate_history_track(id).is_err());
+    assert!(panel.browser.status_is_error());
+    assert!(
+        panel.browser.status().contains("unknown track"),
+        "{}",
+        panel.browser.status()
+    );
 }
 
 #[test]
@@ -364,6 +458,12 @@ fn a_playlist_is_named_with_the_keys_filled_by_a_drop_and_emptied_with_remove() 
         .find(|r| r.cells.iter().any(|c| c == "Bravo"))
         .expect("Bravo is listed");
     assert_eq!(panel.drop_on_playlist(playlist, &bravo.drag), Some(1));
+    assert_eq!(
+        panel.drop_on_playlist(playlist, &bravo.drag),
+        Some(0),
+        "the same track dropped twice joins once"
+    );
+    assert_eq!(panel.browser.status(), "Already in the playlist");
     assert_eq!(panel.drop_on_playlist(playlist, "some other drag"), None);
 
     let line = panel

@@ -193,6 +193,10 @@ CREATE TABLE track_stems (
 CREATE INDEX idx_track_stems_dir ON track_stems (dir);
 "#;
 
+const SCHEMA_V9: &str = r#"
+CREATE INDEX idx_play_history_recent ON play_history (played_ms DESC, id DESC);
+"#;
+
 const CORE_MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -240,6 +244,12 @@ const CORE_MIGRATIONS: &[Migration] = &[
         version: 8,
         name: "track stem cache index",
         sql: SCHEMA_V8,
+        needs_fts5: false,
+    },
+    Migration {
+        version: 9,
+        name: "recent play history index",
+        sql: SCHEMA_V9,
         needs_fts5: false,
     },
 ];

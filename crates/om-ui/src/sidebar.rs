@@ -42,11 +42,12 @@ impl SidebarNode {
         }
     }
 
-    /// Groups (playlist, folder and watch headings) are not selectable.
+    /// Groups (the playlist and watch headings) are not selectable; folders, playlists and watch
+    /// folders are navigation nodes.
     pub fn is_selectable(&self) -> bool {
         !matches!(
             self.kind,
-            SidebarKind::PlaylistGroup | SidebarKind::Folder | SidebarKind::WatchGroup
+            SidebarKind::PlaylistGroup | SidebarKind::WatchGroup
         )
     }
 
@@ -250,7 +251,7 @@ mod tests {
         );
         let sets = &top[2].children[1];
         assert_eq!(sets.kind, SidebarKind::Folder);
-        assert!(!sets.is_selectable());
+        assert!(sets.is_selectable(), "folders are navigation nodes");
         assert_eq!(sets.children[0].playlist_id, 3);
         assert_eq!(sets.children[0].scope_query(), "playlist:#3");
         assert!(top[2].children[0].is_selectable());
