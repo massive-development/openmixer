@@ -86,7 +86,7 @@ Needs a build with `--features clap` and at least one real CLAP plugin (also try
 - [ ] Startup, scanning a large folder and analysing tracks are noticeably faster than before.
 - [ ] Power-loss behaviour (accepted risk): the library database and analysis cache now use `synchronous=NORMAL` in WAL mode. After a hard power-off, the last few seconds of changes may be missing but the database must open and not be corrupt. Optional: pull the plug during a scan and check it opens.
 - [ ] A library created before this change still opens.
-- [ ] Play some tracks, open Library → History: the plays appear newest first with deck and time; **Load** loads one (a double-click loads once), a deleted/missing file reports a status error, **Older** and **Newer** reach plays past the first 100 and back to the newest, and the history survives a restart.
+- [ ] Play some tracks, open Library → History: the plays appear newest first with deck and time; **Load** loads one (a double-click loads once), a deleted/missing file reports a status error, **Older** and **Newer** reach plays past the first 100 and back to the newest (a rapid double-click moves one page only), leaving and returning to History starts at the newest page, and the history survives a restart.
 
 ## Reporting
 
