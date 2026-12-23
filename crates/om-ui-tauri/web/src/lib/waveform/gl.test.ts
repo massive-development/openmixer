@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { StripInk } from '../ipc';
-import { BYTES_PER_POINT, CONTEXT_OPTIONS, WaveGl, hexRgb, laneInk, levelRows, packRows } from './gl';
+import { BYTES_PER_POINT, CONTEXT_OPTIONS, WaveGl, hexRgb, laneInk, levelRows, packRows, placeholderUniforms } from './gl';
+import { placeholderGeometry, PLACEHOLDER_DIM } from './placeholder';
 import { TEXTURE_WIDTH } from './shader';
 
 const ink: StripInk = {
@@ -8,6 +9,8 @@ const ink: StripInk = {
   body: '#e3a24f',
   highs: '#ffffff',
   highsAlpha: 0.55,
+  pending: '#8a8a8a',
+  pendingAlpha: 0.35,
   playedShade: '#0a0a09',
   playedShadeAlpha: 0.6,
   gridBar: '#ffffff',
@@ -51,6 +54,8 @@ test('laneInk keeps the alphas and turns a missing halo into zero width', () => 
   expect(lane.gridBar[3]).toBeCloseTo(0.14);
   expect(lane.gridBeat[3]).toBeCloseTo(0.05);
   expect(lane.highsAlpha).toBe(ink.highsAlpha);
+  expect(lane.pendingAlpha).toBe(ink.pendingAlpha);
+  expect(lane.pending[0]).toBeCloseTo(0x8a / 255);
   expect(lane.haloWidth).toBe(0);
   expect(laneInk({ ...ink, playheadHalo: '#000000' }).haloWidth).toBe(1);
 });
@@ -80,6 +85,15 @@ test('packRows places each level at its row and refuses bytes of another layout'
   expect(Array.from(out?.subarray(second, second + 4) ?? [])).toEqual([9, 10, 11, 12]);
   expect(packRows(levels, bytes.subarray(0, 11), rows, total)).toBeNull();
   expect(packRows(levels, new Uint8Array(16), rows, total)).toBeNull();
+});
+
+test('placeholder uniforms use the shared geometry and token', () => {
+  const lane = { height: 80, scale: 2, fill: 1, minHalfPx: 0.75 };
+  expect(placeholderUniforms(lane)).toEqual({
+    ...placeholderGeometry(80, 2, 1, 0.75),
+    dim: PLACEHOLDER_DIM,
+  });
+  expect(placeholderUniforms({ height: 2, scale: 1, fill: 1, minHalfPx: 0.75 }).half).toBe(0.75);
 });
 
 test('the lanes keep their last frame while no lane moves', () => {

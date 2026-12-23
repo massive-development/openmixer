@@ -7,7 +7,7 @@ use om_ui::theme::{Colour, Density, ThemeTokens};
 use om_ui::waveform::{
     cue_colour, StripInk, WaveStyle, BAR_NUMBER_MIN_SPACING_PX, BAR_NUMBER_SIZE, CUE_FLAG_HEIGHT,
     CUE_FLAG_WIDTH, CUE_PALETTE, LOW_BAND_HIGH_ALPHA, MAIN_CUE_COLOUR, OVERVIEW_PLAYED_SHADE_ALPHA,
-    PLAYHEAD_HALO, SECTION_LABEL_MIN_WIDTH_PX,
+    PENDING_ALPHA, PLAYHEAD_HALO, SECTION_LABEL_MIN_WIDTH_PX,
 };
 use serde::Serialize;
 
@@ -18,6 +18,9 @@ pub struct StripInkDto {
     pub well: String,
     pub body: String,
     pub highs: String,
+    /// Dim placeholder colour and opacity for missing waveform audio.
+    pub pending: String,
+    pub pending_alpha: f32,
     /// Opacity of the high band over the body, as GPUI's `low_band_layers` draws it.
     pub highs_alpha: f32,
     /// Covers the overview's played part (the zoomed lanes are not shaded); `None` when the style
@@ -82,6 +85,8 @@ fn strip_ink_dto_style(
         well: hex(ink.well),
         body: hex(palette.low),
         highs: hex(palette.high),
+        pending: hex(ink.pending),
+        pending_alpha: PENDING_ALPHA,
         highs_alpha: LOW_BAND_HIGH_ALPHA,
         played_shade: ink.played_shade.map(hex),
         played_shade_alpha: ink.played_shade.map(|_| OVERVIEW_PLAYED_SHADE_ALPHA),
@@ -148,6 +153,13 @@ mod tests {
         assert_eq!(dto.highs, hex(ink.palette().high));
         assert_eq!(dto.highs_alpha, LOW_BAND_HIGH_ALPHA);
         assert_eq!(dto.well, hex(ink.well));
+        assert_eq!(dto.pending, hex(ink.pending));
+        assert_eq!(dto.pending_alpha, PENDING_ALPHA);
+        assert_eq!(
+            dto.pending,
+            hex(ThemeTokens::builtin_dark().text_muted),
+            "dim placeholder uses the theme token"
+        );
     }
 
     #[test]

@@ -35,6 +35,14 @@ uniform int u_row;
 uniform int u_count;
 uniform float u_spPoint;
 uniform int u_taps;
+uniform float u_coverage;
+uniform bool u_placeholder;
+uniform vec3 u_pending;
+uniform float u_pendingAlpha;
+uniform float u_pendingPeriod;
+uniform float u_pendingStripe;
+uniform float u_pendingHalf;
+uniform float u_pendingDim;
 uniform float u_fill;
 uniform float u_minHalf;
 uniform float u_beatLen;
@@ -103,6 +111,15 @@ vec3 wave(vec3 c, vec2 p, float frame) {
   return mix(c, u_highs, u_highsAlpha * cover(halfPx(b.r * b.a), d));
 }
 
+// The missing remainder while analysis runs: a dim striped bar along the centre line, clearly
+// a placeholder rather than silence.
+vec3 placeholder(vec3 c, vec2 p) {
+  float d = abs(p.y - 0.5 * u_size.y);
+  float phase = mod(p.x, max(u_pendingPeriod, 1.0));
+  float stripe = phase < u_pendingStripe ? 1.0 : u_pendingDim;
+  return mix(c, u_pending, cover(u_pendingHalf, d) * u_pendingAlpha * stripe);
+}
+
 vec3 playhead(vec3 c, float x) {
   float left = floor(0.5 * u_size.x + 0.5) - floor(0.5 * u_playheadWidth + 0.5);
   float right = left + u_playheadWidth;
@@ -116,7 +133,8 @@ void main() {
   float frame = u_centre + (p.x - 0.5 * u_size.x) * u_spp;
   vec3 c = u_well;
   if (u_spp > 0.0 && frame >= 0.0 && frame < u_length) {
-    if (u_hasPeaks) c = wave(c, p, frame);
+    if (u_hasPeaks && frame < u_coverage * u_length) c = wave(c, p, frame);
+    else if (u_placeholder) c = placeholder(c, p);
     vec4 g = gridAt(frame);
     c = mix(c, g.rgb, g.a);
   }

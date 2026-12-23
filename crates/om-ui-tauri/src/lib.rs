@@ -41,7 +41,8 @@ pub use commands::RunConfig;
 pub use control_loop::CONTROL_THREAD;
 pub use controls::{control_dtos, ControlDto};
 pub use deck_info::{
-    DeckInfo, PeakLevelDto, SectionHintDto, ZoomLevelDto, ZoomPlanDto, PEAKS_HEADER_LEN,
+    DeckInfo, PeakLevelDto, SectionHintDto, WaveformProgressDto, WaveformStateDto, ZoomLevelDto,
+    ZoomPlanDto, PEAKS_HEADER_LEN,
 };
 pub use decks::{DeckChanged, DeckLibrary, LibrarySetup, LoadFailed};
 pub use devices::{

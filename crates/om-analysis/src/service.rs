@@ -4,8 +4,8 @@
 //! hop to the UI thread for UI work. `submit` and `cancel_all` may be called from any thread.
 
 use crate::job::{AnalysisJob, JobOutput};
-use crate::job_runner::run_analysis_job;
-use crate::{AnalyzerRegistry, ClipSource, ResultCache};
+use crate::job_runner::run_analysis_job_watched;
+use crate::{AnalyzerRegistry, ClipSource, PartialGate, ResultCache};
 use om_core::jobs::{JobCtx, JobHandle, OnFinished, WorkerPool};
 use om_core::sync::LockExt;
 use std::sync::{Arc, Mutex};
@@ -18,6 +18,9 @@ struct Task {
     output: Arc<JobOutput>,
     source: Box<dyn ClipSource>,
     analyzer_ids: Vec<String>,
+    /// Whether a deck watches this job's partial waveform; shared so a track loaded mid-analysis
+    /// can turn publication on without restarting.
+    gate: PartialGate,
 }
 
 pub struct AnalysisService {
@@ -32,13 +35,14 @@ impl AnalysisService {
         workers: usize,
     ) -> Self {
         let pool = WorkerPool::new(workers, "analysis", move |ctx: &JobCtx, mut task: Task| {
-            run_analysis_job(
+            run_analysis_job_watched(
                 ctx,
                 &task.output,
                 task.source.as_mut(),
                 &task.analyzer_ids,
                 &registry,
                 cache.as_deref(),
+                &task.gate,
             );
         });
         Self { pool }
@@ -52,6 +56,39 @@ impl AnalysisService {
         analyzer_ids: Vec<String>,
         listener: Option<Listener>,
     ) -> Arc<AnalysisJob> {
+        self.submit_impl(source, analyzer_ids, listener, PartialGate::disabled())
+    }
+
+    /// Queues a job whose partial waveform is visible on a loaded deck, so it publishes bounded
+    /// prefixes while the waveform analyser runs. Background library jobs use [`Self::submit`].
+    pub fn submit_watched(
+        &self,
+        source: Option<Box<dyn ClipSource>>,
+        analyzer_ids: Vec<String>,
+        listener: Option<Listener>,
+    ) -> Arc<AnalysisJob> {
+        self.submit_impl(source, analyzer_ids, listener, PartialGate::enabled())
+    }
+
+    /// Queues a job with a shared gate the caller may turn on or off while it runs (a track onto
+    /// a deck mid-analysis).
+    pub fn submit_with_gate(
+        &self,
+        source: Option<Box<dyn ClipSource>>,
+        analyzer_ids: Vec<String>,
+        listener: Option<Listener>,
+        gate: PartialGate,
+    ) -> Arc<AnalysisJob> {
+        self.submit_impl(source, analyzer_ids, listener, gate)
+    }
+
+    fn submit_impl(
+        &self,
+        source: Option<Box<dyn ClipSource>>,
+        analyzer_ids: Vec<String>,
+        listener: Option<Listener>,
+        gate: PartialGate,
+    ) -> Arc<AnalysisJob> {
         let Some(source) = source else {
             let handle = self.pool.submit_failed("no source");
             let output = Arc::new(JobOutput::default());
@@ -63,6 +100,7 @@ impl AnalysisService {
             output: Arc::clone(&output),
             source,
             analyzer_ids,
+            gate,
         };
         let handle = match listener {
             None => self.pool.submit(task),

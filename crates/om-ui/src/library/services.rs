@@ -58,6 +58,8 @@ pub enum LibraryEvent {
 #[derive(Clone, Default)]
 pub struct TrackAnalysis {
     pub waveform: Option<Arc<WaveformData>>,
+    /// The cache holds a current-version waveform entry (even an empty one).
+    pub waveform_cached: bool,
     /// `None` when no pulse was found.
     pub grid: Option<Arc<dyn BeatGrid>>,
     pub analysed: bool,
@@ -370,14 +372,16 @@ impl LibraryServices {
         let stored = stored_grid(track);
         let cached_bpm = bpm.as_deref().and_then(BpmResult::from_json);
         let current = wave.and_then(|json| WaveformData::from_json(&json));
-        let shown = current.or_else(|| self.legacy_silhouette(&hash));
-        let wave_present = shown.as_ref().is_some_and(WaveformData::is_valid);
+        // Only a current-format waveform counts: a legacy silhouette is shown while it rebuilds.
+        let wave_present = current.as_ref().is_some_and(WaveformData::is_valid);
         let mut out = TrackAnalysis {
             // A stored grid already answers the tempo question; waveform still has to exist,
             // so a missing waveform still queues analysis.
             analysed: wave_present && (stored.is_some() || cached_bpm.is_some()),
+            waveform_cached: current.is_some(),
             ..TrackAnalysis::default()
         };
+        let shown = current.or_else(|| self.legacy_silhouette(&hash));
         out.waveform = shown.filter(WaveformData::is_valid).map(Arc::new);
         if let Some(grid) = stored {
             out.grid = make_engine_grid(&grid);

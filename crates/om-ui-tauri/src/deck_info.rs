@@ -7,9 +7,10 @@ use om_core::ParameterTarget;
 use om_engine::grid::{BeatGrid, PhraseGrid};
 use om_engine::DjEngine;
 use om_ui::binding::DeckBinding;
+use om_ui::library::{WaveformProgress, WaveformState};
 use om_ui::waveform::{ZoomPlan, ZoomSource};
 use om_ui::widgets::deck::TrackHeader;
-use om_ui_bridge::{pack_peaks, peak_levels, PeakLevel};
+use om_ui_bridge::{pack_partial_peaks, pack_peaks, peak_levels, PeakLevel};
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -68,6 +69,52 @@ pub fn fallback_zoom_plan() -> ZoomPlanDto {
     ZoomPlanDto::from(&ZoomPlan::fallback())
 }
 
+/// Where a deck's waveform display stands on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum WaveformStateDto {
+    #[default]
+    None,
+    Pending,
+    Partial,
+    Complete,
+    Failed,
+}
+
+/// The waveform progress the deck reports: state, covered share and snapshot order.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WaveformProgressDto {
+    pub state: WaveformStateDto,
+    /// Share of the track shown by the waveform, 0..1.
+    pub coverage: f64,
+    /// Snapshot contract version; 0 when no progress is known.
+    pub version: u32,
+    /// Analysis attempt that produced the shown waveform; higher is newer.
+    pub attempt: u64,
+    /// Snapshot revision within the attempt; higher is newer.
+    pub revision: u64,
+}
+
+impl From<WaveformProgress> for WaveformProgressDto {
+    fn from(progress: WaveformProgress) -> Self {
+        let state = match progress.state {
+            WaveformState::None => WaveformStateDto::None,
+            WaveformState::Pending => WaveformStateDto::Pending,
+            WaveformState::Partial => WaveformStateDto::Partial,
+            WaveformState::Complete => WaveformStateDto::Complete,
+            WaveformState::Failed => WaveformStateDto::Failed,
+        };
+        Self {
+            state,
+            coverage: progress.coverage,
+            version: progress.version,
+            attempt: progress.attempt,
+            revision: progress.revision,
+        }
+    }
+}
+
 /// A deck's track as the front end shows it; camelCase on the wire.
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +146,8 @@ pub struct DeckInfo {
     pub generation: u64,
     /// Counts waveform changes only; the peaks need fetching again only when it moves.
     pub peaks_generation: u64,
+    /// Whether the waveform is complete, filling in, pending, failed or absent.
+    pub waveform_progress: WaveformProgressDto,
 }
 
 /// Bytes before the peaks in a `deck_peaks` answer: the peaks generation, u64 little-endian.
@@ -168,7 +217,14 @@ impl ParameterTarget for NoWrites {
 /// recognised); no peak bytes while it has no waveform.
 pub(crate) fn deck_peaks(decks: &Decks, engine: &DjEngine, deck: usize) -> Result<Vec<u8>, String> {
     let view = read(decks, engine, deck)?;
-    let bytes = view.waveform.map(|w| pack_peaks(&w).bytes);
+    let partial = view.waveform_progress.state == WaveformState::Partial;
+    let bytes = view.waveform.map(|w| {
+        if partial {
+            pack_partial_peaks(&w).bytes
+        } else {
+            pack_peaks(&w).bytes
+        }
+    });
     Ok(tagged(view.peaks_generation, &bytes.unwrap_or_default()))
 }
 
@@ -224,6 +280,7 @@ fn info_of(
         zoom,
         generation: view.generation,
         peaks_generation: view.peaks_generation,
+        waveform_progress: view.waveform_progress.into(),
     }
 }
 
@@ -286,6 +343,7 @@ mod tests {
         let loaded = PublishedDeck {
             track_id: Some(7),
             waveform: Some(waveform),
+            waveform_progress: WaveformProgress::default(),
             structure: None,
             track: TrackInfo::default(),
         };
@@ -321,6 +379,7 @@ mod tests {
                 bpm: 124.0,
             },
             waveform: Some(waveform()),
+            waveform_progress: WaveformProgress::default(),
             structure: None,
         }
     }
@@ -378,9 +437,34 @@ mod tests {
             "defaultStep",
             "peaksGeneration",
             "trackId",
+            "waveformProgress",
         ] {
             assert!(json.contains(name), "{name} missing from {json}");
         }
+    }
+
+    #[test]
+    fn waveform_progress_reports_state_and_camel_case_fields() {
+        let mut view = view();
+        view.waveform_progress = WaveformProgress {
+            state: WaveformState::Partial,
+            coverage: 0.5,
+            version: 1,
+            attempt: 9,
+            revision: 3,
+        };
+        let info = info_of(view, None, Vec::new(), None, 48_000.0);
+        assert_eq!(info.waveform_progress.state, WaveformStateDto::Partial);
+        assert_eq!(info.waveform_progress.coverage, 0.5);
+        let json = serde_json::to_string(&info.waveform_progress).unwrap();
+        assert!(json.contains("\"state\":\"partial\""), "{json}");
+        assert!(json.contains("\"coverage\":0.5"), "{json}");
+        assert!(json.contains("\"version\":1"), "{json}");
+        assert!(json.contains("\"attempt\":9"), "{json}");
+        assert!(json.contains("\"revision\":3"), "{json}");
+        let empty = info_of(DeckView::default(), None, Vec::new(), None, 0.0);
+        assert_eq!(empty.waveform_progress.state, WaveformStateDto::None);
+        assert_eq!(empty.waveform_progress.coverage, 0.0);
     }
 
     fn structure() -> Arc<StructureResult> {
@@ -505,6 +589,7 @@ mod tests {
         let loaded = PublishedDeck {
             track_id: Some(7),
             waveform: Some(waveform()),
+            waveform_progress: WaveformProgress::default(),
             structure: Some(structure()),
             track: TrackInfo::default(),
         };
