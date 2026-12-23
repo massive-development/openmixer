@@ -79,3 +79,25 @@ test('a failed fetch is retried on the next info', () => {
   sync.onFailed(1);
   expect(sync.onInfo(1, true)).toBe(true);
 });
+
+test('progressive partial generations supersede each other and stale answers lose', () => {
+  const sync = new PeakSync();
+  // Pending analysis has no levels yet: nothing to fetch, and the shown generation catches up.
+  expect(sync.onInfo(1, false)).toBe(false);
+  expect(sync.shown).toBe(1);
+  // First partial prefix arrives: fetched once.
+  expect(sync.onInfo(2, true)).toBe(true);
+  // A newer prefix arrives while the first fetch is in flight; its late answer is dropped.
+  expect(sync.onInfo(3, true)).toBe(true);
+  expect(sync.onPeaks(1, 1)).toBe(false);
+  expect(sync.onPeaks(2, 2)).toBe(false);
+  expect(sync.shown).toBe(1);
+  expect(sync.onPeaks(3, 3)).toBe(true);
+  expect(sync.shown).toBe(3);
+  // Completion replaces the prefix; an even later partial answer cannot go back.
+  expect(sync.onInfo(4, true)).toBe(true);
+  expect(sync.onInfo(5, true)).toBe(true);
+  expect(sync.onPeaks(4, 4)).toBe(false);
+  expect(sync.onPeaks(5, 5)).toBe(true);
+  expect(sync.showsOlder()).toBe(false);
+});

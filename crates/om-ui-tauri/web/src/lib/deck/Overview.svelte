@@ -10,6 +10,7 @@
   import type { Snapshot } from '../packet';
   import { ticker } from '../ticker';
   import { seekValue } from '../waveform/view';
+  import { coveredFraction, showsPlaceholder } from '../waveform/progress';
   import { levelOffset, overviewColumns, overviewLevel } from './overview';
 
   interface Props {
@@ -28,10 +29,14 @@
   let width = $state(0);
   let height = $state(0);
   let peaks: Uint8Array | null = $state.raw(null);
+  let peaksCoverage = $state(0);
   let fill = 1;
   let minHalfPx = 0;
   // Without a played shade the style dims the played part to this brightness instead.
   let playedBrightness = $state(1);
+  let sourceKey = '';
+  let sourceAttempt = -1;
+  let lastState = 'none';
   const held = new Held();
   let shownFrac = -1;
   // The position reaches assistive technology once a second, never per frame.
@@ -65,13 +70,29 @@
   });
 
   function follow(generation: number, hasPeaks: boolean): void {
+    const progress = info?.waveformProgress;
+    const key = info ? (info.trackId !== null ? `id:${info.trackId}` : `title:${info.title}`) : '';
+    const attempt = progress?.attempt ?? -1;
+    const sameSource = sourceKey === key && sourceAttempt === attempt;
+    sourceKey = key;
+    sourceAttempt = attempt;
+    const growing =
+      peaks !== null && sameSource && progress?.state === 'partial' && lastState === 'partial' && hasPeaks;
+    lastState = progress?.state ?? 'none';
     const fetch = sync.onInfo(generation, hasPeaks);
-    // The old track's peaks are not drawn under a new waveform, nor for a deck without one.
-    if (sync.showsOlder() || !hasPeaks) peaks = null;
+    // The old track's peaks are not drawn under a new waveform, nor for a deck without one; a
+    // growing partial prefix stays on screen until its next generation arrives.
+    if ((sync.showsOlder() && !growing) || !hasPeaks) {
+      peaks = null;
+      peaksCoverage = 0;
+    }
     if (!fetch) return;
     deckPeaks(deck)
       .then((answer) => {
-        if (sync.onPeaks(generation, answer.generation)) peaks = answer.bytes;
+        if (sync.onPeaks(generation, answer.generation)) {
+          peaks = answer.bytes;
+          peaksCoverage = coveredFraction(info?.waveformProgress);
+        }
       })
       .catch((error: unknown) => {
         sync.onFailed(generation);
@@ -79,9 +100,13 @@
       });
   }
 
-  // Drawn once per track and size; the info is read as it is when the peaks arrive.
+  // Drawn once per track, progress update and size; the info is read as it is when the peaks arrive.
+  const progressKey = $derived(
+    info ? `${info.waveformProgress.state}:${info.waveformProgress.coverage}` : '',
+  );
   $effect(() => {
-    const [bytes, k, w, h] = [peaks, ink, width, height];
+    const [bytes, k, w, h, key] = [peaks, ink, width, height, progressKey];
+    void key;
     untrack(() => draw(info, k, bytes, w, h));
   });
 
@@ -91,19 +116,46 @@
     ticker.wake(step);
   });
 
-  // Drawn once per track and size: the Low-Band look, body then highs over it.
+  // Drawn once per track and size: the Low-Band look, body then highs over it. A waveform still
+  // being analysed keeps available peaks on the left and a dim striped placeholder on the right.
   function draw(i: DeckInfo | null, k: StripInk | null, bytes: Uint8Array | null, w: number, h: number): void {
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
     const g = canvas.getContext('2d');
-    if (!g || !i || !k || !bytes) return;
-    const level = overviewLevel(i.levels, i.numSamples, canvas.width);
-    if (level < 0) return;
-    const l = i.levels[level];
-    const cols = overviewColumns(bytes, levelOffset(i.levels, level), l.len, l.samplesPerPoint, i.numSamples, canvas.width);
-    band(g, cols.body, k.body, 1);
-    band(g, cols.high, k.highs, k.highsAlpha);
+    if (!g || !i || !k) return;
+    if (bytes) {
+      const level = overviewLevel(i.levels, i.numSamples, canvas.width);
+      if (level >= 0) {
+        const l = i.levels[level];
+        const cols = overviewColumns(bytes, levelOffset(i.levels, level), l.len, l.samplesPerPoint, i.numSamples, canvas.width);
+        band(g, cols.body, k.body, 1);
+        band(g, cols.high, k.highs, k.highsAlpha);
+      }
+    }
+    const progress = i.waveformProgress;
+    const coverage = bytes
+      ? Math.min(coveredFraction(progress), peaksCoverage)
+      : 0;
+    if (showsPlaceholder(progress) && coverage < 1) placeholder(g, k, coverage);
+  }
+
+  function placeholder(g: CanvasRenderingContext2D, k: StripInk, fromFrac: number): void {
+    const w = canvas.width;
+    const h = canvas.height;
+    const start = Math.min(Math.max(Math.floor(fromFrac * w), 0), w);
+    const dpr = window.devicePixelRatio || 1;
+    const period = Math.max(2, Math.round(8 * dpr));
+    const stripe = Math.max(1, Math.floor(period / 2));
+    const half = Math.max(1, (h / 2) * fill * 0.08);
+    g.globalAlpha = k.pendingAlpha;
+    g.fillStyle = k.pending;
+    g.beginPath();
+    for (let x = start; x < w; x += period) {
+      g.rect(x, h / 2 - half, stripe, 2 * half);
+    }
+    g.fill();
+    g.globalAlpha = 1;
   }
 
   function band(g: CanvasRenderingContext2D, heights: Float32Array, colour: string, alpha: number): void {

@@ -8,6 +8,8 @@ const ink: StripInk = {
   body: '#e3a24f',
   highs: '#ffffff',
   highsAlpha: 0.55,
+  pending: '#8a8a8a',
+  pendingAlpha: 0.35,
   playedShade: '#0a0a09',
   playedShadeAlpha: 0.6,
   gridBar: '#ffffff',
@@ -51,6 +53,8 @@ test('laneInk keeps the alphas and turns a missing halo into zero width', () => 
   expect(lane.gridBar[3]).toBeCloseTo(0.14);
   expect(lane.gridBeat[3]).toBeCloseTo(0.05);
   expect(lane.highsAlpha).toBe(ink.highsAlpha);
+  expect(lane.pendingAlpha).toBe(ink.pendingAlpha);
+  expect(lane.pending[0]).toBeCloseTo(0x8a / 255);
   expect(lane.haloWidth).toBe(0);
   expect(laneInk({ ...ink, playheadHalo: '#000000' }).haloWidth).toBe(1);
 });
