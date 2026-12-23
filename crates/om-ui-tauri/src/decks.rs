@@ -137,32 +137,51 @@ fn saved_cue_meta(library: &Library, track_id: i64) -> Result<Vec<HotcueMeta>, L
     Ok(slots)
 }
 
-/// A cue label from the database as shown: no control or bidi characters, capped in length.
+/// A cue label from the database as shown: no control, bidi or zero-width format characters,
+/// whitespace collapsed and trimmed, then capped so invisible text never truncates visible text.
 fn sanitise_label(raw: &str) -> String {
     let mut out = String::new();
-    let mut count = 0;
+    let mut chars = 0;
+    let mut pending_space = false;
     for ch in raw.chars() {
-        if is_bidi_control(ch) {
+        if is_invisible_format(ch) {
             continue;
         }
-        if count == MAX_LABEL_CHARS {
+        if ch.is_control() || ch.is_whitespace() || matches!(ch, '\u{2028}' | '\u{2029}') {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        let needed = if pending_space { 2 } else { 1 };
+        if chars + needed > MAX_LABEL_CHARS {
             break;
         }
-        let ch = if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
-            ' '
-        } else {
-            ch
-        };
+        if pending_space {
+            out.push(' ');
+            chars += 1;
+            pending_space = false;
+        }
         out.push(ch);
-        count += 1;
+        chars += 1;
     }
-    out.trim().to_owned()
+    out
 }
 
-fn is_bidi_control(ch: char) -> bool {
+fn is_invisible_format(ch: char) -> bool {
     matches!(
         ch,
-        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E0001}'
+            | '\u{E0020}'..='\u{E007F}'
     )
 }
 
@@ -588,8 +607,32 @@ mod tests {
             })
             .expect("long cue");
         let meta = saved_cue_meta(&library, track_id).expect("meta");
-        assert_eq!(meta[1].label, "hi  there");
+        assert_eq!(meta[1].label, "hi there");
         assert_eq!(meta[2].label.chars().count(), MAX_LABEL_CHARS);
+    }
+
+    #[test]
+    fn invisible_formats_are_stripped_before_the_label_cap() {
+        assert_eq!(
+            sanitise_label("\u{FEFF}\u{200B}Dr\u{200D}o\u{00AD}p "),
+            "Drop"
+        );
+        assert_eq!(
+            sanitise_label(&format!("{}Pulse", " ".repeat(MAX_LABEL_CHARS * 2))),
+            "Pulse",
+            "leading whitespace never eats the visible cap"
+        );
+        assert_eq!(
+            sanitise_label(&format!("Intro{} Drop", " ".repeat(MAX_LABEL_CHARS * 2))),
+            "Intro Drop"
+        );
+        let capped = sanitise_label(&format!("{} b", "a".repeat(MAX_LABEL_CHARS - 1)));
+        assert_eq!(capped.chars().count(), MAX_LABEL_CHARS - 1);
+        assert!(!capped.ends_with(' '), "no trailing space at the cap");
+        assert_eq!(
+            sanitise_label(&format!("{}X", "a".repeat(MAX_LABEL_CHARS + 5))),
+            "a".repeat(MAX_LABEL_CHARS)
+        );
     }
 
     #[test]
