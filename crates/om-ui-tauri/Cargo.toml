@@ -25,6 +25,9 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2.8"
 thiserror.workspace = true
 tracing.workspace = true
+# OS desktop notifications (recording stopped, stem queue emptied); default `z` uses zbus, so no
+# system libdbus is needed on Linux.
+notify-rust = { version = "4.19", default-features = false, features = ["z"] }
 
 [dev-dependencies]
 om-testing.workspace = true

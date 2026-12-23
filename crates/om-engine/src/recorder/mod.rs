@@ -154,6 +154,8 @@ pub struct RecordStatus {
     pub peak_l: f32,
     pub peak_r: f32,
     pub file: Option<PathBuf>,
+    /// Files written by the current or last recording; above 1 when split at the size limit.
+    pub parts: u64,
     /// Free space below [`WARN_FREE_BYTES`].
     pub low_disk_warning: bool,
     pub error: Option<String>,
@@ -182,6 +184,8 @@ pub(crate) struct Shared {
     low_disk: AtomicBool,
     error: Mutex<Option<String>>,
     file: Mutex<Option<PathBuf>>,
+    /// Parts written by the current or last recording (`-partN` on a split).
+    parts: AtomicU64,
 }
 
 /// Audio half. Part of `DjEngineAudio`.
@@ -315,6 +319,7 @@ impl RecorderControl {
             .store(free.is_some_and(|f| f < WARN_FREE_BYTES), Relaxed);
         *sh.error.lock_unpoisoned() = None;
         *sh.file.lock_unpoisoned() = Some(first.path.clone());
+        sh.parts.store(1, Relaxed);
         sh.state.store(1, Relaxed);
 
         let stop = Arc::new(AtomicBool::new(false));
@@ -426,6 +431,7 @@ impl RecorderControl {
             peak_l: self.shared.peak_l.load(),
             peak_r: self.shared.peak_r.load(),
             file: self.shared.file.lock_unpoisoned().clone(),
+            parts: self.shared.parts.load(Relaxed),
             low_disk_warning: self.shared.low_disk.load(Relaxed),
             error: self.shared.error.lock_unpoisoned().clone(),
         }
