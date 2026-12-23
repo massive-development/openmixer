@@ -71,6 +71,9 @@
     flags: HTMLElement[];
     flagX: Float64Array;
     flagOn: Uint8Array;
+    mainCue: HTMLElement | undefined;
+    mainCueX: number;
+    mainCueOn: boolean;
   }
 
   // Enough bar numbers for a 3000 px lane at the 48 px minimum spacing.
@@ -143,6 +146,9 @@
       flags: [],
       flagX: new Float64Array(CUE_SLOTS.length).fill(NaN),
       flagOn: new Uint8Array(CUE_SLOTS.length),
+      mainCue: undefined,
+      mainCueX: NaN,
+      mainCueOn: false,
     };
   }
 
@@ -293,6 +299,7 @@
     wgl.draw(paint);
     placeBars(lane, deck);
     placeFlags(lane);
+    placeMainCue(lane);
   }
 
   function sendSeek(lane: Lane, deck: DeckFrame): void {
@@ -418,6 +425,23 @@
     }
   }
 
+  // The main cue shows as a full-height line with a top tab, or not at all when unset or offscreen.
+  function placeMainCue(lane: Lane): void {
+    const el = lane.mainCue;
+    if (!el) return;
+    const cue = lane.info?.mainCue ?? null;
+    const x = cue === null || lane.spp <= 0 ? NaN : frameToX(cue, lane.shown, lane.spp, devWidth) / scale;
+    const on = Number.isFinite(x) && x >= 0 && x <= cssWidth;
+    if (lane.mainCueOn !== on) {
+      lane.mainCueOn = on;
+      el.style.display = on ? 'block' : '';
+    }
+    if (on && lane.mainCueX !== x) {
+      lane.mainCueX = x;
+      el.style.transform = `translate3d(${x}px,0,0)`;
+    }
+  }
+
   function show(el: HTMLElement | undefined, shown: Uint8Array, j: number, on: boolean): void {
     if (!el || shown[j] === (on ? 1 : 0)) return;
     shown[j] = on ? 1 : 0;
@@ -516,7 +540,7 @@
     {#if i > 0}
       <div class="separator" style:top="{box.top}px" style:transform="translateY(-100%)"></div>
     {/if}
-    <!-- Bar numbers, cue flags and the deck letter repeat what the pads and headers already say. -->
+    <!-- Bar numbers, cue flags, the main cue and the deck letter repeat what the pads and headers say. -->
     <div
       class="lane"
       class:focused={sliders.focused === i}
@@ -544,6 +568,9 @@
           >
         </div>
       {/each}
+      <div class="main-cue" bind:this={lanes[i].mainCue} style:background={inks[i]?.mainCue}>
+        <div class="main-cue-cap" style:background={inks[i]?.mainCue}></div>
+      </div>
       <span class="letter"><DeckTag deck={i} /></span>
     </div>
   {/each}
@@ -619,6 +646,25 @@
     left: 0;
     width: var(--om-cue-marker-width);
     height: 100%;
+  }
+
+  .main-cue {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--om-playhead-width);
+    height: 100%;
+    display: none;
+  }
+
+  .main-cue-cap {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--om-density-space-4);
+    height: var(--om-density-space-2);
+    border-top-right-radius: var(--om-control-radius);
+    border-bottom-right-radius: var(--om-control-radius);
   }
 
   .tab {

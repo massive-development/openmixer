@@ -33,7 +33,9 @@ pub struct DeckInfo {
     pub spectral: bool,
     pub levels: Vec<PeakLevelDto>,
     pub hotcues: Vec<Option<i64>>,
-    /// Counts every change to the deck: track, waveform, hot cues.
+    /// The deck's main cue point in source frames, or null when unset.
+    pub main_cue: Option<i64>,
+    /// Counts every change to the deck: track, waveform, cues.
     pub generation: u64,
     /// Counts waveform changes only; the peaks need fetching again only when it moves.
     pub peaks_generation: u64,
@@ -67,15 +69,14 @@ pub(crate) fn deck_info(
 ) -> Result<DeckInfo, String> {
     let view = read(decks, engine, deck)?;
     let grid = engine.deck_control(deck).grid();
-    let hotcues = engine
-        .deck_snapshot(deck)
-        .map(|s| s.hotcues.to_vec())
-        .unwrap_or_default();
+    let snapshot = engine.deck_snapshot(deck);
+    let hotcues = snapshot.map(|s| s.hotcues.to_vec()).unwrap_or_default();
+    let main_cue = snapshot.and_then(|s| s.main_cue);
     let words = header_words(engine, deck, &view);
     Ok(DeckInfo {
         title_text: words.0,
         key_text: words.1,
-        ..info_of(view, grid.as_deref(), hotcues)
+        ..info_of(view, grid.as_deref(), hotcues, main_cue)
     })
 }
 
@@ -121,7 +122,12 @@ fn read(decks: &Decks, engine: &DjEngine, deck: usize) -> Result<DeckView, Strin
 }
 
 // A beat grid on the deck takes precedence for the BPM, as in the GPUI header.
-fn info_of(view: DeckView, grid: Option<&dyn BeatGrid>, hotcues: Vec<Option<i64>>) -> DeckInfo {
+fn info_of(
+    view: DeckView,
+    grid: Option<&dyn BeatGrid>,
+    hotcues: Vec<Option<i64>>,
+    main_cue: Option<i64>,
+) -> DeckInfo {
     let track = view.track;
     let waveform = view.waveform.as_deref();
     DeckInfo {
@@ -145,6 +151,7 @@ fn info_of(view: DeckView, grid: Option<&dyn BeatGrid>, hotcues: Vec<Option<i64>
             .map(PeakLevelDto::from)
             .collect(),
         hotcues,
+        main_cue,
         generation: view.generation,
         peaks_generation: view.peaks_generation,
     }
@@ -212,7 +219,7 @@ mod tests {
     #[test]
     fn a_loaded_deck_reports_track_grid_and_levels() {
         let grid = FixedTempoGrid::new(126.0, 48_000.0, 1_000);
-        let info = info_of(view(), Some(&grid), vec![Some(5), None]);
+        let info = info_of(view(), Some(&grid), vec![Some(5), None], Some(2_500));
         assert_eq!((info.title.as_str(), info.artist.as_str()), ("Loop", "Gen"));
         assert_eq!(info.bpm, Some(126.0), "the grid wins");
         assert_eq!(info.key.as_deref(), Some("Am"));
@@ -228,16 +235,19 @@ mod tests {
                 len: 10
             }]
         );
-        assert_eq!((info.hotcues, info.generation), (vec![Some(5), None], 3));
+        assert_eq!(
+            (info.hotcues, info.main_cue, info.generation),
+            (vec![Some(5), None], Some(2_500), 3)
+        );
         assert_eq!(info.peaks_generation, 2);
     }
 
     #[test]
     fn without_a_grid_the_track_bpm_is_used_and_unknowns_are_none() {
-        let info = info_of(view(), None, Vec::new());
+        let info = info_of(view(), None, Vec::new(), None);
         assert_eq!(info.track_id, Some(7));
         assert_eq!((info.bpm, info.first_beat_frame), (Some(124.0), None));
-        let empty = info_of(DeckView::default(), None, Vec::new());
+        let empty = info_of(DeckView::default(), None, Vec::new(), None);
         assert_eq!(
             (empty.track_id, empty.bpm, empty.key, empty.levels.len()),
             (None, None, None, 0)
@@ -247,13 +257,14 @@ mod tests {
 
     #[test]
     fn the_wire_names_are_camel_case() {
-        let json = serde_json::to_string(&info_of(view(), None, vec![None])).unwrap();
+        let json = serde_json::to_string(&info_of(view(), None, vec![None], None)).unwrap();
         for name in [
             "firstBeatFrame",
             "sampleRate",
             "numSamples",
             "samplesPerPoint",
             "hotcues",
+            "mainCue",
             "peaksGeneration",
             "trackId",
         ] {
@@ -275,6 +286,12 @@ mod tests {
         assert_eq!(
             deck_info(&decks, &engine, 0).map(|i| i.hotcues.len()),
             Ok(cues)
+        );
+        assert_eq!(deck_info(&decks, &engine, 0).map(|i| i.main_cue), Ok(None));
+        engine.deck(0).set_main_cue(12_345);
+        assert_eq!(
+            deck_info(&decks, &engine, 0).map(|i| i.main_cue),
+            Ok(Some(12_345))
         );
     }
 

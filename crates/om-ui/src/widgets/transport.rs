@@ -58,21 +58,20 @@ impl TransportButton {
         }
     }
 
-    /// The deck parameter the button sends. `None` for Cue, which is not a parameter: it sends
-    /// play and seek instead (see [`TransportPanel::press`]).
-    pub const fn route(self) -> Option<DeckParam> {
+    /// The deck parameter the button sends.
+    pub const fn route(self) -> DeckParam {
         match self {
-            TransportButton::Play => Some(DeckParam::Play),
-            TransportButton::Cue => None,
-            TransportButton::Sync => Some(DeckParam::Sync),
-            TransportButton::Master => Some(DeckParam::SyncMaster),
-            TransportButton::KeyLock => Some(DeckParam::Keylock),
-            TransportButton::Quantize => Some(DeckParam::Quantize),
-            TransportButton::Slip => Some(DeckParam::Slip),
+            TransportButton::Play => DeckParam::Play,
+            TransportButton::Cue => DeckParam::Cue,
+            TransportButton::Sync => DeckParam::Sync,
+            TransportButton::Master => DeckParam::SyncMaster,
+            TransportButton::KeyLock => DeckParam::Keylock,
+            TransportButton::Quantize => DeckParam::Quantize,
+            TransportButton::Slip => DeckParam::Slip,
         }
     }
 
-    /// Cue stops and returns to the start; every other button is a toggle.
+    /// Cue is a trigger (it sets or jumps to the main cue); every other button is a toggle.
     pub const fn is_toggle(self) -> bool {
         !matches!(self, TransportButton::Cue)
     }
@@ -80,7 +79,9 @@ impl TransportButton {
     pub const fn tooltip(self) -> &'static str {
         match self {
             TransportButton::Play => "Play / pause",
-            TransportButton::Cue => "Stop and return to start",
+            TransportButton::Cue => {
+                "Set the main cue when stopped; jump back and pause when playing"
+            }
             TransportButton::Sync => "Follow the tempo leader",
             TransportButton::Master => "Other decks follow this deck's tempo (master)",
             TransportButton::KeyLock => "Key lock: tempo changes keep the pitch",
@@ -127,15 +128,15 @@ impl TransportPanel {
         lit(button, &self.binding.state())
     }
 
-    /// Presses a button. Toggles send the opposite of their current state. Returns the value sent.
+    /// Presses a button. Toggles send the opposite of their current state; Cue sends 1. Returns the
+    /// value sent.
     pub fn press(&self, button: TransportButton) -> f64 {
-        let Some(param) = button.route() else {
-            // No main-cue point exists in the engine yet: Cue stops and returns to the start.
-            self.binding.send(DeckParam::Play, 0.0);
-            self.binding.send(DeckParam::Seek, 0.0);
-            return 0.0;
+        let param = button.route();
+        let value = if button.is_toggle() && self.state(button) {
+            0.0
+        } else {
+            1.0
         };
-        let value = if self.state(button) { 0.0 } else { 1.0 };
         self.binding.send(param, value);
         value
     }

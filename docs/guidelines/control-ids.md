@@ -9,6 +9,12 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 
 - Demo flags (`--demo-map`, `--demo-library`, `--demo-automix`, `--demo-record`) are listed in `openmixer::flags::DEMO_FLAGS`; `--demo-scene=NAME` takes a value, so `flags::demo_run` matches it by prefix instead. A demo run never writes the user's files: `composition::prefs_save_target` sends settings saves to `<scratch>/preferences.json` when `flags::demo_run` is true, and the recording and map paths also live in the scratch folder. Any new `--demo-*` flag must be added to `DEMO_FLAGS`, and its state must stay in memory or in the scratch folder. Covered by `openmixer/tests/demo_prefs.rs`.
 
+## Deck main cue
+
+- `deck.<d>.cue` (value >= 0.5 presses Cue; < 0.5 is a no-op): stopped, it sets the deck's main cue at the playhead; playing, it jumps to the main cue (or the start when none is set) and pauses. A jump outside an active loop exits the loop. Loading or unloading a track clears it; seeking, play/pause and loop changes keep it.
+- `DeckSnapshot.main_cue` carries the frame or `None` (driver `DeckState.main_cue`, window `DeckInfo.mainCue`). The library persists it in the reserved `MAIN_CUE_SLOT` row of `cues`, alongside the hotcues, and restores it on load.
+- The state id `deck.<d>.cue` (MIDI feedback) stays the read-only "loaded and stopped" flag; the control id with the same spelling is the Cue button. `om-ui::widgets::transport::TransportPanel` sends the control id, and MIDI learn offers it per deck.
+
 ## Sync ids
 
 - `sync.mode`: 0 beat, 1 bar, 2 phrase, 3 tempo only. Saved maps use 0 and 1, so a new mode is only ever appended.

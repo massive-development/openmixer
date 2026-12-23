@@ -309,6 +309,8 @@ pub struct OverviewMarkers {
     pub playhead_x: f64,
     /// Set hot cues: x and colour.
     pub cues: Vec<(f64, Colour)>,
+    /// The main cue point: x and [`MAIN_CUE_COLOUR`], or `None` when unset.
+    pub main_cue: Option<(f64, Colour)>,
     /// The loop: x of both ends, and whether it is engaged.
     pub loop_span: Option<(f64, f64, bool)>,
     /// Bar ticks, thinned to stay at least [`OVERVIEW_TICK_MIN_SPACING_PX`] apart.

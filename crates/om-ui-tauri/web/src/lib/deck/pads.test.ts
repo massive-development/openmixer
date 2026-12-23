@@ -13,7 +13,6 @@ const spec = {
   ticks: [],
   snap: null,
   readout: null,
-  writes: [],
 };
 const controls = {
   'deck0.loop.4': { ...spec, label: '4' },

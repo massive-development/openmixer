@@ -1,5 +1,5 @@
 //! What the front end knows of each deck's track: the track loader and two generations per deck,
-//! one counting every change (track, waveform, hot cues) and one counting waveform changes only, so
+//! one counting every change (track, waveform, cues) and one counting waveform changes only, so
 //! the front end fetches and uploads peaks once per waveform. The control thread ticks it; the deck commands read
 //! it from Tauri's IPC threads. The library hub (services, loader, browser) stays on the control
 //! thread (it is not `Send`), which publishes what each deck shows ([`PublishedDeck`]) after every
@@ -82,12 +82,13 @@ pub(crate) struct DeckView {
     pub(crate) waveform: Option<Arc<WaveformData>>,
 }
 
-/// What a change is measured against: the track, the waveform's address, the hot cues.
+/// What a change is measured against: the track, the waveform's address, the cues.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct Seen {
     track: Option<i64>,
     waveform: usize,
     hotcues: Cues,
+    main_cue: Option<i64>,
 }
 
 #[derive(Debug, Default)]
@@ -236,16 +237,15 @@ fn observe(state: &mut DeckState, engine: &DjEngine, deck: usize) -> Option<Deck
 
 fn seen(state: &DeckState, engine: &DjEngine, deck: usize) -> Seen {
     let shown = state.published.get(deck);
+    let snapshot = engine.deck_snapshot(deck);
     Seen {
         track: shown.and_then(|d| d.track_id),
         // The address tells one waveform from the next; it is never dereferenced.
         waveform: shown
             .and_then(|d| d.waveform.as_ref())
             .map_or(0, |w| Arc::as_ptr(w) as usize),
-        hotcues: engine
-            .deck_snapshot(deck)
-            .map(|s| s.hotcues)
-            .unwrap_or_default(),
+        hotcues: snapshot.map(|s| s.hotcues).unwrap_or_default(),
+        main_cue: snapshot.and_then(|s| s.main_cue),
     }
 }
 
@@ -285,6 +285,37 @@ mod tests {
         assert_eq!(decks.read(0).map(|v| v.generation), Some(0));
     }
 
+    #[test]
+    fn a_main_cue_change_bumps_that_decks_generation_once() {
+        let engine = engine();
+        let decks = Decks::new(&engine);
+        engine.deck(0).set_main_cue(12_345);
+        assert_eq!(
+            decks.tick(&engine),
+            vec![DeckChanged {
+                deck: 0,
+                generation: 1
+            }]
+        );
+        assert!(decks.tick(&engine).is_empty(), "reported once");
+        engine.deck(0).set_main_cue(23_456);
+        assert_eq!(decks.tick(&engine)[0].generation, 2);
+        let mut hotcues = Cues::default();
+        hotcues[0] = Some(1);
+        let watched = Seen {
+            track: Some(1),
+            waveform: 0x10,
+            hotcues,
+            main_cue: Some(12_345),
+        };
+        let mut watch = watching(watched);
+        assert!(watch.advance(Seen {
+            main_cue: Some(23_456),
+            ..watched
+        }));
+        assert_eq!((watch.generation, watch.peaks_generation), (1, 0));
+    }
+
     fn seen_with(waveform: usize, cue: Option<i64>) -> Seen {
         let mut hotcues = Cues::default();
         hotcues[0] = cue;
@@ -292,6 +323,7 @@ mod tests {
             track: Some(1),
             waveform,
             hotcues,
+            main_cue: None,
         }
     }
 

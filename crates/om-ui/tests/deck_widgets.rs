@@ -59,14 +59,18 @@ fn transport_buttons_route_their_ids_and_mirror_engine_state() {
 }
 
 #[test]
-fn cue_stops_and_returns_to_start() {
+fn cue_presses_the_main_cue_parameter() {
     let rig = Rig::new(2);
-    rig.engine.deck(0).play();
     let panel = TransportPanel::new(binding(&rig, 0));
-    panel.press(TransportButton::Cue);
-    assert!(rig.recorder.saw("deck.0.play", 0.0));
-    assert!(rig.recorder.saw("deck.0.seek", 0.0));
-    assert!(!rig.engine.deck(0).is_playing());
+    assert_eq!(panel.press(TransportButton::Cue), 1.0);
+    assert_eq!(panel.press(TransportButton::Cue), 1.0);
+    assert_eq!(
+        rig.recorder.calls(),
+        vec![
+            ("deck.0.cue".to_owned(), 1.0),
+            ("deck.0.cue".to_owned(), 1.0)
+        ]
+    );
 }
 
 #[test]
@@ -396,15 +400,26 @@ fn bars_carry_numbers_that_thin_out_before_they_touch() {
 #[test]
 fn hot_cues_reach_the_overview_markers_and_no_loop_means_no_region() {
     let rig = Rig::new(2);
-    let deck = DeckWidget::new(binding(&rig, 0));
+    let mut deck = DeckWidget::new(binding(&rig, 0));
     rig.engine.set_grid(0, Some(Rig::grid(120.0)));
     let view = deck.zoom.view(800.0);
     assert!(deck.zoom.loop_region(&view).is_none());
     assert!(deck.overview.markers(400.0).cues.is_empty());
+    assert!(deck.overview.markers(400.0).main_cue.is_none());
+    assert!(deck.zoom.main_cue_x(&view).is_none());
     rig.engine.deck(0).set_hotcue(1, 5000);
     let markers = deck.overview.markers(400.0);
     assert_eq!(markers.cues.len(), 1);
     assert_eq!(markers.cues[0].1, om_ui::waveform::cue_colour(1));
+    assert!(deck.zoom.refresh());
+    rig.engine.deck(0).set_main_cue(2_000);
+    let markers = deck.overview.markers(400.0);
+    assert_eq!(
+        markers.main_cue.map(|(_, colour)| colour),
+        Some(om_ui::waveform::MAIN_CUE_COLOUR)
+    );
+    assert!(deck.zoom.main_cue_x(&view).is_some());
+    assert!(deck.zoom.refresh(), "a main cue change repaints the zoom");
 }
 
 #[test]
