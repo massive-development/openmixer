@@ -98,6 +98,7 @@ mod tests {
             stems: Default::default(),
             automix: Default::default(),
             record: Default::default(),
+            broadcast: Default::default(),
             sync: Default::default(),
         }
     }

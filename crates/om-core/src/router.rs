@@ -579,6 +579,8 @@ mod typed_tests {
             "automix",
             "record",
             "record.start",
+            "broadcast",
+            "broadcast.toggle",
         ] {
             assert_eq!(
                 router.register_target(prefix, plug.clone()),

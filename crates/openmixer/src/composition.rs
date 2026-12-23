@@ -13,6 +13,7 @@ use crate::app_targets::{
     AppPreferencesTargets, AppTargetsState, AudioDeviceControl, AudioSink, PluginSink,
 };
 use crate::automix_service::AutomixShared;
+use crate::broadcast_service::BroadcastService;
 use crate::control_timer::ControlTimer;
 use crate::engine_state::EngineStateReader;
 use crate::error::AppError;
@@ -148,6 +149,8 @@ pub struct AppComposition {
     pub automix_sink: Arc<dyn CommandSink>,
     /// Mix recording: the `record.*` target is registered with the router.
     pub record: Arc<RecordService>,
+    /// Live broadcast: the `broadcast.*` target is registered with the router.
+    pub broadcast: Arc<BroadcastService>,
     /// The sample bank the control thread pumps once it is attached.
     sample_slot: Arc<OnceLock<Arc<SampleBank>>>,
     /// Keeps the feedback thread running for as long as the MIDI service is attached.
@@ -189,6 +192,8 @@ impl AppComposition {
         let sample_slot = Arc::new(OnceLock::new());
         let record = RecordService::new(engine.recorder_handle(), &prefs.record);
         router.register_typed(Namespace::Record, record.clone());
+        let broadcast = BroadcastService::new(engine.broadcast_handle(), &prefs.broadcast);
+        router.register_typed(Namespace::Broadcast, broadcast.clone());
         let automix = AutomixShared::new();
         router.register_typed(Namespace::Automix, automix.control());
         // User input (any control, MIDI, string targets) reaches the controller through the
@@ -214,6 +219,7 @@ impl AppComposition {
             automix,
             automix_sink,
             record,
+            broadcast,
             sample_slot,
             engine,
             router,

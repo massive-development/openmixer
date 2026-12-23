@@ -10,7 +10,9 @@
 //! app overlays the controller's own snapshot (`om-automix`) before readers see it.
 
 use crate::param_id::{StemParam, HOTCUES_PER_DECK, SAMPLER_PADS, STEMS_PER_DECK};
-use crate::state_id::{ChannelState, DeckState, MixerState, PadState, RecordState, StateId};
+use crate::state_id::{
+    BroadcastState, ChannelState, DeckState, MixerState, PadState, RecordState, StateId,
+};
 
 /// One consistent-enough copy of the engine. See the module docs.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,6 +32,7 @@ pub struct EngineSnapshot {
     pub sampler: SamplerSnapshot,
     pub automix: AutomixSnapshot,
     pub record: RecordSnapshot,
+    pub broadcast: BroadcastSnapshot,
 }
 
 impl EngineSnapshot {
@@ -46,6 +49,7 @@ impl EngineSnapshot {
                 .map(|s| s.read(p)),
             StateId::Sampler { pad, p } => self.sampler.pads.get(*pad).map(|s| s.read(p)),
             StateId::Record(p) => Some(self.record.read(*p)),
+            StateId::Broadcast(p) => Some(self.broadcast.read(*p)),
         }
     }
 }
@@ -514,10 +518,74 @@ impl RecordSnapshot {
     }
 }
 
+/// The live broadcast as readers see it (filled by the engine from the broadcaster's atomics).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BroadcastSnapshot {
+    /// The server is taking the stream.
+    pub live: bool,
+    /// The server connection is still being set up.
+    pub connecting: bool,
+    /// The sender stopped itself with an error.
+    pub failed: bool,
+    pub elapsed_s: f64,
+    /// Ogg bytes accepted by the socket.
+    pub bytes: u64,
+    pub dropped_frames: u64,
+    pub bitrate_kbps: u32,
+}
+
+impl BroadcastSnapshot {
+    fn read(&self, p: BroadcastState) -> f64 {
+        match p {
+            BroadcastState::Live => flag(self.live),
+            BroadcastState::State => self.code(),
+            BroadcastState::Elapsed => self.elapsed_s,
+            BroadcastState::Bytes => self.bytes as f64,
+            BroadcastState::Dropped => self.dropped_frames as f64,
+        }
+    }
+
+    /// 0 off, 1 connecting, 2 live, 3 error.
+    fn code(&self) -> f64 {
+        match (self.failed, self.live, self.connecting) {
+            (true, _, _) => 3.0,
+            (_, true, _) => 2.0,
+            (_, _, true) => 1.0,
+            _ => 0.0,
+        }
+    }
+}
+
 fn flag(on: bool) -> f64 {
     if on {
         1.0
     } else {
         0.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn broadcast_reads_its_state_code_and_counters() {
+        let mut b = BroadcastSnapshot {
+            connecting: true,
+            elapsed_s: 2.5,
+            bytes: 9,
+            dropped_frames: 3,
+            ..BroadcastSnapshot::default()
+        };
+        assert_eq!(b.read(BroadcastState::State), 1.0);
+        assert_eq!(b.read(BroadcastState::Live), 0.0);
+        (b.connecting, b.live) = (false, true);
+        assert_eq!(b.read(BroadcastState::State), 2.0);
+        assert_eq!(b.read(BroadcastState::Live), 1.0);
+        (b.live, b.failed) = (false, true);
+        assert_eq!(b.read(BroadcastState::State), 3.0);
+        assert_eq!(b.read(BroadcastState::Elapsed), 2.5);
+        assert_eq!(b.read(BroadcastState::Bytes), 9.0);
+        assert_eq!(b.read(BroadcastState::Dropped), 3.0);
     }
 }

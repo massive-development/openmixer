@@ -48,6 +48,7 @@ crates/
 ├── om-core/       Typed control surface (ParamId, Command), engine snapshot, routing; no I/O
 ├── om-dsp/        Filters, EQ, meters and crossfader curves
 ├── om-engine/     Audio-thread engine: decks, mixer, FX, sync, loops, sampler, recorder, loudness
+├── om-broadcast/  Live broadcast: master tap, Ogg Opus, Icecast source client
 ├── om-audio/      Device layer over cpal, a headless mock device, the output router
 ├── om-stretch/    Rubber Band key-lock time-stretch (FFI)
 ├── om-analysis/   BPM, key, waveform, structure and vocal-activity analysis with a SQLite cache
@@ -69,7 +70,7 @@ tools/             Packaging, UI drive and benchmark scripts
 
 ## Status
 
-Pre-release. On Linux the audio engine, analysis, library, MIDI mapping, plugins and the Tauri window work and are tested headlessly. The Tauri window is the only window and covers the decks, mixer, FX strip, sync modes, library with cover art and DJ-library import (iTunes, Rekordbox, Traktor, VirtualDJ, Serato and Engine DJ), offline and live stems, sampler, Automix, recording, loudness meter and latency readout, media keys, system notifications and the settings pages. A live window on a real display and listening checks are still open, and nothing has yet been confirmed on real hardware or by ear. Built-in themes: Midnight (default), Daylight and Harbour.
+Pre-release. On Linux the audio engine, analysis, library, MIDI mapping, plugins and the Tauri window work and are tested headlessly. The Tauri window is the only window and covers the decks, mixer, FX strip, sync modes, library with cover art and DJ-library import (iTunes, Rekordbox, Traktor, VirtualDJ, Serato and Engine DJ), offline and live stems, sampler, Automix, recording, live broadcast to Icecast (not yet tried against a real server), loudness meter and latency readout, media keys, system notifications and the settings pages. A live window on a real display and listening checks are still open, and nothing has yet been confirmed on real hardware or by ear. Built-in themes: Midnight (default), Daylight and Harbour.
 
 What is planned is in [ROADMAP.md](ROADMAP.md). Work that is built but not yet verified is tracked in [Known gaps](https://github.com/massive-development/openmixer/issues/283), and [docs/testing/hardware-checklist.md](docs/testing/hardware-checklist.md) lists what to check on a real device. Current limits include desktop media controls advertising next, previous and seek buttons that the app ignores, plugin windows unverified on a display, and live stems running on CPU only with no GPU provider and without a listening check.
 

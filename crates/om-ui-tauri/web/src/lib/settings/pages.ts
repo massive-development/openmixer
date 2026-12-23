@@ -11,6 +11,7 @@ export const SETTINGS_PAGES: readonly SettingsPageChoice[] = [
   { id: 'sync', label: 'Sync' },
   { id: 'automix', label: 'Automix' },
   { id: 'recording', label: 'Recording' },
+  { id: 'broadcast', label: 'Broadcast' },
   { id: 'midi', label: 'MIDI' },
   { id: 'mapping', label: 'Mapping' },
   { id: 'plugins', label: 'Plugins' },

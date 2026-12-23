@@ -1,7 +1,8 @@
 use super::{
-    AutomixParam, ChannelParam, DeckParam, EqBand, FxParam, FxRack, FxRackParam, MixerParam,
-    ParamError, ParamId, RecordParam, SamplerParam, StemParam, SyncParam, HOTCUES_PER_DECK,
-    MAX_CHANNELS, MAX_DECKS, MAX_FX_UNIT, MAX_LOOP_BEATS, SAMPLER_PADS, STEMS_PER_DECK,
+    AutomixParam, BroadcastParam, ChannelParam, DeckParam, EqBand, FxParam, FxRack, FxRackParam,
+    MixerParam, ParamError, ParamId, RecordParam, SamplerParam, StemParam, SyncParam,
+    HOTCUES_PER_DECK, MAX_CHANNELS, MAX_DECKS, MAX_FX_UNIT, MAX_LOOP_BEATS, SAMPLER_PADS,
+    STEMS_PER_DECK,
 };
 use std::str::FromStr;
 
@@ -20,6 +21,7 @@ impl FromStr for ParamId {
             "sampler" => parse_sampler(id, rest),
             "automix" => parse_automix(id, rest),
             "record" => parse_record(id, rest),
+            "broadcast" => parse_broadcast(id, rest),
             _ => parse_ext(id, &parts),
         }
     }
@@ -317,6 +319,16 @@ fn parse_record(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {
         _ => return Err(unknown(id)),
     };
     Ok(ParamId::Record(p))
+}
+
+fn parse_broadcast(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {
+    let p = match rest {
+        ["start"] => BroadcastParam::Start,
+        ["stop"] => BroadcastParam::Stop,
+        ["toggle"] => BroadcastParam::Toggle,
+        _ => return Err(unknown(id)),
+    };
+    Ok(ParamId::Broadcast(p))
 }
 
 fn parse_automix(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {

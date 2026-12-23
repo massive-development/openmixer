@@ -6,6 +6,7 @@
 //! the next save. No UI or subsystem knowledge here: `PreferencesApplier` pushes values into
 //! subsystems.
 
+use om_broadcast::{BroadcastConfig, DEFAULT_BITRATE_KBPS, MAX_BITRATE_KBPS, MIN_BITRATE_KBPS};
 use om_engine::{SyncMode, SyncSettings};
 use serde_json::{Map, Value};
 use std::ffi::OsStr;
@@ -21,8 +22,9 @@ use thiserror::Error;
 /// reads with the defaults (live stems on) and is written back as the current version on the next
 /// save. The `plugins` section gained `clapScan` and `clapWarningAccepted` without a bump: the
 /// section is old and both keys are optional. `density` and the `sync` section came without a bump
-/// too: a file without them reads with the defaults, and an older build ignores them.
-pub const PREFERENCES_VERSION: i64 = 5;
+/// too: a file without them reads with the defaults, and an older build ignores them. 6 adds
+/// `broadcast` (live broadcast).
+pub const PREFERENCES_VERSION: i64 = 6;
 
 /// Compute devices the live stems setting accepts, as stored. `gpu` stands for the platform's GPU
 /// provider; the app maps each name to its device and falls back to CPU when it is not built in.
@@ -115,6 +117,81 @@ impl Default for RecordPrefs {
             stop_on_low_disk: true,
         }
     }
+}
+
+/// Live broadcast settings: the Icecast server and what the stream says about itself. `Debug`
+/// redacts the password; the preferences file holds it in plain text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BroadcastPrefs {
+    /// `http://host[:port]` or `https://host[:port]`; empty = not set up.
+    pub server: String,
+    /// Mount point, starting with `/`.
+    pub mount: String,
+    /// Empty = the server's default source user.
+    pub username: String,
+    pub password: String,
+    /// Stream name listeners see.
+    pub name: String,
+    pub description: String,
+    pub genre: String,
+    pub bitrate_kbps: u32,
+}
+
+pub const DEFAULT_BROADCAST_MOUNT: &str = "/openmixer";
+pub const DEFAULT_BROADCAST_NAME: &str = "OpenMixer DJ";
+
+impl Default for BroadcastPrefs {
+    fn default() -> Self {
+        Self {
+            server: String::new(),
+            mount: DEFAULT_BROADCAST_MOUNT.to_owned(),
+            username: String::new(),
+            password: String::new(),
+            name: DEFAULT_BROADCAST_NAME.to_owned(),
+            description: String::new(),
+            genre: String::new(),
+            bitrate_kbps: DEFAULT_BITRATE_KBPS,
+        }
+    }
+}
+
+impl std::fmt::Debug for BroadcastPrefs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Built through the crate's config so the two redact the same way.
+        let mut shown = self.config();
+        shown.password = shown.password.map(|_| String::new());
+        f.debug_tuple("BroadcastPrefs").field(&shown).finish()
+    }
+}
+
+impl BroadcastPrefs {
+    /// The broadcaster's settings. Empty user name and password are left out.
+    pub fn config(&self) -> BroadcastConfig {
+        let set = |s: &str| (!s.is_empty()).then(|| s.to_owned());
+        let mut c = BroadcastConfig::new(self.server.clone(), self.mount.clone());
+        c.username = set(&self.username);
+        c.password = set(&self.password);
+        c.name = self.name.clone();
+        c.description = self.description.clone();
+        c.genre = self.genre.clone();
+        c.bitrate_kbps = self.bitrate_kbps;
+        c
+    }
+
+    /// Why a broadcast cannot start with these settings; `None` when it can try.
+    pub fn problem(&self) -> Option<String> {
+        if self.server.is_empty() {
+            return Some("enter a server address".to_owned());
+        }
+        self.config().validate().err().map(|e| e.to_string())
+    }
+}
+
+/// Checks one edited field against the broadcaster's rules; the other fields are known good.
+pub fn check_broadcast_field(edit: impl FnOnce(&mut BroadcastConfig)) -> Result<(), String> {
+    let mut probe = BroadcastConfig::new("http://localhost:8000", DEFAULT_BROADCAST_MOUNT);
+    edit(&mut probe);
+    probe.validate().map_err(|e| e.to_string())
 }
 
 /// A format string if it is one of [`RECORD_FORMATS`], else `None`.
@@ -289,6 +366,7 @@ pub struct Preferences {
     pub record: RecordPrefs,
     /// Sync mode and what keeps sync on. A file without the section reads beat lock, all kept.
     pub sync: SyncSettings,
+    pub broadcast: BroadcastPrefs,
 }
 
 impl Default for Preferences {
@@ -305,6 +383,7 @@ impl Default for Preferences {
             automix: AutomixPrefs::default(),
             record: RecordPrefs::default(),
             sync: SyncSettings::default(),
+            broadcast: BroadcastPrefs::default(),
         }
     }
 }
@@ -455,6 +534,10 @@ impl Preferences {
         record.insert("stopOnLowDisk".into(), self.record.stop_on_low_disk.into());
         root.insert("record".into(), Value::Object(record));
         root.insert("sync".into(), Value::Object(write_sync(&self.sync)));
+        root.insert(
+            "broadcast".into(),
+            Value::Object(write_broadcast(&self.broadcast)),
+        );
         Value::Object(root).to_string()
     }
 
@@ -495,6 +578,7 @@ impl Preferences {
         read_automix(section(root, "automix"), &mut p.automix);
         read_record(section(root, "record"), &mut p.record);
         read_sync(section(root, "sync"), &mut p.sync);
+        read_broadcast(section(root, "broadcast"), &mut p.broadcast);
         Ok(p)
     }
 
@@ -525,9 +609,57 @@ impl Preferences {
         let mut tmp = path.as_os_str().to_owned();
         tmp.push(".tmp");
         let tmp = PathBuf::from(tmp);
-        fs::write(&tmp, self.to_json())?;
+        write_private(&tmp, &self.to_json())?;
         fs::rename(&tmp, path)?;
         Ok(())
+    }
+}
+
+/// Writes a file only the user can read: the preferences can hold a broadcast password.
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
+    // A leftover file keeps its old mode, so set it again before writing the text.
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    std::io::Write::write_all(&mut file, text.as_bytes())
+}
+
+fn write_broadcast(b: &BroadcastPrefs) -> Map<String, Value> {
+    let mut s = Map::new();
+    s.insert("server".into(), b.server.clone().into());
+    s.insert("mount".into(), b.mount.clone().into());
+    s.insert("username".into(), b.username.clone().into());
+    s.insert("password".into(), b.password.clone().into());
+    s.insert("name".into(), b.name.clone().into());
+    s.insert("description".into(), b.description.clone().into());
+    s.insert("genre".into(), b.genre.clone().into());
+    s.insert("bitrateKbps".into(), b.bitrate_kbps.into());
+    s
+}
+
+/// Each field that the broadcaster would refuse falls back to its default on its own; the bitrate
+/// is clamped to the supported range.
+fn read_broadcast(s: &Map<String, Value>, b: &mut BroadcastPrefs) {
+    let text = |key: &str, fallback: &str, edit: fn(&mut BroadcastConfig, String)| {
+        s.get(key)
+            .and_then(Value::as_str)
+            .filter(|v| check_broadcast_field(|c| edit(c, (*v).to_owned())).is_ok())
+            .unwrap_or(fallback)
+            .to_owned()
+    };
+    b.server = text("server", "", |c, v| c.server = v);
+    b.mount = text("mount", DEFAULT_BROADCAST_MOUNT, |c, v| c.mount = v);
+    b.username = text("username", "", |c, v| c.username = Some(v));
+    b.password = text("password", "", |c, v| c.password = Some(v));
+    b.name = text("name", DEFAULT_BROADCAST_NAME, |c, v| c.name = v);
+    b.description = text("description", "", |c, v| c.description = v);
+    b.genre = text("genre", "", |c, v| c.genre = v);
+    if let Some(kbps) = s.get("bitrateKbps").and_then(Value::as_u64) {
+        b.bitrate_kbps = kbps.clamp(MIN_BITRATE_KBPS.into(), MAX_BITRATE_KBPS.into()) as u32;
     }
 }
 
@@ -737,6 +869,16 @@ mod tests {
                     on_load: false,
                 },
             },
+            broadcast: BroadcastPrefs {
+                server: "https://radio.example:8443".into(),
+                mount: "/live".into(),
+                username: "dj".into(),
+                password: "hunter2".into(),
+                name: "My set".into(),
+                description: "d".into(),
+                genre: "house".into(),
+                bitrate_kbps: 192,
+            },
         }
     }
 
@@ -774,6 +916,64 @@ mod tests {
             (p.record.format.as_str(), p.record.folder.as_str()),
             ("pcm16", "/ok")
         );
+    }
+
+    #[test]
+    fn broadcast_section_is_additive_and_hostile_values_fall_back() {
+        let p = Preferences::from_json(r#"{"version":5}"#).unwrap();
+        assert_eq!(p.broadcast, BroadcastPrefs::default());
+        assert_eq!(p.broadcast.mount, "/openmixer");
+        assert_eq!(p.broadcast.name, "OpenMixer DJ");
+        assert_eq!(p.broadcast.bitrate_kbps, 128);
+        let p = Preferences::from_json(
+            r#"{"version":6,"broadcast":{"server":"ftp://x","mount":"live","username":"a:b",
+                "password":"p\r\nq","name":7,"genre":"g","bitrateKbps":100000}}"#,
+        )
+        .unwrap();
+        let expected = BroadcastPrefs {
+            genre: "g".into(),
+            bitrate_kbps: MAX_BITRATE_KBPS,
+            ..BroadcastPrefs::default()
+        };
+        assert_eq!(p.broadcast, expected);
+        let low = Preferences::from_json(r#"{"version":6,"broadcast":{"bitrateKbps":1}}"#).unwrap();
+        assert_eq!(low.broadcast.bitrate_kbps, MIN_BITRATE_KBPS);
+        // A password in the URL is not kept.
+        let p = Preferences::from_json(
+            r#"{"version":6,"broadcast":{"server":"http://u:pw@host:8000"}}"#,
+        )
+        .unwrap();
+        assert_eq!(p.broadcast.server, "");
+    }
+
+    #[test]
+    fn broadcast_debug_never_shows_the_password_and_problem_explains_why_not() {
+        let mut b = BroadcastPrefs {
+            password: "hunter2".into(),
+            ..BroadcastPrefs::default()
+        };
+        assert!(!format!("{b:?}").contains("hunter2"));
+        let p = Preferences {
+            broadcast: b.clone(),
+            ..Preferences::default()
+        };
+        assert!(!format!("{p:?}").contains("hunter2"));
+        assert!(b.problem().is_some(), "no server yet");
+        b.server = "http://localhost:8000".into();
+        assert_eq!(b.problem(), None);
+        b.mount = "nope".into();
+        assert!(b.problem().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_saved_file_is_private_to_the_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch();
+        let path = dir.path().join("p.json");
+        Preferences::default().save(&path).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]
@@ -850,7 +1050,10 @@ mod tests {
             ("auto", "auto")
         );
         let root: Value = serde_json::from_str(&p.to_json()).unwrap();
-        assert_eq!(root["version"], 5, "written back as the current version");
+        assert_eq!(
+            root["version"], PREFERENCES_VERSION,
+            "written back as the current version"
+        );
         assert_eq!(root["stems"]["live"], true);
     }
 
@@ -998,7 +1201,7 @@ mod tests {
             "[]",
             "{}",
             r#"{"version":0}"#,
-            r#"{"version":6}"#,
+            r#"{"version":7}"#,
             r#"{"version":"1"}"#,
         ] {
             assert!(Preferences::from_json(bad).is_err(), "{bad}");

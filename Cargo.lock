@@ -3413,6 +3413,7 @@ dependencies = [
  "bytemuck",
  "divan",
  "ebur128",
+ "om-broadcast",
  "om-core",
  "om-dsp",
  "om-stretch",
@@ -3522,6 +3523,7 @@ version = "0.1.0-alpha.2"
 dependencies = [
  "dirs 5.0.1",
  "om-analysis",
+ "om-broadcast",
  "om-core",
  "om-dsp",
  "om-engine",
@@ -3573,8 +3575,6 @@ dependencies = [
 name = "om-video"
 version = "0.1.0-alpha.2"
 dependencies = [
- "om-core",
- "om-testing",
  "png",
  "tempfile",
  "thiserror 2.0.21",
@@ -3597,6 +3597,7 @@ dependencies = [
  "om-analysis",
  "om-audio",
  "om-automix",
+ "om-broadcast",
  "om-core",
  "om-engine",
  "om-library",

@@ -23,6 +23,11 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 - `deck.<d>.rate` is the user's tempo fader; `DeckSnapshot::effective_rate` is what the deck plays at (fader × temporary sync correction). Read-only `deck.<d>.sync.state` is 0 off, 1 armed, 2 tempo-matched, 3 locked; a playing sync-enabled leader is 3 (locked to its own beat). `EngineSnapshot` and the snapshot packet carry the same state.
 - A MIDI change of `sync.mode` or `sync.keep.*` lasts for the session; only the Sync settings page stores it.
 
+## Broadcast ids
+
+- `broadcast.start | stop | toggle`: a value of 0.5 or more triggers. `broadcast` is a reserved namespace; the target is `openmixer::broadcast_service::BroadcastService`.
+- Read-only `broadcast.live | state | elapsed | bytes | dropped`; `state` is 0 off, 1 connecting, 2 live, 3 error. See [broadcasting](../features/broadcasting.md).
+
 ## Plugin control targets
 
 - A plugin registers its target with the router (`register_target`, a string prefix). The router holds its reentrant gate across every target call, and registration and unregistration wait on the same gate. So a slow or blocking `set_parameter` stalls MIDI and UI dispatch for everything else. Do not block, wait on I/O or take a long lock in `set_parameter`; hand the work to a thread or queue and return `true` at once.

@@ -18,8 +18,8 @@ allow = [
     "Zlib",
     "MPL-2.0",
     "Unicode-3.0",
-    # CDLA-Permissive-2.0: the webpki-roots root bundle that ureq's rustls TLS uses for HTTPS model
-    # downloads (om-stems). A data licence, permissive, and compatible with AGPL-3.0 distribution.
+    # CDLA-Permissive-2.0: the webpki-roots root bundle used by rustls: ureq's HTTPS model downloads
+    # (om-stems) and the HTTPS broadcast connection (om-broadcast). A data licence, permissive, and compatible with AGPL-3.0 distribution.
     "CDLA-Permissive-2.0",
     # GPL-3.0 family: AGPL-3.0-compatible. Kept so a GPL-3.0 dependency needs no policy edit; none is confirmed to need it.
     "GPL-3.0-only",

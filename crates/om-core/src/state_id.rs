@@ -11,6 +11,7 @@
 //! mixer.crossfader | mixer.master | mixer.master.level
 //! stem.<d>.<s>.volume | mute | filter     s: 0..3 (drums, bass, vocals, other)
 //! record.recording | elapsed | dropped | peak.l | peak.r     elapsed in seconds
+//! broadcast.live | state | elapsed | bytes | dropped    state: 0 off, 1 connecting, 2 live, 3 error
 //! sampler.pad<n>.loaded | playing | volume | pitch | mode     mode reads 0 one-shot, 1 gate, 2 loop
 //! ```
 //! `<d>` and `<c>` are digits only; whether they name a real deck or channel is decided by the
@@ -40,6 +41,8 @@ pub enum StateId {
     },
     /// Mix recording state, `record.*`.
     Record(RecordState),
+    /// Live broadcast state, `broadcast.*`.
+    Broadcast(BroadcastState),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +55,20 @@ pub enum RecordState {
     Dropped,
     PeakLeft,
     PeakRight,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BroadcastState {
+    /// 1 while the server is taking the stream.
+    Live,
+    /// 0 off, 1 connecting, 2 live, 3 stopped with an error.
+    State,
+    /// Seconds on air.
+    Elapsed,
+    /// Bytes sent to the server.
+    Bytes,
+    /// Frames the broadcast ring dropped.
+    Dropped,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +163,14 @@ impl FromStr for StateId {
                 "dropped" => Some(Self::Record(RecordState::Dropped)),
                 _ => None,
             },
+            ["broadcast", p] => match *p {
+                "live" => Some(Self::Broadcast(BroadcastState::Live)),
+                "state" => Some(Self::Broadcast(BroadcastState::State)),
+                "elapsed" => Some(Self::Broadcast(BroadcastState::Elapsed)),
+                "bytes" => Some(Self::Broadcast(BroadcastState::Bytes)),
+                "dropped" => Some(Self::Broadcast(BroadcastState::Dropped)),
+                _ => None,
+            },
             ["record", "peak", side] => match *side {
                 "l" => Some(Self::Record(RecordState::PeakLeft)),
                 "r" => Some(Self::Record(RecordState::PeakRight)),
@@ -208,6 +233,19 @@ fn mixer_state(rest: &[&str]) -> Option<MixerState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_every_broadcast_id() {
+        for (id, p) in [
+            ("broadcast.live", BroadcastState::Live),
+            ("broadcast.state", BroadcastState::State),
+            ("broadcast.elapsed", BroadcastState::Elapsed),
+            ("broadcast.bytes", BroadcastState::Bytes),
+            ("broadcast.dropped", BroadcastState::Dropped),
+        ] {
+            assert_eq!(id.parse::<StateId>(), Ok(StateId::Broadcast(p)), "{id}");
+        }
+    }
 
     #[test]
     fn parses_every_read_id() {
@@ -311,6 +349,9 @@ mod tests {
             "record.peak",
             "record.peak.x",
             "record.recording.x",
+            "broadcast",
+            "broadcast.bogus",
+            "broadcast.live.x",
         ] {
             assert!(id.parse::<StateId>().is_err(), "{id}");
         }

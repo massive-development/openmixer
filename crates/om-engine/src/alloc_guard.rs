@@ -798,6 +798,61 @@ fn dj_engine_process_does_not_allocate_while_recording() {
     assert!(summary.frames > 0);
 }
 
+/// Broadcasting on: the engine pushes the master into the broadcast ring without allocating, and the
+/// snapshot shows the live stream. The server is a loopback listener that accepts and drains.
+#[test]
+fn dj_engine_process_does_not_allocate_while_broadcasting() {
+    use crate::callback::AudioCallback;
+    use crate::dj_engine::DjEngine;
+    use om_broadcast::{BroadcastConfig, BroadcastState};
+    use std::io::{Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut buf = [0_u8; 4096];
+        let mut request = Vec::new();
+        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = socket.read(&mut buf).unwrap();
+            assert!(n > 0, "request ended early");
+            request.extend_from_slice(&buf[..n]);
+        }
+        socket.write_all(b"HTTP/1.0 200 OK\r\n\r\n").unwrap();
+        while socket.read(&mut buf).is_ok_and(|n| n > 0) {}
+    });
+
+    let (engine, mut audio) = DjEngine::new(2);
+    audio.prepare(48_000.0, BLOCK);
+    let mut pump = [[0.0_f32; BLOCK]; 2];
+    let mut run = |audio: &mut crate::DjEngineAudio| {
+        for _ in 0..50 {
+            let [a, b] = &mut pump;
+            let mut outs: [&mut [f32]; 2] = [a, b];
+            assert_no_alloc(|| audio.process(&[], &mut outs));
+        }
+    };
+    run(&mut audio);
+    assert!(!engine.snapshot().broadcast.live);
+
+    engine
+        .broadcast()
+        .start(&BroadcastConfig::new(url, "/m"))
+        .expect("broadcast starts");
+    assert!(
+        wait_until(std::time::Duration::from_secs(10), DEFAULT_POLL, || {
+            engine.broadcast().state() == BroadcastState::Streaming
+        }),
+        "never went live: {:?}",
+        engine.broadcast().error_message()
+    );
+    run(&mut audio);
+    assert!(engine.snapshot().broadcast.live);
+    assert_eq!(engine.broadcast().stop().error, None);
+    assert!(!engine.snapshot().broadcast.live);
+    server.join().unwrap();
+}
+
 #[test]
 fn rubato_varispeed_with_changing_rates_and_a_loop_wrap_does_not_allocate() {
     use crate::quantizer::Loop;

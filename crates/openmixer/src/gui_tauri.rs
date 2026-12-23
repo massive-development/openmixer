@@ -481,6 +481,7 @@ fn header_host(
         Arc::clone(router),
         Arc::clone(&composition.automix),
         Arc::clone(&composition.record),
+        Arc::clone(&composition.broadcast),
         output.clone(),
     )
 }

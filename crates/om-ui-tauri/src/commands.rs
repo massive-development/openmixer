@@ -15,7 +15,8 @@ use crate::instruments::{Instruments, SamplerDto, StemAction, StemsDto};
 use crate::library::LibraryQueue;
 use crate::settings::{
     with_host, AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage,
-    AutomixChange, AutomixPage, RecordChange, RecordPage, SyncChange, SyncPage,
+    AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, RecordChange, RecordPage,
+    SyncChange, SyncPage,
 };
 use crate::stream::{PacketSink, StreamConfig};
 use crate::stream_slot::StreamSlot;
@@ -470,6 +471,18 @@ pub fn record_settings() -> Result<RecordPage, String> {
 #[tauri::command]
 pub fn record_change(change: RecordChange) -> Result<RecordPage, String> {
     with_host(|host| host.change_record(change))?
+}
+
+/// The Broadcast settings page as it stands.
+#[tauri::command]
+pub fn broadcast_settings() -> Result<BroadcastPage, String> {
+    with_host(|host| host.broadcast())
+}
+
+/// One edit of the Broadcast page: stored, pushed to the broadcaster and saved.
+#[tauri::command]
+pub fn broadcast_change(change: BroadcastChange) -> Result<BroadcastPage, String> {
+    with_host(|host| host.change_broadcast(change))?
 }
 
 /// The Sync settings page as it stands.

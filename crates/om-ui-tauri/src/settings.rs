@@ -207,6 +207,54 @@ pub enum RecordChange {
     StopOnLowDisk(bool),
 }
 
+/// The Broadcast page. The stored password is write-only: it never goes back to the front end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BroadcastPage {
+    pub server: String,
+    pub mount: String,
+    pub username: String,
+    pub has_password: bool,
+    pub name: String,
+    pub description: String,
+    pub genre: String,
+    pub bitrate_kbps: u32,
+    pub bitrates: Vec<u32>,
+    /// Why a broadcast cannot start with these settings; empty when it can try.
+    pub problem: String,
+}
+
+/// One edit of the Broadcast page. `Debug` redacts the password.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "field", content = "value", rename_all = "camelCase")]
+pub enum BroadcastChange {
+    Server(String),
+    Mount(String),
+    Username(String),
+    /// Empty clears the stored password.
+    Password(String),
+    Name(String),
+    Description(String),
+    Genre(String),
+    BitrateKbps(u32),
+}
+
+impl std::fmt::Debug for BroadcastChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (field, value) = match self {
+            Self::Server(_) => ("Server", "<url>"),
+            Self::Password(_) => ("Password", "<redacted>"),
+            Self::Mount(v) => ("Mount", v.as_str()),
+            Self::Username(v) => ("Username", v.as_str()),
+            Self::Name(v) => ("Name", v.as_str()),
+            Self::Description(v) => ("Description", v.as_str()),
+            Self::Genre(v) => ("Genre", v.as_str()),
+            Self::BitrateKbps(v) => return write!(f, "BitrateKbps({v})"),
+        };
+        write!(f, "{field}({value:?})")
+    }
+}
+
 /// The stored scan preferences of the Library page.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -290,6 +338,10 @@ pub trait SettingsHost {
     fn record(&self) -> RecordPage;
     /// Applies one edit (saved, and pushed to the recorder for the next recording).
     fn change_record(&self, change: RecordChange) -> Result<RecordPage, String>;
+    /// The Broadcast page as it stands.
+    fn broadcast(&self) -> BroadcastPage;
+    /// Applies one edit (saved, and pushed to the broadcaster for the next broadcast).
+    fn change_broadcast(&self, change: BroadcastChange) -> Result<BroadcastPage, String>;
     /// The library's scan preferences as they stand.
     fn library_prefs(&self) -> LibraryPrefsPage;
     /// Applies one edit (saved, clamped to what the page allows); the preferences afterwards.
@@ -363,6 +415,17 @@ mod tests {
         let c: AutomixChange =
             serde_json::from_str(r#"{"field":"queue","value":{"kind":"search"}}"#).unwrap();
         assert!(matches!(c, AutomixChange::Queue(q) if q.playlist == 0));
+    }
+
+    #[test]
+    fn a_broadcast_change_reads_its_field_and_hides_the_password_in_debug() {
+        let c: BroadcastChange =
+            serde_json::from_str(r#"{"field":"bitrateKbps","value":192}"#).unwrap();
+        assert_eq!(c, BroadcastChange::BitrateKbps(192));
+        let c: BroadcastChange =
+            serde_json::from_str(r#"{"field":"password","value":"hunter2"}"#).unwrap();
+        assert!(!format!("{c:?}").contains("hunter2"));
+        assert!(serde_json::from_str::<BroadcastChange>(r#"{"field":"bogus","value":1}"#).is_err());
     }
 
     #[test]

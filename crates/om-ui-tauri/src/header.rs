@@ -1,5 +1,6 @@
-//! The top bar's Automix strip, latency readout, loudness meter and Record button: what they show
-//! and what a press does. The view-models are om-ui's `AutomixBar`, `RecordBar` and `LoudnessView`
+//! The top bar's Automix strip, latency readout, loudness meter, Record and On air buttons: what
+//! they show and what a press does. The view-models are om-ui's `AutomixBar`, `RecordBar`,
+//! `BroadcastBar` and `LoudnessView`
 //! (the labels and the rules for which button is offered, tested there); this module turns them into what the front end draws, and carries
 //! the presses back to the app through a [`HeaderHost`]. The host is built by the binary, which
 //! owns the automix service, the recorder and the preferences; its methods are called from Tauri's
@@ -7,9 +8,10 @@
 
 use crate::commands::ShellState;
 use crate::settings::{with_host, AutomixChange};
-use om_core::{AutomixSnapshot, RecordSnapshot};
+use om_core::{AutomixSnapshot, BroadcastSnapshot, RecordSnapshot};
 use om_engine::{DjEngine, LoudnessReading};
 use om_ui::automix_bar::AutomixBar;
+use om_ui::broadcast_bar::BroadcastBar;
 use om_ui::labels::latency_text;
 use om_ui::library::hub::{SharedHub, SidebarLine};
 use om_ui::preferences::AutomixPrefs;
@@ -54,6 +56,10 @@ pub trait HeaderHost: Send + Sync {
     fn press_automix(&self, action: AutomixAction);
     /// The Record button and the `r` key: `record.toggle`.
     fn toggle_record(&self);
+    /// The broadcaster's snapshot and the last failure (empty when none).
+    fn broadcast(&self) -> (BroadcastSnapshot, String);
+    /// The On air button: `broadcast.toggle`.
+    fn toggle_broadcast(&self);
     /// Latency and load of the open device; a zero sample rate when none is open.
     fn audio(&self) -> AudioStats;
     /// The master's loudness meter.
@@ -107,6 +113,24 @@ pub struct RecordBarDto {
     pub error: String,
 }
 
+/// The On air button as the front end draws it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BroadcastBarDto {
+    pub live: bool,
+    pub connecting: bool,
+    pub failed: bool,
+    /// `Go live`, `Connecting`, `Live 01:15` or `Failed`.
+    pub label: String,
+    pub elapsed_ms: u64,
+    pub bytes_sent: u64,
+    pub dropped_frames: u64,
+    pub bitrate_kbps: u32,
+    /// `12.3 MB` sent, `128 kbit/s`, `2 frames dropped`: for the tooltip.
+    pub detail: String,
+    pub error: String,
+}
+
 /// The latency readout as the front end draws it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -143,6 +167,7 @@ pub struct LoudnessDto {
 pub struct HeaderState {
     pub automix: AutomixBarDto,
     pub record: RecordBarDto,
+    pub broadcast: BroadcastBarDto,
     pub audio: AudioBarDto,
     pub loudness: LoudnessDto,
 }
@@ -193,6 +218,28 @@ pub fn record_dto(snapshot: &RecordSnapshot, error: &str) -> RecordBarDto {
     }
 }
 
+/// The On air button for `snapshot`.
+pub fn broadcast_dto(snapshot: &BroadcastSnapshot, error: &str) -> BroadcastBarDto {
+    let bar = BroadcastBar::new(snapshot, error);
+    let detail: Vec<&str> = [&bar.sent, &bar.bitrate, &bar.warning]
+        .into_iter()
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .collect();
+    BroadcastBarDto {
+        live: bar.live,
+        connecting: bar.connecting,
+        failed: bar.failed,
+        detail: detail.join(", "),
+        label: bar.label,
+        elapsed_ms: (snapshot.elapsed_s.max(0.0) * 1000.0) as u64,
+        bytes_sent: snapshot.bytes,
+        dropped_frames: snapshot.dropped_frames,
+        bitrate_kbps: snapshot.bitrate_kbps,
+        error: bar.error,
+    }
+}
+
 /// The latency readout for `stats`.
 pub fn audio_dto(stats: &AudioStats) -> AudioBarDto {
     let open = stats.sample_rate > 0.0;
@@ -226,9 +273,11 @@ pub fn loudness_dto(reading: &LoudnessReading) -> LoudnessDto {
 /// The header as `host` has it now, with the stored Automix settings.
 pub fn state(host: &dyn HeaderHost, prefs: &AutomixPrefs) -> HeaderState {
     let (record, error) = host.record();
+    let (broadcast, broadcast_error) = host.broadcast();
     HeaderState {
         automix: automix_dto(&host.automix(), prefs),
         record: record_dto(&record, &error),
+        broadcast: broadcast_dto(&broadcast, &broadcast_error),
         audio: audio_dto(&host.audio()),
         loudness: loudness_dto(&host.loudness()),
     }
@@ -347,6 +396,13 @@ pub fn record_toggle(slot: State<'_, HeaderSlot>) -> Result<(), String> {
     Ok(())
 }
 
+/// The On air button.
+#[tauri::command]
+pub fn broadcast_toggle(slot: State<'_, HeaderSlot>) -> Result<(), String> {
+    slot.host()?.toggle_broadcast();
+    Ok(())
+}
+
 /// The loudness panel's Reset button.
 #[tauri::command]
 pub fn loudness_reset(slot: State<'_, HeaderSlot>) -> Result<(), String> {
@@ -451,6 +507,30 @@ mod tests {
         assert_eq!(failed.error, "disk full");
     }
 
+    #[test]
+    fn the_on_air_button_carries_the_counters_and_tooltip_parts() {
+        let live = broadcast_dto(
+            &BroadcastSnapshot {
+                live: true,
+                elapsed_s: 2.5,
+                bytes: 40_000,
+                bitrate_kbps: 128,
+                ..Default::default()
+            },
+            "",
+        );
+        assert_eq!((live.label.as_str(), live.elapsed_ms), ("Live 00:02", 2500));
+        assert_eq!(live.detail, "0.0 MB, 128 kbit/s");
+        let failed = broadcast_dto(
+            &BroadcastSnapshot {
+                failed: true,
+                ..Default::default()
+            },
+            "TLS: bad certificate",
+        );
+        assert!(failed.failed && failed.error.starts_with("TLS"));
+    }
+
     fn line(kind: SidebarKind, depth: usize, label: &str, id: i64) -> SidebarLine {
         SidebarLine {
             depth,
@@ -550,6 +630,7 @@ mod tests {
         let json = serde_json::to_string(&HeaderState {
             automix: automix_dto(&running(), &AutomixPrefs::default()),
             record: record_dto(&RecordSnapshot::default(), ""),
+            broadcast: broadcast_dto(&BroadcastSnapshot::default(), ""),
             audio: audio_dto(&AudioStats::default()),
             loudness: loudness_dto(&LoudnessReading::SILENT),
         })
@@ -562,6 +643,9 @@ mod tests {
             "\"canSkip\"",
             "\"peakLeft\"",
             "\"droppedFrames\"",
+            "\"elapsedMs\"",
+            "\"bytesSent\"",
+            "\"bitrateKbps\"",
         ] {
             assert!(json.contains(key), "{key}: {json}");
         }

@@ -377,6 +377,23 @@ export interface RecordBarState {
   error: string;
 }
 
+/** The On air button. */
+export interface BroadcastBarState {
+  live: boolean;
+  connecting: boolean;
+  failed: boolean;
+  /** `Go live`, `Connecting`, `Live 01:15` or `Failed`. */
+  label: string;
+  elapsedMs: number;
+  bytesSent: number;
+  droppedFrames: number;
+  bitrateKbps: number;
+  /** Data sent, bitrate and dropped frames, for the tooltip. */
+  detail: string;
+  /** Why the last start or broadcast failed; empty when nothing did. */
+  error: string;
+}
+
 /** The latency readout. */
 export interface AudioBarState {
   /** `13 ms  0 dropouts`, or `No audio`. */
@@ -406,6 +423,7 @@ export interface LoudnessState {
 export interface HeaderState {
   automix: AutomixBarState;
   record: RecordBarState;
+  broadcast: BroadcastBarState;
   audio: AudioBarState;
   loudness: LoudnessState;
 }
@@ -426,6 +444,9 @@ export const automixPress = (action: AutomixAction): Promise<void> => invoke<voi
 
 /** Starts or stops the mix recording. */
 export const recordToggle = (): Promise<void> => invoke<void>('record_toggle');
+
+/** Goes on or off air. */
+export const broadcastToggle = (): Promise<void> => invoke<void>('broadcast_toggle');
 
 /** Starts the integrated loudness, the range and the true peak again. */
 export const loudnessReset = (): Promise<void> => invoke<void>('loudness_reset');
@@ -732,6 +753,31 @@ export const recordSettings = (): Promise<RecordPage> => invoke<RecordPage>('rec
 
 /** Applies one edit (stored, pushed to the recorder, saved); the page as it stands, or why it was refused. */
 export const recordChange = (change: RecordChange): Promise<RecordPage> => invoke<RecordPage>('record_change', { change });
+
+/** The Broadcast settings page. The stored password is never sent to the front end. */
+export interface BroadcastPage {
+  server: string;
+  mount: string;
+  username: string;
+  hasPassword: boolean;
+  name: string;
+  description: string;
+  genre: string;
+  bitrateKbps: number;
+  bitrates: number[];
+  /** Why a broadcast cannot start; empty when it can try. */
+  problem: string;
+}
+
+/** One edit of the Broadcast page; an empty password clears the stored one. */
+export type BroadcastChange =
+  | { field: 'server' | 'mount' | 'username' | 'password' | 'name' | 'description' | 'genre'; value: string }
+  | { field: 'bitrateKbps'; value: number };
+
+export const broadcastSettings = (): Promise<BroadcastPage> => invoke<BroadcastPage>('broadcast_settings');
+
+/** Applies one edit (stored, pushed to the broadcaster, saved); the page, or why it was refused. */
+export const broadcastChange = (change: BroadcastChange): Promise<BroadcastPage> => invoke<BroadcastPage>('broadcast_change', { change });
 
 /** The Sync settings page; every label comes from Rust. */
 export interface SyncPage {

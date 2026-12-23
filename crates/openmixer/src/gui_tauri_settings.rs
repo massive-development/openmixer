@@ -11,20 +11,22 @@ use om_ui::preferences::{
 };
 use om_ui::settings::{
     length_label, stats_text, sync_mode_label, sync_mode_note, AppearanceSettingsPage,
-    AudioSettingsModel, AudioSettingsPage, AutomixSettingsPage, KeepEvent, LibrarySettingsPage,
-    QueueChoice, RecordSettingsPage, SettingsResult, StemsSettingsPage, LENGTH_CHOICES,
-    RECORD_FORMAT_LABELS, STYLE_LABELS, SYNC_MODE_ORDER,
+    AudioSettingsModel, AudioSettingsPage, AutomixSettingsPage, BroadcastSettingsPage, KeepEvent,
+    LibrarySettingsPage, QueueChoice, RecordSettingsPage, SettingsResult, StemsSettingsPage,
+    BITRATE_CHOICES, LENGTH_CHOICES, RECORD_FORMAT_LABELS, STYLE_LABELS, SYNC_MODE_ORDER,
 };
 use om_ui::theme::DensityChoice;
 use om_ui_tauri::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
-    AutomixPage, DevicesHost, FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange,
-    LibraryPrefsPage, QueueSource, RecordChange, RecordPage, SettingsHost, StemsPrefsChange,
-    StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice,
+    AutomixPage, BroadcastChange, BroadcastPage, DevicesHost, FormatChoice, KeepChoice,
+    LengthChoice, LibraryPrefsChange, LibraryPrefsPage, QueueSource, RecordChange, RecordPage,
+    SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage,
+    ThemeChoice,
 };
 use openmixer::app_targets::AudioDeviceControl;
 use openmixer::audio_settings::SharedOutput;
 use openmixer::automix_settings::AppAutomixSettings;
+use openmixer::broadcast_service::AppBroadcastHost;
 use openmixer::composition::AppComposition;
 use openmixer::record_service::{default_folder, AppRecordHost};
 use std::cell::{RefCell, RefMut};
@@ -340,6 +342,33 @@ impl SettingsHost for TauriSettings {
         Ok(record_page(&composition.prefs.record))
     }
 
+    fn broadcast(&self) -> BroadcastPage {
+        broadcast_page(&self.composition().prefs.broadcast)
+    }
+
+    fn change_broadcast(&self, change: BroadcastChange) -> Result<BroadcastPage, String> {
+        let mut composition = self.composition();
+        let mut host = AppBroadcastHost(composition.broadcast.clone());
+        let changed = {
+            let mut page = BroadcastSettingsPage::new(&mut composition.prefs, &mut host);
+            match change {
+                BroadcastChange::Server(v) => page.set_server(&v),
+                BroadcastChange::Mount(v) => page.set_mount(&v),
+                BroadcastChange::Username(v) => page.set_username(&v),
+                BroadcastChange::Password(v) => page.set_password(&v),
+                BroadcastChange::Name(v) => page.set_name(&v),
+                BroadcastChange::Description(v) => page.set_description(&v),
+                BroadcastChange::Genre(v) => page.set_genre(&v),
+                BroadcastChange::BitrateKbps(kbps) => page.set_bitrate_kbps(kbps),
+            }
+            .map_err(|e| e.to_string())?
+        };
+        if changed {
+            self.store.save_and_apply(&mut composition);
+        }
+        Ok(broadcast_page(&composition.prefs.broadcast))
+    }
+
     fn library_prefs(&self) -> LibraryPrefsPage {
         library_page(&self.composition().prefs.library)
     }
@@ -484,6 +513,22 @@ fn sync_page(s: &SyncSettings) -> SyncPage {
     }
 }
 
+/// The Broadcast page's data for the stored settings; the password itself is not sent.
+fn broadcast_page(b: &om_ui::preferences::BroadcastPrefs) -> BroadcastPage {
+    BroadcastPage {
+        server: b.server.clone(),
+        mount: b.mount.clone(),
+        username: b.username.clone(),
+        has_password: !b.password.is_empty(),
+        name: b.name.clone(),
+        description: b.description.clone(),
+        genre: b.genre.clone(),
+        bitrate_kbps: b.bitrate_kbps,
+        bitrates: BITRATE_CHOICES.to_vec(),
+        problem: b.problem().unwrap_or_default(),
+    }
+}
+
 /// The Recording page's data for the stored settings.
 fn record_page(r: &om_ui::preferences::RecordPrefs) -> RecordPage {
     RecordPage {
@@ -562,6 +607,19 @@ mod tests {
         assert!(edit_sync(&mut s, &SyncChange::Mode("warp".into())).is_err());
         assert!(edit_sync(&mut s, &keep("reverse")).is_err());
         assert_eq!(s, before);
+    }
+
+    #[test]
+    fn the_broadcast_page_never_carries_the_password_and_says_why_it_cannot_start() {
+        let mut b = om_ui::preferences::BroadcastPrefs {
+            password: "hunter2".to_owned(),
+            ..Default::default()
+        };
+        let page = broadcast_page(&b);
+        assert!(page.has_password && !page.problem.is_empty());
+        assert!(!format!("{page:?}").contains("hunter2"));
+        b.server = "http://localhost:8000".to_owned();
+        assert_eq!(broadcast_page(&b).problem, "");
     }
 
     #[test]

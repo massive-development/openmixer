@@ -13,7 +13,7 @@ describe('settings pages', () => {
   it('lists Audio first and every accepted tab once', () => {
     expect(SETTINGS_PAGES[0].id).toBe('audio');
     expect(new Set(SETTINGS_PAGES.map((p) => p.id)).size).toBe(SETTINGS_PAGES.length);
-    for (const id of ['audio', 'appearance', 'library', 'sync', 'automix', 'recording', 'midi', 'mapping', 'plugins', 'stems']) {
+    for (const id of ['audio', 'appearance', 'library', 'sync', 'automix', 'recording', 'broadcast', 'midi', 'mapping', 'plugins', 'stems']) {
       expect(initialSettingsPage(id)).toBe(id);
     }
   });

@@ -9,6 +9,7 @@ use om_library::LibraryError;
 mod appearance;
 mod audio;
 mod automix;
+mod broadcast;
 mod library;
 mod midi;
 mod panel;
@@ -22,6 +23,7 @@ pub use audio::{stats_text, AudioSettingsModel, AudioSettingsPage, AudioStats};
 pub use automix::{
     length_label, AutomixControl, AutomixSettingsPage, QueueChoice, LENGTH_CHOICES, STYLE_LABELS,
 };
+pub use broadcast::{BroadcastHost, BroadcastSettingsPage, BITRATE_CHOICES};
 pub use library::{LibraryControl, LibrarySettingsPage};
 pub use midi::{learnable_targets, MidiHost, MidiInputs, MidiPage, MidiSettingsPage};
 pub use panel::{PageKind, SettingsPanel};
@@ -78,6 +80,9 @@ pub enum SettingsError {
     /// A stored value does not fit the field it is written to.
     #[error("{field} is out of range")]
     InvalidValue { field: &'static str },
+    /// A broadcast setting the broadcaster would refuse; the text says why.
+    #[error("{0}")]
+    Broadcast(String),
     #[error("unknown theme '{id}'")]
     UnknownTheme { id: String },
     #[error("no built-in plugin '{id}'")]
