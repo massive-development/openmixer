@@ -19,6 +19,9 @@ pub const QUEUED_ARTWORK: usize = 64;
 
 /// Event the control thread emits when a track's cover art is loaded (or found absent).
 pub const ARTWORK_CHANGED_EVENT: &str = "artwork-changed";
+/// `track_id` used by an `artwork-changed` event that asks the front end to reload every cover it
+/// shows (a coalesced rescan invalidation). Real library track ids are positive.
+pub const ARTWORK_RESYNC_TRACK_ID: i64 = 0;
 
 /// Bytes before the image in an `artwork` answer:
 /// generation (u64 LE), kind (u8: 0 none, 1 PNG, 2 JPEG), width (u32 LE), height (u32 LE).
@@ -46,6 +49,8 @@ struct Inner {
     queued: VecDeque<(i64, u64)>,
     /// The latest outstanding request token per track.
     pending: HashMap<i64, u64>,
+    /// Requests evicted by the queue cap; announced so their callers retry instead of waiting.
+    dropped: VecDeque<i64>,
     next_generation: u64,
     next_token: u64,
 }
@@ -63,21 +68,23 @@ impl Inner {
         self.queued.retain(|(id, _)| *id != track_id);
     }
 
-    /// Queues a fresh load for `track_id`, keeping the newest [`QUEUED_ARTWORK`] requests. Returns
-    /// the oldest request dropped to make room, if any.
-    fn enqueue(&mut self, track_id: i64) -> Option<i64> {
-        let dropped = if self.queued.len() >= QUEUED_ARTWORK {
-            self.queued.pop_front().map(|(dropped, _)| {
+    fn next_generation(&mut self) -> u64 {
+        self.next_generation = self.next_generation.wrapping_add(1);
+        self.next_generation
+    }
+
+    /// Queues a fresh load for `track_id`, keeping the newest [`QUEUED_ARTWORK`] requests. A
+    /// request dropped to make room is recorded in `dropped` so the control loop can announce it.
+    fn enqueue(&mut self, track_id: i64) {
+        if self.queued.len() >= QUEUED_ARTWORK {
+            if let Some((dropped, _)) = self.queued.pop_front() {
                 self.pending.remove(&dropped);
-                dropped
-            })
-        } else {
-            None
-        };
+                self.dropped.push_back(dropped);
+            }
+        }
         self.next_token = self.next_token.wrapping_add(1);
         self.pending.insert(track_id, self.next_token);
         self.queued.push_back((track_id, self.next_token));
-        dropped
     }
 
     fn store(&mut self, track_id: i64, view: ArtworkView) -> ArtworkChanged {
@@ -117,7 +124,7 @@ impl ArtworkStore {
             }
         }
         if !inner.pending.contains_key(&track_id) {
-            let _ = inner.enqueue(track_id);
+            inner.enqueue(track_id);
         }
         (0, ArtworkView::None)
     }
@@ -126,6 +133,24 @@ impl ArtworkStore {
     pub(crate) fn take_requests(&self) -> Vec<(i64, u64)> {
         let mut inner = lock(&self.inner);
         std::mem::take(&mut inner.queued).into_iter().collect()
+    }
+
+    /// Notices for requests evicted by the queue cap; emitting them lets those callers retry.
+    pub(crate) fn drain_dropped_notices(&self) -> Vec<ArtworkChanged> {
+        let mut inner = lock(&self.inner);
+        let dropped = std::mem::take(&mut inner.dropped);
+        let mut seen = HashSet::new();
+        dropped
+            .into_iter()
+            .filter(|track_id| seen.insert(*track_id))
+            .map(|track_id| {
+                let generation = inner.next_generation();
+                ArtworkChanged {
+                    track_id,
+                    generation,
+                }
+            })
+            .collect()
     }
 
     /// Stores a worker result and returns the change to announce. A result whose token was
@@ -151,43 +176,33 @@ impl ArtworkStore {
         inner.store(track_id, view)
     }
 
-    /// Drops every cached cover in `track_ids` and queues a fresh load for each one that was
-    /// cached or loading. Returns notices for the other tracks: a viewer may still hold a cover
-    /// the bounded store evicted, so its next event makes the front end ask for a fresh load.
+    /// Drops all cached and pending covers in `track_ids`. Returns a single coalesced resync notice
+    /// for the front end when there is at least one positive track id; the front end reloads its
+    /// subscribed covers (which queues fresh requests) and old in-flight answers are ignored.
     pub fn invalidate<I>(&self, track_ids: I) -> Vec<ArtworkChanged>
     where
         I: IntoIterator<Item = i64>,
     {
         let mut inner = lock(&self.inner);
         let mut seen = HashSet::new();
-        let mut notices = Vec::new();
+        let mut changed = false;
         for track_id in track_ids {
-            if !seen.insert(track_id) {
+            if track_id <= 0 || !seen.insert(track_id) {
                 continue;
             }
-            let cached = inner.remove_entry(track_id);
-            let loading = inner.pending.contains_key(&track_id);
-            if cached || loading {
-                inner.drop_queued(track_id);
-                inner.pending.remove(&track_id);
-                if let Some(dropped) = inner.enqueue(track_id) {
-                    if dropped != track_id {
-                        inner.next_generation = inner.next_generation.wrapping_add(1);
-                        notices.push(ArtworkChanged {
-                            track_id: dropped,
-                            generation: inner.next_generation,
-                        });
-                    }
-                }
-            } else {
-                inner.next_generation = inner.next_generation.wrapping_add(1);
-                notices.push(ArtworkChanged {
-                    track_id,
-                    generation: inner.next_generation,
-                });
-            }
+            changed = true;
+            inner.remove_entry(track_id);
+            inner.pending.remove(&track_id);
         }
-        notices
+        if !changed {
+            return Vec::new();
+        }
+        inner.queued.retain(|(id, _)| !seen.contains(id));
+        let generation = inner.next_generation();
+        vec![ArtworkChanged {
+            track_id: ARTWORK_RESYNC_TRACK_ID,
+            generation,
+        }]
     }
 }
 
@@ -229,25 +244,22 @@ impl ArtworkRuntime {
         Self { loader, store }
     }
 
-    /// Runs on the control thread each tick; returns the results to announce.
+    /// Runs on the control thread each tick; returns the results and notices to announce.
     pub fn pump(&self) -> Vec<ArtworkChanged> {
+        let mut changes = self.store.drain_dropped_notices();
         for (track_id, token) in self.store.take_requests() {
             self.loader.request_tagged(track_id, token);
         }
-        self.loader
-            .poll_loaded()
-            .into_iter()
-            .filter_map(|loaded| {
-                self.store
-                    .publish_tagged(loaded.track_id, loaded.tag, loaded.view)
-            })
-            .collect()
+        changes.extend(self.loader.poll_loaded().into_iter().filter_map(|loaded| {
+            self.store
+                .publish_tagged(loaded.track_id, loaded.tag, loaded.view)
+        }));
+        changes
     }
 
-    /// Drops cached covers for `track_ids` and queues fresh loads for the ones the store had. The
-    /// worker's own cache is cleared once so the next load reads the library again; answers from
-    /// requests already in flight are ignored by their tokens. Returns the immediate notices for
-    /// tracks the bounded store no longer holds.
+    /// Drops cached and pending covers for `track_ids` and clears the worker cache so the next
+    /// load reads the library again. The immediate notice is a coalesced resync; old in-flight
+    /// answers are ignored by their tokens.
     pub fn invalidate<I>(&self, track_ids: I) -> Vec<ArtworkChanged>
     where
         I: IntoIterator<Item = i64>,
@@ -390,6 +402,13 @@ mod tests {
         assert_eq!(queued.len(), QUEUED_ARTWORK);
         assert_eq!(queued, (10..total).collect::<Vec<_>>(), "newest win");
         assert!(store.take_requests().is_empty());
+        let dropped: Vec<i64> = store
+            .drain_dropped_notices()
+            .into_iter()
+            .map(|notice| notice.track_id)
+            .collect();
+        assert_eq!(dropped, (0..10).collect::<Vec<_>>());
+        assert!(store.drain_dropped_notices().is_empty());
 
         assert_eq!(
             store.request(0).0,
@@ -405,33 +424,36 @@ mod tests {
     }
 
     #[test]
-    fn invalidation_requeues_cached_and_pending_tracks_and_notifies_unknown_ones() {
+    fn invalidation_coalesces_to_one_resync_and_clears_cached_and_pending() {
         let store = ArtworkStore::default();
         store.publish(7, png(4, 4));
         assert_eq!(store.request(8).0, 0);
-        let notices = store.invalidate([7, 8, 9, 9]);
-        assert_eq!(notices.len(), 1, "only the unknown track is announced now");
-        assert_eq!(notices[0].track_id, 9);
+        assert_eq!(store.request(9).0, 0);
+        let notices = store.invalidate([7, 8, 9, 9, 0]);
+        assert_eq!(notices.len(), 1, "one coalesced resync notice");
+        assert_eq!(notices[0].track_id, ARTWORK_RESYNC_TRACK_ID);
         assert!(notices[0].generation > 0);
+        assert!(
+            store.take_requests().is_empty(),
+            "old pending requests were dropped"
+        );
 
+        assert_eq!(store.request(7).0, 0, "the old cover was dropped");
+        assert_eq!(store.request(8).0, 0, "the in-flight request was dropped");
         let queued: Vec<i64> = store
             .take_requests()
             .into_iter()
             .map(|(id, _)| id)
             .collect();
         assert_eq!(queued, vec![7, 8]);
-        assert_eq!(store.request(7).0, 0, "the old cover was dropped");
-        assert!(store.request(9).0 == 0);
-        let queued: Vec<i64> = store
-            .take_requests()
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect();
-        assert_eq!(queued, vec![9], "only the requested unknown track is new");
+        assert!(
+            store.drain_dropped_notices().is_empty(),
+            "invalidation does not overflow the request queue"
+        );
     }
 
     #[test]
-    fn invalidating_a_cover_evicted_from_the_store_still_notifies_a_front_end_viewer() {
+    fn invalidating_an_evicted_cover_still_notifies_a_front_end_viewer() {
         let store = ArtworkStore::default();
         store.publish(7, png(4, 4));
         let shown = store.request(7).0;
@@ -440,7 +462,7 @@ mod tests {
         }
         let notices = store.invalidate([7]);
         assert_eq!(notices.len(), 1);
-        assert_eq!(notices[0].track_id, 7);
+        assert_eq!(notices[0].track_id, ARTWORK_RESYNC_TRACK_ID);
         assert!(notices[0].generation > shown);
 
         store.request(7);
@@ -457,30 +479,40 @@ mod tests {
         let store = ArtworkStore::default();
         assert_eq!(store.request(5).0, 0);
         let old = store.take_requests()[0].1;
-        store.invalidate([5]);
-        let fresh = store.take_requests()[0].1;
-        assert_ne!(old, fresh);
+        let notices = store.invalidate([5]);
+        assert_eq!(notices[0].track_id, ARTWORK_RESYNC_TRACK_ID);
+        assert!(store.take_requests().is_empty(), "nothing requeued eagerly");
 
         assert_eq!(store.publish_tagged(5, old, png(1, 1)), None);
         assert_eq!(store.request(5).0, 0, "the old answer did not settle");
+        let fresh = store.take_requests()[0].1;
         let change = store
             .publish_tagged(5, fresh, png(2, 2))
             .expect("fresh answer accepted");
-        assert_eq!(change.generation, 1);
-        assert_eq!(store.request(5), (1, png(2, 2)));
+        assert!(change.generation > notices[0].generation);
+        assert_eq!(store.request(5), (change.generation, png(2, 2)));
     }
 
     #[test]
-    fn invalidation_keeps_the_request_queue_bounded() {
+    fn a_large_invalidation_is_coalesced_and_never_drops_requests() {
         let store = ArtworkStore::default();
-        for id in 0..QUEUED_ARTWORK as i64 {
+        for id in 1..=STORED_ARTWORK as i64 {
+            store.publish(id, png(2, 2));
+        }
+        for id in 1_000..1_000 + QUEUED_ARTWORK as i64 {
             store.request(id);
         }
-        store.invalidate(0..QUEUED_ARTWORK as i64);
-        let queued = store.take_requests();
-        assert_eq!(queued.len(), QUEUED_ARTWORK);
-        assert_eq!(queued[0].0, 0);
-        assert_eq!(queued[QUEUED_ARTWORK - 1].0, QUEUED_ARTWORK as i64 - 1);
+        let notices = store.invalidate(0..10_000);
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].track_id, ARTWORK_RESYNC_TRACK_ID);
+        assert!(store.take_requests().is_empty());
+        assert!(store.drain_dropped_notices().is_empty());
+
+        for id in 1..=STORED_ARTWORK as i64 {
+            assert_eq!(store.request(id).0, 0, "cached entry was cleared");
+        }
+        assert_eq!(store.take_requests().len(), QUEUED_ARTWORK);
+        assert!(store.drain_dropped_notices().is_empty());
     }
 
     struct Stub(Option<ArtworkRecord>);
@@ -556,21 +588,28 @@ mod tests {
         ));
 
         *current.lock().unwrap() = Some(ArtworkRecord::new("image/png", png_bytes(7, 5)));
-        runtime.invalidate([21]);
+        let resync = runtime.invalidate([21]);
+        assert_eq!(resync.len(), 1);
+        assert_eq!(resync[0].track_id, ARTWORK_RESYNC_TRACK_ID);
+        assert_eq!(store.request(21).0, 0, "the stale cover was cleared");
         let done = wait_for_changes(&runtime);
         assert_eq!(done.len(), 1);
         assert_eq!(done[0].track_id, 21);
-        assert_eq!(done[0].generation, 2);
+        assert!(done[0].generation > resync[0].generation);
         match store.request(21) {
-            (2, ArtworkView::Image { width, height, .. }) => assert_eq!((width, height), (7, 5)),
+            (_, ArtworkView::Image { width, height, .. }) => {
+                assert_eq!((width, height), (7, 5))
+            }
             other => panic!("expected the replacement cover, got {other:?}"),
         }
 
         *current.lock().unwrap() = None;
-        runtime.invalidate([21]);
+        let resync = runtime.invalidate([21]);
+        assert_eq!(resync[0].track_id, ARTWORK_RESYNC_TRACK_ID);
+        assert_eq!(store.request(21).0, 0);
         let done = wait_for_changes(&runtime);
-        assert_eq!(done[0].generation, 3);
-        assert_eq!(store.request(21), (3, ArtworkView::None));
+        assert!(done[0].generation > resync[0].generation);
+        assert_eq!(store.request(21).1, ArtworkView::None);
     }
 
     fn png_bytes(w: u32, h: u32) -> Vec<u8> {

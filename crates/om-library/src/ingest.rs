@@ -133,6 +133,12 @@ impl<'a> Ingestor<'a> {
     /// Ingests the one file at `file` (added, refreshed or left as it is) and returns the path the
     /// library stores it under. Fails when the format is not supported or the file cannot be read.
     pub fn ingest_one(&self, file: &Path) -> Result<PathBuf> {
+        self.ingest_one_with_artwork(file).map(|(path, _)| path)
+    }
+
+    /// Like [`Self::ingest_one`], also returning the track id when the cover was added, replaced
+    /// or removed so a shell cache can invalidate it.
+    pub fn ingest_one_with_artwork(&self, file: &Path) -> Result<(PathBuf, Option<i64>)> {
         let path = full_path(file);
         if !path.is_file() || !self.readers.supports(&path) {
             return Err(LibraryError::Ingest(format!(
@@ -140,13 +146,13 @@ impl<'a> Ingestor<'a> {
                 path.display()
             )));
         }
-        let (outcome, _, _) = self.ingest_file(&path);
+        let (outcome, _, artwork_changed) = self.ingest_file(&path);
         match outcome {
             Outcome::Failed => Err(LibraryError::Ingest(format!(
                 "could not read {}",
                 path.display()
             ))),
-            _ => Ok(path),
+            _ => Ok((path, artwork_changed)),
         }
     }
 

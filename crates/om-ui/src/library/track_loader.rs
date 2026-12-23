@@ -520,12 +520,16 @@ impl TrackLoader {
             return Err(LoadError::FileMissing);
         }
         let readers = MetadataReaderRegistry::with_defaults();
-        let stored = match Ingestor::new(services.library(), &readers).ingest_one(path) {
-            Ok(stored) => stored,
-            // A new file cannot be added while an import writes; nothing is wrong with the file.
-            Err(_) if services.writes_held() => return Err(LibraryError::Busy.into()),
-            Err(error) => return Err(error.into()),
-        };
+        let (stored, artwork_changed) =
+            match Ingestor::new(services.library(), &readers).ingest_one_with_artwork(path) {
+                Ok(result) => result,
+                // A new file cannot be added while an import writes; nothing is wrong with the file.
+                Err(_) if services.writes_held() => return Err(LibraryError::Busy.into()),
+                Err(error) => return Err(error.into()),
+            };
+        if let Some(track_id) = artwork_changed {
+            services.note_artwork_changed(track_id);
+        }
         self.load_path(engine, services, deck, &stored, force)
     }
 

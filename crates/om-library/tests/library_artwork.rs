@@ -231,6 +231,37 @@ fn a_touched_file_with_the_same_cover_is_not_reported_as_artwork_changed() {
 }
 
 #[test]
+fn ingest_one_with_artwork_reports_direct_cover_changes() {
+    let lib = memory_library();
+    let readers = MetadataReaderRegistry::with_defaults();
+    let tmp = TempDir::new().unwrap();
+    let file = tmp.path().join("direct.mp3");
+    mp3_with_cover(&file, 10, Some((PNG_1X1, MimeType::Png)));
+    touch(&file, 1_600_000_000_000);
+    let ingestor = Ingestor::new(&lib, &readers);
+    let (path, changed) = ingestor.ingest_one_with_artwork(&file).unwrap();
+    assert_eq!(path.to_string_lossy(), stored(&file));
+    let id = lib
+        .tracks()
+        .find_by_path(&stored(&file))
+        .unwrap()
+        .unwrap()
+        .id;
+    assert_eq!(changed, Some(id));
+
+    let (_, unchanged) = ingestor.ingest_one_with_artwork(&file).unwrap();
+    assert_eq!(unchanged, None, "unchanged file asks no invalidation");
+
+    let jpeg = [
+        0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x08, 0x08, 0x00, 0x05, 0x00, 0x07, 0x01,
+    ];
+    mp3_with_cover(&file, 10, Some((&jpeg, MimeType::Jpeg)));
+    touch(&file, 1_700_000_000_000);
+    let (_, replaced) = ingestor.ingest_one_with_artwork(&file).unwrap();
+    assert_eq!(replaced, Some(id));
+}
+
+#[test]
 fn an_oversized_cover_is_skipped_not_stored() {
     let lib = memory_library();
     let readers = MetadataReaderRegistry::with_defaults();

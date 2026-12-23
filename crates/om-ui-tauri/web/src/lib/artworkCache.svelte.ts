@@ -8,6 +8,9 @@ export interface ArtworkImage {
   height: number;
 }
 
+/** `artwork-changed` track id meaning every active cover may be stale and should reload. */
+export const ARTWORK_RESYNC_TRACK_ID = 0;
+
 interface Slot {
   /** The generation already applied; 0 while the first answer is pending. */
   generation: number;
@@ -26,6 +29,7 @@ export class ArtworkCache {
   /** Raw: replaced whole so Svelte components see the change. Null means "settled with no cover". */
   images: Record<number, ArtworkImage | null> = $state.raw({});
   private slots = new Map<number, Slot>();
+  private resyncGeneration = 0;
 
   /** Starts following the shell's artwork results; resolves with the unlisten call. */
   async start(): Promise<() => void> {
@@ -66,6 +70,12 @@ export class ArtworkCache {
   }
 
   private onChanged(trackId: number, generation: number): void {
+    if (trackId === ARTWORK_RESYNC_TRACK_ID) {
+      if (generation <= this.resyncGeneration) return;
+      this.resyncGeneration = generation;
+      this.reloadAll();
+      return;
+    }
     const slot = this.slots.get(trackId);
     if (!slot || generation <= slot.generation) return;
     if (slot.loading) {
@@ -73,6 +83,17 @@ export class ArtworkCache {
       return;
     }
     void this.load(trackId);
+  }
+
+  /** A rescan invalidated covers; ask the shell for fresh copies of everything subscribed. */
+  private reloadAll(): void {
+    for (const [trackId, slot] of this.slots) {
+      if (slot.loading) {
+        slot.reload = true;
+      } else {
+        void this.load(trackId);
+      }
+    }
   }
 
   private async load(trackId: number): Promise<void> {

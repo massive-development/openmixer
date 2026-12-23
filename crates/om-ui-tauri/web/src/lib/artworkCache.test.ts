@@ -251,4 +251,26 @@ describe('ArtworkCache lifecycle', () => {
     expect(Object.hasOwn(covers.images, 14)).toBe(true);
     expect(covers.images[14]).toBeNull();
   });
+
+  it('reloads every subscribed cover on a coalesced resync event', async () => {
+    const covers = await cache();
+    const calls = mockRequests();
+    covers.acquire(15);
+    covers.acquire(16);
+    calls[0].answer.resolve(wire(1, 1, 4, 4, PNG));
+    calls[1].answer.resolve(wire(2, 1, 4, 4, PNG));
+    await flush();
+
+    emit?.({ trackId: 0, generation: 10 });
+    expect(calls).toHaveLength(4);
+    expect(calls.slice(2).map((call) => call.trackId)).toEqual([15, 16]);
+    calls[2].answer.resolve(wire(11, 1, 5, 5, PNG));
+    calls[3].answer.resolve(wire(12, 1, 6, 6, PNG));
+    await flush();
+    expect(covers.images[15]).toMatchObject({ width: 5, height: 5 });
+    expect(covers.images[16]).toMatchObject({ width: 6, height: 6 });
+
+    emit?.({ trackId: 0, generation: 10 });
+    expect(calls).toHaveLength(4);
+  });
 });

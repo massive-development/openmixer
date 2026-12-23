@@ -231,7 +231,8 @@ export const deckInfo = (deck: number): Promise<DeckInfo> => invoke<DeckInfo>('d
 /** Track `trackId`'s cover: generation, kind, size and bytes; generation 0 while it loads. */
 export const artwork = (trackId: number): Promise<ArrayBuffer> => invoke<ArrayBuffer>('artwork', { trackId });
 
-/** Payload of the `artwork-changed` event: a cover result was stored for `trackId`. */
+/** Payload of the `artwork-changed` event: a cover result was stored for `trackId`, or
+ * `trackId` 0 means every active cover may be stale and should reload. */
 export interface ArtworkChanged {
   trackId: number;
   generation: number;
