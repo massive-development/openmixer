@@ -30,7 +30,7 @@
 8. <https://github.com/Holzhaus/serato-tags/blob/main/docs/serato_markers_.md>
 9. <https://github.com/Holzhaus/serato-tags/blob/main/docs/serato_beatgrid.md>
 
-Inferred, not described: `Serato Markers_` entries are numbered by their place (cues 0 to 4, then loops 0 to 8); black there means "no colour"; colours are opaque; an hour part may precede `MM:SS`; crates missing from `neworder.pref` follow the listed ones by name. For `Serato BeatGrid`, the first marker is treated as the downbeat, a non-terminal marker's tempo is `beats till next * 60 / seconds to next`, and the terminal marker's BPM applies from it onward; the stored footer byte is ignored.
+Inferred, not described: `Serato Markers_` entries are numbered by their place (cues 0 to 4, then loops 0 to 8); black there means "no colour"; colours are opaque; an hour part may precede `MM:SS`; crates missing from `neworder.pref` follow the listed ones by name. For `Serato Markers2` `COLOR`, the entry is four bytes where the leading byte is ignored (usually zero) and the next three are RGB in that order; importing replaces any source alpha with opaque `0xFF`. For `Serato BeatGrid`, the first marker is treated as the downbeat, a non-terminal marker's tempo is `beats till next * 60 / seconds to next`, the terminal marker's BPM applies from it onward, the stored footer byte is ignored, and a marker position may be slightly negative; the count is capped at 10,000, the byte length must be exact, and unsorted, duplicate, NaN/inf or out-of-range values reject the tag (counted as an error).
 
 ## Which drive
 

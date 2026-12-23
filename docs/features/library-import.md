@@ -13,17 +13,26 @@ Beat grids and track colours use the shared import model:
   1-based `beat_in_bar`) and a `beats_per_bar`. `import_grid.rs` converts it to the library's
   frame-based `BeatGridModel` at the track's sample rate (44100 when unknown). The first marker
   anchors the beat grid; later markers keep beats continuous, using `beat_in_bar` only to nudge a
-  near beat onto its bar phase.
-- The writer stores the grid as JSON in `tracks.beat_grid` and the colour as ARGB in
-  `tracks.colour_argb` (0 = none). Migration 9 adds both columns with defaults; older databases
-  open unchanged.
+  near beat onto its bar phase. Grid anchors may be slightly negative (a downbeat before the file
+  starts) and are kept; BPM bounds are 10..=1000 inclusive, shared with `BeatGridModel`.
+- The writer stores the grid as JSON in `tracks.beat_grid` and the colour as opaque ARGB
+  (`0xFFRRGGBB`; 0 = none) in `tracks.colour_argb`. Migration 9 adds both columns with defaults;
+  older databases open unchanged. An imported grid that cannot be built is counted in the report's
+  errors with the track path instead of being dropped silently.
+- **BPM rule:** `tracks.bpm` follows the stored grid's first tempo whenever a grid is stored
+  (writer, insert, `set_colour_and_grid`, merge and scan refresh). A source's separate BPM tag
+  (Rekordbox `AverageBpm`) only fills a row without a usable grid. Clearing a grid leaves BPM as it
+  was.
 - A stored library grid wins over automatic analysis. `LibraryServices::analysis_for`,
   `has_beat_grid` and `phrase_for` use it before the analysis cache; `apply_prep_results` keeps
   its BPM and still writes key, waveform and structure. Analysis still runs for the other
-  analysers.
+  analysers. `TrackAnalysis::analysed` treats a valid stored grid as satisfying tempo once a
+  waveform exists, so imported-grid tracks are not re-requested for tempo alone; a missing waveform
+  still queues analysis.
 - Merge policy is the usual one: local data wins and imports fill gaps. An existing local colour
-  or beat grid is kept; an absent one is filled. Re-import is idempotent. A folder scan's row
-  update leaves colour and grid untouched.
+  or beat grid is kept; an absent one is filled, and the BPM column is then brought in line with
+  whichever grid wins. Re-import is idempotent. A folder scan's row update leaves colour, grid and
+  the stored grid's BPM untouched, including when the file content changes and analysis reruns.
 
 ## Rekordbox XML
 
@@ -42,12 +51,15 @@ Beat grids and track colours use the shared import model:
 3. <https://github.com/unohee/382095407d07c397aa3e70222094e4b0> — sample Rekordbox XML and NML
    (sample data only)
 
+`AverageBpm` is kept as the track BPM only while no usable `TEMPO` grid exists; once a grid is
+built, its first `Bpm` becomes `tracks.bpm` (see the BPM rule above).
+
 ## Traktor `collection.nml`
 
 | Data | Where | Source |
 | --- | --- | --- |
 | Grid markers: `CUE_V2 TYPE="4"` at `START` ms; optional child `GRID BPM`, else entry `TEMPO BPM` | `traktor_grid.rs` | [4], [5], [6] |
-| Beat grid anchor is beat 1; further `TYPE="4"` markers are tempo changes | `traktor_grid.rs` | [4], [5], [6] |
+| Beat grid anchor is beat 1; further `TYPE="4"` markers are tempo changes; negative `START` anchors are kept | `traktor_grid.rs` | [4], [5], [6] |
 
 4. <https://github.com/toddkeebs/traktor-cue-cleanup> — README prose format notes (the script was
    not opened): `TYPE="4"` is the real beat-grid marker, with a `GRID BPM` child; `START` is
@@ -66,7 +78,7 @@ found; the importer does not guess.
 | Data | Where | Source |
 | --- | --- | --- |
 | Track colour: `Infos UserColor` decimal ARGB | `virtualdj_importer.rs` | [7], [8] |
-| Grid anchors: `Poi Type="beatgrid"` at `Pos` seconds; optional `Bpm`, else `Scan Bpm` converted from seconds per beat | `virtualdj_importer.rs` | [7], [8], [9] |
+| Grid anchors: `Poi Type="beatgrid"` at `Pos` seconds; optional `Bpm`, else `Scan Bpm` (or `Tags Bpm`) converted from seconds per beat | `virtualdj_importer.rs` | [7], [8], [9] |
 
 7. <https://virtualdj.com/wiki/VDJ_database.html> — official VDJPedia database structure, attribute
    lists and the BPM conversion (`Bpm = 1 / Scan->Bpm * 60`)
@@ -79,7 +91,9 @@ Inferred, not described: `Infos UserColor` uses the same decimal ARGB encoding a
 (the wiki names the attribute but not its encoding; values such as `4294901760` are `0xFFFF0000`);
 a `beatgrid` POI's `Bpm` attribute is displayed BPM, unlike `Scan Bpm` (seconds per beat), because
 published examples show `Bpm="128.000000"` beside `Scan Bpm="0.468750"`. Missing `Pos` is treated
-like a cue's missing `Pos` (0); an unusable position drops the anchor.
+like a cue's missing `Pos` (0); an unusable position drops the anchor. When a grid POI omits `Bpm`,
+the importer falls back to `Scan Bpm`, then `Tags Bpm` (the same order as track BPM); negative
+anchors are kept.
 
 ## Not read
 
@@ -102,5 +116,6 @@ Incidental exposure during research: web search result snippets surfaced source 
 other projects (`kLOsk/dub` format notes, `mixxxdj/mixxx` `traktorfeature.cpp`, `bvandrc/serato-tools`,
 `chrisle/serato-connect`, `serato-tools` PyPI). A format-notes document from `kLOsk/dub`
 (`docs/spec/LIBRARY-FORMATS.md`) was fetched while searching; it is prose, no code from that
-project was opened or used, and its unique claims were not relied on. No source file of another
-DJ application or conversion library was opened.
+project was opened or used, and its unique claims were not relied on (the formats here come from
+the cited sources and fixtures). No source file of another DJ application or conversion library
+was opened or copied.
