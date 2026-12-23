@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Artwork from '../Artwork.svelte';
+  import { artworkAlt } from '../artwork';
   import type { Drag } from './dragger.svelte';
   import type { LibraryView, Row } from './ipc';
   import { ariaSort, columnWidths, deckLetter, filledStars, rowWindow, shownColumns, sortGlyph } from './rows';
@@ -29,6 +31,7 @@
   const shown = $derived(shownColumns(view.columns, windowWidth));
   const widths = $derived(columnWidths(shown, listWidth));
   const index = $derived(shown.map((c) => view.columns.findIndex((v) => v.id === c.id)));
+  const titleIndex = $derived(view.columns.findIndex((c) => c.title === 'Title'));
   const total = $derived(view.rowCount * rowHeight);
 
   $effect(() => {
@@ -63,7 +66,7 @@
       kind: 'track',
       trackId: row.trackId,
       row: row.row,
-      label: row.cells[0] ?? '',
+      label: row.cells[titleIndex] ?? '',
     });
   }
 
@@ -126,12 +129,14 @@
         >
           {#each shown as column, at (column.id)}
             {@const cell = row.cells[index[at]] ?? ''}
-            <div class="td" class:num={column.numeric} class:numeric={column.numeric} role="gridcell">
-              {#if column.title === 'Rating'}
+            <div class="td" class:num={column.numeric} class:numeric={column.numeric} class:art={column.title === 'Art'} role="gridcell">
+              {#if column.title === 'Art'}
+                <Artwork trackId={row.trackId} alt={artworkAlt(row.cells[titleIndex] ?? '')} variant="row" />
+              {:else if column.title === 'Rating'}
                 <span class="stars" role="img" aria-label="{filledStars(cell)} of 5 stars">
                   {#each Array.from(cell) as star, s (s)}<span class:off={star !== '*'}>★</span>{/each}
                 </span>
-              {:else if at === 0}
+              {:else if column.title === 'Title'}
                 {#if row.onDeck !== null}<span class="mark" style:color="var(--om-accent-{row.onDeck})">{deckLetter(row.onDeck)}</span>{/if}
                 <span class="text">{cell}</span>
                 {#if row.error}<span class="reason">{row.error}</span>{/if}
@@ -267,6 +272,10 @@
     padding: 0 var(--om-inner-gap);
     overflow: hidden;
     white-space: nowrap;
+  }
+
+  .td.art {
+    justify-content: center;
   }
 
   .text {

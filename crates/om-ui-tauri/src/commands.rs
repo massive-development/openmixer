@@ -1,6 +1,7 @@
 //! The Tauri commands the front end calls. Tauri runs them on the main thread or, for the ones
 //! marked `async`, on its async runtime; never on the audio thread. None waits on a plugin.
 
+use crate::artwork::ArtworkStore;
 use crate::bench::BenchRun;
 use crate::controls::{control_dtos, ControlDto};
 use crate::deck_info::{self, DeckInfo};
@@ -51,6 +52,8 @@ pub(crate) struct ShellState {
     pub(crate) instruments: Arc<Instruments>,
     /// Calls on the library browser, which the control thread answers.
     pub(crate) library: Arc<LibraryQueue>,
+    /// Cover art loaded on the worker the control thread owns.
+    pub(crate) artwork: Arc<ArtworkStore>,
     /// `--ui-drive-out`: where `ui_layout` writes the layout map; `None` refuses it.
     pub(crate) drive_layout: Option<PathBuf>,
 }
@@ -252,6 +255,13 @@ pub fn deck_info(
     state: State<'_, ShellState>,
 ) -> Result<DeckInfo, String> {
     deck_info::deck_info(&state.decks, &engine, deck)
+}
+
+/// Track `track_id`'s cover: generation, kind, size and image bytes; generation 0 while it loads.
+#[tauri::command(async)]
+pub fn artwork(track_id: i64, state: State<'_, ShellState>) -> Response {
+    let (generation, view) = state.artwork.request(track_id);
+    Response::new(crate::artwork::encode_artwork(generation, &view))
 }
 
 /// Queues a load of the audio file at `path` into `deck`. The control thread runs it within a

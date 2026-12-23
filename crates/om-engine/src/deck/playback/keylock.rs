@@ -223,26 +223,27 @@ impl Playback {
                 break;
             }
         }
+        let frame = self.stretched_frame();
         if done < total {
             self.note_starved(sh);
             clear_tail(left, right, done);
         } else {
-            self.heard = self.stretched_frame();
+            self.heard = frame;
         }
-        let position = (self.keylock.last_fed_idx - self.stretch_latency_frames()).max(0);
+        let position = frame.map_or_else(
+            || (self.keylock.last_fed_idx - self.stretch_latency_frames().ceil() as i64).max(0),
+            |frame| frame.floor().max(0.0) as i64,
+        );
         sh.position_frames.store(position, Relaxed);
     }
 
     /// Source frame of the last stretcher output played.
     fn stretched_frame(&self) -> Option<f64> {
         let k = &self.keylock;
-        let stretch = k.stretch.as_ref()?;
-        // Input and output frames inside the stretcher. `position_frames` leaves out the input side.
-        let input = stretch.start_pad().saturating_sub(ANALYSIS_HOP) as f64;
-        let output = (stretch.start_delay() + stretch.available() + 1) as f64;
+        k.stretch.as_ref()?;
+        let age = self.stretch_latency_frames();
         // Looked up in the history, because across a loop wrap or a seek the frames still inside
         // the stretcher do not count back from the newest.
-        let age = (input + output / k.stretch_ratio - 1.0).max(0.0);
         let index = k.history.index_by_age(age.ceil() as usize)?;
         Some(index as f64 + age.ceil() - age)
     }
@@ -251,7 +252,7 @@ impl Playback {
     /// the lookahead, so the interpolator replays them.
     pub(super) fn leave_keylock(&mut self) {
         if self.keylock.mode == Mode::On {
-            let n = self.stretch_latency_frames().max(0) as usize;
+            let n = self.stretch_latency_frames().ceil() as usize;
             self.keylock
                 .history
                 .copy_newest_to(&mut self.keylock.lookahead, n);
@@ -338,13 +339,14 @@ impl Playback {
             .map_or(0, |stretch| stretch.available())
     }
 
-    /// Output frames between the newest source frame fed and what is audible now.
-    fn stretch_latency_frames(&self) -> i64 {
+    /// Source frames between the newest frame fed and what is audible now.
+    fn stretch_latency_frames(&self) -> f64 {
         let Some(stretch) = self.keylock.stretch.as_ref() else {
-            return 0;
+            return 0.0;
         };
-        let queued = (stretch.start_delay() + stretch.available()) as f64;
-        (queued / self.keylock.stretch_ratio).round() as i64
+        let input = stretch.start_pad().saturating_sub(ANALYSIS_HOP) as f64;
+        let queued = (stretch.start_delay() + stretch.available() + 1) as f64;
+        (input + queued / self.keylock.stretch_ratio - 1.0).max(0.0)
     }
 
     /// Whether the key-lock path is on or priming, which the render dispatch needs to know to

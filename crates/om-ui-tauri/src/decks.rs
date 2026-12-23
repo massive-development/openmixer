@@ -76,6 +76,8 @@ pub(crate) struct DeckView {
     pub(crate) generation: u64,
     /// Changes only with the waveform, the peaks `deck_peaks` returns.
     pub(crate) peaks_generation: u64,
+    /// The library track loaded in the deck, for its cover art.
+    pub(crate) track_id: Option<i64>,
     pub(crate) track: TrackInfo,
     pub(crate) waveform: Option<Arc<WaveformData>>,
 }
@@ -194,6 +196,7 @@ impl Decks {
         Some(DeckView {
             generation: watch.generation,
             peaks_generation: watch.peaks_generation,
+            track_id: shown.and_then(|d| d.track_id),
             track: shown.map(|d| d.track.clone()).unwrap_or_default(),
             waveform: shown.and_then(|d| d.waveform.clone()),
         })
