@@ -11,6 +11,9 @@ import {
   ratingStars,
 } from './history';
 
+// The web tsconfig omits Node types; this test only needs TZ to exercise DST day boundaries.
+declare const process: { env: { TZ?: string } };
+
 const local = (y: number, m: number, d: number, h = 0, min = 0): number => new Date(y, m - 1, d, h, min).getTime();
 
 test('a play reads as today, yesterday or a dated clock', () => {
