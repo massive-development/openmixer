@@ -30,7 +30,20 @@ impl Default for KeyringStore {
 
 impl KeyringStore {
     fn entry(&self, key: &str) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(self.service, key).map_err(|e| e.to_string())
+        keyring::Entry::new(self.service, key).map_err(describe)
+    }
+}
+
+/// A plain reason for the page; the raw keyring error names its internals, not what to do.
+fn describe(error: keyring::Error) -> String {
+    match error {
+        keyring::Error::NoDefaultStore => {
+            "system keychain unavailable (no Secret Service keyring answers)".to_owned()
+        }
+        keyring::Error::NoStorageAccess(error) | keyring::Error::PlatformFailure(error) => {
+            format!("system keychain unavailable ({error})")
+        }
+        other => format!("system keychain error ({other})"),
     }
 }
 
@@ -39,20 +52,18 @@ impl SecretStore for KeyringStore {
         match self.entry(key)?.get_password() {
             Ok(value) => Ok(Some(value)),
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(describe(error)),
         }
     }
 
     fn save(&self, key: &str, value: &str) -> Result<(), String> {
-        self.entry(key)?
-            .set_password(value)
-            .map_err(|e| e.to_string())
+        self.entry(key)?.set_password(value).map_err(describe)
     }
 
     fn delete(&self, key: &str) -> Result<(), String> {
         match self.entry(key)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(describe(error)),
         }
     }
 }
@@ -91,5 +102,12 @@ mod tests {
         store.delete("k").unwrap();
         store.delete("k").unwrap();
         assert_eq!(store.load("k"), Ok(None));
+    }
+
+    #[test]
+    fn keychain_errors_read_plainly() {
+        let message = describe(keyring::Error::NoDefaultStore);
+        assert!(message.contains("keychain"), "{message}");
+        assert!(!message.contains("No default store"), "{message}");
     }
 }
