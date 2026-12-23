@@ -39,7 +39,7 @@
   const frame = $derived(snapshot?.decks[deck]);
   const loaded = $derived(frame?.loaded ?? false);
   const rate = $derived(frame?.rate ?? 1);
-  const bpm = $derived(loaded && info?.bpm ? formatBpm(info.bpm * rate) : '--');
+  const bpm = $derived(loaded && info?.bpm && frame ? formatBpm(info.bpm * frame.effectiveRate) : '--');
   const pitch = $derived(formatPitch(rate));
   const tempoKey = $derived(`deck${deck}.tempo`);
 

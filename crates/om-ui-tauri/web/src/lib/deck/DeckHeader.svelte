@@ -32,7 +32,7 @@
   const frame = $derived(snapshot?.decks[deck]);
   const loaded = $derived(frame?.loaded ?? false);
   const key = $derived(loaded ? (info?.keyText ?? '--') : '--');
-  const bpm = $derived(loaded && info?.bpm && frame ? formatBpm(info.bpm * frame.rate) : '--');
+  const bpm = $derived(loaded && info?.bpm && frame ? formatBpm(info.bpm * frame.effectiveRate) : '--');
 
   $effect(() => {
     if (snapshot) ticker.wake(step);
@@ -46,7 +46,7 @@
       setText(remainEl, '--');
       return false;
     }
-    const left = (d.length - interpolate(d, snap, now)) / d.fileRate / (d.rate > 0 ? d.rate : 1);
+    const left = (d.length - interpolate(d, snap, now)) / d.fileRate / (d.effectiveRate > 0 ? d.effectiveRate : 1);
     setText(remainEl, `-${formatTime(left)}`);
     return d.playing;
   }

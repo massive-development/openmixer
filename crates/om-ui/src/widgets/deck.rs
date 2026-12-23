@@ -103,13 +103,13 @@ impl TrackHeader {
         self.info = info;
     }
 
-    /// Grid BPM (or metadata BPM) scaled by the playback rate.
+    /// Grid BPM (or metadata BPM) scaled by the rate the deck is sounding at.
     pub fn effective_bpm(&self) -> f64 {
         let base = match self.binding.control().grid() {
             Some(grid) => grid.bpm(),
             None => self.info.bpm,
         };
-        base * self.binding.state().rate
+        base * self.binding.state().effective_rate
     }
 
     /// Labels for the current state. Elapsed and remaining come from the file's sample rate.
@@ -294,7 +294,7 @@ impl ZoomWaveform {
     /// before the view is built.
     pub fn advance_playhead(&mut self, now: f64) {
         let deck = self.binding.state();
-        let fps = deck.rate * deck.file_sample_rate;
+        let fps = deck.effective_rate * deck.file_sample_rate;
         self.clock
             .advance(deck.position_frames, now, deck.playing, fps);
     }

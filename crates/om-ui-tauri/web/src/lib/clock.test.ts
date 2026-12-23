@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { interpolate } from './clock';
 import { decodeSnapshot } from './packet';
 
-const golden = readFileSync(new URL('../../../../../fixtures/ui-bridge/snapshot-v2.bin', import.meta.url));
+const golden = readFileSync(new URL('../../../../../fixtures/ui-bridge/snapshot-v3.bin', import.meta.url));
 const buf = golden.buffer.slice(golden.byteOffset, golden.byteOffset + golden.byteLength) as ArrayBuffer;
 
 test('interpolates a playing deck', () => {
@@ -60,7 +60,7 @@ test('ignores an invalid loop', () => {
 
 test('reverse play wraps to the loop end, never below the start', () => {
   const s = decodeSnapshot(buf, 0);
-  const deck = { ...s.decks[0], rate: -1.02 };
+  const deck = { ...s.decks[0], rate: -1.02, effectiveRate: -1.02 };
   const at = interpolate(deck, s, 100 - s.ageMs);
   expect(at).toBeCloseTo(450000 - (0.1 * RATE - 1000), 3);
   expect(at).toBeGreaterThanOrEqual(440000);
