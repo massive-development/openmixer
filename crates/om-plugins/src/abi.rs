@@ -50,7 +50,8 @@ pub const PLUGIN_ABI_MIN: u32 = 1;
 
 /// Call succeeded.
 pub const STATUS_OK: i32 = 0;
-/// The plugin refused the arguments (an unknown parameter index, say). Not a fault.
+/// The plugin refused the arguments without faulting (for `param_set`, an unknown parameter index
+/// or out-of-range value). A non-zero status from `process` or `prepare` still stops the instance.
 pub const STATUS_REJECTED: i32 = 1;
 /// The plugin panicked or is broken. The host stops using that instance.
 pub const STATUS_FAULT: i32 = 2;

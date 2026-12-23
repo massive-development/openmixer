@@ -16,7 +16,7 @@ openmixer/
 │   ├── legal/                # Legal documentation and the asset provenance record
 │   ├── screenshots/          # Staged window screenshots and REVIEW.md
 │   └── testing/              # Hardware checklist (after the platform refresh)
-├── examples/plugins/         # Example plugins: gain-plugin, gain-plugin-cdylib, param-plugin-cdylib, clap-gain-fixture
+├── examples/plugins/         # Example plugins: gain-plugin, gain-plugin-cdylib, param-plugin-cdylib, param-plugin-c (C), clap-gain-fixture
 ├── fixtures/                 # Small test inputs: controller maps and traces, library exports; ui-bridge/ golden packet, meter, fader law and knob text tables
 ├── resources/                # Built-in theme JSON, generic controller maps, bundled fonts
 ├── tools/                    # package.sh (+ package/: Dockerfile, checksums.sh, SignPath config), issue_heatmap.py, ui-bench.sh, ui-drive.py, export_htdemucs.py, htdemucs_reference.py, clap_leak_check.sh

@@ -4,15 +4,19 @@
  * alone.
  *
  * - `gain` (0..2, default 1) multiplies the audio.
- * - `tone` (0..1, default 0): at 0.5 or more the input is replaced by a 1 kHz sine at the rate
- *   given to prepare (default 48 kHz before the first prepare).
+ * - `tone` (0..1, default 0): at 0.5 or more the input is replaced by a 1 kHz square wave at the
+ *   rate given to prepare (default 48 kHz before the first prepare), generated from a bounded
+ *   phase accumulator in [0, 1).
  * - `fault` (0..1, default 0): at 0.5 or more process reports OPENMIXER_STATUS_FAULT so the host
  *   stops calling that instance and passes its audio through.
  *
  * process and param_set do not allocate, lock or do I/O. create is the only call that allocates.
+ * param_set validates the index and range and returns OPENMIXER_STATUS_REJECTED for invalid
+ * requests; the host also clamps values to the declared range before calling it.
  */
 #include "openmixer_plugin.h"
 
+#include <float.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,22 +26,37 @@
   "Params\",\"version\":\"1.0\",\"stage_id\":\"example.c-params\",\"kind\":\"fx\"}"
 
 #define PARAM_COUNT 3u
+#define TONE_HZ 1000.0
+#define DEFAULT_SAMPLE_RATE 48000.0
 
-static const char *const PARAM_INFO[PARAM_COUNT] = {
-    "{\"id\":\"gain\",\"name\":\"Gain\",\"min\":0.0,\"max\":2.0,\"default\":1.0}",
-    "{\"id\":\"tone\",\"name\":\"Tone\",\"min\":0.0,\"max\":1.0,\"default\":0.0}",
-    "{\"id\":\"fault\",\"name\":\"Fault\",\"min\":0.0,\"max\":1.0,\"default\":0.0}",
+typedef struct ParamSpec {
+  const char *info;
+  double min;
+  double max;
+} ParamSpec;
+
+static const ParamSpec PARAMS[PARAM_COUNT] = {
+    {"{\"id\":\"gain\",\"name\":\"Gain\",\"min\":0.0,\"max\":2.0,\"default\":1.0}",
+     0.0, 2.0},
+    {"{\"id\":\"tone\",\"name\":\"Tone\",\"min\":0.0,\"max\":1.0,\"default\":0.0}",
+     0.0, 1.0},
+    {"{\"id\":\"fault\",\"name\":\"Fault\",\"min\":0.0,\"max\":1.0,\"default\":0.0}",
+     0.0, 1.0},
 };
 
 typedef struct PluginState {
   double gain;
   double tone;
   double fault;
-  double sample_rate;
+  double phase;
+  double phase_step;
   size_t max_block;
   int prepared;
-  uint64_t sample_index;
 } PluginState;
+
+static int is_finite_number(double value) {
+  return value == value && value <= DBL_MAX && value >= -DBL_MAX;
+}
 
 /* Copies text and a NUL into the host buffer, or clears it when it does not fit. */
 static void write_text(const char *text, char *buf, size_t len) {
@@ -69,7 +88,7 @@ static void *plugin_create(void) {
     return NULL;
   }
   state->gain = 1.0;
-  state->sample_rate = 48000.0;
+  state->phase_step = TONE_HZ / DEFAULT_SAMPLE_RATE;
   return state;
 }
 
@@ -79,7 +98,6 @@ static void plugin_destroy(void *instance) {
 
 static int32_t plugin_process(void *instance, float *samples, size_t frames) {
   PluginState *state = state_of(instance);
-  double step;
   float gain;
   int tone_on;
 
@@ -97,11 +115,13 @@ static int32_t plugin_process(void *instance, float *samples, size_t frames) {
   }
   gain = (float)state->gain;
   tone_on = state->tone >= 0.5;
-  step = 6.28318530717958647692 * 1000.0 / state->sample_rate;
   for (size_t i = 0; i < frames; i++) {
     if (tone_on) {
-      samples[i] = (float)sin(step * (double)state->sample_index);
-      state->sample_index++;
+      samples[i] = state->phase < 0.5 ? 1.0f : -1.0f;
+      state->phase += state->phase_step;
+      if (state->phase >= 1.0) {
+        state->phase -= 1.0;
+      }
     }
     samples[i] *= gain;
   }
@@ -111,15 +131,20 @@ static int32_t plugin_process(void *instance, float *samples, size_t frames) {
 static int32_t plugin_prepare(void *instance, double sample_rate,
                               size_t max_block) {
   PluginState *state = state_of(instance);
+  double step;
 
-  if (state == NULL || !isfinite(sample_rate) || !(sample_rate > 0.0) ||
-      max_block == 0) {
+  if (state == NULL || !is_finite_number(sample_rate) ||
+      !(sample_rate > 0.0) || max_block == 0) {
     return OPENMIXER_STATUS_REJECTED;
   }
-  state->sample_rate = sample_rate;
+  step = fmod(TONE_HZ, sample_rate) / sample_rate;
+  if (!is_finite_number(step) || step < 0.0 || step >= 1.0) {
+    step = 0.0;
+  }
+  state->phase = 0.0;
+  state->phase_step = step;
   state->max_block = max_block;
   state->prepared = 1;
-  state->sample_index = 0;
   return OPENMIXER_STATUS_OK;
 }
 
@@ -127,7 +152,7 @@ static uint32_t plugin_param_count(void) { return PARAM_COUNT; }
 
 static void plugin_param_info(uint32_t index, char *buf, size_t len) {
   if (index < PARAM_COUNT) {
-    write_text(PARAM_INFO[index], buf, len);
+    write_text(PARAMS[index].info, buf, len);
   }
 }
 
@@ -152,7 +177,10 @@ static double plugin_param_get(void *instance, uint32_t index) {
 static int32_t plugin_param_set(void *instance, uint32_t index, double value) {
   PluginState *state = state_of(instance);
 
-  if (state == NULL || !isfinite(value)) {
+  if (state == NULL || index >= PARAM_COUNT || !is_finite_number(value)) {
+    return OPENMIXER_STATUS_REJECTED;
+  }
+  if (value < PARAMS[index].min || value > PARAMS[index].max) {
     return OPENMIXER_STATUS_REJECTED;
   }
   switch (index) {
@@ -170,17 +198,15 @@ static int32_t plugin_param_set(void *instance, uint32_t index, double value) {
   }
 }
 
+/* Field order matches OpenMixerPluginVTable in openmixer_plugin.h. */
 static const OpenMixerPluginVTable VTABLE = {
-    .abi_version = OPENMIXER_ABI_VERSION,
-    .info = plugin_info,
-    .create = plugin_create,
-    .destroy = plugin_destroy,
-    .process = plugin_process,
-    .prepare = plugin_prepare,
-    .param_count = plugin_param_count,
-    .param_info = plugin_param_info,
-    .param_get = plugin_param_get,
-    .param_set = plugin_param_set,
+    OPENMIXER_ABI_VERSION, plugin_info,        plugin_create,
+    plugin_destroy,        plugin_process,     plugin_prepare,
+    plugin_param_count,    plugin_param_info,  plugin_param_get,
+    plugin_param_set,
 };
 
-const OpenMixerPluginVTable *openmixer_plugin_entry(void) { return &VTABLE; }
+OPENMIXER_PLUGIN_EXPORT const OpenMixerPluginVTable *
+openmixer_plugin_entry(void) {
+  return &VTABLE;
+}

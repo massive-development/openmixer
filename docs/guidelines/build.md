@@ -6,10 +6,10 @@
 - **Linux audio:** `cpal` needs ALSA development headers and `pkg-config`:
 
 ```bash
-sudo apt-get install libasound2-dev pkg-config libclang-dev libdbus-1-dev
+sudo apt-get install build-essential libasound2-dev pkg-config libclang-dev libdbus-1-dev
 ```
 
-`libclang-dev` is for bindgen (Rubber Band). The window needs `libwebkit2gtk-4.1-dev`. `libdbus-1-dev` is for the default `realtime-dbus` feature; `--no-default-features` builds without it.
+`build-essential` supplies the C compiler and libc/libm development files used by native dependencies and by the `om-plugins` C example plugin tests. `libclang-dev` is for bindgen (Rubber Band). The window needs `libwebkit2gtk-4.1-dev`. `libdbus-1-dev` is for the default `realtime-dbus` feature; `--no-default-features` builds without it.
 
 - **WebKitGTK:** `om-ui-tauri` (the Tauri window, the web front end of ADR 0009) is a workspace member, so every workspace build on Linux needs `libwebkit2gtk-4.1-dev`; see "Tauri window (web front end)" below.
 - **Cargo tools (for the lint and licence gates):** `cargo-deny` (CI installs it with `taiki-e/install-action`).

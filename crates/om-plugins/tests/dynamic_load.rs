@@ -2,8 +2,10 @@
 //! `examples/plugins/gain-plugin-cdylib` (ABI version 1) or `examples/plugins/param-plugin-cdylib`
 //! (version 2: prepare and parameters; it sees only the C header) with `cargo build` into the test
 //! temp dir (the crates have no dependencies, so a build takes seconds) and loads it through
-//! `PluginLoader`. The C plugin test builds `examples/plugins/param-plugin-c` with the system C
-//! compiler into the same temp tree.
+//! `PluginLoader`. The C plugin tests build `examples/plugins/param-plugin-c` with a compatible
+//! system C compiler into the same temp tree (skipped when none is available).
+
+mod common;
 
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 use om_core::{ParameterRouter, ParameterTarget};
@@ -12,6 +14,7 @@ use om_plugins::{
     PLUGIN_ABI_VERSION,
 };
 use std::collections::HashMap;
+use std::ffi::{c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -77,62 +80,6 @@ fn build_cdylib(name: &str, feature: Option<&str>) -> PathBuf {
     );
     built.insert(key, path.clone());
     path
-}
-
-/// Builds the C example plugin once per test run with the system compiler and returns the library.
-fn c_library() -> PathBuf {
-    static BUILT: OnceLock<PathBuf> = OnceLock::new();
-    BUILT
-        .get_or_init(|| {
-            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-            let source = root.join("examples/plugins/param-plugin-c/param_plugin.c");
-            let include = root.join("crates/om-plugins/include");
-            let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("param-plugin-c");
-            std::fs::create_dir_all(&target_dir).expect("C plugin target dir");
-            let path = target_dir.join(format!(
-                "{}param_plugin_c{}",
-                std::env::consts::DLL_PREFIX,
-                std::env::consts::DLL_SUFFIX
-            ));
-            let cc = std::env::var("CC")
-                .ok()
-                .filter(|value| !value.is_empty())
-                .unwrap_or_else(|| "cc".into());
-            let mut cmd = Command::new(&cc);
-            cmd.arg("-std=c11")
-                .arg("-O2")
-                .arg("-Wall")
-                .arg("-Wextra")
-                .arg("-Werror")
-                .arg("-Wpedantic")
-                .arg("-fPIC");
-            if cfg!(target_os = "macos") {
-                cmd.arg("-dynamiclib");
-            } else {
-                cmd.arg("-shared");
-            }
-            cmd.arg("-I")
-                .arg(&include)
-                .arg(&source)
-                .arg("-lm")
-                .arg("-o")
-                .arg(&path);
-            let output = cmd.output().unwrap_or_else(|e| {
-                panic!("cannot run the C compiler `{cc}` for the example plugin: {e}")
-            });
-            assert!(
-                output.status.success(),
-                "building the C example plugin with `{cc}` failed:\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert!(
-                path.is_file(),
-                "built C plugin not found at {}",
-                path.display()
-            );
-            path
-        })
-        .clone()
 }
 
 /// Holds inserted stages. A cleared slot keeps the displaced stage in `retired`, as the engine
@@ -317,8 +264,14 @@ fn attach_stage(reg: &mut PluginRegistry, stage: &str) -> Arc<Slots> {
 }
 
 fn prepare_live(slots: &Slots, sample_rate: f64) {
+    prepare_live_with(slots, sample_rate, BLOCK);
+}
+
+fn prepare_live_with(slots: &Slots, sample_rate: f64, max_block: usize) {
     let mut live = slots.live.lock().unwrap();
-    live.as_mut().expect("attached").prepare(sample_rate, BLOCK);
+    live.as_mut()
+        .expect("attached")
+        .prepare(sample_rate, max_block);
 }
 
 fn render(slots: &Slots, input: f32) -> (Vec<f32>, Vec<f32>) {
@@ -442,12 +395,15 @@ fn unloading_the_params_plugin_removes_its_target() {
 
 const C_ID: &str = "org.openmixer.example.c-params";
 const C_STAGE: &str = "example.c-params";
+const C_STATUS_OK: i32 = 0;
+const C_STATUS_REJECTED: i32 = 1;
+const C_STATUS_FAULT: i32 = 2;
 
-fn c_registry() -> (PluginRegistry, Arc<Slots>, Arc<ParameterRouter>) {
+fn c_registry(library: &Path) -> (PluginRegistry, Arc<Slots>, Arc<ParameterRouter>) {
     let mut reg = PluginRegistry::new();
     let router = Arc::new(ParameterRouter::new());
     reg.bind_router(Some(Arc::clone(&router)));
-    reg.load_library(&c_library()).expect("C plugin loads");
+    reg.load_library(library).expect("C plugin loads");
     let slots = attach_stage(&mut reg, C_STAGE);
     (reg, slots, router)
 }
@@ -456,20 +412,45 @@ fn set_c(router: &ParameterRouter, id: &str, value: f64) -> bool {
     router.set_parameter(&format!("{C_STAGE}.{id}"), value)
 }
 
-fn check_sine(samples: &[f32], rate: f64) {
-    let step = std::f64::consts::TAU * 1000.0 / rate;
+fn check_tone(samples: &[f32], rate: f64) {
+    let step = (1000.0_f64 % rate) / rate;
+    let mut phase = 0.0_f64;
+    assert!(samples.iter().any(|&s| s > 0.0), "tone has positive half");
+    assert!(samples.iter().any(|&s| s < 0.0), "tone has negative half");
     for (n, &sample) in samples.iter().enumerate() {
-        let want = (step * n as f64).sin() as f32;
+        let want = if phase < 0.5 { 1.0 } else { -1.0 };
         assert!(
-            (sample - want).abs() < 1.0e-5,
-            "{rate} Hz sample {n}: {sample} vs {want}"
+            sample == want || (phase - 0.5).abs() < 1.0e-9,
+            "{rate} Hz sample {n}: {sample} vs {want} near phase {phase}"
         );
+        phase += step;
+        if phase >= 1.0 {
+            phase -= 1.0;
+        }
     }
+}
+
+/// Mirror of `OpenMixerPluginVTable` for direct calls into the C plugin's own status paths.
+#[repr(C)]
+struct RawVTable {
+    abi_version: u32,
+    _info: unsafe extern "C" fn(*mut c_char, usize),
+    create: unsafe extern "C" fn() -> *mut c_void,
+    destroy: unsafe extern "C" fn(*mut c_void),
+    process: unsafe extern "C" fn(*mut c_void, *mut f32, usize) -> i32,
+    prepare: unsafe extern "C" fn(*mut c_void, f64, usize) -> i32,
+    param_count: unsafe extern "C" fn() -> u32,
+    _param_info: unsafe extern "C" fn(u32, *mut c_char, usize),
+    param_get: unsafe extern "C" fn(*mut c_void, u32) -> f64,
+    param_set: unsafe extern "C" fn(*mut c_void, u32, f64) -> i32,
 }
 
 #[test]
 fn c_plugin_loads_from_the_header_and_processes() {
-    let plugin = PluginLoader::load(&c_library()).expect("C plugin loads");
+    let Some(library) = common::c_library() else {
+        return;
+    };
+    let plugin = PluginLoader::load(&library).expect("C plugin loads");
     let info = plugin.info();
     assert_eq!(info.id, C_ID);
     assert_eq!(info.name, "Example C-ABI C Params");
@@ -485,7 +466,7 @@ fn c_plugin_loads_from_the_header_and_processes() {
     assert_eq!(plugin.parameter("gain"), Some(1.0));
     assert_eq!(plugin.parameter("fault"), Some(0.0));
 
-    let (reg, slots, router) = c_registry();
+    let (reg, slots, router) = c_registry(&library);
     assert_eq!(reg.plugin_ids(), vec![C_ID.to_owned()]);
     assert_eq!(reg.stage_ids(None), vec![C_STAGE.to_owned()]);
     assert_eq!(render(&slots, 0.5).0[0], 0.5, "default gain is 1");
@@ -506,22 +487,28 @@ fn c_plugin_loads_from_the_header_and_processes() {
 
 #[test]
 fn c_plugin_prepare_sets_the_rate_and_an_unprepared_instance_processes() {
-    let (_reg, slots, router) = c_registry();
+    let Some(library) = common::c_library() else {
+        return;
+    };
+    let (_reg, slots, router) = c_registry(&library);
     assert!(set_c(&router, "tone", 1.0));
 
     // An instance never passed to prepare still processes at its default 48 kHz.
-    check_sine(&render(&slots, 0.0).0, 48_000.0);
+    check_tone(&render(&slots, 0.0).0, 48_000.0);
     for rate in [48_000.0_f64, 96_000.0] {
         prepare_live(&slots, rate);
         let (left, right) = render(&slots, 0.0);
-        check_sine(&left, rate);
-        check_sine(&right, rate);
+        check_tone(&left, rate);
+        check_tone(&right, rate);
     }
 }
 
 #[test]
 fn c_plugin_nonzero_prepare_status_stops_the_instance() {
-    let (_reg, slots, router) = c_registry();
+    let Some(library) = common::c_library() else {
+        return;
+    };
+    let (_reg, slots, router) = c_registry(&library);
     assert!(set_c(&router, "gain", 0.5));
     assert_eq!(render(&slots, 1.0).0[0], 0.5);
 
@@ -538,8 +525,43 @@ fn c_plugin_nonzero_prepare_status_stops_the_instance() {
 }
 
 #[test]
+fn c_plugin_zero_max_block_prepare_is_rejected() {
+    let Some(library) = common::c_library() else {
+        return;
+    };
+    let (_reg, slots, router) = c_registry(&library);
+    assert!(set_c(&router, "gain", 0.5));
+    assert_eq!(render(&slots, 1.0).0[0], 0.5);
+
+    prepare_live_with(&slots, 48_000.0, 0);
+    let (left, right) = render(&slots, 1.0);
+    assert!(
+        left.iter().chain(&right).all(|&s| s == 1.0),
+        "the zero-max-block prepare stopped the instance"
+    );
+}
+
+#[test]
+fn c_plugin_frames_over_max_block_faults_and_bypasses() {
+    let Some(library) = common::c_library() else {
+        return;
+    };
+    let (_reg, slots, router) = c_registry(&library);
+    assert!(set_c(&router, "gain", 0.5));
+    prepare_live_with(&slots, 48_000.0, BLOCK / 2);
+    let (left, right) = render(&slots, 1.0);
+    assert!(
+        left.iter().chain(&right).all(|&s| s == 1.0),
+        "a block larger than prepared max_block faulted and bypassed the instance"
+    );
+}
+
+#[test]
 fn c_plugin_process_fault_is_contained_and_bypassed() {
-    let (mut reg, slots, router) = c_registry();
+    let Some(library) = common::c_library() else {
+        return;
+    };
+    let (mut reg, slots, router) = c_registry(&library);
     assert!(set_c(&router, "gain", 0.5));
     assert_eq!(render(&slots, 1.0).0[0], 0.5);
 
@@ -561,8 +583,86 @@ fn c_plugin_process_fault_is_contained_and_bypassed() {
 }
 
 #[test]
+fn c_plugin_unloads_tears_down_and_reloads() {
+    let Some(library) = common::c_library() else {
+        return;
+    };
+    for _ in 0..2 {
+        let (mut reg, slots, router) = c_registry(&library);
+        assert!(set_c(&router, "gain", 0.5));
+        assert_eq!(render(&slots, 1.0).0[0], 0.5);
+
+        assert!(reg.unload(C_ID));
+        assert!(!set_c(&router, "gain", 1.0));
+        drop(reg);
+        assert!(slots.live.lock().unwrap().is_none());
+        let mut retired = slots.retired.lock().unwrap();
+        assert_eq!(retired.len(), 1);
+        let mut left = vec![1.0_f32; 8];
+        let mut right = vec![1.0_f32; 8];
+        retired[0].process(&mut left, &mut right);
+        assert!(
+            left.iter().all(|&s| (s - 0.5).abs() < 1.0e-6),
+            "detached stage keeps its instances alive until dropped"
+        );
+        retired.clear();
+    }
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn c_plugin_param_set_enforces_ranges_and_rejects_invalid_requests() {
+    let Some(library_path) = common::c_library() else {
+        return;
+    };
+    // SAFETY: loading the example library runs its initialisers. The library outlives the table
+    // and instance, the symbols match the header's C ABI, and destroy is called exactly once.
+    unsafe {
+        let library = libloading::Library::new(&library_path).expect("open C plugin");
+        let entry = library
+            .get::<unsafe extern "C" fn() -> *const RawVTable>(b"openmixer_plugin_entry\0")
+            .expect("entry symbol");
+        let table = &*entry();
+        assert_eq!(table.abi_version, 2);
+        assert_eq!((table.param_count)(), 3);
+
+        let instance = (table.create)();
+        assert!(!instance.is_null());
+        assert_eq!((table.param_get)(instance, 0), 1.0);
+        assert_eq!((table.param_set)(instance, 0, 2.0), C_STATUS_OK);
+        assert_eq!((table.param_get)(instance, 0), 2.0);
+        assert_eq!((table.param_set)(instance, 0, 2.0001), C_STATUS_REJECTED);
+        assert_eq!((table.param_set)(instance, 0, -0.0001), C_STATUS_REJECTED);
+        assert_eq!((table.param_get)(instance, 0), 2.0);
+        assert_eq!((table.param_set)(instance, 1, 0.5), C_STATUS_OK);
+        assert_eq!((table.param_set)(instance, 1, 1.1), C_STATUS_REJECTED);
+        assert_eq!((table.param_get)(instance, 1), 0.5);
+        assert_eq!((table.param_set)(instance, 2, 1.0), C_STATUS_OK);
+        assert_eq!((table.param_set)(instance, 2, f64::NAN), C_STATUS_REJECTED);
+        assert_eq!(
+            (table.param_set)(instance, 2, f64::INFINITY),
+            C_STATUS_REJECTED
+        );
+        assert_eq!((table.param_set)(instance, 99, 0.5), C_STATUS_REJECTED);
+        assert_eq!((table.prepare)(instance, 48_000.0, 0), C_STATUS_REJECTED);
+        assert_eq!((table.prepare)(instance, 0.0, 256), C_STATUS_REJECTED);
+        assert_eq!((table.prepare)(instance, 48_000.0, 256), C_STATUS_OK);
+        let mut samples = [0.5_f32; 4];
+        assert_eq!(
+            (table.process)(instance, samples.as_mut_ptr(), samples.len()),
+            C_STATUS_FAULT,
+            "the fault parameter still makes process report a fault"
+        );
+        (table.destroy)(instance);
+    }
+}
+
+#[test]
 fn the_c_plugin_audio_path_does_not_allocate() {
-    let (_reg, slots, router) = c_registry();
+    let Some(library) = common::c_library() else {
+        return;
+    };
+    let (_reg, slots, router) = c_registry(&library);
     prepare_live(&slots, 48_000.0);
     assert!(set_c(&router, "tone", 1.0));
     let (mut left, mut right) = (vec![0.5_f32; BLOCK], vec![0.5_f32; BLOCK]);
