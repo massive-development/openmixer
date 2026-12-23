@@ -57,7 +57,7 @@
 <g><title>#141 A14 Tracker migration: issues replace TODO.md: Partial</title><rect x="880" y="128" width="54" height="30" rx="4" fill="#bf8700"/><text x="907.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">A14</text></g>
 <g><title>#142 A15 Heatmap generated from issues: Verified (closed)</title><rect x="938" y="128" width="54" height="30" rx="4" fill="#2da44e"/><text x="965.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">A15</text></g>
 <text x="16" y="195.0" font-size="12" font-weight="600" fill="#1f2328">beta</text>
-<text x="16" y="211.0" font-size="11" fill="#57606a">6/20 verified</text>
+<text x="16" y="211.0" font-size="11" fill="#57606a">7/20 verified</text>
 <g><title>#143 B1 Unpark HID: hidapi backend and output reports: Partial</title><rect x="126" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="153.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B1</text></g>
 <g><title>#144 B2 Merge om-midi and om-hid into om-controllers: Not started</title><rect x="184" y="176" width="54" height="30" rx="4" fill="#d0d7de"/><text x="211.0" y="195.0" font-size="10" text-anchor="middle" fill="#57606a">B2</text></g>
 <g><title>#145 B3 Traktor Kontrol S3 map from own captures: Not started</title><rect x="242" y="176" width="54" height="30" rx="4" fill="#d0d7de"/><text x="269.0" y="195.0" font-size="10" text-anchor="middle" fill="#57606a">B3</text></g>
@@ -65,7 +65,7 @@
 <g><title>#147 B5 Sampler: listening and by-eye check: Built, unverified</title><rect x="358" y="176" width="54" height="30" rx="4" fill="#0969da"/><text x="385.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B5</text></g>
 <g><title>#148 B6 Mix recording: real device and listening check: Built, unverified</title><rect x="416" y="176" width="54" height="30" rx="4" fill="#0969da"/><text x="443.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B6</text></g>
 <g><title>#149 B7 Reliability: four-deck set with stems: Verified (closed)</title><rect x="474" y="176" width="54" height="30" rx="4" fill="#2da44e"/><text x="501.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B7</text></g>
-<g><title>#151 B9 E2 Waveform shows phrases: bar numbers, cue and loop regions, structure hints, phrase zooms: Partial</title><rect x="532" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="559.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B9</text></g>
+<g><title>#151 B9 E2 Waveform shows phrases: bar numbers, cue and loop regions, structure hints, phrase zooms: Verified (closed)</title><rect x="532" y="176" width="54" height="30" rx="4" fill="#2da44e"/><text x="559.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B9</text></g>
 <g><title>#152 B10 E2a Progressive waveform: Partial</title><rect x="590" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="617.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B10</text></g>
 <g><title>#153 B11 E3 Library as a performance tool: artwork column, history view, playlist panel, instant search: Partial</title><rect x="648" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="675.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B11</text></g>
 <g><title>#154 B12 E4 Level meter beside each knob: Partial</title><rect x="706" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="733.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B12</text></g>
@@ -97,8 +97,8 @@
 <g><title>#323 Tauri window: port the features that went with the GPUI window: Verified (closed)</title><rect x="938" y="224" width="54" height="30" rx="4" fill="#2da44e"/><text x="965.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">Tauri</text></g>
 <g><title>#324 Import beat grids and track colours from other DJ libraries: Verified (closed)</title><rect x="996" y="224" width="54" height="30" rx="4" fill="#2da44e"/><text x="1023.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">Import</text></g>
 <g><title>#335 Key lock: a deck's published position runs 41 ms ahead of the sound: Verified (closed)</title><rect x="1054" y="224" width="54" height="30" rx="4" fill="#2da44e"/><text x="1081.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">Key</text></g>
-<rect x="126" y="272" width="14" height="14" rx="3" fill="#2da44e"/><text x="146" y="284" font-size="12" fill="#1f2328">Verified (closed) (59)</text>
+<rect x="126" y="272" width="14" height="14" rx="3" fill="#2da44e"/><text x="146" y="284" font-size="12" fill="#1f2328">Verified (closed) (60)</text>
 <rect x="316" y="272" width="14" height="14" rx="3" fill="#0969da"/><text x="336" y="284" font-size="12" fill="#1f2328">Built, unverified (7)</text>
-<rect x="506" y="272" width="14" height="14" rx="3" fill="#bf8700"/><text x="526" y="284" font-size="12" fill="#1f2328">Partial (15)</text>
+<rect x="506" y="272" width="14" height="14" rx="3" fill="#bf8700"/><text x="526" y="284" font-size="12" fill="#1f2328">Partial (14)</text>
 <rect x="696" y="272" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="284" font-size="12" fill="#1f2328">Not started (7)</text>
 </svg>
