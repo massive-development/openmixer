@@ -10,9 +10,6 @@ use om_library::{CueDao, CuePoint, Library, LibraryError};
 /// One deck's hotcue bank, as the snapshot reports it.
 pub type Cues = [Option<i64>; HOTCUES_PER_DECK as usize];
 
-/// Reserved cue table slot for a track's main cue; outside the hotcue and memory-cue ranges.
-pub const MAIN_CUE_SLOT: i32 = i32::MAX;
-
 /// One deck's cues, as the snapshot reports them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DeckCues {
@@ -126,7 +123,10 @@ fn write_changes(
         written += 1;
     }
     if cues.main_cue != binding.last.main_cue {
-        write_slot(&dao, binding.track_id, MAIN_CUE_SLOT, cues.main_cue)?;
+        match cues.main_cue {
+            Some(position_frames) => dao.set_main_cue(binding.track_id, position_frames)?,
+            None => dao.clear_main_cue(binding.track_id)?,
+        }
         binding.last.main_cue = cues.main_cue;
         written += 1;
     }
@@ -165,7 +165,7 @@ fn write_slot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_library::{core_migrations, OpenMode, TrackRecord};
+    use om_library::{core_migrations, OpenMode, TrackRecord, MAIN_CUE_SLOT};
 
     fn library_with_track() -> (Library, i64) {
         let lib = Library::open(":memory:", OpenMode::ReadWrite, core_migrations()).expect("open");

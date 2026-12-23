@@ -11,7 +11,7 @@ use om_library::{
     ImportReport, ImportSource, ImportedCue, ImportedLibrary, ImportedTrack, IngestSummary,
     Ingestor, ItunesImporter, Library, LibraryImporter, LibraryImporterRegistry,
     MetadataReaderRegistry, OpenMode, Playlist, RekordboxImporter, SearchEngine, TrackRecord,
-    ASSUMED_SAMPLE_RATE, FIRST_MEMORY_SLOT,
+    ASSUMED_SAMPLE_RATE, FIRST_MEMORY_SLOT, MAIN_CUE_SLOT,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -394,6 +394,105 @@ fn later_registration_wins_and_names_are_listed() {
     .unwrap();
     assert!(lib.tracks().find_by_path("/fake").unwrap().is_some());
     assert_eq!(lib.tracks().count().unwrap(), 1);
+}
+
+#[test]
+fn existing_main_cue_does_not_shadow_an_imported_cue_at_the_same_position() {
+    let lib = memory_library();
+    let mut t = ImportedTrack::default();
+    t.record.path = "/main.wav".into();
+    t.sample_rate = 44_100.0;
+    t.cues.push(ImportedCue {
+        kind: CueKind::Cue,
+        num: 0,
+        start_sec: 5.0,
+        label: "imported".into(),
+        ..ImportedCue::default()
+    });
+    let id = lib.tracks().insert(&t.record).unwrap();
+    let frame = 5 * 44_100;
+    lib.cues().set_main_cue(id, frame).unwrap();
+
+    let mut r = ImportReport::default();
+    import_cues(&lib.cues(), id, &t, &mut r).unwrap();
+    assert_eq!((r.cues_imported, r.errors), (1, 0));
+    let rows: Vec<(i32, i64)> = lib
+        .cues()
+        .cues(id)
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.slot, c.position_frames))
+        .collect();
+    assert_eq!(rows, vec![(0, frame), (MAIN_CUE_SLOT, frame)]);
+
+    let mut again = ImportReport::default();
+    import_cues(&lib.cues(), id, &t, &mut again).unwrap();
+    assert_eq!((again.cues_imported, again.errors), (0, 0));
+}
+
+#[test]
+fn reserved_and_out_of_range_cue_nums_are_rejected() {
+    let lib = memory_library();
+    let mut t = ImportedTrack::default();
+    t.record.path = "/hostile.wav".into();
+    for num in [MAIN_CUE_SLOT, FIRST_MEMORY_SLOT, -2] {
+        t.cues.push(ImportedCue {
+            kind: CueKind::Cue,
+            num,
+            start_sec: 1.0,
+            ..ImportedCue::default()
+        });
+    }
+    let id = lib.tracks().insert(&t.record).unwrap();
+    let mut r = ImportReport::default();
+    import_cues(&lib.cues(), id, &t, &mut r).unwrap();
+    assert_eq!((r.cues_imported, r.errors), (0, 3));
+    assert!(lib.cues().cues(id).unwrap().is_empty());
+
+    let reserved = om_library::CuePoint {
+        track_id: id,
+        slot: MAIN_CUE_SLOT,
+        position_frames: 1,
+        ..Default::default()
+    };
+    assert!(lib.cues().set_cue(&reserved).is_err());
+    assert!(lib.cues().clear_cue(id, MAIN_CUE_SLOT).is_err());
+}
+
+#[test]
+fn rekordbox_rejects_reserved_and_out_of_range_nums() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hostile.xml");
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<DJ_PLAYLISTS Version="1.0.0">
+  <COLLECTION Entries="1">
+    <TRACK TrackID="1" Name="Hostile" Location="file://localhost/music/hostile.wav" SampleRate="44100">
+      <POSITION_MARK Name="reserved" Type="0" Start="1.000" Num="2147483647"/>
+      <POSITION_MARK Name="wrap" Type="0" Start="2.000" Num="4294967295"/>
+      <POSITION_MARK Name="too high" Type="0" Start="3.000" Num="8"/>
+      <POSITION_MARK Name="too low" Type="0" Start="4.000" Num="-2"/>
+      <POSITION_MARK Name="ok" Type="0" Start="5.000" Num="0"/>
+    </TRACK>
+  </COLLECTION>
+  <PLAYLISTS/>
+</DJ_PLAYLISTS>"#;
+    std::fs::write(&path, xml).unwrap();
+    let source = ImportSource::new(&path);
+    let mut data = ImportedLibrary::default();
+    let mut report = ImportReport::default();
+    RekordboxImporter
+        .parse(&source, &mut data, &mut report)
+        .unwrap();
+    assert_eq!(data.tracks.len(), 1);
+    assert_eq!(report.errors, 4);
+    assert_eq!(data.tracks[0].cues.len(), 1);
+    assert_eq!(
+        (
+            data.tracks[0].cues[0].num,
+            data.tracks[0].cues[0].label.as_str()
+        ),
+        (0, "ok")
+    );
 }
 
 #[test]

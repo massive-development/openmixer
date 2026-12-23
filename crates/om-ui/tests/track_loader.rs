@@ -292,7 +292,7 @@ fn a_main_cue_is_saved_restored_and_cleared() {
     rig.loader.pump(&rig.engine, &rig.services);
     assert_eq!(
         saved_cues(&rig, id),
-        vec![(om_ui::library::MAIN_CUE_SLOT, 44_100)]
+        vec![(om_library::MAIN_CUE_SLOT, 44_100)]
     );
 
     assert!(rig.load(0, id).is_ok());

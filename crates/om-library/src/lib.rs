@@ -89,7 +89,7 @@ mod watch_folders;
 mod xml;
 
 pub use artwork_dao::{image_size, ArtworkDao, ArtworkRecord, MAX_ARTWORK_BYTES};
-pub use cue_dao::{CueDao, CuePoint, SavedLoop};
+pub use cue_dao::{CueDao, CuePoint, SavedLoop, MAIN_CUE_SLOT};
 pub use database::{Database, LibraryCapabilities, OpenMode, Transaction};
 pub use engine_importer::EngineImporter;
 pub use error::{ImportError, LibraryError, Result};
