@@ -4,8 +4,8 @@
 //! worker thread ([`NOTIFY_THREAD`]); the OS call (`notify-rust` on Linux, Windows and macOS) runs
 //! there so a slow or missing desktop notification service never blocks the control loop. Starting
 //! the worker and delivery are fail-soft: without a notification service the warning is logged and
-//! the app keeps running. `--smoke`, `--ui-bench` and `--ui-drive-out` disable notifications from
-//! the binary, and tests inject a fake backend.
+//! the app keeps running. `--smoke`, `--ui-bench`, `--ui-drive-out` and demo runs disable
+//! notifications from the binary, and tests inject a fake backend.
 
 use notify_rust::Notification as DesktopNotification;
 use om_core::jobs::JobStatus;
@@ -129,16 +129,33 @@ fn deliver(backend: Box<dyn NotificationBackend>, rx: Receiver<Notice>) {
 #[derive(Debug, Default)]
 pub(crate) struct FinishedWatcher {
     recording: bool,
+    failure_announced: bool,
     stemming: bool,
     finished_stems: Vec<JobStatus>,
 }
 
 impl FinishedWatcher {
-    /// True once when a recording that was running stops; startup idle and stopping idle do not
-    /// count, and a stop with the writer's failure sets the recorder's error flag.
-    pub(crate) fn recording_stopped(&mut self, snapshot: &RecordSnapshot) -> bool {
-        let stopped = self.recording && !snapshot.recording;
-        self.recording = snapshot.recording;
+    /// True once when a recording that was running stops or when the recorder is in its error
+    /// state, even if the writer failed before a tick saw `recording == true`. Startup idle and
+    /// stopping idle do not count. A normal start-and-stop entirely between two ticks leaves the
+    /// recorder idle, which is indistinguishable from idle here.
+    pub(crate) fn recording_finished(&mut self, snapshot: &RecordSnapshot) -> bool {
+        if snapshot.recording {
+            self.recording = true;
+            self.failure_announced = false;
+            return false;
+        }
+        if snapshot.failed {
+            self.recording = false;
+            if self.failure_announced {
+                return false;
+            }
+            self.failure_announced = true;
+            return true;
+        }
+        self.failure_announced = false;
+        let stopped = self.recording;
+        self.recording = false;
         stopped
     }
 
@@ -169,11 +186,24 @@ pub(crate) fn recording_notice(status: &RecordStatus) -> Notice {
     if status.state == RecordState::Error {
         return Notice::new("Recording stopped", "The recording could not be saved.");
     }
-    let body = match &status.file {
-        Some(path) => format!("Saved to {}", path.display()),
-        None => "The recording is finished.".to_owned(),
+    Notice::new("Recording saved", saved_body(status))
+}
+
+/// A split recording's `file` is only its newest part, so name the part count and folder instead.
+fn saved_body(status: &RecordStatus) -> String {
+    let Some(path) = &status.file else {
+        return "The recording is finished.".to_owned();
     };
-    Notice::new("Recording saved", body)
+    if status.parts <= 1 {
+        return format!("Saved to {}", path.display());
+    }
+    match path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+    {
+        Some(folder) => format!("Saved {} parts in {}", status.parts, folder.display()),
+        None => format!("Saved {} parts (latest {}).", status.parts, path.display()),
+    }
 }
 
 fn stem_notice(statuses: &[JobStatus]) -> Option<Notice> {
@@ -228,6 +258,7 @@ mod tests {
     fn saved(path: &str) -> RecordStatus {
         RecordStatus {
             file: Some(PathBuf::from(path)),
+            parts: 1,
             elapsed_s: 4.2,
             ..Default::default()
         }
@@ -236,10 +267,25 @@ mod tests {
     #[test]
     fn a_recording_stop_notifies_once_and_idle_stops_do_not() {
         let mut watcher = FinishedWatcher::default();
-        assert!(!watcher.recording_stopped(&RecordSnapshot::default()));
-        assert!(!watcher.recording_stopped(&recording()));
-        assert!(watcher.recording_stopped(&RecordSnapshot::default()));
-        assert!(!watcher.recording_stopped(&RecordSnapshot::default()));
+        assert!(!watcher.recording_finished(&RecordSnapshot::default()));
+        assert!(!watcher.recording_finished(&recording()));
+        assert!(watcher.recording_finished(&RecordSnapshot::default()));
+        assert!(!watcher.recording_finished(&RecordSnapshot::default()));
+    }
+
+    #[test]
+    fn a_fast_failure_between_ticks_is_announced_once_and_resets() {
+        let mut watcher = FinishedWatcher::default();
+        let failed = RecordSnapshot {
+            failed: true,
+            ..Default::default()
+        };
+        assert!(watcher.recording_finished(&failed), "never saw recording");
+        assert!(!watcher.recording_finished(&failed), "error state persists");
+        assert!(!watcher.recording_finished(&RecordSnapshot::default()));
+        assert!(!watcher.recording_finished(&recording()));
+        assert!(watcher.recording_finished(&failed));
+        assert!(!watcher.recording_finished(&failed));
     }
 
     #[test]
@@ -256,6 +302,21 @@ mod tests {
         let notice = recording_notice(&failed);
         assert_eq!(notice.title, "Recording stopped");
         assert_eq!(notice.body, "disk full");
+    }
+
+    #[test]
+    fn a_split_recording_names_the_part_count_and_folder() {
+        let folder = std::env::temp_dir().join("om-rec");
+        let file = folder.join("OpenMixer-2026-12-23-part2.wav");
+        let mut status = saved("");
+        status.file = Some(file);
+        status.parts = 2;
+        let notice = recording_notice(&status);
+        assert_eq!(notice.title, "Recording saved");
+        assert_eq!(
+            notice.body,
+            format!("Saved 2 parts in {}", folder.display())
+        );
     }
 
     #[test]

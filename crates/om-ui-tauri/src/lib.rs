@@ -124,7 +124,8 @@ pub struct RunOptions {
     /// Start deck A on its stems tab (`--demo-scene=stems`).
     pub stems_tab: bool,
     /// Send a desktop notification when a recording stops and when the stem queue empties. The
-    /// binary turns it off for `--smoke`, `--ui-bench` and `--ui-drive-out`; tests leave it off.
+    /// binary turns it off for `--smoke`, `--ui-bench`, `--ui-drive-out` and demo runs; tests leave
+    /// it off.
     pub notifications: bool,
 }
 

@@ -156,9 +156,10 @@ fn hud_of(args: &[String], frames: Frames) -> bool {
     frames.bench_seconds.is_some() || args.iter().any(|a| a == "--debug-panel")
 }
 
-/// System notifications attach only to a plain interactive run, never to smoke, bench or drive runs.
-fn notifications_enabled(smoke: bool, bench_seconds: Option<u32>, drive: bool) -> bool {
-    !smoke && bench_seconds.is_none() && !drive
+/// System notifications attach only to a plain interactive run, never to smoke, bench, drive or
+/// demo runs.
+fn notifications_enabled(smoke: bool, bench_seconds: Option<u32>, drive: bool, demo: bool) -> bool {
+    !smoke && bench_seconds.is_none() && !drive && !demo
 }
 
 /// The bench and frame-cap flags; a bench cannot share a run with `--smoke`.
@@ -265,11 +266,12 @@ fn run_window(
         return ExitCode::FAILURE;
     };
     let engine = Arc::clone(&composition.engine);
-    let round_trip = window.smoke && demo.is_some();
+    let demo_run = demo.is_some();
+    let round_trip = window.smoke && demo_run;
     let scene = demo.as_ref().and_then(|d| d.scene);
     let library_db = library_db_path(&composition, scratch);
     let stems = attach_stems(&mut composition, &library_db, window.mock_stems);
-    let samples = attach_samples(&mut composition, scratch, demo.is_some());
+    let samples = attach_samples(&mut composition, scratch, demo_run);
     let prefs = &composition.prefs.library;
     let library = match demo.zip(scratch) {
         Some((demo, root)) => Some(demo_library(root, prefs, Arc::clone(&engine), demo, stems)),
@@ -280,6 +282,7 @@ fn run_window(
         window.smoke,
         window.frames.bench_seconds,
         window.drive.is_some(),
+        demo_run,
     );
     let options = RunOptions {
         smoke: window.smoke,
@@ -722,11 +725,12 @@ mod tests {
     }
 
     #[test]
-    fn notifications_are_off_for_smoke_bench_and_drive_runs() {
-        assert!(notifications_enabled(false, None, false));
-        assert!(!notifications_enabled(true, None, false));
-        assert!(!notifications_enabled(false, Some(5), false));
-        assert!(!notifications_enabled(false, None, true));
+    fn notifications_are_off_for_checks_and_demo_runs() {
+        assert!(notifications_enabled(false, None, false, false));
+        assert!(!notifications_enabled(true, None, false, false));
+        assert!(!notifications_enabled(false, Some(5), false, false));
+        assert!(!notifications_enabled(false, None, true, false));
+        assert!(!notifications_enabled(false, None, false, true));
     }
 
     #[test]
