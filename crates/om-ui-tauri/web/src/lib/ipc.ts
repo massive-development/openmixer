@@ -63,6 +63,27 @@ export interface PeakLevel {
   len: number;
 }
 
+/** One analysed structure section on the track, in source frames. */
+export interface SectionHint {
+  /** "intro", "build", "drop", "main", "breakdown" or "outro". */
+  label: string;
+  startFrame: number;
+  endFrame: number;
+}
+
+/** One zoom step: its span and the words that name it. */
+export interface ZoomLevel {
+  seconds: number;
+  label: string;
+}
+
+/** A track's zoom steps: its phrases or bars, else fixed seconds. */
+export interface ZoomPlan {
+  levels: ZoomLevel[];
+  defaultStep: number;
+  source: 'phrase' | 'bar' | 'seconds';
+}
+
 /** A deck's track as the shell reports it; `null` where the track has no value. */
 export interface DeckInfo {
   title: string;
@@ -81,7 +102,11 @@ export interface DeckInfo {
   hotcues: (number | null)[];
   /** The deck's main cue point in source frames, or null when unset. */
   mainCue: number | null;
-  /** Counts every change to the deck: track, waveform, cues, structure. */
+  /** Structure sections on the track; empty until its structure is known. */
+  sections: SectionHint[];
+  /** The zoom levels for the track, from the shell. */
+  zoom: ZoomPlan;
+  /** Counts every change to the deck: track, waveform, hot and main cues, structure. */
   generation: number;
   /** Counts waveform changes only; the peaks are fetched again only when it moves. */
   peaksGeneration: number;
@@ -103,6 +128,8 @@ export interface WaveformStyle {
   playedBrightness: number;
   /** A column with any height reaches at least this far from the centre line, in CSS px. */
   minHalfPx: number;
+  /** Fixed-seconds zoom levels, used until a deck has a grid or phrase. */
+  zoom: ZoomPlan;
 }
 
 /**
@@ -134,7 +161,19 @@ export interface StripInk {
   mainCue: string;
   /** Hot cue 1..8 colours. */
   cues: string[];
+  /** Structure section wash and edge. */
+  sectionFill: string;
+  sectionFillAlpha: number;
+  sectionEdge: string;
+  sectionEdgeAlpha: number;
+  /** A section label's text and the well chip behind it. */
+  sectionLabel: string;
+  sectionLabelBg: string;
+  sectionLabelSize: number;
+  sectionLabelGap: number;
+  sectionLabelMinWidthPx: number;
   barNumberSize: number;
+  barNumberInset: number;
   barNumberMinSpacingPx: number;
   cueFlagWidth: number;
   cueFlagHeight: number;

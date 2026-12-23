@@ -2,7 +2,8 @@ import { deckInfo, onDeckChanged, stripInk, type DeckInfo, type StripInk } from 
 
 /**
  * What the deck headers and panels show of each deck's track, and each deck's lane ink. Track info
- * is reloaded on `deck-changed` (track, waveform or cues); a stale answer is dropped.
+ * is reloaded on `deck-changed` (track, waveform, hot and main cues, structure, grid, phrase); a
+ * stale answer is dropped.
  */
 export class DeckData {
   infos: (DeckInfo | null)[] = $state.raw([]);

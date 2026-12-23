@@ -270,27 +270,42 @@ impl ZoomWaveform {
         }
     }
 
-    /// Index into [`waveform::ZOOM_SECONDS`].
+    /// Current step index in this deck's [`ZoomPlan`](waveform::ZoomPlan).
     pub fn zoom_step(&self) -> usize {
         self.zoom_step
     }
 
-    /// Seconds of track across the strip at the current step.
-    pub fn zoom_seconds(&self) -> f64 {
-        waveform::seconds_at(self.zoom_step)
+    /// This deck's zoom levels: its phrase, else its bars, else fixed seconds. The levels belong
+    /// to the deck (one plan per track) and are labelled for that track; a window showing several
+    /// lanes at one time scale chooses a single shared plan instead of mixing deck labels.
+    pub fn zoom_plan(&self) -> waveform::ZoomPlan {
+        let deck = self.binding.state();
+        let rate = if deck.file_sample_rate > 0.0 {
+            deck.file_sample_rate
+        } else {
+            self.waveform.map_or(0.0, |w| w.sample_rate)
+        };
+        let phrase = self.binding.sync().phrase(self.binding.index);
+        waveform::ZoomPlan::for_track(self.binding.control().grid().as_deref(), phrase, rate)
     }
 
-    /// Sets the zoom step (clamped). The caller applies the same step to every deck so they share
-    /// one time scale.
+    /// Seconds of track across the strip at the current step.
+    pub fn zoom_seconds(&self) -> f64 {
+        self.zoom_plan().seconds_at(self.zoom_step)
+    }
+
+    /// Sets the step for this deck, clamped to its own plan's levels (a deck with cleaner bars may
+    /// have a different step range than another).
     pub fn set_zoom_step(&mut self, step: usize) {
-        self.zoom_step = waveform::clamp_step(step);
+        self.zoom_step = self.zoom_plan().clamp_step(step);
         self.cache = None;
     }
 
     /// Mouse wheel: scrolling down zooms in, up zooms out, one step per notch. Returns the new
     /// step.
     pub fn wheel(&mut self, delta_y: f32) -> usize {
-        self.set_zoom_step(waveform::step_after_wheel(self.zoom_step, delta_y));
+        let plan = self.zoom_plan();
+        self.set_zoom_step(plan.step_after_wheel(self.zoom_step, delta_y));
         self.zoom_step
     }
 

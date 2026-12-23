@@ -120,7 +120,7 @@ pub fn output_pair_label(pair: usize) -> String {
 pub fn audio_stats_text(stats: &AudioStats) -> String {
     format!(
         "Latency {:.1} ms, round trip {:.1} ms at {} Hz / {} samples\nCPU {:.0}% (peak {:.2} ms of {:.2} ms), dropouts {}",
-        stats.output_latency_ms,
+        stats.output_path_ms(),
         stats.round_trip_latency_ms,
         stats.sample_rate.round() as i64,
         stats.buffer_size,
@@ -288,7 +288,7 @@ mod tests {
     fn audio_stats_name_latency_and_dropouts() {
         let stats = AudioStats {
             output_latency_ms: 4.2,
-            round_trip_latency_ms: 9.1,
+            round_trip_latency_ms: 12.0,
             sample_rate: 48_000.0,
             buffer_size: 256,
             cpu_load: 0.25,
@@ -298,7 +298,7 @@ mod tests {
         };
         assert_eq!(
             audio_stats_text(&stats),
-            "Latency 4.2 ms, round trip 9.1 ms at 48000 Hz / 256 samples\nCPU 25% (peak 1.50 ms of 5.33 ms), dropouts 2"
+            "Latency 9.5 ms, round trip 12.0 ms at 48000 Hz / 256 samples\nCPU 25% (peak 1.50 ms of 5.33 ms), dropouts 2"
         );
         assert_eq!(latency_text(4.2, 0), "4 ms  0 dropouts");
         assert_eq!(latency_text(4.2, 1), "4 ms  1 dropout");
