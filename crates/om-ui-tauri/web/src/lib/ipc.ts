@@ -235,6 +235,8 @@ export interface RunConfig {
   fxOpen: boolean;
   /** Start deck A on its stems tab (`--demo-scene=stems`). */
   stemsTab: boolean;
+  /** Settings overlay page to open at start (`--settings[=TAB]`), or null to keep it closed. */
+  settingsTab: string | null;
 }
 
 /** The shell's run options. */

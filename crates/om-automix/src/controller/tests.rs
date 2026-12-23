@@ -179,7 +179,7 @@ impl Sim {
         self.n += 1;
         for d in &mut self.snap.decks {
             if d.playing && d.loaded {
-                d.position_frames += (self.dt * RATE) as i64;
+                d.position_frames += (self.dt * RATE * d.effective_rate) as i64;
             }
         }
         if let Some((deck, after)) = self.host.pending {
@@ -325,6 +325,51 @@ fn eq_low(ch: u8) -> ParamId {
         ch,
         p: ChannelParam::Eq(EqBand::Low),
     })
+}
+
+/// Planning uses the outgoing deck's sounded (effective) rate, not the tempo fader's rate.
+#[test]
+fn planning_uses_the_effective_rate_not_the_fader_rate() {
+    let mut sim = Sim::with(
+        AutomixConfig::default(),
+        380.0,
+        false,
+        info(1, 132.0, "8A", false),
+    );
+    sim.snap.decks[0].rate = 1.0;
+    sim.snap.decks[0].effective_rate = 1.1; // sounding 132 BPM; fader says 120 BPM
+    sim.run_into_transition();
+    assert!(
+        sim.ctrl.snapshot().last_error.is_empty(),
+        "{}",
+        sim.ctrl.snapshot().last_error
+    );
+    assert_eq!(sim.state(), AutomixState::Transitioning);
+}
+
+/// A seek watchdog measures position against the sounded (effective) rate, not the fader.
+#[test]
+fn seek_detection_uses_the_effective_rate_not_the_fader_rate() {
+    let cfg = AutomixConfig {
+        seek_slack_beats: 0.0,
+        ..AutomixConfig::default()
+    };
+    let mut sim = Sim::with(cfg, 380.0, false, info(1, BPM, "8A", false));
+    sim.run_into_transition();
+    assert!(sim.snap.decks[0].playing && sim.snap.decks[1].playing);
+    // Sync correction makes both sound at twice the fader rate; their positions advance
+    // accordingly and must not read as user seeks.
+    sim.snap.decks[0].rate = 1.0;
+    sim.snap.decks[0].effective_rate = 2.0;
+    sim.snap.decks[1].rate = 1.0;
+    sim.snap.decks[1].effective_rate = 2.0;
+    sim.run(5);
+    assert_eq!(sim.state(), AutomixState::Transitioning);
+    assert!(
+        sim.ctrl.snapshot().last_error.is_empty(),
+        "{}",
+        sim.ctrl.snapshot().last_error
+    );
 }
 
 #[test]

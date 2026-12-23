@@ -168,7 +168,7 @@ impl DecoderWorker {
 
     /// Live mode: keeps the window's rate current, so the worker predicts the playhead.
     fn publish_rate(&mut self) {
-        let rate = self.shared.rate.load();
+        let rate = self.shared.effective_rate();
         if rate == self.published_rate {
             return;
         }
@@ -355,7 +355,7 @@ impl DecoderWorker {
     fn live_budget(&self) -> Option<usize> {
         let live = self.live()?;
         let buffered = (self.ring.buffer().capacity() - self.ring.slots()) / self.stride;
-        let lead = live::fallback_lead(self.shared.rate.load()).saturating_sub(buffered);
+        let lead = live::fallback_lead(self.shared.effective_rate()).saturating_sub(buffered);
         let in_body = matches!(
             live.window().grid().region_at(self.read_pos),
             Region::Body(_)

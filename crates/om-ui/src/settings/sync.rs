@@ -29,9 +29,7 @@ pub fn sync_mode_note(mode: SyncMode) -> &'static str {
         SyncMode::Tempo => "Matches the tempo and leaves the beat to you.",
         SyncMode::Beat => "Matches the tempo and keeps the beats together.",
         SyncMode::Bar => "Also puts the first beats of the bars together.",
-        SyncMode::Phrase => {
-            "Keeps the bars together. Does not move a deck to the phrase yet, so start it on one."
-        }
+        SyncMode::Phrase => "Keeps the bars together and moves the follower to the phrase.",
     }
 }
 

@@ -441,8 +441,8 @@ impl AutomixController {
             out_position_beat: out_beat,
             lead_beats: self.cfg.lead_beats,
             start_asap: asap,
-            out_rate: if out_snap.rate > 0.0 {
-                out_snap.rate
+            out_rate: if out_snap.effective_rate > 0.0 {
+                out_snap.effective_rate
             } else {
                 1.0
             },

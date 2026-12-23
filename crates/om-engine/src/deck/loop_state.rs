@@ -41,6 +41,18 @@ impl LoopState {
         self.write_locked(s);
     }
 
+    /// Runs `f` with the current bounds while holding the writer lock, so no `set_loop`,
+    /// `exit_loop` or `reloop` can interleave between reading the bounds and `f`'s work.
+    pub fn with_snapshot<T>(&self, f: impl FnOnce(LoopSnapshot) -> T) -> T {
+        let _guard = self.write_lock.lock_unpoisoned();
+        let current = LoopSnapshot {
+            start: self.start.load(Ordering::Relaxed),
+            end: self.end.load(Ordering::Relaxed),
+            enabled: self.enabled.load(Ordering::Relaxed),
+        };
+        f(current)
+    }
+
     /// Read-modify-write under the writer lock: `change` sees the current bounds and returns the
     /// new ones, or `None` to leave them alone. Concurrent writers cannot slip in between the read
     /// and the write, so none of their updates is lost. Returns whether bounds were written.

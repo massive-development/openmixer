@@ -70,8 +70,8 @@ impl PitchFader {
         stored
     }
 
-    /// Follows rate changes made elsewhere (sync nudges, MIDI) without echoing them back. The
-    /// fader is left alone while the user drags it.
+    /// Follows rate changes made elsewhere (MIDI) without echoing them back. The fader is left
+    /// alone while the user drags it, and sync corrections never move it.
     pub fn refresh(&mut self, dragging: bool) {
         let rate = self.binding.state().rate;
         if !dragging && (self.fader.value() - rate).abs() > STEP {

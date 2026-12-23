@@ -1,12 +1,17 @@
 //! `--features gui-tauri` (the default build, ADR 0009): the Tauri window over the app composition. It
-//! opens the stored output device (else the default one); `--mock-device`, `--smoke` and the demo flags run on the silent mock instead, and a device
-//! that does not open falls back to the mock with a notice. `--demo-library` loads two generated tracks into decks A and B from a library in the
-//! scratch folder (`--demo-scene=NAME` also stages the scene); without a demo flag a plain run opens
-//! the user's library with empty decks (the front end loads files into them), and the smoke,
-//! bench and drive runs open none. `--smoke` exits 0 once the front end has received a snapshot
-//! packet, painted and called `ready`; with a demo library the front end first starts deck A through
-//! `control`, and the run fails unless the engine then reports deck A playing. `--ui-bench=SECONDS`
-//! (1..=600) records the front end's frames for that long after a 3 s warm-up, writes the report to
+//! opens the stored output device (else the default one); `--mock-device`, `--smoke`, the checks and
+//! every demo flag run on the silent mock instead, and a device that does not open falls back to the
+//! mock with a notice. Every `--demo-*` flag is a demo run on a scratch library, preferences, map,
+//! recordings and plugin state: `--demo-library` loads two generated tracks into decks A and B
+//! (`--demo-scene=NAME` also stages the scene), `--demo-map` loads the fixture controller map on the
+//! mock MIDI backend, `--demo-automix` loads click tracks with automix on and deck A playing, and
+//! `--demo-record` starts a recording into the scratch folder. `--settings[=TAB]` opens the settings
+//! overlay on the named tab (Audio when bare). Without a demo flag a plain run opens the user's
+//! library with empty decks (the front end loads files into them), and the smoke, bench and drive
+//! runs open none. `--smoke` exits 0 once the front end has received a snapshot packet, painted and
+//! called `ready`; with a demo library the front end first starts deck A through `control`, and the
+//! run fails unless the engine then reports deck A playing. `--ui-bench=SECONDS` (1..=600) records
+//! the front end's frames for that long after a 3 s warm-up, writes the report to
 //! `OPENMIXER_BENCH_OUT` (or `ui-bench.json` in the scratch folder) and exits 0; `--ui-fps-cap=N`
 //! (0..=1000, 0 uncapped, default 60) caps the waveform lanes' frame rate. `--ui-drive-out=<path>`
 //! (for `tools/ui-drive.py`) has the front end write its controls' rectangles to `<path>` and the
@@ -31,7 +36,8 @@ use openmixer::automix_settings::apply_automix_prefs;
 use openmixer::composition::{library_options, prefs_save_target, AppComposition};
 use openmixer::flags::DemoScene;
 use openmixer::startup::{
-    demo_user_track, ingest_demo_tracks, load_demo_deck_b, open_output, start_output,
+    demo_user_track, ingest_demo_tracks, load_demo_deck_b, open_output, scope_demo_writes,
+    start_output,
 };
 use openmixer::stems_host::StemsHost;
 use openmixer::{demo_scene, library_smoke, wiring, AppError};
@@ -72,30 +78,35 @@ struct Window<'a> {
     user_library: bool,
     /// Separate with the mock instead of an installed model (`--mock-stems`).
     mock_stems: bool,
+    /// Settings overlay page to open at start (`--settings[=TAB]`).
+    settings_tab: Option<String>,
 }
 
 /// The output choice: the silent mock or the sound card, and whether a demo is staged (no notice).
 struct Device {
     mock: bool,
     demo_run: bool,
-    /// `--demo-map`: the mock controller and the demo map, so the mapping editor has bindings.
-    demo_map: bool,
 }
 
-/// What a demo run stages: the scene, and the user's file for `--demo-scene=track`.
+/// What a demo run stages: the library and scene, plus the `--demo-*` extras. Every demo flag runs
+/// on the silent mock device and a scratch library, preferences, map, recordings and plugin state.
 struct Demo {
     scene: Option<DemoScene>,
     user_track: Option<PathBuf>,
+    map: bool,
+    automix: bool,
+    record: bool,
 }
 
 pub fn main(args: &[String]) -> ExitCode {
     // Before any thread exists: the environment is not safe to change once threads read it.
     om_ui_tauri::prepare_environment();
     let smoke = args.iter().any(|a| a == "--smoke");
-    let parsed = demo_of(args)
-        .and_then(|demo| Ok((demo, frames_of(args, smoke)?)))
-        .and_then(|(demo, frames)| Ok((demo, frames, drive_of(args)?)));
-    let (demo, frames, drive) = match parsed {
+    let parsed = settings_of(args)
+        .and_then(|settings_tab| Ok((settings_tab, demo_of(args)?)))
+        .and_then(|(settings_tab, demo)| Ok((settings_tab, demo, frames_of(args, smoke)?)))
+        .and_then(|(settings_tab, demo, frames)| Ok((settings_tab, demo, frames, drive_of(args)?)));
+    let (settings_tab, demo, frames, drive) = match parsed {
         Ok(parsed) => parsed,
         Err(message) => {
             eprintln!("openmixer: {message}");
@@ -118,12 +129,9 @@ pub fn main(args: &[String]) -> ExitCode {
         user_library,
         mock_stems: openmixer::flags::mock_stems(args)
             || demo.as_ref().and_then(|d| d.scene) == Some(DemoScene::Stems),
+        settings_tab,
     };
-    let device = Device {
-        mock: mock_of(args, smoke, demo.is_some()),
-        demo_run: openmixer::flags::demo_run(args),
-        demo_map: openmixer::flags::demo_map(args),
-    };
+    let device = device_of(args, smoke, demo.is_some());
     let result = run_window(window, device, demo, scratch.as_deref());
     // The library closed with the control thread; the scratch folder goes with the run, unless
     // it holds the bench report.
@@ -133,6 +141,14 @@ pub fn main(args: &[String]) -> ExitCode {
         let _ = std::fs::remove_dir_all(root);
     }
     result
+}
+
+/// The output and MIDI choice: the silent mock for checks and demos, and the demo banner rules.
+fn device_of(args: &[String], smoke: bool, demo: bool) -> Device {
+    Device {
+        mock: mock_of(args, smoke, demo),
+        demo_run: demo,
+    }
 }
 
 /// The silent mock for `--mock-device`, and for the runs that must never reach a sound card: the
@@ -228,6 +244,11 @@ fn text_ends_with_separator(path: &Path) -> bool {
         .ends_with(std::path::MAIN_SEPARATOR)
 }
 
+/// `--settings[=TAB]`: the settings overlay page to open at start; `Err` names an unknown tab.
+fn settings_of(args: &[String]) -> Result<Option<String>, String> {
+    openmixer::flags::settings_tab(args).map(|tab| tab.map(str::to_owned))
+}
+
 /// The bench report's file: `OPENMIXER_BENCH_OUT` when set and not empty, else in `scratch`
 /// (never the user's folders).
 fn bench_out(env: Option<OsString>, scratch: &Path) -> PathBuf {
@@ -236,14 +257,20 @@ fn bench_out(env: Option<OsString>, scratch: &Path) -> PathBuf {
         .unwrap_or_else(|| scratch.join("ui-bench.json"))
 }
 
-/// `Some` for `--demo-library` or `--demo-scene=NAME`; `Err` names a bad scene or a missing file.
+/// `Some` for any `--demo-*` flag (`flags::demo_run`); `Err` names a bad scene or a missing file.
 fn demo_of(args: &[String]) -> Result<Option<Demo>, String> {
-    let scene = openmixer::flags::demo_scene(args)?;
-    if scene.is_none() && !args.iter().any(|a| a == "--demo-library") {
+    if !openmixer::flags::demo_run(args) {
         return Ok(None);
     }
+    let scene = openmixer::flags::demo_scene(args)?;
     let user_track = demo_user_track(scene)?;
-    Ok(Some(Demo { scene, user_track }))
+    Ok(Some(Demo {
+        scene,
+        user_track,
+        map: openmixer::flags::demo_map(args),
+        automix: openmixer::flags::demo_automix(args),
+        record: openmixer::flags::demo_record(args),
+    }))
 }
 
 /// The FX scene: channel A's echo runs at half mix.
@@ -265,11 +292,24 @@ fn run_window(
     scratch: Option<&Path>,
 ) -> ExitCode {
     let mut composition = AppComposition::with_defaults();
+    // Before the audio start and MIDI apply, so every demo path is scratch and the demo map loads
+    // through the normal preferences apply, never from or into the user's folder.
+    if let (Some(root), Some(demo)) = (scratch, demo.as_ref()) {
+        scope_demo_writes(&mut composition, root, demo.map);
+        if demo.automix {
+            composition.prefs.automix.enabled = true;
+        }
+    }
     // Before the audio start, so the first preferences push opens the stored inputs.
     attach_midi(&mut composition, &device);
     let Some((output, banner)) = start_audio(&mut composition, &device) else {
         return ExitCode::FAILURE;
     };
+    let record_service = Arc::clone(&composition.record);
+    let recording = demo.as_ref().is_some_and(|d| d.record);
+    if recording {
+        composition.record.start();
+    }
     let engine = Arc::clone(&composition.engine);
     let demo_run = demo.is_some();
     let round_trip = window.smoke && demo_run;
@@ -305,6 +345,7 @@ fn run_window(
         sampler_open: scene == Some(DemoScene::Sampler),
         fx_open: scene == Some(DemoScene::Fx),
         stems_tab: scene == Some(DemoScene::Stems),
+        settings_tab: window.settings_tab.clone(),
         media_keys,
         notifications,
     };
@@ -343,6 +384,10 @@ fn run_window(
         options,
     );
     let played = round_trip.then(|| deck_a_playing(&engine));
+    if recording {
+        // Finishes the WAV headers of the demo recording.
+        record_service.stop();
+    }
     output.lock().stop();
     if result.is_ok() && window.frames.bench_seconds.is_some() {
         println!("openmixer tauri bench written to {}", window.out.display());
@@ -468,10 +513,10 @@ fn deck_a_playing(engine: &DjEngine) -> bool {
     engine.snapshot().decks.first().is_some_and(|d| d.playing)
 }
 
-/// MIDI: the system backend on a real run; a mock controller on the runs that stay off hardware,
-/// so none of them opens a device. `--demo-map` also loads the demo map into a scratch file.
+/// MIDI: the system backend on a real run; a mock controller on the runs that stay off hardware
+/// (`--mock-device`, checks and demos), so none of them opens a device.
 fn attach_midi(composition: &mut AppComposition, device: &Device) {
-    if device.mock || device.demo_map {
+    if device.mock {
         let midi = om_midi::MockBackend::new();
         midi.add_input("Mock controller");
         composition.attach_midi(Box::new(midi));
@@ -480,25 +525,6 @@ fn attach_midi(composition: &mut AppComposition, device: &Device) {
             Ok(backend) => composition.attach_midi(backend),
             Err(error) => eprintln!("openmixer: MIDI unavailable: {error}"),
         }
-    }
-    if device.demo_map {
-        load_demo_map(composition);
-    }
-}
-
-/// Saves from the editor go to a temporary file, never the user's map.
-fn load_demo_map(composition: &mut AppComposition) {
-    let dir = library_smoke::scratch_dir().join("map");
-    match openmixer::demo_map::write_demo_map(&dir) {
-        Ok(path) => {
-            if let Some(service) = &composition.services.midi {
-                if let Err(error) = service.load_map_file(&path) {
-                    eprintln!("openmixer: demo map: {error}");
-                }
-            }
-            composition.prefs.midi.map_file = path.to_string_lossy().into_owned();
-        }
-        Err(error) => eprintln!("openmixer: demo map: {error}"),
     }
 }
 
@@ -542,7 +568,13 @@ fn demo_library(
             .ok()?;
         let mut loader = TrackLoader::new(&mut services, engine.num_decks());
         let mut stems = configure_stems(&mut loader, stems);
-        if let Err(error) = load_demo_decks(&mut services, &mut loader, &engine, &root, &demo) {
+        if demo.automix {
+            if let Err(error) = load_automix_demo(&mut services, &mut loader, &engine, &root) {
+                eprintln!("openmixer: demo automix: {error}");
+            }
+        } else if let Err(error) =
+            load_demo_decks(&mut services, &mut loader, &engine, &root, &demo)
+        {
             eprintln!("openmixer: demo decks: {error}");
         }
         if demo.scene == Some(DemoScene::Stems) {
@@ -599,6 +631,22 @@ fn load_demo_decks(
     if let Some(scene) = demo.scene {
         demo_scene::apply(scene, engine);
     }
+    Ok(())
+}
+
+/// The automix demo: click tracks queued for analysis, deck A loaded, every track analysed before
+/// deck A plays so the queue has a candidate from the first tick (as the removed GPUI demo did).
+fn load_automix_demo(
+    services: &mut LibraryServices,
+    loader: &mut TrackLoader,
+    engine: &DjEngine,
+    root: &Path,
+) -> Result<(), AppError> {
+    library_smoke::ingest_demo_automix(services, root)?;
+    library_smoke::queue_all_for_analysis(services)?;
+    library_smoke::load_first_into_deck0(services, loader, engine)?;
+    library_smoke::wait_for_analysis(services)?;
+    engine.deck(0).play();
     Ok(())
 }
 
@@ -681,6 +729,72 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn settings_of_names_the_overlay_page_or_refuses_an_unknown_one() {
+        assert_eq!(settings_of(&args(&["--mock-device"])), Ok(None));
+        assert_eq!(
+            settings_of(&args(&["--settings"])),
+            Ok(Some("audio".to_owned()))
+        );
+        assert_eq!(
+            settings_of(&args(&["--settings=MIDI"])),
+            Ok(Some("midi".to_owned()))
+        );
+        assert_eq!(
+            settings_of(&args(&["--settings=recording"])),
+            Ok(Some("recording".to_owned()))
+        );
+        assert!(settings_of(&args(&["--settings=video"])).is_err());
+    }
+
+    #[test]
+    fn demo_flags_select_their_staged_state() {
+        let demo = |list: &[&str]| demo_of(&args(list)).unwrap().expect("a demo run");
+        let map = demo(&["--demo-map"]);
+        assert!(map.map && !map.automix && !map.record && map.scene.is_none());
+        let library = demo(&["--demo-library"]);
+        assert!(!library.map && !library.automix && !library.record);
+        let automix = demo(&["--demo-automix"]);
+        assert!(automix.automix && !automix.map && !automix.record);
+        let record = demo(&["--demo-record"]);
+        assert!(record.record && !record.map && !record.automix);
+        let scene = demo(&["--demo-scene=sampler"]);
+        assert_eq!(scene.scene, Some(DemoScene::Sampler));
+        let combined = demo(&["--demo-library", "--demo-map", "--demo-record"]);
+        assert!(combined.map && combined.record && !combined.automix);
+        // Not a demo flag or an incomplete scene flag stays on the user's paths.
+        assert!(demo_of(&args(&["--mock-device"])).unwrap().is_none());
+        assert!(demo_of(&args(&["--demo-scene"])).unwrap().is_none());
+    }
+
+    #[test]
+    fn every_demo_flag_runs_on_the_mock_with_scratch_preferences() {
+        let scratch = Path::new("/tmp/om-demo-scratch");
+        let user_prefs = PathBuf::from("/home/user/.config/OpenMixer/preferences.json");
+        for flag in openmixer::flags::DEMO_FLAGS {
+            let a = args(&[flag]);
+            let demo = demo_of(&a).unwrap();
+            assert!(demo.is_some(), "{flag} is a demo");
+            let device = device_of(&a, false, demo.is_some());
+            assert!(device.mock, "{flag} must not open a sound card");
+            assert!(device.demo_run, "{flag} is a demo run");
+            assert!(mock_of_checks(&a, false, true), "{flag} uses scratch data");
+            assert_eq!(
+                prefs_save_target(device.demo_run, user_prefs.clone(), scratch),
+                scratch.join("preferences.json"),
+                "{flag}"
+            );
+        }
+        let scene = args(&["--demo-scene=cues"]);
+        let demo = demo_of(&scene).unwrap();
+        assert!(demo.is_some());
+        assert!(device_of(&scene, false, demo.is_some()).mock);
+        // `--demo-map` alone still forces the mock, without `--mock-device`.
+        let map = args(&["--demo-map"]);
+        assert!(!map.iter().any(|a| a == "--mock-device"));
+        assert!(device_of(&map, false, demo_of(&map).unwrap().is_some()).mock);
     }
 
     #[test]

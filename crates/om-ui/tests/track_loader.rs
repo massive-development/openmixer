@@ -927,6 +927,18 @@ fn a_format_one_waveform_shows_a_silhouette_and_rebuilds_with_the_spectrum() {
     assert!(om_analysis::ResultCache::store(
         &cache, &hash, "waveform", 1, &v1
     ));
+    let bpm = om_analysis::BpmResult {
+        bpm: 120.0,
+        confidence: 1.0,
+        grid: om_analysis::BeatGridModel::constant(120.0, 8000.0, 0.0, 4),
+    };
+    assert!(om_analysis::ResultCache::store(
+        &cache,
+        &hash,
+        "bpm",
+        1,
+        &bpm.to_json()
+    ));
 
     assert!(rig.load(0, id).is_ok(), "the track loads at once");
     assert_eq!(
