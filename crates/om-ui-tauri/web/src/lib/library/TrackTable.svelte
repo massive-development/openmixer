@@ -155,6 +155,7 @@
 <style>
   .table {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: var(--om-density-control-height) minmax(0, 1fr);
     min-width: 0;
     min-height: 0;
@@ -204,11 +205,13 @@
 
   .body {
     position: relative;
+    min-width: 0;
     overflow: hidden auto;
   }
 
   .spacer {
     position: relative;
+    min-width: 0;
   }
 
   .empty {

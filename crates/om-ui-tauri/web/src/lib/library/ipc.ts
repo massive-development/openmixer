@@ -1,7 +1,15 @@
 import { invoke } from '@tauri-apps/api/core';
 
-/** Which sidebar line this is; headings (`playlists`, `folder`, `watches`) are not selectable. */
-export type SidebarKind = 'all' | 'playlists' | 'folder' | 'playlist' | 'watches' | 'watch' | 'prep';
+/** Which sidebar line this is; headings (`playlists`, `folders`, `watches`) are not selectable. */
+export type SidebarKind =
+  | 'all'
+  | 'history'
+  | 'playlists'
+  | 'folder'
+  | 'playlist'
+  | 'watches'
+  | 'watch'
+  | 'prep';
 
 export interface SidebarLine {
   /** Position in the flattened tree; `selectSidebar` takes it back. */
@@ -60,7 +68,7 @@ export interface TrackAnalysis {
   prep: 'queued' | 'running' | 'failed' | null;
 }
 
-/** The prep queue's state and what is known of the first selected track. */
+/** The analysis display: the prep queue's state and what is known of the first selected track. */
 export interface Analysis {
   queued: number;
   running: number;
@@ -68,6 +76,51 @@ export interface Analysis {
   /** Mean progress of the running tracks, `0..1`. */
   progress: number;
   track: TrackAnalysis | null;
+}
+
+/** One recorded play in the history view. */
+export interface HistoryEntry {
+  playId: number;
+  trackId: number;
+  /** Unix milliseconds when the play was recorded. */
+  playedMs: number;
+  /** Deck recorded with the play, when known. */
+  deck: number | null;
+  title: string;
+  artist: string;
+  bpm: number | null;
+  key: string;
+  camelot: string;
+  durationSec: number;
+  /** Deck the track is loaded on now, if any. */
+  onDeck: number | null;
+  error: string | null;
+}
+
+/** The history view: the newest plays, up to `limit`. */
+export interface HistoryView {
+  limit: number;
+  entries: HistoryEntry[];
+}
+
+/** The selected track's full metadata for the detail pane. */
+export interface TrackDetail {
+  trackId: number;
+  title: string;
+  artist: string;
+  album: string;
+  genre: string;
+  year: number;
+  durationSec: number;
+  bpm: number | null;
+  key: string;
+  camelot: string;
+  rating: number;
+  playCount: number;
+  dateAddedMs: number;
+  lastPlayedMs: number | null;
+  comment: string;
+  path: string;
 }
 
 /** Everything the browser shows, in one answer. */
@@ -89,6 +142,10 @@ export interface LibraryView {
   first: number;
   rows: Row[];
   analysis: Analysis;
+  /** Present only while the History node is selected. */
+  history: HistoryView | null;
+  /** The selected track's metadata, when one is selected in the table. */
+  detail: TrackDetail | null;
 }
 
 /** The rows to draw: `count` from `first`. */
@@ -119,6 +176,8 @@ export const libraryKey = (key: string, window: RowWindow): Promise<[KeyOutcome,
 export const libraryActivate = (row: number, window: RowWindow): View => invoke('library_activate', { row, window });
 export const libraryLoad = (deck: number, trackId: number, window: RowWindow): View =>
   invoke('library_load', { deck, trackId, window });
+export const libraryHistoryLoad = (trackId: number, window: RowWindow): View =>
+  invoke('library_history_load', { trackId, window });
 export const libraryAnalyse = (window: RowWindow): View => invoke('library_analyse', { window });
 export const libraryStems = (cancel: boolean, window: RowWindow): View => invoke('library_stems', { cancel, window });
 export const libraryName = (action: NameAction, text: string | null, window: RowWindow): View =>

@@ -1,4 +1,5 @@
 import { libraryView, type LibraryView, type RowWindow } from './ipc';
+import { ReplyGuard } from './search';
 
 /** How often the browser asks again while it is open: analysis finishes and scans land on their own. */
 export const POLL_MS = 400;
@@ -16,7 +17,7 @@ export class LibraryBrowser {
   /** Why there is no view (no library is open), in words. */
   problem: string | null = $state(null);
   private window: RowWindow = FIRST_WINDOW;
-  private latest = 0;
+  private guard = new ReplyGuard();
 
   /** The rows to ask for now. */
   get rows(): RowWindow {
@@ -30,6 +31,11 @@ export class LibraryBrowser {
     void this.refresh();
   }
 
+  /** Drops replies already in flight, e.g. a search for text the user has since changed. */
+  invalidate(): void {
+    this.guard.invalidate();
+  }
+
   /** Asks again; resolves once the answer is applied. */
   refresh(): Promise<void> {
     return this.run((w) => libraryView(w));
@@ -37,24 +43,24 @@ export class LibraryBrowser {
 
   /** Runs one action with the current window and applies its answer. */
   async run(call: (window: RowWindow) => Promise<LibraryView>): Promise<void> {
-    const request = ++this.latest;
+    const request = this.guard.next();
     try {
       const view = await call(this.window);
-      if (request === this.latest) this.apply(view);
+      if (this.guard.accept(request)) this.apply(view);
     } catch (error) {
-      if (request === this.latest) this.problem = String(error);
+      if (this.guard.accept(request)) this.problem = String(error);
     }
   }
 
   /** Like `run`, for an action whose answer carries more than the view. */
   async runWith<T>(call: (window: RowWindow) => Promise<[T, LibraryView]>): Promise<T | null> {
-    const request = ++this.latest;
+    const request = this.guard.next();
     try {
       const [extra, view] = await call(this.window);
-      if (request === this.latest) this.apply(view);
+      if (this.guard.accept(request)) this.apply(view);
       return extra;
     } catch (error) {
-      if (request === this.latest) this.problem = String(error);
+      if (this.guard.accept(request)) this.problem = String(error);
       return null;
     }
   }
