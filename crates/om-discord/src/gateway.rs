@@ -1,6 +1,7 @@
 //! The main Discord gateway (API v10, JSON): login, heartbeats and voice state.
 
-use crate::{ws::Ws, DiscordError};
+use crate::ws::{Frame, Ws};
+use crate::DiscordError;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -61,7 +62,10 @@ impl GatewaySession {
     /// Returns the next event already received; once there is none, sends any due heartbeat.
     pub fn poll(&mut self) -> Result<Option<GatewayEvent>, DiscordError> {
         // Read first: an ACK that is waiting must count before the next beat is judged.
-        while let Some(message) = self.ws.poll().map_err(classify)? {
+        while let Some(frame) = self.ws.poll().map_err(classify)? {
+            let Frame::Json(message) = frame else {
+                continue;
+            };
             if let Some(event) = self.handle(&message)? {
                 return Ok(Some(event));
             }

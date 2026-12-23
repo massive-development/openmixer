@@ -1,8 +1,10 @@
 //! One voice connection (voice gateway v9 plus UDP): handshake, heartbeats and media.
 
+use crate::dave::{self, Dave, Reply, ServerFrame};
 use crate::rtp::{self, RtpSender};
 use crate::util::{cancellable, check_stop, wait_for};
-use crate::{ws::Ws, DiscordError};
+use crate::ws::{Frame, Ws};
+use crate::DiscordError;
 use serde_json::{json, Value};
 use std::io::ErrorKind;
 use std::net::UdpSocket;
@@ -44,8 +46,9 @@ pub struct VoiceSession {
 impl VoiceSession {
     /// Runs the whole handshake; the session is ready for [`VoiceSession::send_frame`].
     pub fn connect(params: &VoiceParams, stop: &AtomicBool) -> Result<Self, DiscordError> {
+        let dave = Dave::new(id(&params.user_id)?, id(&params.channel_id)?);
         let url = params.url.clone();
-        let mut link = Link::new(cancellable(stop, move || Ws::connect(&url))?);
+        let mut link = Link::new(cancellable(stop, move || Ws::connect(&url))?, dave);
         link.identify(params)?;
         let ready = link.wait_op(2, stop, "the voice server")?;
         let (ssrc, udp) = open_udp(&ready)?;
@@ -54,7 +57,10 @@ impl VoiceSession {
             .send(&json!({ "op": 1, "d": { "protocol": "udp", "data": {
                 "address": address, "port": port, "mode": rtp::MODE
             }}}))?;
-        let key = session_key(&link.wait_op(4, stop, "the voice session key")?)?;
+        let description = link.wait_op(4, stop, "the voice session key")?;
+        let key = session_key(&description)?;
+        let replies = link.dave.start(dave_version(&description)?)?;
+        link.reply(replies)?;
         let mut session = Self {
             link,
             udp,
@@ -78,10 +84,14 @@ impl VoiceSession {
         }}))
     }
 
-    /// Encrypts and sends one 20 ms Opus packet.
+    /// Encrypts (end to end once the call has a key, then for transport) and sends one 20 ms Opus
+    /// packet. A frame that cannot be end-to-end encrypted is dropped.
     pub fn send_frame(&mut self, opus: &[u8]) -> Result<(), DiscordError> {
+        let Some(payload) = self.link.dave.frame(opus) else {
+            return Ok(());
+        };
         self.udp
-            .send(&self.rtp.packet(opus))
+            .send(&self.rtp.packet(&payload))
             .map(drop)
             .map_err(network)
     }
@@ -99,16 +109,18 @@ struct Link {
     awaiting_ack: bool,
     // Last server sequence number; -1 before any.
     seq: i64,
+    dave: Dave,
 }
 
 impl Link {
-    fn new(ws: Ws) -> Self {
+    fn new(ws: Ws, dave: Dave) -> Self {
         Self {
             ws,
             interval: None,
             next_beat: Instant::now(),
             awaiting_ack: false,
             seq: -1,
+            dave,
         }
     }
 
@@ -116,7 +128,8 @@ impl Link {
         self.ws.send(&json!({ "op": 0, "d": {
             "server_id": params.guild_id, "channel_id": params.channel_id,
             "user_id": params.user_id, "session_id": params.session_id,
-            "token": params.token, "video": false, "max_dave_protocol_version": 0
+            "token": params.token, "video": false,
+            "max_dave_protocol_version": dave::MAX_VERSION
         }}))
     }
 
@@ -134,23 +147,52 @@ impl Link {
         })
     }
 
-    // Reads one message and does the bookkeeping on it. A heartbeat is only judged overdue once
-    // nothing is waiting, so an unread ACK still counts.
+    // Reads one message and does the bookkeeping on it; binary messages come back as `Null`. A
+    // heartbeat is only judged overdue once nothing is waiting, so an unread ACK still counts.
     fn pump(&mut self) -> Result<Option<Value>, DiscordError> {
-        let Some(message) = self.ws.poll().map_err(classify)? else {
+        let Some(frame) = self.ws.poll().map_err(classify)? else {
             self.heartbeat_if_due()?;
             return Ok(None);
         };
+        match frame {
+            Frame::Json(message) => self.on_json(&message).map(|()| Some(message)),
+            Frame::Binary(data) => self.on_binary(&data).map(|()| Some(Value::Null)),
+        }
+    }
+
+    fn on_json(&mut self, message: &Value) -> Result<(), DiscordError> {
         if let Some(seq) = message["seq"].as_i64() {
             self.seq = seq;
         }
         match message["op"].as_u64() {
-            Some(3) => self.send_heartbeat()?,
-            Some(6) => self.awaiting_ack = false,
-            Some(8) => self.hello(&message["d"])?,
-            _ => {}
+            Some(3) => self.send_heartbeat(),
+            Some(6) => {
+                self.awaiting_ack = false;
+                Ok(())
+            }
+            Some(8) => self.hello(&message["d"]),
+            Some(op) => {
+                let replies = self.dave.on_json(op, &message["d"])?;
+                self.reply(replies)
+            }
+            None => Ok(()),
         }
-        Ok(Some(message))
+    }
+
+    fn on_binary(&mut self, data: &[u8]) -> Result<(), DiscordError> {
+        let Some(frame) = ServerFrame::parse(data) else {
+            return Ok(());
+        };
+        self.seq = i64::from(frame.seq);
+        let replies = self.dave.on_binary(frame.opcode, frame.payload)?;
+        self.reply(replies)
+    }
+
+    fn reply(&mut self, replies: Vec<Reply>) -> Result<(), DiscordError> {
+        replies.into_iter().try_for_each(|reply| match reply {
+            Reply::Json(value) => self.ws.send(&value),
+            Reply::Binary(data) => self.ws.send_binary(data),
+        })
     }
 
     fn hello(&mut self, data: &Value) -> Result<(), DiscordError> {
@@ -239,10 +281,23 @@ fn read_discovery(
     Ok(None)
 }
 
-fn session_key(description: &Value) -> Result<[u8; 32], DiscordError> {
-    if description["dave_protocol_version"].as_u64().unwrap_or(0) != 0 {
-        return Err(DiscordError::E2eeRequired);
+fn id(text: &str) -> Result<u64, DiscordError> {
+    text.parse()
+        .map_err(|_| protocol("a Discord id is not a number"))
+}
+
+// Absent means the call has no end-to-end encryption (stage channels).
+fn dave_version(description: &Value) -> Result<u16, DiscordError> {
+    match &description["dave_protocol_version"] {
+        Value::Null => Ok(0),
+        value => value
+            .as_u64()
+            .and_then(|n| u16::try_from(n).ok())
+            .ok_or_else(|| protocol("bad DAVE protocol version")),
     }
+}
+
+fn session_key(description: &Value) -> Result<[u8; 32], DiscordError> {
     if description["mode"] != rtp::MODE {
         return Err(DiscordError::CryptoModeUnavailable);
     }
@@ -314,14 +369,17 @@ mod tests {
     }
 
     #[test]
-    fn a_session_with_end_to_end_encryption_is_refused() {
+    fn the_session_description_gives_the_key_and_the_dave_version() {
         let key = vec![1u8; 32];
-        let plain = json!({ "mode": rtp::MODE, "secret_key": key, "dave_protocol_version": 0 });
-        assert_eq!(session_key(&plain).unwrap(), [1; 32]);
         let dave = json!({ "mode": rtp::MODE, "secret_key": key, "dave_protocol_version": 1 });
+        assert_eq!(session_key(&dave).unwrap(), [1; 32]);
+        assert_eq!(dave_version(&dave).unwrap(), 1);
+        assert_eq!(dave_version(&json!({ "mode": rtp::MODE })).unwrap(), 0);
+        assert!(dave_version(&json!({ "dave_protocol_version": "1" })).is_err());
+        let other = json!({ "mode": "aead_aes256_gcm_rtpsize", "secret_key": key });
         assert!(matches!(
-            session_key(&dave),
-            Err(DiscordError::E2eeRequired)
+            session_key(&other),
+            Err(DiscordError::CryptoModeUnavailable)
         ));
     }
 }

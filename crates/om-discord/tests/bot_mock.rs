@@ -2,6 +2,7 @@
 
 mod support;
 
+use davey::MediaType;
 use om_discord::rtp::{decrypt_rtp_frame, RtpFrame};
 use om_discord::{BotPhase, BotStatus, DiscordError};
 use support::*;
@@ -53,7 +54,7 @@ fn joins_the_channel_and_streams_encrypted_opus() {
     assert_eq!(voice["user_id"], BOT_USER);
     assert_eq!(voice["session_id"], "voice-session");
     assert_eq!(voice["token"], "voice-token");
-    assert_eq!(voice["max_dave_protocol_version"], 0);
+    assert_eq!(voice["max_dave_protocol_version"], 1);
     let protocol = discord.expect("select protocol", |s| match s {
         Seen::SelectProtocol(d) => Some(d.clone()),
         _ => None,
@@ -160,6 +161,56 @@ fn reconnects_and_resumes_after_the_gateway_drops() {
             Stopped
         ]
     );
+}
+
+// Joins an encrypted call and streams: plain until the server says to switch, then end to end.
+fn encrypted_call(voice: Voice) {
+    let mut discord = Discord::start(discord_api, voice);
+    let bot = Bot::start(discord.endpoints.clone());
+    let ready = discord.expect("transition ready", |s| match s {
+        Seen::TransitionReady(d) => Some(d.clone()),
+        _ => None,
+    });
+    assert_eq!(ready["transition_id"], 1);
+    assert_eq!(ready["protocol_version"], 1);
+    bot.packets.send(b"before the switch".to_vec()).unwrap();
+    assert_eq!(rtp(&mut discord).payload, b"before the switch");
+
+    discord
+        .call
+        .execute
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    discord.expect("the execute to be read", |s| match s {
+        Seen::VoiceHeartbeat(d) => (d["seq_ack"] == EXECUTE_SEQ).then_some(()),
+        _ => None,
+    });
+    bot.packets.send(b"after the switch".to_vec()).unwrap();
+    let frame = rtp(&mut discord).payload;
+    assert_ne!(frame, b"after the switch");
+    assert_eq!(frame[frame.len() - 2..], [0xFA, 0xFA]);
+    let plain = discord
+        .call
+        .peer
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .decrypt(BOT_USER.parse().unwrap(), MediaType::AUDIO, &frame)
+        .expect("the other member can decrypt it");
+    assert_eq!(plain, b"after the switch");
+
+    let (result, _) = bot.stop();
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn streams_end_to_end_encrypted_after_being_welcomed() {
+    encrypted_call(Voice::DaveWelcome);
+}
+
+#[test]
+fn streams_end_to_end_encrypted_after_committing_a_newcomer() {
+    encrypted_call(Voice::DaveCommit);
 }
 
 #[test]

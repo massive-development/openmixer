@@ -1,13 +1,14 @@
 //! A small Discord bot client for OpenMixer: the user's own bot joins one voice channel, sends the
 //! mix as Opus packets and posts text messages. Blocking I/O on std threads; no async runtime.
 //!
-//! **End-to-end encryption (DAVE) is not implemented.** Discord requires it in voice channels (not
-//! in stage channels) and closes other clients with code 4017, which surfaces as
-//! [`DiscordError::E2eeRequired`].
+//! The audio is end-to-end encrypted with Discord's DAVE protocol (the `davey` crate) whenever the
+//! voice server asks for it, which voice channels do; stage channels stay transport-encrypted only.
+//! Should Discord still refuse the connection (code 4017), that is [`DiscordError::E2eeRequired`].
 
 pub mod bot;
 pub mod config;
 pub mod connector;
+mod dave;
 mod error;
 pub mod gateway;
 pub mod ogg;

@@ -15,6 +15,12 @@ use tungstenite::{Connector, Error, Message, WebSocket};
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_MESSAGE: usize = 16 * 1024 * 1024;
 
+pub(crate) enum Frame {
+    Json(Value),
+    /// Only the voice gateway sends these (DAVE).
+    Binary(Vec<u8>),
+}
+
 pub(crate) struct Ws {
     socket: WebSocket<MaybeTlsStream<TcpStream>>,
     // A handle on the same socket, to switch blocking modes.
@@ -43,20 +49,20 @@ impl Ws {
         })
     }
 
-    /// The next JSON message already here, without waiting.
-    pub(crate) fn poll(&mut self) -> Result<Option<Value>, DiscordError> {
+    /// The next message already here, without waiting.
+    pub(crate) fn poll(&mut self) -> Result<Option<Frame>, DiscordError> {
         self.tcp.set_nonblocking(true).map_err(network)?;
-        let result = self.read_json();
+        let result = self.read_frame();
         self.tcp.set_nonblocking(false).map_err(network)?;
         result
     }
 
-    fn read_json(&mut self) -> Result<Option<Value>, DiscordError> {
+    fn read_frame(&mut self) -> Result<Option<Frame>, DiscordError> {
         loop {
             match self.socket.read() {
                 Ok(Message::Text(text)) => {
                     return serde_json::from_str(&text)
-                        .map(Some)
+                        .map(|value| Some(Frame::Json(value)))
                         .map_err(|e| DiscordError::Protocol(e.to_string()));
                 }
                 Ok(Message::Close(frame)) => {
@@ -66,7 +72,8 @@ impl Ws {
                     };
                     return Err(DiscordError::Closed { code, reason });
                 }
-                // Pings are answered by tungstenite; binary frames are DAVE, which we do not speak.
+                Ok(Message::Binary(data)) => return Ok(Some(Frame::Binary(data.to_vec()))),
+                // Pings are answered by tungstenite.
                 Ok(_) => {}
                 Err(Error::Io(e)) if is_would_block(e.kind()) => return Ok(None),
                 Err(e) => return Err(network(e)),
@@ -78,6 +85,10 @@ impl Ws {
         self.socket
             .send(Message::text(value.to_string()))
             .map_err(network)
+    }
+
+    pub(crate) fn send_binary(&mut self, data: Vec<u8>) -> Result<(), DiscordError> {
+        self.socket.send(Message::binary(data)).map_err(network)
     }
 
     /// Says goodbye; errors do not matter on the way out.

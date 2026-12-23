@@ -2,13 +2,17 @@
 
 #![allow(dead_code)]
 
+pub mod dave_peer;
+
+use dave_peer::{server_frame, split_commit_welcome, Gateway};
+use davey::{DaveSession, ProposalsOperationType};
 use om_discord::{BotEndpoints, BotStatus, DiscordConfig, DiscordError};
 use serde_json::{json, Value};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tungstenite::protocol::frame::{coding::CloseCode, CloseFrame};
@@ -18,10 +22,13 @@ pub const TOKEN: &str = "test.token.value";
 pub const GUILD: &str = "100";
 pub const CHANNEL: &str = "200";
 pub const BOT_USER: &str = "300";
+pub const PEER_USER: &str = "400";
 pub const SSRC: u32 = 777;
 pub const KEY: [u8; 32] = [42; 32];
 const WAIT: Duration = Duration::from_secs(4);
 const HEARTBEAT_MS: u64 = 100;
+/// The sequence number of the execute message, to see when the bot has read it.
+pub const EXECUTE_SEQ: i64 = 50;
 
 /// What the mocks observed.
 #[derive(Debug, Clone)]
@@ -36,6 +43,7 @@ pub enum Seen {
     Speaking(Value),
     VoiceHeartbeat(Value),
     Rtp(Vec<u8>),
+    TransitionReady(Value),
 }
 
 #[derive(Debug, Clone)]
@@ -119,13 +127,25 @@ pub fn discord_api(line: &str) -> (&'static str, String) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Voice {
     Normal,
-    /// Close with 4017 after the identify, as Discord does without DAVE.
+    /// Close with 4017 after the identify, as Discord does when it will not accept the client.
     RequiresE2ee,
+    /// DAVE: the other member holds the group and welcomes the bot into it.
+    DaveWelcome,
+    /// DAVE: the bot holds the group and is asked to add the other member.
+    DaveCommit,
+}
+
+/// The second member of a DAVE call, and the hold on the server's execute message.
+#[derive(Clone, Default)]
+pub struct Call {
+    pub peer: Arc<Mutex<Option<DaveSession>>>,
+    pub execute: Arc<AtomicBool>,
 }
 
 pub struct Discord {
     pub endpoints: BotEndpoints,
     pub voice_url: String,
+    pub call: Call,
     /// Set it to make the gateway drop its current connection once.
     pub drop_gateway: Arc<AtomicBool>,
     log: Receiver<Seen>,
@@ -136,7 +156,8 @@ impl Discord {
     pub fn start(route: Route, voice: Voice) -> Self {
         let (seen, log) = mpsc::channel();
         let udp_port = udp_server(seen.clone());
-        let voice_url = voice_server(voice, udp_port, seen.clone());
+        let call = Call::default();
+        let voice_url = voice_server(voice, udp_port, call.clone(), seen.clone());
         let drop_gateway = Arc::new(AtomicBool::new(false));
         let gateway_url = gateway_server(voice_url.clone(), drop_gateway.clone(), seen.clone());
         let api_base = format!("{}/api", http_server(route, seen));
@@ -147,6 +168,7 @@ impl Discord {
                 voice_ws_override: None,
             },
             voice_url,
+            call,
             drop_gateway,
             log,
             kept: Vec::new(),
@@ -252,10 +274,16 @@ fn send(socket: &mut WebSocket<TcpStream>, value: Value) {
     let _ = socket.send(Message::text(value.to_string()));
 }
 
-// The next JSON message; `Ok(None)` after a short quiet spell, `Err` once the peer is gone.
-fn receive(socket: &mut WebSocket<TcpStream>) -> Result<Option<Value>, ()> {
+enum Incoming {
+    Json(Value),
+    Binary(Vec<u8>),
+}
+
+// The next message; `Ok(None)` after a short quiet spell, `Err` once the peer is gone.
+fn receive(socket: &mut WebSocket<TcpStream>) -> Result<Option<Incoming>, ()> {
     match socket.read() {
-        Ok(Message::Text(text)) => Ok(serde_json::from_str(&text).ok()),
+        Ok(Message::Text(text)) => Ok(serde_json::from_str(&text).ok().map(Incoming::Json)),
+        Ok(Message::Binary(data)) => Ok(Some(Incoming::Binary(data.to_vec()))),
         Ok(Message::Close(_)) => Err(()),
         Ok(_) => Ok(None),
         Err(tungstenite::Error::Io(e))
@@ -296,8 +324,8 @@ fn gateway_connection(
     // Returning drops the TCP stream without a close frame.
     while !drop_once.swap(false, Ordering::Relaxed) {
         let message = match receive(&mut socket) {
-            Ok(Some(message)) => message,
-            Ok(None) => continue,
+            Ok(Some(Incoming::Json(message))) => message,
+            Ok(_) => continue,
             Err(()) => return,
         };
         let data = message["d"].clone();
@@ -337,66 +365,166 @@ fn gateway_connection(
     }
 }
 
-fn voice_server(behaviour: Voice, udp_port: u16, seen: Sender<Seen>) -> String {
+fn voice_server(behaviour: Voice, udp_port: u16, call: Call, seen: Sender<Seen>) -> String {
     let (listener, url) = listen();
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let Some(socket) = accept(stream) else {
                 continue;
             };
-            let seen = seen.clone();
-            thread::spawn(move || voice_connection(socket, behaviour, udp_port, &seen));
+            let connection = VoiceConnection {
+                socket,
+                behaviour,
+                udp_port,
+                call: call.clone(),
+                seen: seen.clone(),
+                mls: Gateway::new(CHANNEL.parse().unwrap()),
+                ready_to_execute: None,
+            };
+            thread::spawn(move || connection.run());
         }
     });
     url
 }
 
-fn voice_connection(
-    mut socket: WebSocket<TcpStream>,
+struct VoiceConnection {
+    socket: WebSocket<TcpStream>,
     behaviour: Voice,
     udp_port: u16,
-    seen: &Sender<Seen>,
-) {
-    send(
-        &mut socket,
-        json!({ "op": 8, "d": { "v": 9, "heartbeat_interval": HEARTBEAT_MS } }),
-    );
-    loop {
-        let message = match receive(&mut socket) {
-            Ok(Some(message)) => message,
-            Ok(None) => continue,
-            Err(()) => return,
-        };
+    call: Call,
+    seen: Sender<Seen>,
+    mls: Gateway,
+    ready_to_execute: Option<Value>,
+}
+
+impl VoiceConnection {
+    fn run(mut self) {
+        let hello = json!({ "op": 8, "d": { "v": 9, "heartbeat_interval": HEARTBEAT_MS } });
+        send(&mut self.socket, hello);
+        loop {
+            match receive(&mut self.socket) {
+                Ok(Some(Incoming::Json(message))) => self.on_json(&message),
+                Ok(Some(Incoming::Binary(data))) => self.on_binary(&data),
+                Ok(None) => self.execute_if_released(),
+                Err(()) => return,
+            }
+        }
+    }
+
+    fn dave(&self) -> bool {
+        matches!(self.behaviour, Voice::DaveWelcome | Voice::DaveCommit)
+    }
+
+    fn on_json(&mut self, message: &Value) {
         let data = message["d"].clone();
         match message["op"].as_u64() {
-            Some(0) => {
-                let _ = seen.send(Seen::VoiceIdentify(data));
-                if behaviour == Voice::RequiresE2ee {
-                    let _ = socket.close(Some(CloseFrame {
-                        code: CloseCode::from(4017),
-                        reason: "E2EE required".into(),
-                    }));
-                    continue;
-                }
-                let modes = ["aead_aes256_gcm_rtpsize", "aead_xchacha20_poly1305_rtpsize"];
-                let ready = json!({ "ssrc": SSRC, "ip": "127.0.0.1", "port": udp_port,
-                    "modes": modes });
-                send(&mut socket, json!({ "op": 2, "seq": 1, "d": ready }));
-            }
-            Some(1) => {
-                let _ = seen.send(Seen::SelectProtocol(data));
-                let key = KEY.to_vec();
-                let session = json!({ "mode": "aead_xchacha20_poly1305_rtpsize",
-                    "secret_key": key, "dave_protocol_version": 0 });
-                send(&mut socket, json!({ "op": 4, "seq": 2, "d": session }));
-            }
+            Some(0) => self.on_identify(data),
+            Some(1) => self.on_select_protocol(data),
             Some(3) => {
-                let _ = seen.send(Seen::VoiceHeartbeat(data.clone()));
-                send(&mut socket, json!({ "op": 6, "d": { "t": data["t"] } }));
+                let _ = self.seen.send(Seen::VoiceHeartbeat(data.clone()));
+                send(
+                    &mut self.socket,
+                    json!({ "op": 6, "d": { "t": data["t"] } }),
+                );
+                // The bot beats every 100 ms, which may leave no quiet spell to do it in.
+                self.execute_if_released();
             }
-            Some(5) => drop(seen.send(Seen::Speaking(data))),
+            Some(5) => drop(self.seen.send(Seen::Speaking(data))),
+            Some(23) => {
+                let _ = self.seen.send(Seen::TransitionReady(data.clone()));
+                self.ready_to_execute = Some(data);
+            }
             _ => {}
         }
+    }
+
+    fn on_identify(&mut self, data: Value) {
+        let _ = self.seen.send(Seen::VoiceIdentify(data));
+        if self.behaviour == Voice::RequiresE2ee {
+            let _ = self.socket.close(Some(CloseFrame {
+                code: CloseCode::from(4017),
+                reason: "E2EE required".into(),
+            }));
+            return;
+        }
+        let modes = ["aead_aes256_gcm_rtpsize", "aead_xchacha20_poly1305_rtpsize"];
+        let ready = json!({ "ssrc": SSRC, "ip": "127.0.0.1", "port": self.udp_port,
+            "modes": modes });
+        send(&mut self.socket, json!({ "op": 2, "seq": 1, "d": ready }));
+    }
+
+    fn on_select_protocol(&mut self, data: Value) {
+        let _ = self.seen.send(Seen::SelectProtocol(data));
+        if self.dave() {
+            let connect = json!({ "op": 11, "d": { "user_ids": [PEER_USER] } });
+            send(&mut self.socket, connect);
+            // Ahead of the session description, so the bot has to keep it for later.
+            let sender = self.mls.external_sender();
+            self.send_binary(server_frame(3, 25, &[&sender]));
+            let peer = self
+                .mls
+                .member(PEER_USER.parse().unwrap(), CHANNEL.parse().unwrap());
+            *self.call.peer.lock().unwrap() = Some(peer);
+        }
+        let key = KEY.to_vec();
+        let session = json!({ "mode": "aead_xchacha20_poly1305_rtpsize",
+            "secret_key": key, "dave_protocol_version": u8::from(self.dave()) });
+        send(&mut self.socket, json!({ "op": 4, "seq": 2, "d": session }));
+    }
+
+    fn on_binary(&mut self, data: &[u8]) {
+        let users: [u64; 2] = [BOT_USER.parse().unwrap(), PEER_USER.parse().unwrap()];
+        let call = self.call.clone();
+        let mut guard = call.peer.lock().unwrap();
+        let Some(peer) = guard.as_mut() else { return };
+        match (data.split_first(), self.behaviour) {
+            // The bot's key package: the peer adds it and the bot gets the welcome.
+            (Some((26, package)), Voice::DaveWelcome) => {
+                let proposal = self.mls.propose_add(package);
+                let made = peer
+                    .process_proposals(ProposalsOperationType::APPEND, &proposal, Some(&users))
+                    .unwrap()
+                    .unwrap();
+                peer.process_commit(&made.commit).unwrap();
+                peer.prepare_transition(1, 1).unwrap();
+                let welcome = made.welcome.unwrap();
+                self.send_binary(server_frame(4, 30, &[&[0, 1], &welcome]));
+            }
+            // The bot is in: ask it to add the peer.
+            (Some((26, _)), Voice::DaveCommit) => {
+                let proposal = self.mls.propose_add(&peer.create_key_package().unwrap());
+                self.send_binary(server_frame(4, 27, &[&[0], &proposal]));
+            }
+            (Some((28, body)), Voice::DaveCommit) => {
+                let (commit, welcome) = split_commit_welcome(body);
+                peer.process_welcome(welcome, Some(&users)).unwrap();
+                peer.prepare_transition(1, 1).unwrap();
+                self.send_binary(server_frame(5, 29, &[&[0, 1], commit]));
+            }
+            _ => {}
+        }
+    }
+
+    // Held back until the test asks, so it can see what is sent before the switch.
+    fn execute_if_released(&mut self) {
+        if !self.call.execute.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(ready) = self.ready_to_execute.take() else {
+            return;
+        };
+        if let Some(peer) = self.call.peer.lock().unwrap().as_mut() {
+            peer.execute_transition(1).unwrap();
+        }
+        let execute = json!({ "transition_id": ready["transition_id"] });
+        send(
+            &mut self.socket,
+            json!({ "op": 22, "seq": EXECUTE_SEQ, "d": execute }),
+        );
+    }
+
+    fn send_binary(&mut self, frame: Vec<u8>) {
+        let _ = self.socket.send(Message::binary(frame));
     }
 }
 

@@ -18,7 +18,7 @@ pub enum DiscordError {
     Rejected { code: u16, reason: &'static str },
     #[error("timed out waiting for {0}")]
     Timeout(&'static str),
-    #[error("this voice channel requires end-to-end encryption (DAVE), which this bot does not support yet")]
+    #[error("Discord refused the bot: the voice channel requires end-to-end encryption (DAVE) and it was not accepted")]
     E2eeRequired,
     #[error("the voice server offers no supported encryption mode")]
     CryptoModeUnavailable,
