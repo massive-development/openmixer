@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { overviewColumns, overviewLevel } from './overview';
+import { overviewColumns, overviewLevel, packedCoverage } from './overview';
 
 const levels = [
   { samplesPerPoint: 256, len: 16 },
@@ -27,4 +27,13 @@ test('each column takes the loudest body and its high band over the points it co
 test('no width or no points draws nothing', () => {
   expect(overviewColumns(new Uint8Array(0), 0, 0, 1024, 4096, 3).body).toEqual(new Float32Array(3));
   expect(overviewColumns(new Uint8Array(16), 0, 4, 1024, 4096, 0).body.length).toBe(0);
+});
+
+test('packed coverage follows the request layout and rejects mismatched bytes', () => {
+  const total = (16 + 4) * 4;
+  expect(packedCoverage(levels, total, 4096)).toBe(1);
+  expect(packedCoverage([{ samplesPerPoint: 256, len: 4 }], 16, 4096)).toBeCloseTo(0.25);
+  expect(packedCoverage(levels, total - 4, 4096)).toBe(0);
+  expect(packedCoverage(levels, total, 0)).toBe(0);
+  expect(packedCoverage([], 0, 4096)).toBe(0);
 });

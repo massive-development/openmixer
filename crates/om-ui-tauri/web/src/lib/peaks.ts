@@ -2,6 +2,10 @@
  * When a deck's peaks are fetched and shown. `deck-changed` fires for hot cues and titles too; the
  * peaks (hundreds of KB, one GPU upload) are fetched only when the deck's `peaksGeneration` moves,
  * and an answer for an older generation never replaces a newer one.
+ *
+ * At most one fetch is in flight. A newer generation arriving meanwhile is coalesced to the latest
+ * desired one and started when the current fetch settles (`takeNext`), so partial waveform updates
+ * never pile up stale IPC or packing work.
  */
 
 /** Bytes before the peaks in a `deck_peaks` answer: the peaks generation, u64 little-endian. */
@@ -25,24 +29,49 @@ export function needsPeaks(prev: number | null, next: number): boolean {
   return prev !== next;
 }
 
-/** One deck's peaks: the generation shown, the newest one the deck info named, the one in flight. */
+interface Desired {
+  generation: number;
+  hasPeaks: boolean;
+}
+
+/** One deck's peaks: the generation shown, the newest one the deck info named, and one fetch. */
 export class PeakSync {
   /** The generation whose peaks are shown (empty for a deck without peaks); null before any. */
   shown: number | null = null;
   private latest: number | null = null;
   private fetching: number | null = null;
+  private desired: Desired | null = null;
 
   /** Deck info named `generation`; true when its peaks must be fetched now. */
   onInfo(generation: number, hasPeaks: boolean): boolean {
     if (this.latest !== null && generation < this.latest) return false;
     this.latest = generation;
-    if (!needsPeaks(this.shown, generation) || this.fetching === generation) return false;
-    if (!hasPeaks) {
-      this.shown = generation;
-      return false;
+    if (hasPeaks && this.fetching === generation) return false;
+    this.desired = { generation, hasPeaks };
+    return this.beginNext() === generation;
+  }
+
+  /** Starts the newest desired fetch if none is in flight; its generation, or null. */
+  takeNext(): number | null {
+    return this.beginNext();
+  }
+
+  private beginNext(): number | null {
+    if (this.fetching !== null) return null;
+    const want = this.desired;
+    if (!want) return null;
+    if (!needsPeaks(this.shown, want.generation)) {
+      this.desired = null;
+      return null;
     }
-    this.fetching = generation;
-    return true;
+    if (!want.hasPeaks) {
+      this.shown = want.generation;
+      this.desired = null;
+      return null;
+    }
+    this.fetching = want.generation;
+    this.desired = null;
+    return want.generation;
   }
 
   /** A fetch asked at `requested` returned peaks of `received`; true when they are to be shown. */

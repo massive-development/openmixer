@@ -22,7 +22,7 @@
   import { WaveGl, laneInk, type LaneInk, type LanePaint, type PeakTexture } from './gl';
   import { ticker } from '../ticker';
   import { laneKey } from './lanekeys';
-  import { coveredFraction, showsPlaceholder } from './progress';
+  import { coveredFraction, effectiveProgress, showsPendingRemainder, uploadedCoverage } from './progress';
   import { Scrub } from './scrub';
   import { SectionLayer } from './sectionLayer';
   import { LaneSliders } from './sliders.svelte';
@@ -63,6 +63,8 @@
     peaks: PeakTexture | null;
     /** The level layout of the uploaded peaks, which may be older than `info` for a moment. */
     levels: PeakLevel[];
+    /** Metadata of each requested peaks generation, so a late answer unpacks with its own layout. */
+    peakMeta: Map<number, { levels: PeakLevel[]; numSamples: number }>;
     sync: PeakSync;
     /** Identity of the track and analysis attempt the lane's peaks belong to. */
     sourceKey: string;
@@ -156,6 +158,7 @@
       info: null,
       peaks: null,
       levels: [],
+      peakMeta: new Map(),
       sync: new PeakSync(),
       sourceKey: '',
       sourceAttempt: -1,
@@ -226,22 +229,35 @@
       sectionLists = lanes.map((l) => l.info?.sections ?? []);
       refreshZoomPlan();
       dirty = true;
+      const progress = effectiveProgress(info.waveformProgress);
+      const previousProgress = effectiveProgress(previous?.waveformProgress);
       const key = info.trackId !== null ? `id:${info.trackId}` : `title:${info.title}`;
-      const sameSource =
-        lane.sourceKey === key && lane.sourceAttempt === info.waveformProgress.attempt;
+      const sameTrack = lane.sourceKey === key;
+      const sameSource = sameTrack && lane.sourceAttempt === (progress?.attempt ?? 0);
       lane.sourceKey = key;
-      lane.sourceAttempt = info.waveformProgress.attempt;
-      // Keep the previous prefix on screen while the next partial prefix is fetched, so a
-      // filling waveform does not blink back to an empty placeholder every update.
+      lane.sourceAttempt = progress?.attempt ?? 0;
+      const hasLevels = info.levels.length > 0;
+      // Keep the previous prefix on screen while the next prefix (or the full completion) is
+      // fetched, so a filling waveform does not blink to an empty placeholder every update.
       const growing =
         lane.peaks !== null &&
-        sameSource &&
-        info.waveformProgress.state === 'partial' &&
-        previous?.waveformProgress.state === 'partial' &&
-        info.levels.length > 0;
-      const fetch = lane.sync.onInfo(info.peaksGeneration, info.levels.length > 0);
+        hasLevels &&
+        ((sameSource &&
+          progress?.state === 'partial' &&
+          previousProgress?.state === 'partial') ||
+          (sameTrack && progress?.state === 'complete' && previousProgress?.state === 'partial') ||
+          (sameTrack && progress?.state === 'partial' && previousProgress?.state === 'complete'));
+      lane.peakMeta.set(info.peaksGeneration, {
+        levels: info.levels,
+        numSamples: info.numSamples,
+      });
+      if (lane.peakMeta.size > 32) {
+        const oldest = lane.peakMeta.keys().next().value;
+        if (oldest !== undefined) lane.peakMeta.delete(oldest);
+      }
+      const fetch = lane.sync.onInfo(info.peaksGeneration, hasLevels);
       // A different track or waveform (or none) now: the old track's peaks are not shown under it.
-      if ((lane.sync.showsOlder() && !growing) || info.levels.length === 0) setPeaks(lane, null, []);
+      if ((lane.sync.showsOlder() && !growing) || !hasLevels) setPeaks(lane, null, []);
       if (fetch) void loadPeaks(deck, lane, info.peaksGeneration);
     } catch (error) {
       console.error(`openmixer: deck ${deck} info`, error);
@@ -249,15 +265,24 @@
   }
 
   async function loadPeaks(deck: number, lane: Lane, requested: number): Promise<void> {
+    let next: number | null = null;
     try {
       const peaks = await deckPeaks(deck);
-      if (lanes[deck] !== lane || !lane.sync.onPeaks(requested, peaks.generation)) return;
-      const levels = lane.info?.levels ?? [];
-      setPeaks(lane, wgl && levels.length > 0 ? wgl.upload(levels, peaks.bytes) : null, levels);
+      if (lanes[deck] !== lane) return;
+      if (lane.sync.onPeaks(requested, peaks.generation)) {
+        const meta = lane.peakMeta.get(requested) ?? {
+          levels: lane.info?.levels ?? [],
+          numSamples: lane.info?.numSamples ?? 0,
+        };
+        setPeaks(lane, wgl && meta.levels.length > 0 ? wgl.upload(meta.levels, peaks.bytes) : null, meta.levels);
+      }
     } catch (error) {
       lane.sync.onFailed(requested);
       console.error(`openmixer: deck ${deck} peaks`, error);
+    } finally {
+      if (lanes[deck] === lane) next = lane.sync.takeNext();
     }
+    if (next !== null) void loadPeaks(deck, lane, next);
   }
 
   function setPeaks(lane: Lane, peaks: PeakTexture | null, levels: PeakLevel[]): void {
@@ -450,22 +475,13 @@
     p.scale = Math.max(1, Math.round(scale));
     p.fill = fill;
     p.minHalfPx = minHalfPx;
-    const progress = lane.info?.waveformProgress;
-    p.placeholder = showsPlaceholder(progress);
+    const progress = effectiveProgress(lane.info?.waveformProgress);
     p.coverage = coveredFraction(progress);
     fillLevel(p, lane);
-    p.coverage = uploadedCoverage(p.coverage, lane, lane.info);
+    p.coverage = uploadedCoverage(p.coverage, lane.levels, lane.peaks !== null, lane.info?.numSamples ?? 0);
+    p.placeholder = showsPendingRemainder(progress, p.coverage, lane.peaks !== null);
     fillGrid(p, lane, deck);
     return p;
-  }
-
-  // While an older prefix is kept on screen during a fetch, draw only what its texture holds so
-  // the shader never reads past its count or leaves a gap before the placeholder.
-  function uploadedCoverage(coverage: number, lane: Lane, info: DeckInfo | null): number {
-    const base = lane.levels[0];
-    if (!lane.peaks || !base || !info || !(info.numSamples > 0)) return coverage;
-    const uploaded = Math.min(1, Math.max(0, (base.len * base.samplesPerPoint) / info.numSamples));
-    return Math.min(coverage, uploaded);
   }
 
   function fillLevel(p: LanePaint, lane: Lane): void {

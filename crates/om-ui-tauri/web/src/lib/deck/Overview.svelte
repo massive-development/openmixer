@@ -5,13 +5,18 @@
   import { PeakSync } from '../peaks';
   import { Held } from '../controls/drag';
   import { sliderKey } from '../controls/keys';
+  import { placeholderGeometry, placeholderStripes } from '../waveform/placeholder';
+  import {
+    coveredFraction,
+    effectiveProgress,
+    showsPendingRemainder,
+  } from '../waveform/progress';
   import { setStyle } from '../dom';
-  import { control, deckPeaks, waveformStyle, type DeckInfo, type StripInk } from '../ipc';
+  import { control, deckPeaks, waveformStyle, type DeckInfo, type PeakLevel, type StripInk } from '../ipc';
   import type { Snapshot } from '../packet';
   import { ticker } from '../ticker';
   import { seekValue } from '../waveform/view';
-  import { coveredFraction, showsPlaceholder } from '../waveform/progress';
-  import { levelOffset, overviewColumns, overviewLevel } from './overview';
+  import { levelOffset, overviewColumns, overviewLevel, packedCoverage } from './overview';
 
   interface Props {
     deck: number;
@@ -37,6 +42,7 @@
   let sourceKey = '';
   let sourceAttempt = -1;
   let lastState = 'none';
+  const peakMeta = new Map<number, { levels: PeakLevel[]; numSamples: number }>();
   const held = new Held();
   let shownFrac = -1;
   // The position reaches assistive technology once a second, never per frame.
@@ -58,52 +64,76 @@
     );
   }
 
-  // Hot cue and title changes reload the info but keep its peaks generation, so only a new
-  // waveform refetches and redraws; the cue ticks follow the info on their own.
+  // Any DeckInfo reload re-checks the peaks, so a failed fetch retries on recovery as well as a
+  // new waveform; PeakSync only asks when the generation actually needs fetching.
   const peaksGeneration = $derived(info ? info.peaksGeneration : null);
   const sync = new PeakSync();
 
   $effect(() => {
+    const current = info;
     const generation = peaksGeneration;
-    if (generation === null) return;
-    untrack(() => follow(generation, (info?.levels.length ?? 0) > 0));
+    if (generation === null || current === null) return;
+    untrack(() => follow(generation, current.levels.length > 0));
   });
 
   function follow(generation: number, hasPeaks: boolean): void {
-    const progress = info?.waveformProgress;
+    const progress = effectiveProgress(info?.waveformProgress);
     const key = info ? (info.trackId !== null ? `id:${info.trackId}` : `title:${info.title}`) : '';
-    const attempt = progress?.attempt ?? -1;
-    const sameSource = sourceKey === key && sourceAttempt === attempt;
+    const attempt = progress?.attempt ?? 0;
+    const sameTrack = sourceKey === key;
+    const sameSource = sameTrack && sourceAttempt === attempt;
+    const state = progress?.state ?? 'none';
+    const growing =
+      peaks !== null &&
+      hasPeaks &&
+      ((sameSource && state === 'partial' && lastState === 'partial') ||
+        (sameTrack && state === 'complete' && lastState === 'partial'));
     sourceKey = key;
     sourceAttempt = attempt;
-    const growing =
-      peaks !== null && sameSource && progress?.state === 'partial' && lastState === 'partial' && hasPeaks;
-    lastState = progress?.state ?? 'none';
+    lastState = state;
+    if (info) {
+      peakMeta.set(generation, { levels: info.levels, numSamples: info.numSamples });
+      if (peakMeta.size > 32) {
+        const oldest = peakMeta.keys().next().value;
+        if (oldest !== undefined) peakMeta.delete(oldest);
+      }
+    }
     const fetch = sync.onInfo(generation, hasPeaks);
     // The old track's peaks are not drawn under a new waveform, nor for a deck without one; a
-    // growing partial prefix stays on screen until its next generation arrives.
+    // filling prefix (including one kept while its full completion fetches) stays until replaced.
     if ((sync.showsOlder() && !growing) || !hasPeaks) {
       peaks = null;
       peaksCoverage = 0;
     }
-    if (!fetch) return;
-    deckPeaks(deck)
-      .then((answer) => {
-        if (sync.onPeaks(generation, answer.generation)) {
-          peaks = answer.bytes;
-          peaksCoverage = coveredFraction(info?.waveformProgress);
-        }
-      })
-      .catch((error: unknown) => {
-        sync.onFailed(generation);
-        console.error(`openmixer: deck ${deck} overview`, error);
-      });
+    if (fetch) void loadPeaks(generation);
+  }
+
+  async function loadPeaks(generation: number): Promise<void> {
+    let next: number | null = null;
+    try {
+      const answer = await deckPeaks(deck);
+      if (sync.onPeaks(generation, answer.generation)) {
+        const meta = peakMeta.get(generation) ?? {
+          levels: info?.levels ?? [],
+          numSamples: info?.numSamples ?? 0,
+        };
+        peaks = answer.bytes;
+        peaksCoverage = packedCoverage(meta.levels, answer.bytes.byteLength, meta.numSamples);
+      }
+    } catch (error) {
+      sync.onFailed(generation);
+      console.error(`openmixer: deck ${deck} overview`, error);
+    } finally {
+      next = sync.takeNext();
+    }
+    if (next !== null) void loadPeaks(next);
   }
 
   // Drawn once per track, progress update and size; the info is read as it is when the peaks arrive.
-  const progressKey = $derived(
-    info ? `${info.waveformProgress.state}:${info.waveformProgress.coverage}` : '',
-  );
+  const progressKey = $derived.by(() => {
+    const p = effectiveProgress(info?.waveformProgress);
+    return p ? `${p.state}:${p.coverage}` : 'none:0';
+  });
   $effect(() => {
     const [bytes, k, w, h, key] = [peaks, ink, width, height, progressKey];
     void key;
@@ -133,26 +163,27 @@
         band(g, cols.high, k.highs, k.highsAlpha);
       }
     }
-    const progress = i.waveformProgress;
-    const coverage = bytes
+    const progress = effectiveProgress(i.waveformProgress);
+    const hasPeaks = bytes !== null && bytes.byteLength > 0 && i.levels.length > 0;
+    const coverage = hasPeaks
       ? Math.min(coveredFraction(progress), peaksCoverage)
       : 0;
-    if (showsPlaceholder(progress) && coverage < 1) placeholder(g, k, coverage);
+    if (coverage < 1 && showsPendingRemainder(progress, coverage, hasPeaks)) {
+      placeholder(g, k, coverage);
+    }
   }
 
   function placeholder(g: CanvasRenderingContext2D, k: StripInk, fromFrac: number): void {
     const w = canvas.width;
     const h = canvas.height;
-    const start = Math.min(Math.max(Math.floor(fromFrac * w), 0), w);
     const dpr = window.devicePixelRatio || 1;
-    const period = Math.max(2, Math.round(8 * dpr));
-    const stripe = Math.max(1, Math.floor(period / 2));
-    const half = Math.max(1, (h / 2) * fill * 0.08);
+    const geo = placeholderGeometry(h, dpr, fill, minHalfPx);
+    const start = Math.min(Math.max(fromFrac * w, 0), w);
     g.globalAlpha = k.pendingAlpha;
     g.fillStyle = k.pending;
     g.beginPath();
-    for (let x = start; x < w; x += period) {
-      g.rect(x, h / 2 - half, stripe, 2 * half);
+    for (const stripe of placeholderStripes(start, w, geo.period, geo.stripe)) {
+      g.rect(stripe.x, h / 2 - geo.half, stripe.width, 2 * geo.half);
     }
     g.fill();
     g.globalAlpha = 1;

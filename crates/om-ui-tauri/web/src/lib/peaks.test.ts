@@ -46,9 +46,37 @@ test('a new waveform fetches once and marks the shown peaks as older', () => {
 test('a late answer for an older generation never wins', () => {
   const sync = new PeakSync();
   expect(sync.onInfo(1, true)).toBe(true);
-  expect(sync.onInfo(2, true)).toBe(true);
+  // A newer generation arrives while generation 1 is in flight: coalesce it.
+  expect(sync.onInfo(2, true)).toBe(false);
+  expect(sync.onPeaks(1, 1)).toBe(false);
+  expect(sync.shown).toBeNull();
+  expect(sync.takeNext()).toBe(2);
   expect(sync.onPeaks(2, 2)).toBe(true);
   expect(sync.onPeaks(1, 1)).toBe(false);
+  expect(sync.shown).toBe(2);
+});
+
+test('partial updates coalesce to the newest generation while one fetch is in flight', () => {
+  const sync = new PeakSync();
+  expect(sync.onInfo(1, true)).toBe(true);
+  expect(sync.onInfo(2, true)).toBe(false);
+  expect(sync.onInfo(3, true)).toBe(false);
+  expect(sync.onInfo(4, true)).toBe(false);
+  // The first fetch settles stale; only the newest desired generation starts next.
+  expect(sync.onPeaks(1, 1)).toBe(false);
+  expect(sync.takeNext()).toBe(4);
+  expect(sync.onPeaks(4, 4)).toBe(true);
+  expect(sync.takeNext()).toBeNull();
+  expect(sync.shown).toBe(4);
+});
+
+test('a failed fetch lets the coalesced newer generation start', () => {
+  const sync = new PeakSync();
+  expect(sync.onInfo(1, true)).toBe(true);
+  expect(sync.onInfo(2, true)).toBe(false);
+  sync.onFailed(1);
+  expect(sync.takeNext()).toBe(2);
+  expect(sync.onPeaks(2, 2)).toBe(true);
   expect(sync.shown).toBe(2);
 });
 
@@ -87,17 +115,18 @@ test('progressive partial generations supersede each other and stale answers los
   expect(sync.shown).toBe(1);
   // First partial prefix arrives: fetched once.
   expect(sync.onInfo(2, true)).toBe(true);
-  // A newer prefix arrives while the first fetch is in flight; its late answer is dropped.
-  expect(sync.onInfo(3, true)).toBe(true);
-  expect(sync.onPeaks(1, 1)).toBe(false);
+  // A newer prefix arrives while the first fetch is in flight; it queues behind it.
+  expect(sync.onInfo(3, true)).toBe(false);
   expect(sync.onPeaks(2, 2)).toBe(false);
   expect(sync.shown).toBe(1);
+  expect(sync.takeNext()).toBe(3);
   expect(sync.onPeaks(3, 3)).toBe(true);
   expect(sync.shown).toBe(3);
   // Completion replaces the prefix; an even later partial answer cannot go back.
   expect(sync.onInfo(4, true)).toBe(true);
-  expect(sync.onInfo(5, true)).toBe(true);
+  expect(sync.onInfo(5, true)).toBe(false);
   expect(sync.onPeaks(4, 4)).toBe(false);
+  expect(sync.takeNext()).toBe(5);
   expect(sync.onPeaks(5, 5)).toBe(true);
   expect(sync.showsOlder()).toBe(false);
 });

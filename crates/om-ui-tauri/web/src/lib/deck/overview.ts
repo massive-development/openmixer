@@ -60,3 +60,20 @@ function column(cols: OverviewColumns, x: number, bytes: Uint8Array, first: numb
     cols.high[x] = Math.max(cols.high[x], body * (bytes[at + 3] / 255));
   }
 }
+
+/**
+ * Share of the track covered by a packed peaks answer, derived from the request's level table and
+ * the answer's byte length. A byte layout mismatch means the answer is not for those levels: 0.
+ */
+export function packedCoverage(
+  levels: readonly PeakLevel[],
+  byteLength: number,
+  numSamples: number,
+): number {
+  if (levels.length === 0 || !(numSamples > 0) || byteLength < 0) return 0;
+  const expected = levels.reduce((sum, level) => sum + level.len, 0) * BYTES_PER_POINT;
+  if (byteLength !== expected) return 0;
+  const base = levels[0];
+  if (!(base.samplesPerPoint > 0)) return 0;
+  return Math.min(1, Math.max(0, (base.len * base.samplesPerPoint) / numSamples));
+}
