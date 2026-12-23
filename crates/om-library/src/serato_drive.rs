@@ -4,10 +4,8 @@
 //! Music folders and disks mounted at unusual places.
 
 use crate::file_url::local_path;
+use crate::library_drive::{forward_slashes, known_drive, sample_of};
 use std::path::Path;
-
-/// Enough files to outvote a few deleted ones, few enough to check on a slow disk.
-const SAMPLE_FILES: usize = 64;
 
 /// A drive root without its final separator (`""` for `/`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,27 +65,10 @@ fn join(root: &str, relative: &str) -> Option<String> {
     local_path(&format!("{root}/{relative}"))
 }
 
-fn forward_slashes(folder: &str) -> String {
-    let is_windows = folder.starts_with("\\\\") || folder.as_bytes().get(1) == Some(&b':');
-    if is_windows {
-        folder.replace('\\', "/")
-    } else {
-        folder.to_owned()
-    }
-}
-
 /// The root the folder's place implies, before looking at any file.
 fn usual_root(folder: &str) -> String {
-    let parts: Vec<&str> = folder.trim_end_matches('/').split('/').collect();
-    let parent = &parts[..parts.len().saturating_sub(1)];
-    let depth = match parent {
-        [drive, ..] if drive.ends_with(':') => 1,
-        ["", "", _host, _share, ..] => 4,
-        ["", "Volumes", _name, ..] => 3,
-        [root @ .., "Users", _user, "Music"] => root.len(),
-        _ => parent.len(),
-    };
-    parent[..depth].join("/")
+    let parent = parent_of(folder.trim_end_matches('/'));
+    known_drive(folder).unwrap_or_else(|| parent.unwrap_or_default().to_owned())
 }
 
 /// Every folder above `folder`, nearest first, ending with `""` for `/`.
@@ -97,12 +78,6 @@ fn ancestors(folder: &str) -> impl Iterator<Item = &str> {
 
 fn parent_of(path: &str) -> Option<&str> {
     path.rfind('/').map(|at| &path[..at])
-}
-
-/// Spread over the whole list, because one album may be gone while the rest is there.
-fn sample_of<'a>(paths: &[&'a str]) -> Vec<&'a str> {
-    let step = paths.len().div_ceil(SAMPLE_FILES).max(1);
-    paths.iter().step_by(step).copied().collect()
 }
 
 fn count_existing(root: &str, sample: &[&str]) -> usize {
@@ -134,8 +109,6 @@ mod tests {
         ] {
             assert_eq!(usual_root(folder), root, "{folder}");
         }
-        assert_eq!(forward_slashes("E:\\_Serato_"), "E:/_Serato_");
-        assert_eq!(forward_slashes("/odd\\name"), "/odd\\name");
     }
 
     #[test]
@@ -168,12 +141,5 @@ mod tests {
         for bad in ["", "/", "../a", "a/../b", "a\\..\\b", "C:/a", "a\0b"] {
             assert_eq!(relative_path(bad), None, "{bad:?}");
         }
-    }
-
-    #[test]
-    fn the_sample_is_bounded() {
-        let paths = vec!["a"; 100_000];
-        assert!(sample_of(&paths).len() <= SAMPLE_FILES);
-        assert_eq!(sample_of(&["a", "b"]), ["a", "b"]);
     }
 }
