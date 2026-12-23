@@ -4,8 +4,8 @@ mod common;
 
 use common::{write_wav, Tags, TempDir};
 use om_library::{
-    core_migrations, Database, IngestSummary, Library, MetadataReaderRegistry, Migration, OpenMode,
-    WatchFolderOptions, WatchFolders,
+    core_migrations, Database, IngestSummary, Library, LibraryError, MetadataReaderRegistry,
+    Migration, OpenMode, WatchFolderOptions, WatchFolders,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
@@ -95,6 +95,36 @@ fn add_rejects_non_folder() {
     let w = f.make(1000, false);
     assert!(w.add(&f.music.join("missing")).is_err());
     assert!(w.list().unwrap().is_empty());
+}
+
+#[test]
+fn a_paused_watcher_keeps_triggers_queued_until_resumed() {
+    let f = Fixture::new();
+    let w = f.make(1000, false);
+    w.pause();
+    w.trigger_scan();
+
+    assert!(!w.is_scan_running());
+    assert!(w.is_scanning());
+    assert!(!w.wait_for_scans(1, Duration::from_millis(80)));
+
+    w.resume();
+    assert!(w.wait_for_scans(1, WAIT));
+}
+
+#[test]
+fn watched_folder_edits_fail_fast_while_a_bulk_write_is_held() {
+    let f = Fixture::new();
+    let w = f.make(1000, false);
+    w.hold_writes();
+
+    assert!(matches!(w.add(&f.music), Err(LibraryError::Busy)));
+    assert!(matches!(w.remove(&f.music), Err(LibraryError::Busy)));
+    assert!(w.list().unwrap().is_empty());
+
+    w.release_writes();
+    w.add(&f.music).unwrap();
+    assert_eq!(w.list().unwrap().len(), 1);
 }
 
 #[test]

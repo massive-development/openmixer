@@ -11,7 +11,7 @@ use om_analysis::hash_file_content;
 use om_engine::DjEngine;
 use om_library::{PrepStatus, TrackRecord};
 use om_testing::wait::{wait_until, DEFAULT_POLL};
-use om_ui::library::{LibraryServices, LoadError, TrackLoader};
+use om_ui::library::{ImportStatus, LibraryServices, LoadError, TrackLoader};
 use om_ui::widgets::deck_header::{format_key, KeyNotation};
 
 struct LoaderRig {
@@ -399,7 +399,11 @@ fn rekordbox_imported_hotcues_appear_on_load() {
         wav.display()
     );
     std::fs::write(&xml, collection).unwrap();
-    rig.services.import_file(&xml).expect("import");
+    rig.services.start_import(xml).expect("import starts");
+    assert!(matches!(
+        rig.services.import_status(),
+        ImportStatus::Done(_)
+    ));
     let id = rig
         .services
         .library()
