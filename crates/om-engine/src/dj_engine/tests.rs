@@ -290,6 +290,7 @@ fn snapshot_matches_the_getters_of_a_playing_engine() {
         end: 9_000,
     });
     engine.deck(0).set_hotcue(2, 4_321);
+    engine.deck(0).set_main_cue(4_321);
     engine.deck(0).set_keylock(true);
     engine.deck_control(0).set_slip(true);
     engine.sync().set_enabled(1, true);
@@ -316,6 +317,8 @@ fn snapshot_matches_the_getters_of_a_playing_engine() {
     assert_eq!((d.loop_start, d.loop_end), (1_000, 9_000));
     assert_eq!(d.hotcues[2], deck.hotcue(2));
     assert_eq!(d.hotcues[0], None);
+    assert_eq!(d.main_cue, Some(4_321));
+    assert_eq!(d.main_cue, deck.main_cue());
     assert_eq!(Some(snap.decks[0]), engine.deck_snapshot(0));
     assert_eq!(snap.mixer.channels[1].fader, engine.mixer().fader(1));
     assert!(snap.mixer.channels[1].pfl);

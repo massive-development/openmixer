@@ -24,6 +24,7 @@ use super::clock::DeckClock;
 use super::hotcues::HotcueBank;
 use super::live_stems::{LiveStemStats, ReadSummary};
 use super::loop_state::LoopState;
+use super::main_cue::MainCue;
 use super::prefetch::LoopPrefetch;
 use super::source::SourceReader;
 use super::stem_window::StemWindow;
@@ -104,6 +105,7 @@ pub(super) struct Shared {
 
     pub pending: Mutex<Pending>,
     pub hotcues: HotcueBank,
+    pub main_cue: MainCue,
     /// Stem gains, mutes and filters: written by control, read by the audio-side mixer.
     pub stems: Arc<StemMixerControl>,
     /// Live stem progress, for the snapshot. Never read by the audio thread.
@@ -146,6 +148,7 @@ impl Shared {
             read_samples: AtomicU64::new(0),
             pending: Mutex::new(Pending::default()),
             hotcues: HotcueBank::default(),
+            main_cue: MainCue::default(),
             stems: Arc::new(StemMixerControl::new()),
             live: LiveStemStatus::default(),
         }

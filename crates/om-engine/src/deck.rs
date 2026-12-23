@@ -20,6 +20,7 @@ mod decoder;
 mod hotcues;
 mod live_stems;
 mod loop_state;
+mod main_cue;
 mod playback;
 mod prefetch;
 mod shared;
@@ -170,6 +171,7 @@ impl Deck {
         sh.length_frames.store(info.length_frames, Relaxed);
         sh.loop_state.store(LoopSnapshot::default());
         sh.hotcues.clear_all();
+        sh.main_cue.clear();
         sh.stems.reset();
         sh.stems.set_available(false);
         self.hand_over(Some(Some(reader)), Some(None), 0);
@@ -300,6 +302,7 @@ impl Deck {
         sh.length_frames.store(0, Relaxed);
         sh.loop_state.store(LoopSnapshot::default());
         sh.hotcues.clear_all();
+        sh.main_cue.clear();
         sh.stems.reset();
         sh.stems.set_available(false);
         self.hand_over(Some(None), Some(None), 0);
@@ -534,6 +537,35 @@ impl Deck {
         self.shared.hotcues.get(index)
     }
 
+    /// The deck's main cue point in source frames, or `None` when unset.
+    pub fn main_cue(&self) -> Option<i64> {
+        self.shared.main_cue.get()
+    }
+
+    /// Sets the main cue point (clamped to zero).
+    pub fn set_main_cue(&self, frame: i64) {
+        self.shared.main_cue.set(frame);
+    }
+
+    pub fn clear_main_cue(&self) {
+        self.shared.main_cue.clear();
+    }
+
+    /// The Cue button: stopped, stores the playhead as the main cue; playing, jumps to the main cue
+    /// (the start when none is set) and pauses. An unloaded deck ignores the press and returns false.
+    pub fn press_main_cue(&self) -> bool {
+        if !self.is_loaded() {
+            return false;
+        }
+        if self.is_playing() {
+            self.pause();
+            self.seek(self.main_cue().unwrap_or(0));
+        } else {
+            self.set_main_cue(self.position_frames());
+        }
+        true
+    }
+
     /// Key-lock: tempo follows rate while pitch stays put. Needs [`DeckAudio::prepare`] first.
     pub fn set_keylock(&self, enabled: bool) {
         self.shared.keylock.store(enabled, Relaxed);
@@ -648,13 +680,18 @@ impl AudioCallback for DeckAudio {
 }
 
 impl Deck {
-    /// Applies the parameters the deck owns: `play`, `rate`, `keylock`, loop exit and reloop, `seek`
-    /// (0..1 of length) and hotcues (>= 0.5 triggers, `clear` clears). Returns `false` for the
+    /// Applies the parameters the deck owns: `play`, `cue`, `rate`, `keylock`, loop exit and reloop,
+    /// `seek` (0..1 of length) and hotcues (>= 0.5 triggers, `clear` clears). Returns `false` for the
     /// parameters [`crate::DeckControl`] owns (sync, slip, quantize, quantized loops) and for any
     /// id the deck does not know.
     pub(crate) fn set_deck_param(&self, p: &DeckParam, value: f64) -> bool {
         match p {
             DeckParam::Play => self.set_playing(value >= 0.5),
+            DeckParam::Cue => {
+                if value >= 0.5 {
+                    self.press_main_cue();
+                }
+            }
             DeckParam::Rate => {
                 self.shared.touches.tempo_moved();
                 self.set_rate(value);
