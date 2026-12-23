@@ -1,5 +1,6 @@
 //! Flanger: short modulated delay with feedback; the sweep period is in beats.
 
+use super::cycle::{BeatCycle, Relock};
 use super::delay_line::DelayLine;
 use super::effect::{Effect, FxContext, ParamSet, ParamSpec};
 use super::math::flush_denormal;
@@ -17,7 +18,7 @@ pub const FEEDBACK: usize = 2;
 pub struct FlangerFx {
     params: ParamSet,
     line: DelayLine,
-    phase: f64,
+    cycle: BeatCycle,
     last_l: f32,
     last_r: f32,
 }
@@ -31,7 +32,7 @@ impl Default for FlangerFx {
                 ParamSpec::new("feedback", -0.9, 0.9, 0.5),
             ]),
             line: DelayLine::default(),
-            phase: 0.0,
+            cycle: BeatCycle::new(Relock::Glide),
             last_l: 0.0,
             last_r: 0.0,
         }
@@ -66,14 +67,14 @@ impl Effect for FlangerFx {
 
     fn reset(&mut self) {
         self.line.reset();
-        self.phase = 0.0;
+        self.cycle.reset();
         self.last_l = 0.0;
         self.last_r = 0.0;
     }
 
     fn begin_reset(&mut self) {
         self.line.begin_clear();
-        self.phase = 0.0;
+        self.cycle.reset();
         self.last_l = 0.0;
         self.last_r = 0.0;
     }
@@ -83,10 +84,11 @@ impl Effect for FlangerFx {
     }
 
     fn render(&mut self, left: &mut [f32], right: &mut [f32], ctx: &FxContext) {
+        let beats = f64::from(self.params.latched(TIME));
+        self.cycle.begin(ctx, beats, left.len());
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             self.params.tick();
-            self.phase += 1.0 / (f64::from(self.params.value(TIME)) * ctx.samples_per_beat);
-            self.phase -= self.phase.floor();
+            let phase = self.cycle.next_phase();
             // Input scaled by (1 - |fb|) caps the resonant peak at unity gain.
             let fb = self.params.value(FEEDBACK);
             let in_gain = 1.0 - fb.abs();
@@ -94,12 +96,10 @@ impl Effect for FlangerFx {
                 flush_denormal(in_gain * *l + fb * self.last_l),
                 flush_denormal(in_gain * *r + fb * self.last_r),
             );
-            self.last_l = self
-                .line
-                .read(0, self.delay_for(self.phase, ctx.sample_rate));
+            self.last_l = self.line.read(0, self.delay_for(phase, ctx.sample_rate));
             self.last_r = self
                 .line
-                .read(1, self.delay_for(self.phase + 0.25, ctx.sample_rate));
+                .read(1, self.delay_for(phase + 0.25, ctx.sample_rate));
             *l = 0.5 * (*l + self.last_l);
             *r = 0.5 * (*r + self.last_r);
         }

@@ -20,6 +20,7 @@
 //!   while playback is fed from the slot. `buffered_frames() == 0` is therefore not a stall by
 //!   itself; waiters must also consider `end_of_stream`.
 
+use super::clock::DeckClock;
 use super::hotcues::HotcueBank;
 use super::live_stems::{LiveStemStats, ReadSummary};
 use super::loop_state::LoopState;
@@ -67,6 +68,8 @@ pub(super) struct Shared {
     pub file_sample_rate: AtomicF64,
     pub length_frames: AtomicI64,
     pub position_frames: AtomicI64,
+    /// Written and read by the audio thread only.
+    pub clock: Arc<DeckClock>,
     pub underruns: AtomicU32,
 
     /// Control seek handshake: `request_epoch` is bumped by control, `ack_epoch` by the decoder
@@ -123,6 +126,7 @@ impl Shared {
             file_sample_rate: AtomicF64::new(44_100.0),
             length_frames: AtomicI64::new(0),
             position_frames: AtomicI64::new(0),
+            clock: Arc::default(),
             underruns: AtomicU32::new(0),
             request_epoch: AtomicU32::new(0),
             ack_epoch: AtomicU32::new(0),

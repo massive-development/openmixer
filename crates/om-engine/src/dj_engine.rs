@@ -111,7 +111,7 @@ impl DjEngine {
             decks.push(deck);
             deck_audio.push(audio);
         }
-        let fx = Arc::new(FxRouting::new(&mixer_control));
+        let fx = Arc::new(FxRouting::with_decks(&mixer_control, &decks));
         let (recorder_tap, recorder) = Recorder::create();
         let (loudness_tap, loudness) = Loudness::create();
         let engine = Self {

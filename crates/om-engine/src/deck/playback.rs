@@ -3,6 +3,7 @@
 //! does not apply, with linear interpolation, or through the key-lock stretcher when that is on
 //! (`keylock.rs`). Allocation-free and lock-free.
 
+use super::clock::Heard;
 use super::loop_state::LoopSnapshot;
 use super::prefetch::PrefetchSlot;
 use super::shared::Shared;
@@ -55,6 +56,8 @@ pub(super) struct Playback {
     path: Path,
     /// Last frame of the previous block, for blending across a path switch.
     last_out: [f32; 2],
+    /// Source frame of the block's last output frame; `None` until a whole block has been played.
+    heard: Option<f64>,
     /// Play exactly unity on the linear path (bit-exact, no delay). Tests turn it off.
     unity_bypass: bool,
     /// Floats per ring frame, adopted from the decoder's ack: 2 in plain mode, 8 in stem mode.
@@ -89,12 +92,21 @@ impl Playback {
             vs: None,
             path: Path::Cold,
             last_out: [0.0; 2],
+            heard: None,
             unity_bypass: true,
         }
     }
 
     /// Renders one block. Both slices have the same length. Silence unless playing and loaded.
     pub(super) fn render(&mut self, sh: &Shared, left: &mut [f32], right: &mut [f32]) {
+        self.heard = None;
+        let step = sh.rate.load() * (sh.file_sample_rate.load() / sh.device_sample_rate.load());
+        self.render_block(sh, left, right, step);
+        sh.clock
+            .publish(self.heard.map(|frame| Heard { frame, step }));
+    }
+
+    fn render_block(&mut self, sh: &Shared, left: &mut [f32], right: &mut [f32], step: f64) {
         let running = !sh.errored.load(Relaxed)
             && self.service_handshake(sh)
             && sh.playing.load(Relaxed)
@@ -117,7 +129,6 @@ impl Playback {
         if self.keylock_engaged() {
             self.leave_keylock();
         }
-        let step = sh.rate.load() * (sh.file_sample_rate.load() / sh.device_sample_rate.load());
         if self.varispeed_applies(step) {
             self.render_varispeed(sh, left, right, step);
             return;
@@ -376,6 +387,7 @@ impl Playback {
             right[i] = self.prev[1] + (self.next[1] - self.prev[1]) * t;
             self.phase += ratio;
         }
+        self.heard = Some(self.prev_idx as f64 + self.phase - ratio);
         sh.position_frames.store(self.prev_idx, Relaxed);
     }
 }

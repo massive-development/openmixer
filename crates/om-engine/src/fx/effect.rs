@@ -2,6 +2,7 @@
 //! `set_param` family is called on the control thread; `prepare` before insertion; `reset`,
 //! `process` and `clear_some` on the audio thread (no allocation, locks or I/O).
 
+use super::beat_link::BeatPosition;
 use om_core::atomic::AtomicF32;
 use om_dsp::Smoother;
 use std::sync::Arc;
@@ -17,6 +18,10 @@ pub const MAX_PARAMS: usize = 4;
 pub struct FxContext {
     pub sample_rate: f64,
     pub samples_per_beat: f64,
+    /// Where this block starts on the beat grid of the deck the rack follows; `None` when no deck
+    /// with a grid is playing. An effect with a running phase uses it through
+    /// [`BeatCycle`](super::BeatCycle).
+    pub beat: Option<BeatPosition>,
 }
 
 impl Default for FxContext {
@@ -24,6 +29,7 @@ impl Default for FxContext {
         Self {
             sample_rate: 44100.0,
             samples_per_beat: 22050.0,
+            beat: None,
         }
     }
 }
@@ -172,6 +178,11 @@ impl ParamSet {
         {
             smoother.step(*target);
         }
+    }
+
+    /// Target of parameter `index` frozen for this block, for values an effect reads once per block.
+    pub fn latched(&self, index: usize) -> f32 {
+        self.block_targets[index]
     }
 
     /// Smoothed value of parameter `index` for the current sample.
