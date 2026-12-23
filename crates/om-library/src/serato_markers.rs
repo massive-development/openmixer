@@ -23,6 +23,7 @@ const OPAQUE: u32 = 0xff00_0000;
 pub struct MarkerTags {
     pub markers1: Option<Vec<u8>>,
     pub markers2: Option<Vec<u8>>,
+    pub beat_grid: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -34,12 +35,14 @@ struct Marker {
 #[derive(Debug, Default)]
 struct Markers {
     found: Vec<Marker>,
+    colour_argb: u32,
     /// Entries that could not be used.
     bad: usize,
 }
 
-/// The cues and loops, and how many entries (or whole tags) were unusable.
-pub fn read_markers(tags: &MarkerTags) -> (Vec<ImportedCue>, usize) {
+/// The cues and loops, the track colour from `Markers2`, and how many entries (or whole tags)
+/// were unusable.
+pub fn read_markers(tags: &MarkerTags) -> (Vec<ImportedCue>, u32, usize) {
     let second = tags.markers2.as_deref().map(parse_markers2);
     let first = tags.markers1.as_deref().map(parse_markers1);
     // An unknown layout of one tag does not matter while the other is readable.
@@ -52,7 +55,7 @@ pub fn read_markers(tags: &MarkerTags) -> (Vec<ImportedCue>, usize) {
     }
     let unread = usize::from(any_present && !any_read);
     let cues = markers.found.into_iter().map(|m| m.cue).collect();
-    (cues, markers.bad + unread)
+    (cues, markers.colour_argb, markers.bad + unread)
 }
 
 fn overlay(base: &mut Vec<Marker>, preferred: Vec<Marker>) {
@@ -85,6 +88,10 @@ fn parse_markers2(tag: &[u8]) -> Option<Markers> {
         match kind {
             b"CUE" => markers.add(parse_cue(data)),
             b"LOOP" => markers.add(parse_loop(data)),
+            b"COLOR" => match parse_colour(data) {
+                Some(colour) => markers.colour_argb = colour,
+                None => markers.bad += 1,
+            },
             _ => {}
         }
     }
@@ -98,6 +105,15 @@ impl Markers {
             None => self.bad += 1,
         }
     }
+}
+
+/// `COLOR` entries are one unused zero byte and three RGB bytes.
+fn parse_colour(data: &[u8]) -> Option<u32> {
+    let rgb = data.get(1..4)?;
+    if data.len() != 4 {
+        return None;
+    }
+    Some(OPAQUE | (u32::from(rgb[0]) << 16) | (u32::from(rgb[1]) << 8) | u32::from(rgb[2]))
 }
 
 /// Type name, data and what follows: a NUL-terminated name, a 4-byte length, then the data.
@@ -269,8 +285,9 @@ mod tests {
         let only_first = MarkerTags {
             markers1: Some(tag),
             markers2: None,
+            beat_grid: None,
         };
-        assert_eq!(read_markers(&only_first), (Vec::new(), 1));
+        assert_eq!(read_markers(&only_first), (Vec::new(), 0, 1));
     }
 
     #[test]
@@ -288,5 +305,15 @@ mod tests {
         let mut base = vec![marker(1.0, "Drop", 7)];
         overlay(&mut base, vec![marker(2.0, "", 0)]);
         assert_eq!(base, vec![marker(2.0, "Drop", 7)]);
+    }
+
+    #[test]
+    fn colour_entry_uses_rgb_order_after_a_zero_byte() {
+        assert_eq!(parse_colour(&[0, 0x12, 0x34, 0x56]), Some(0xff12_3456));
+        assert_eq!(parse_colour(&[0, 0x00, 0x00, 0x00]), Some(0xff00_0000));
+        assert_eq!(parse_colour(&[0, 1, 2]), None);
+        assert_eq!(parse_colour(&[0, 1, 2, 3, 4]), None);
+        // The first byte is ignored; some writers document it as unused rather than fixed zero.
+        assert_eq!(parse_colour(&[9, 0x12, 0x34, 0x56]), Some(0xff12_3456));
     }
 }

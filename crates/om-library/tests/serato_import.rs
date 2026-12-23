@@ -88,10 +88,22 @@ fn markers2(entries: &[Vec<u8>]) -> Vec<u8> {
     tag
 }
 
+/// `Serato BeatGrid`: header, marker count, markers, footer.
+fn beatgrid(markers: &[(f32, u32)]) -> Vec<u8> {
+    let mut tag = vec![1, 0];
+    tag.extend_from_slice(&(markers.len() as u32).to_be_bytes());
+    for (position, tail) in markers {
+        tag.extend_from_slice(&position.to_be_bytes());
+        tag.extend_from_slice(&tail.to_be_bytes());
+    }
+    tag.push(0x37);
+    tag
+}
+
 /// The markers every container test uses: cue at 1.5 s, unnamed cue at 0, loop from 2 s to 4 s.
 fn sample_markers() -> Vec<u8> {
     markers2(&[
-        entry("COLOR", &[0, 0x99, 0xff, 0x99]),
+        entry("COLOR", &[0, 0x12, 0x34, 0x56]),
         cue(0, 1500, [0xcc, 0, 0], "Drop \u{e4}\u{df}"),
         cue(3, 0, [0, 0xcc, 0], ""),
         saved_loop(1, 2000, 4000, "Break"),
@@ -126,9 +138,11 @@ fn tag_id3(path: &Path, tags: &[(&str, &[u8])]) {
     tag.save_to_path(path, WriteOptions::default()).unwrap();
 }
 
-fn tag_flac(path: &Path, field: &str) {
+fn tag_flac(path: &Path, fields: &[(&str, &str)]) {
     let mut comments = VorbisComments::default();
-    comments.push("SERATO_MARKERS_V2".to_owned(), field.to_owned());
+    for (field, value) in fields {
+        comments.push((*field).to_owned(), (*value).to_owned());
+    }
     comments
         .save_to_path(path, WriteOptions::default())
         .unwrap();
@@ -257,6 +271,7 @@ fn assert_sample_markers(lib: &Library, path: &Path, rate: i64) {
         (1, rate * 2, rate * 4)
     );
     assert_eq!((l.colour_argb, l.label.as_str()), (0xff27_aae1, "Break"));
+    assert_eq!(stored(lib, path).colour_argb, 0xff12_3456, "{path:?}");
 }
 
 // ---- Tracks ----
@@ -377,7 +392,7 @@ fn flac_and_mp4_markers_are_unwrapped() {
     let drive = Drive::with_files(&["a.flac", "b.m4a", "c.m4a"]);
     let field = wrapped("Serato Markers2", &sample_markers());
     write_flac_48k(&drive.music("a.flac"));
-    tag_flac(&drive.music("a.flac"), &field);
+    tag_flac(&drive.music("a.flac"), &[("SERATO_MARKERS_V2", &field)]);
     for name in ["b.m4a", "c.m4a"] {
         write_m4a(&drive.music(name), 5, &Tags::default());
     }
@@ -392,6 +407,54 @@ fn flac_and_mp4_markers_are_unwrapped() {
     for name in ["b.m4a", "c.m4a"] {
         assert_sample_markers(&lib, &drive.music(name), RATE.into());
     }
+}
+
+#[test]
+fn beatgrid_tag_imports_from_id3_and_flac() {
+    let drive = Drive::with_files(&["a.mp3", "b.flac"]);
+    write_mp3_48k(&drive.music("a.mp3"));
+    write_flac_48k(&drive.music("b.flac"));
+    let grid = beatgrid(&[(0.5, 4), (2.5, 120.0f32.to_bits())]);
+    tag_id3(
+        &drive.music("a.mp3"),
+        &[
+            ("Serato Markers2", &sample_markers()),
+            ("Serato BeatGrid", &grid),
+        ],
+    );
+    let wrapped_grid = wrapped("Serato BeatGrid", &grid);
+    tag_flac(
+        &drive.music("b.flac"),
+        &[
+            (
+                "SERATO_MARKERS_V2",
+                &wrapped("Serato Markers2", &sample_markers()),
+            ),
+            ("SERATO_BEATGRID", &wrapped_grid),
+        ],
+    );
+    let lib = memory_library();
+    let report = import(&lib, &drive.folder());
+    assert_eq!(report.errors, 0, "{report:?}");
+    for (name, rate) in [("a.mp3", OTHER_RATE as f64), ("b.flac", OTHER_RATE as f64)] {
+        let track = stored(&lib, &drive.music(name));
+        assert_eq!(track.colour_argb, 0xff12_3456, "{name}");
+        let built = track.beat_grid.expect("grid");
+        assert_eq!(built.markers().len(), 2, "{name}");
+        assert!((built.markers()[0].frame - 0.5 * rate).abs() < 0.01);
+        assert!((built.bpm_at_frame(1.0 * rate) - 120.0).abs() < 1e-4);
+        assert!((built.bpm_at_frame(3.0 * rate) - 120.0).abs() < 1e-4);
+    }
+}
+
+#[test]
+fn malformed_beatgrid_is_counted_and_does_not_fail_the_track() {
+    let drive = Drive::with_files(&["a.mp3"]);
+    write_mp3_48k(&drive.music("a.mp3"));
+    tag_id3(&drive.music("a.mp3"), &[("Serato BeatGrid", b"junk")]);
+    let (data, report) = drive.parse();
+    assert_eq!(report.errors, 1);
+    assert!(data.tracks[0].beat_grid.is_none());
 }
 
 #[test]

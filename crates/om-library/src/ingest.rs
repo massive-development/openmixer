@@ -213,8 +213,9 @@ impl<'a> Ingestor<'a> {
 
     /// Upserts the row, its file state and its cover in one transaction, so a failure leaves none
     /// of them behind. A cover over [`MAX_ARTWORK_BYTES`] is skipped, and any cover stored from an
-    /// earlier read is removed, since the file no longer matches it. A track with no BPM is queued
-    /// in the same transaction (returns true then) when it has no prep queue row, or when its
+    /// earlier read is removed, since the file no longer matches it. A track with no BPM, or with a
+    /// stored beat grid (whose waveform analysis is still needed even though tempo is known), is
+    /// queued in the same transaction (returns true then) when it has no prep queue row, or when its
     /// content changed and its row is finished (done, failed or cancelled), since the old result
     /// no longer applies. A queued or running row is left alone, and so is a row of a track whose
     /// content did not change, so a file that cannot be analysed is not retried on every scan.
@@ -231,8 +232,14 @@ impl<'a> Ingestor<'a> {
             .track_files()
             .set(id, stamp.mtime_ms, stamp.size_bytes)?;
         self.store_artwork(id, &record.path, artwork)?;
+        let has_grid = self
+            .library
+            .tracks()
+            .find_by_id(id)?
+            .is_some_and(|track| track.beat_grid.is_some());
+        let needs_analysis = record.bpm.is_none() || has_grid;
         let queue = self.library.prep_queue();
-        let queued = record.bpm.is_none()
+        let queued = needs_analysis
             && match queue.find(id)? {
                 None => true,
                 Some(row) => {
