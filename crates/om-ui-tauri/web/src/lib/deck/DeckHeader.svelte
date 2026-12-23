@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Artwork from '../Artwork.svelte';
+  import { artworkAlt } from '../artwork';
   import { deckName, letter } from '../a11y';
   import Button from '../controls/Button.svelte';
   import Icon from '../icons/Icon.svelte';
@@ -33,6 +35,8 @@
   const loaded = $derived(frame?.loaded ?? false);
   const key = $derived(loaded ? (info?.keyText ?? '--') : '--');
   const bpm = $derived(loaded && info?.bpm && frame ? formatBpm(info.bpm * frame.effectiveRate) : '--');
+  const artId = $derived(info?.trackId ?? null);
+  const artAlt = $derived(artworkAlt(info?.title || info?.titleText || ''));
 
   $effect(() => {
     if (snapshot) ticker.wake(step);
@@ -61,6 +65,9 @@
       <Button label="Load a track into {deckName(deck)}" title="Load a track (or drop a file on the deck)" onpress={onload}>
         <span class="face"><Icon name="load" />Load</span>
       </Button>
+    </div>
+    <div class="cover">
+      <Artwork trackId={artId} alt={artAlt} variant="deck" />
     </div>
     <div class="track">
       <div class="title" class:empty={!loaded}>{info?.titleText ?? ''}</div>
@@ -98,8 +105,8 @@
 
   .row {
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr) auto auto auto;
-    grid-template-areas: 'letter load track key bpm time';
+    grid-template-columns: auto auto auto minmax(0, 1fr) auto auto auto;
+    grid-template-areas: 'letter load cover track key bpm time';
     gap: var(--om-gap);
     align-items: center;
     min-width: 0;
@@ -107,8 +114,8 @@
 
   /* The read-outs start from the centre line and the track's words end at the letter. */
   .row.mirrored {
-    grid-template-columns: auto auto auto minmax(0, 1fr) auto auto;
-    grid-template-areas: 'time bpm key track load letter';
+    grid-template-columns: auto auto auto minmax(0, 1fr) auto auto auto;
+    grid-template-areas: 'time bpm key track cover load letter';
   }
 
   .letter {
@@ -133,6 +140,11 @@
 
   .load {
     grid-area: load;
+  }
+
+  .cover {
+    grid-area: cover;
+    display: flex;
   }
 
   .face {

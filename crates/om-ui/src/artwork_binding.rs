@@ -16,6 +16,8 @@ use om_library::{image_size, ArtworkRecord, Library, LibraryError, OpenMode};
 
 /// Covers kept by the cache.
 pub const CACHE_CAPACITY: usize = 16;
+/// Name of the worker thread that reads covers from the library.
+pub const ARTWORK_THREAD: &str = "om-ui-artwork";
 
 /// Where covers come from. The library implements it; tests use a stub.
 pub trait ArtworkSource {
@@ -131,7 +133,7 @@ impl ArtworkLoader {
     {
         let (requests, wanted) = channel::<i64>();
         let (done, results) = channel();
-        thread::spawn(move || {
+        let worker = move || {
             let source = open();
             let mut cache = ArtworkCache::new();
             for track_id in wanted {
@@ -143,7 +145,14 @@ impl ArtworkLoader {
                     break;
                 }
             }
-        });
+        };
+        // A failed spawn leaves the receiver dropped, so requests are no-ops and poll stays empty.
+        if let Err(error) = thread::Builder::new()
+            .name(ARTWORK_THREAD.into())
+            .spawn(worker)
+        {
+            eprintln!("openmixer: could not start the artwork worker: {error}");
+        }
         Self { requests, results }
     }
 
