@@ -341,7 +341,8 @@ impl LibraryServices {
         out
     }
 
-    /// Imports an iTunes, Rekordbox, Traktor or VirtualDJ library file. Subscribers hear about it on success.
+    /// Imports an iTunes, Rekordbox, Traktor or VirtualDJ library file, or a Serato or Engine DJ
+    /// folder. Subscribers hear about it on success.
     pub fn import_file(&mut self, xml: &Path) -> Result<ImportReport, LibraryError> {
         let mut report = ImportReport::default();
         om_library::import_library_file(&self.library, &self.importers, xml, &mut report)?;

@@ -13,8 +13,9 @@ workspace = true
 [dependencies]
 om-core.workspace = true
 om-analysis.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["limits"] }
 lofty = "0.25"
+tempfile.workspace = true
 thiserror.workspace = true
 walkdir = "2"
 tracing.workspace = true
@@ -23,4 +24,3 @@ quick-xml = "0.41"
 [dev-dependencies]
 om-testing.workspace = true
 proptest = "1"
-tempfile.workspace = true
