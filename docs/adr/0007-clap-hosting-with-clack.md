@@ -83,7 +83,7 @@ CLAP GUIs are native windows the plugin owns, either embedded in a host-provided
 
 ### 6. Relationship to the C ABI and the example plugins
 
-CLAP hosting is added beside the C ABI, not instead of it. The C ABI works, is tested and has example plugins (`gain-plugin`, `gain-plugin-cdylib`, `param-plugin-cdylib`); it is a few functions any language can export. CLAP is far larger. Both are kept.
+CLAP hosting is added beside the C ABI, not instead of it. The C ABI works, is tested and has example plugins (`gain-plugin`, `gain-plugin-cdylib`, `param-plugin-cdylib`, and the C `param-plugin-c`); it is a few functions any language can export. CLAP is far larger. Both are kept.
 
 - Same `Plugin` trait and `PluginRegistry`: a CLAP plugin is adapted to `Plugin` as a C ABI library is, so unique ids, duplicate-name refusal and unload semantics hold for both.
 - Same plugin folder scan, with a new candidate rule: a `.clap` file goes to the CLAP loader, other shared libraries keep going to the C ABI loader. Standard CLAP search paths on Linux are `~/.clap` and `/usr/lib/clap` (per the CLAP spec; to be confirmed when implemented), plus the user's plugin folder setting.

@@ -25,8 +25,10 @@ Rust, with a [Tauri v2](https://tauri.app/) window and a Svelte front end ([ADR 
 Install Rust with [rustup](https://rustup.rs/); the toolchain is pinned in `rust-toolchain.toml`. The Tauri window's web front end needs Node 22.12 or newer on an even release (22, 24 or 26+, with npm). On Ubuntu or Debian:
 
 ```bash
-sudo apt-get install pkg-config libasound2-dev libclang-dev libdbus-1-dev libwebkit2gtk-4.1-dev
+sudo apt-get install build-essential pkg-config libasound2-dev libclang-dev libdbus-1-dev libwebkit2gtk-4.1-dev
 ```
+
+`build-essential` provides the C compiler and libm development files (`om-plugins` tests build the C ABI example plugin, and native crates compile C code).
 
 ```bash
 git clone https://github.com/massive-development/openmixer.git

@@ -50,7 +50,8 @@ pub const PLUGIN_ABI_MIN: u32 = 1;
 
 /// Call succeeded.
 pub const STATUS_OK: i32 = 0;
-/// The plugin refused the arguments (an unknown parameter index, say). Not a fault.
+/// The plugin refused the arguments without faulting (for `param_set`, an unknown parameter index
+/// or out-of-range value). A non-zero status from `process` or `prepare` still stops the instance.
 pub const STATUS_REJECTED: i32 = 1;
 /// The plugin panicked or is broken. The host stops using that instance.
 pub const STATUS_FAULT: i32 = 2;
@@ -305,6 +306,15 @@ impl LoadedLibrary {
     }
 }
 
+/// Whether a status-returning call faults the instance.
+fn outcome_faults(outcome: &Result<i32, String>, allow_rejected: bool) -> bool {
+    match outcome {
+        Ok(STATUS_OK) => false,
+        Ok(STATUS_REJECTED) => !allow_rejected,
+        _ => true,
+    }
+}
+
 /// One plugin instance. Holds the library, so the library outlives the instance; dropping it
 /// calls `destroy` first, then releases the library.
 pub(crate) struct Instance {
@@ -335,9 +345,10 @@ impl Instance {
         })
     }
 
-    /// Records the outcome of a call that returns a status. A fault stops further calls.
-    fn note(&mut self, outcome: Result<i32, String>) {
-        if !matches!(outcome, Ok(STATUS_OK | STATUS_REJECTED)) {
+    /// Records the outcome of a call that returns a status. `process` and `prepare` stop on any
+    /// non-zero status; `param_set` may return `STATUS_REJECTED` without faulting.
+    fn note(&mut self, outcome: Result<i32, String>, allow_rejected: bool) {
+        if outcome_faults(&outcome, allow_rejected) {
             self.faulted = true;
         }
     }
@@ -356,7 +367,7 @@ impl Instance {
             }
             Process::V2(f) => f(ptr, data, len),
         });
-        self.note(outcome);
+        self.note(outcome, false);
     }
 
     /// Calls `prepare` when the plugin has one. Control thread.
@@ -366,7 +377,7 @@ impl Instance {
         };
         let ptr = self.ptr;
         let outcome = guarded("prepare", || prepare(ptr, sample_rate, max_block));
-        self.note(outcome);
+        self.note(outcome, false);
     }
 
     /// Sets parameter `index`. No allocation unless a call panics.
@@ -376,7 +387,7 @@ impl Instance {
         };
         let ptr = self.ptr;
         let outcome = guarded("param_set", || (fns.set)(ptr, index, value));
-        self.note(outcome);
+        self.note(outcome, true);
     }
 
     /// The plugin's value for parameter `index`, or `None` without parameters or after a fault.
@@ -501,5 +512,21 @@ mod tests {
             guarded("x", || -> u8 { panic!("boom") }),
             Err("x panicked".into())
         );
+    }
+
+    #[test]
+    fn only_param_set_rejection_is_not_a_fault() {
+        let ok = Ok(STATUS_OK);
+        let rejected = Ok(STATUS_REJECTED);
+        let fault = Ok(STATUS_FAULT);
+        let panicked = Err("call panicked".into());
+        assert!(!outcome_faults(&ok, false));
+        assert!(outcome_faults(&rejected, false));
+        assert!(outcome_faults(&fault, false));
+        assert!(!outcome_faults(&ok, true));
+        assert!(!outcome_faults(&rejected, true));
+        assert!(outcome_faults(&fault, true));
+        assert!(outcome_faults(&panicked, true));
+        assert!(outcome_faults(&Ok(99), false));
     }
 }
