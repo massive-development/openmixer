@@ -3,16 +3,26 @@
 
 use super::{pump_until_buffered, RATE};
 use crate::deck::{Deck, DeckAudio};
+use crate::grid::FixedTempoGrid;
+use crate::quantizer::Loop;
+use crate::sync::Sync;
 use om_core::ParameterTarget;
 use om_testing::fs::TempDir;
 use om_testing::signals::stereo_sine;
+use om_testing::wait::{wait_until, DEFAULT_POLL};
 use om_testing::wav::write_float_wav;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 const TONE_HZ: f64 = 440.0;
 const TONE_FRAMES: usize = 66_150; // 1.5 s
+const LONG_FRAMES: usize = 200_000; // long enough for loops and seeks
 const BLOCK: usize = 256;
+/// Published position tracked against the deck clock must stay inside this (well under "a few ms").
+const POSITION_TOLERANCE_MS: f64 = 1.0;
+/// The few-ms path-switch jitter allowed across a toggle, far below the old 40 ms offset.
+const TOGGLE_TOLERANCE_MS: f64 = 3.0;
 
 /// Writes a stereo 440 Hz tone at half scale.
 fn write_tone(path: &Path) {
@@ -133,4 +143,268 @@ fn keylock_compensates_a_device_rate_mismatch() {
     let out = render_left(&fast, &mut audio, 120, |_| {});
     let hz = estimate_hz(&out, 8192, out.len()) * 48_000.0 / RATE;
     assert!((hz - TONE_HZ).abs() < TONE_HZ * 0.01, "pitch {hz} Hz");
+}
+
+fn write_long_tone(path: &Path) {
+    let samples = stereo_sine(TONE_HZ, 0.5, RATE, LONG_FRAMES);
+    write_float_wav(path, 2, RATE as u32, &samples);
+}
+
+/// Loads `wav` into a freshly prepared deck with 8192 frames buffered at frame 0.
+fn load_tone(wav: &Path) -> (Deck, DeckAudio) {
+    let (deck, mut audio) = Deck::new(1 << 16);
+    audio.prepare(RATE, BLOCK);
+    deck.load(wav).expect("tone loads");
+    assert!(pump_until_buffered(&deck, &mut audio, 8192, 0));
+    (deck, audio)
+}
+
+/// Renders one block after the decoder has buffered enough to keep up.
+fn render_block(deck: &Deck, audio: &mut DeckAudio, left: &mut [f32], right: &mut [f32]) {
+    assert!(
+        wait_until(Duration::from_secs(10), DEFAULT_POLL, || {
+            deck.buffered_frames() >= 4096
+        }),
+        "decoder fell behind"
+    );
+    audio.render_stereo(left, right);
+}
+
+fn position_error_ms(deck: &Deck) -> Option<f64> {
+    let heard = deck.clock().heard()?;
+    Some((deck.position_frames() as f64 - heard.frame).abs() / RATE * 1000.0)
+}
+
+#[test]
+fn published_position_matches_the_heard_frame_across_rates() {
+    let fixture = TempDir::new("om_engine");
+    let wav = fixture.file("long.wav");
+    write_long_tone(&wav);
+    for keylock in [false, true] {
+        for rate in [0.6, 0.9, 1.0, 1.25, 1.6] {
+            let (deck, mut audio) = load_tone(&wav);
+            let (mut l, mut r) = ([0.0_f32; BLOCK], [0.0_f32; BLOCK]);
+            deck.set_keylock(keylock);
+            deck.set_rate(rate);
+            deck.play();
+            let mut worst = 0.0_f64;
+            for _ in 0..150 {
+                render_block(&deck, &mut audio, &mut l, &mut r);
+                if let Some(ms) = position_error_ms(&deck) {
+                    worst = worst.max(ms);
+                }
+            }
+            println!("keylock {keylock} rate {rate}: position off by {worst:.3} ms");
+            assert!(
+                worst < POSITION_TOLERANCE_MS,
+                "keylock {keylock} rate {rate}: {worst} ms"
+            );
+        }
+    }
+}
+
+#[test]
+fn published_position_tracks_the_heard_frame_over_loops_and_seeks() {
+    let fixture = TempDir::new("om_engine");
+    let wav = fixture.file("long.wav");
+    write_long_tone(&wav);
+    for keylock in [false, true] {
+        for rate in [0.9, 1.25] {
+            let (start, end) = (40_000, 73_075);
+            let (deck, mut audio) = load_tone(&wav);
+            deck.set_keylock(keylock);
+            deck.set_rate(rate);
+            deck.seek(start);
+            assert!(pump_until_buffered(&deck, &mut audio, 4096, start));
+            assert!(deck.set_loop(Loop { start, end }));
+            assert!(wait_until(Duration::from_secs(10), DEFAULT_POLL, || {
+                deck.is_loop_prefetched()
+            }));
+            deck.play();
+            let (mut l, mut r) = ([0.0_f32; BLOCK], [0.0_f32; BLOCK]);
+            let mut last = deck.position_frames();
+            let mut wraps = 0;
+            let mut worst = 0.0_f64;
+            for b in 0..350 {
+                render_block(&deck, &mut audio, &mut l, &mut r);
+                let pos = deck.position_frames();
+                wraps += usize::from(pos < last);
+                last = pos;
+                assert!(
+                    (start..end).contains(&pos),
+                    "keylock {keylock} rate {rate} block {b}: position {pos} outside loop"
+                );
+                if let Some(ms) = position_error_ms(&deck) {
+                    worst = worst.max(ms);
+                }
+            }
+            assert!(wraps >= 2, "keylock {keylock} rate {rate}: {wraps} wraps");
+            assert!(
+                worst < POSITION_TOLERANCE_MS,
+                "loop keylock {keylock} rate {rate}: {worst} ms"
+            );
+
+            let target = 150_000;
+            deck.seek(target);
+            assert!(!deck.is_looping());
+            let mut reached = false;
+            let mut worst_after = 0.0_f64;
+            for b in 0..600 {
+                audio.render_stereo(&mut l, &mut r);
+                if let Some(ms) = position_error_ms(&deck) {
+                    worst_after = worst_after.max(ms);
+                }
+                if let Some(heard) = deck.clock().heard() {
+                    if heard.frame >= target as f64 {
+                        assert!(
+                            heard.frame - target as f64 <= 4.0 * BLOCK as f64 * rate.max(1.0),
+                            "keylock {keylock} rate {rate} seek block {b}: overshot to {}",
+                            heard.frame
+                        );
+                        reached = true;
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(reached, "keylock {keylock} rate {rate}: seek never reached");
+            assert!(
+                worst_after < POSITION_TOLERANCE_MS,
+                "seek keylock {keylock} rate {rate}: {worst_after} ms"
+            );
+            let mut after = 0.0_f64;
+            for _ in 0..40 {
+                render_block(&deck, &mut audio, &mut l, &mut r);
+                if let Some(ms) = position_error_ms(&deck) {
+                    after = after.max(ms);
+                }
+            }
+            assert!(
+                after < POSITION_TOLERANCE_MS,
+                "after seek keylock {keylock} rate {rate}: {after} ms"
+            );
+        }
+    }
+}
+
+#[test]
+fn toggling_keylock_while_playing_does_not_jump_the_position() {
+    let fixture = TempDir::new("om_engine");
+    let wav = fixture.file("long.wav");
+    write_long_tone(&wav);
+    for rate in [1.0, 1.1] {
+        let (deck, mut audio) = load_tone(&wav);
+        deck.set_rate(rate);
+        deck.play();
+        let (mut l, mut r) = ([0.0_f32; BLOCK], [0.0_f32; BLOCK]);
+        let mut last = deck.position_frames();
+        let mut worst_position = 0.0_f64;
+        let mut worst_advance = 0.0_f64;
+        let mut worst_block = 0;
+        for b in 0..260 {
+            if b == 60 {
+                deck.set_keylock(true);
+            }
+            if b == 200 {
+                deck.set_keylock(false);
+            }
+            render_block(&deck, &mut audio, &mut l, &mut r);
+            let pos = deck.position_frames();
+            if let Some(ms) = position_error_ms(&deck) {
+                worst_position = worst_position.max(ms);
+            }
+            if b > 0 {
+                let expected = BLOCK as f64 * rate;
+                let advance_ms = ((pos - last) as f64 - expected).abs() / RATE * 1000.0;
+                if advance_ms > worst_advance {
+                    worst_advance = advance_ms;
+                    worst_block = b;
+                }
+            }
+            last = pos;
+        }
+        println!(
+            "toggle at rate {rate}: position off by {worst_position:.3} ms, \
+             advance by {worst_advance:.3} ms at block {worst_block}"
+        );
+        assert!(
+            worst_position < POSITION_TOLERANCE_MS,
+            "rate {rate}: position off by {worst_position} ms"
+        );
+        assert!(
+            worst_advance < TOGGLE_TOLERANCE_MS,
+            "rate {rate}: position jumped by {worst_advance} ms at block {worst_block}"
+        );
+        assert_eq!(deck.underrun_count(), 0);
+    }
+}
+
+#[test]
+fn hotcue_set_while_playing_keylocked_lands_on_the_heard_frame() {
+    let fixture = TempDir::new("om_engine");
+    let wav = fixture.file("long.wav");
+    write_long_tone(&wav);
+    for keylock in [false, true] {
+        let (deck, mut audio) = load_tone(&wav);
+        deck.set_keylock(keylock);
+        deck.set_rate(1.1);
+        deck.play();
+        let (mut l, mut r) = ([0.0_f32; BLOCK], [0.0_f32; BLOCK]);
+        for _ in 0..100 {
+            render_block(&deck, &mut audio, &mut l, &mut r);
+        }
+        let heard = deck.clock().heard().expect("the deck is playing");
+        deck.trigger_hotcue(0);
+        let cue = deck.hotcue(0).expect("empty cue is stored at the playhead");
+        let error_ms = (cue as f64 - heard.frame).abs() / RATE * 1000.0;
+        assert!(
+            error_ms < POSITION_TOLERANCE_MS,
+            "keylock {keylock}: cue {cue} off heard {} by {error_ms} ms",
+            heard.frame
+        );
+    }
+}
+
+#[test]
+fn sync_lines_up_a_keylocked_deck_with_a_plain_one() {
+    let fixture = TempDir::new("om_engine");
+    let wav = fixture.file("long.wav");
+    write_long_tone(&wav);
+    let (leader, mut leader_audio) = load_tone(&wav);
+    let (follower, mut follower_audio) = load_tone(&wav);
+    let sync = Sync::new(2);
+    let grid = Arc::new(FixedTempoGrid::new(174.0, RATE, 0));
+    for (d, deck) in [(0, &leader), (1, &follower)] {
+        sync.watch(d, deck.touches());
+        sync.set_grid(d, Some(grid.clone()));
+    }
+    sync.set_leader(Some(0));
+    sync.set_enabled(1, true);
+    follower.set_keylock(true);
+    leader.play();
+    follower.play();
+    let (mut l0, mut r0) = ([0.0_f32; BLOCK], [0.0_f32; BLOCK]);
+    let (mut l1, mut r1) = ([0.0_f32; BLOCK], [0.0_f32; BLOCK]);
+    let mut worst = 0.0_f64;
+    let mut last = (0.0_f64, 0.0_f64);
+    for b in 0..300 {
+        render_block(&leader, &mut leader_audio, &mut l0, &mut r0);
+        render_block(&follower, &mut follower_audio, &mut l1, &mut r1);
+        if (b + 1) % 8 == 0 {
+            sync.advance(8.0 * BLOCK as f64 / RATE);
+            sync.apply(&[Some(&leader), Some(&follower)]);
+        }
+        if let (Some(hl), Some(hf)) = (leader.clock().heard(), follower.clock().heard()) {
+            let ms = (hl.frame - hf.frame).abs() / RATE * 1000.0;
+            worst = worst.max(ms);
+            last = (hl.frame, hf.frame);
+        }
+    }
+    println!("sync: heard frames off by up to {worst:.3} ms, last {last:?}");
+    assert!(
+        worst < 3.0,
+        "key-locked follower ran {worst} ms off the leader"
+    );
+    assert!(sync.is_enabled(1));
+    assert_eq!(sync.leader(), Some(0));
 }
