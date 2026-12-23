@@ -23,6 +23,21 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 - `deck.<d>.rate` is the user's tempo fader; `DeckSnapshot::effective_rate` is what the deck plays at (fader × temporary sync correction). Read-only `deck.<d>.sync.state` is 0 off, 1 armed, 2 tempo-matched, 3 locked; a playing sync-enabled leader is 3 (locked to its own beat). `EngineSnapshot` and the snapshot packet carry the same state.
 - A MIDI change of `sync.mode` or `sync.keep.*` lasts for the session; only the Sync settings page stores it.
 
+## Broadcast ids
+
+- `broadcast.start | stop | toggle`: a value of 0.5 or more triggers. `broadcast` is a reserved namespace; the target is `openmixer::broadcast_service::BroadcastService`.
+- Read-only `broadcast.live | state | elapsed | bytes | dropped`; `state` is 0 off, 1 connecting, 2 live, 3 error. See [broadcasting](../features/broadcasting.md).
+
+## DVS ids
+
+- `dvs.enable` (0.5 or more enables, below disables) and `dvs.mode` (0 absolute, 1 relative, 2 internal, 3 thru; rounded and clamped). `dvs` is a reserved namespace; the target is `openmixer::dvs_service::DvsService`. The controlled deck is a preference, not part of the id.
+- Read-only `dvs.enabled | locked | position | speed | remaining`; position and remaining are vinyl seconds. See [DVS](../features/dvs.md).
+
+## Video ids
+
+- `video.enable` (0.5 or more enables, below disables) and `video.reload` (0.5 or more reopens the clips; ignored while video is off). `video` is a reserved namespace; the target is `openmixer::video_service::VideoService`.
+- Read-only `video.enabled | frames | ready.a | ready.b`. See [video](../features/video.md).
+
 ## Sampler ids
 
 - `sampler.pad<0..7>.trigger`: velocity 0..1 (above 1 clamps; 0 or less releases, which ends gate voices only; on a loop pad a second non-zero trigger stops it). `.gate`: on from 0.5 (velocity 1, gate behaviour whatever the pad mode), off below 0.5. `.volume`: linear gain 0..1.5. `.pitch`: semitones -12..12. `.mode`: 0 one-shot, 1 gate, 2 loop; the value rounds to the nearest mode and clamps. Non-finite values are rejected.

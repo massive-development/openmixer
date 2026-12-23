@@ -8,7 +8,9 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+om-broadcast.workspace = true
 om-core.workspace = true
+om-dvs.workspace = true
 om-engine.workspace = true
 om-audio.workspace = true
 om-midi.workspace = true
@@ -17,6 +19,7 @@ om-library.workspace = true
 om-analysis.workspace = true
 om-stems.workspace = true
 om-automix.workspace = true
+om-video.workspace = true
 thiserror.workspace = true
 om-ui.workspace = true
 dirs.workspace = true

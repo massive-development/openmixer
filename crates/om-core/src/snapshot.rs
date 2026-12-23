@@ -10,7 +10,10 @@
 //! app overlays the controller's own snapshot (`om-automix`) before readers see it.
 
 use crate::param_id::{StemParam, HOTCUES_PER_DECK, SAMPLER_PADS, STEMS_PER_DECK};
-use crate::state_id::{ChannelState, DeckState, MixerState, PadState, RecordState, StateId};
+use crate::state_id::{
+    BroadcastState, ChannelState, DeckState, DvsState, MixerState, PadState, RecordState, StateId,
+    VideoState,
+};
 
 /// One consistent-enough copy of the engine. See the module docs.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,6 +33,9 @@ pub struct EngineSnapshot {
     pub sampler: SamplerSnapshot,
     pub automix: AutomixSnapshot,
     pub record: RecordSnapshot,
+    pub broadcast: BroadcastSnapshot,
+    pub dvs: DvsSnapshot,
+    pub video: VideoSnapshot,
 }
 
 impl EngineSnapshot {
@@ -46,6 +52,9 @@ impl EngineSnapshot {
                 .map(|s| s.read(p)),
             StateId::Sampler { pad, p } => self.sampler.pads.get(*pad).map(|s| s.read(p)),
             StateId::Record(p) => Some(self.record.read(*p)),
+            StateId::Broadcast(p) => Some(self.broadcast.read(*p)),
+            StateId::Dvs(p) => Some(self.dvs.read(*p)),
+            StateId::Video(p) => Some(self.video.read(*p)),
         }
     }
 }
@@ -514,10 +523,154 @@ impl RecordSnapshot {
     }
 }
 
+/// The digital vinyl system as readers see it (filled by the engine from the atomics the app's DVS
+/// service writes; all default while DVS is off).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct DvsSnapshot {
+    pub enabled: bool,
+    /// Speed and position are both valid.
+    pub locked: bool,
+    /// Needle position in vinyl seconds.
+    pub position_s: f64,
+    /// Signed speed factor, 1.0 normal.
+    pub speed: f64,
+    /// Vinyl seconds left.
+    pub remaining_s: f64,
+}
+
+impl DvsSnapshot {
+    fn read(&self, p: DvsState) -> f64 {
+        match p {
+            DvsState::Enabled => flag(self.enabled),
+            DvsState::Locked => flag(self.locked),
+            DvsState::Position => self.position_s,
+            DvsState::Speed => self.speed,
+            DvsState::Remaining => self.remaining_s,
+        }
+    }
+}
+
+/// Video mixing as `video.*` feedback reads it (the engine copies it from the atomics the app's
+/// video service writes; all default while video is off).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct VideoSnapshot {
+    pub enabled: bool,
+    /// Mixed frames rendered since start.
+    pub frames: u64,
+    /// Deck A has a clip open that has not failed.
+    pub ready_a: bool,
+    pub ready_b: bool,
+}
+
+impl VideoSnapshot {
+    fn read(&self, p: VideoState) -> f64 {
+        match p {
+            VideoState::Enabled => flag(self.enabled),
+            VideoState::Frames => self.frames as f64,
+            VideoState::ReadyA => flag(self.ready_a),
+            VideoState::ReadyB => flag(self.ready_b),
+        }
+    }
+}
+
+/// The live broadcast as readers see it (filled by the engine from the broadcaster's atomics).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BroadcastSnapshot {
+    /// The server is taking the stream.
+    pub live: bool,
+    /// The server connection is still being set up.
+    pub connecting: bool,
+    /// The sender stopped itself with an error.
+    pub failed: bool,
+    pub elapsed_s: f64,
+    /// Ogg bytes accepted by the socket.
+    pub bytes: u64,
+    pub dropped_frames: u64,
+    pub bitrate_kbps: u32,
+}
+
+impl BroadcastSnapshot {
+    fn read(&self, p: BroadcastState) -> f64 {
+        match p {
+            BroadcastState::Live => flag(self.live),
+            BroadcastState::State => self.code(),
+            BroadcastState::Elapsed => self.elapsed_s,
+            BroadcastState::Bytes => self.bytes as f64,
+            BroadcastState::Dropped => self.dropped_frames as f64,
+        }
+    }
+
+    /// 0 off, 1 connecting, 2 live, 3 error.
+    fn code(&self) -> f64 {
+        match (self.failed, self.live, self.connecting) {
+            (true, _, _) => 3.0,
+            (_, true, _) => 2.0,
+            (_, _, true) => 1.0,
+            _ => 0.0,
+        }
+    }
+}
+
 fn flag(on: bool) -> f64 {
     if on {
         1.0
     } else {
         0.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn video_states_read_from_the_snapshot() {
+        let v = VideoSnapshot {
+            enabled: true,
+            frames: 42,
+            ready_a: true,
+            ready_b: false,
+        };
+        assert_eq!(v.read(VideoState::Enabled), 1.0);
+        assert_eq!(v.read(VideoState::Frames), 42.0);
+        assert_eq!(v.read(VideoState::ReadyA), 1.0);
+        assert_eq!(v.read(VideoState::ReadyB), 0.0);
+    }
+
+    #[test]
+    fn dvs_reads_its_flags_and_values() {
+        let d = DvsSnapshot {
+            enabled: true,
+            locked: false,
+            position_s: 12.5,
+            speed: -0.5,
+            remaining_s: 887.5,
+        };
+        assert_eq!(d.read(DvsState::Enabled), 1.0);
+        assert_eq!(d.read(DvsState::Locked), 0.0);
+        assert_eq!(d.read(DvsState::Position), 12.5);
+        assert_eq!(d.read(DvsState::Speed), -0.5);
+        assert_eq!(d.read(DvsState::Remaining), 887.5);
+    }
+
+    #[test]
+    fn broadcast_reads_its_state_code_and_counters() {
+        let mut b = BroadcastSnapshot {
+            connecting: true,
+            elapsed_s: 2.5,
+            bytes: 9,
+            dropped_frames: 3,
+            ..BroadcastSnapshot::default()
+        };
+        assert_eq!(b.read(BroadcastState::State), 1.0);
+        assert_eq!(b.read(BroadcastState::Live), 0.0);
+        (b.connecting, b.live) = (false, true);
+        assert_eq!(b.read(BroadcastState::State), 2.0);
+        assert_eq!(b.read(BroadcastState::Live), 1.0);
+        (b.live, b.failed) = (false, true);
+        assert_eq!(b.read(BroadcastState::State), 3.0);
+        assert_eq!(b.read(BroadcastState::Elapsed), 2.5);
+        assert_eq!(b.read(BroadcastState::Bytes), 9.0);
+        assert_eq!(b.read(BroadcastState::Dropped), 3.0);
     }
 }

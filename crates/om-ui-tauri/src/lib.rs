@@ -56,9 +56,9 @@ pub use drive::{
 };
 pub use fx::{FxKnobDto, FxRackDto, FxUnitDto, FX_EVENT};
 pub use header::{
-    audio_dto, automix_dto, install_header, loudness_dto, next_length, record_dto, AudioBarDto,
-    AutomixAction, AutomixBarDto, HeaderHost, HeaderParts, HeaderState, LoudnessDto, RecordBarDto,
-    TickSetup, Ticker,
+    audio_dto, automix_dto, broadcast_dto, install_header, loudness_dto, next_length, record_dto,
+    AudioBarDto, AutomixAction, AutomixBarDto, BroadcastBarDto, HeaderHost, HeaderParts,
+    HeaderState, LoudnessDto, RecordBarDto, TickSetup, Ticker,
 };
 pub use instruments::{
     PadDto, QueuedDto, SamplerDto, StemDto, StemsDto, SAMPLER_EVENT, STEMS_EVENT,
@@ -70,9 +70,11 @@ pub use library::{
 pub use live_dto::{reason_id, ChoiceDto, LiveDeckDto, LiveFactsDto, LiveReadyDto};
 pub use settings::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
-    AutomixPage, FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage,
-    QueueSource, RecordChange, RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage,
-    SyncChange, SyncModeChoice, SyncPage, ThemeChoice,
+    AutomixPage, BroadcastChange, BroadcastPage, DvsChange, DvsIssue, DvsPage, DvsStatus,
+    FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage, QueueSource,
+    RecordChange, RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange,
+    SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckStatus, VideoFrameDto, VideoPage,
+    VideoStatus,
 };
 pub use smoke::{bench_timeout, SMOKE_TIMEOUT};
 pub use stream::{run_stream, spawn_stream, PacketSink, StreamConfig, STREAM_THREAD};
@@ -536,11 +538,22 @@ fn build_app(
             header::automix_length,
             header::automix_press,
             header::record_toggle,
+            header::broadcast_toggle,
             header::loudness_reset,
             commands::automix_settings,
             commands::automix_change,
             commands::record_settings,
             commands::record_change,
+            commands::broadcast_settings,
+            commands::broadcast_change,
+            commands::dvs_settings,
+            commands::dvs_change,
+            commands::dvs_status,
+            commands::dvs_devices,
+            commands::video_settings,
+            commands::video_change,
+            commands::video_status,
+            commands::video_frame,
             library_settings::library_prefs,
             library_settings::library_prefs_change,
             library_settings::library_sources,

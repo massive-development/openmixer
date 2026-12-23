@@ -3,6 +3,8 @@
   import AppearancePage from './AppearancePage.svelte';
   import AudioPage from './AudioPage.svelte';
   import AutomixPage from './AutomixPage.svelte';
+  import BroadcastPage from './BroadcastPage.svelte';
+  import DvsPage from './DvsPage.svelte';
   import LibraryPage from './LibraryPage.svelte';
   import RecordingPage from './RecordingPage.svelte';
   import MappingPage from './MappingPage.svelte';
@@ -10,6 +12,7 @@
   import PluginsPage from './PluginsPage.svelte';
   import StemsPage from './StemsPage.svelte';
   import SyncPage from './SyncPage.svelte';
+  import VideoPage from './VideoPage.svelte';
   import { initialSettingsPage, SETTINGS_PAGES } from './pages';
 
   interface Props {
@@ -51,7 +54,7 @@
         {/each}
       </nav>
       <section class="page">
-        {#if page === 'audio'}<AudioPage />{:else if page === 'appearance'}<AppearancePage />{:else if page === 'library'}<LibraryPage />{:else if page === 'midi'}<MidiPage />{:else if page === 'mapping'}<MappingPage />{:else if page === 'plugins'}<PluginsPage />{:else if page === 'automix'}<AutomixPage />{:else if page === 'recording'}<RecordingPage />{:else if page === 'stems'}<StemsPage />{:else if page === 'sync'}<SyncPage />{/if}
+        {#if page === 'audio'}<AudioPage />{:else if page === 'appearance'}<AppearancePage />{:else if page === 'library'}<LibraryPage />{:else if page === 'midi'}<MidiPage />{:else if page === 'mapping'}<MappingPage />{:else if page === 'plugins'}<PluginsPage />{:else if page === 'automix'}<AutomixPage />{:else if page === 'recording'}<RecordingPage />{:else if page === 'broadcast'}<BroadcastPage />{:else if page === 'dvs'}<DvsPage />{:else if page === 'video'}<VideoPage />{:else if page === 'stems'}<StemsPage />{:else if page === 'sync'}<SyncPage />{/if}
       </section>
     </div>
   </div>

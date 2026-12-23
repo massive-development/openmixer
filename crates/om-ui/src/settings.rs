@@ -9,6 +9,8 @@ use om_library::LibraryError;
 mod appearance;
 mod audio;
 mod automix;
+mod broadcast;
+mod dvs;
 mod library;
 mod midi;
 mod panel;
@@ -16,12 +18,15 @@ mod plugins;
 mod record;
 mod stems;
 mod sync;
+mod video;
 
 pub use appearance::AppearanceSettingsPage;
 pub use audio::{stats_text, AudioSettingsModel, AudioSettingsPage, AudioStats};
 pub use automix::{
     length_label, AutomixControl, AutomixSettingsPage, QueueChoice, LENGTH_CHOICES, STYLE_LABELS,
 };
+pub use broadcast::{BroadcastHost, BroadcastSettingsPage, BITRATE_CHOICES};
+pub use dvs::{DvsHost, DvsSettingsPage};
 pub use library::{LibraryControl, LibrarySettingsPage};
 pub use midi::{learnable_targets, MidiHost, MidiInputs, MidiPage, MidiSettingsPage};
 pub use panel::{PageKind, SettingsPanel};
@@ -36,6 +41,7 @@ pub use stems::{
 };
 
 pub use sync::{sync_mode_label, sync_mode_note, KeepEvent, SYNC_MODE_ORDER};
+pub use video::{VideoHost, VideoSettingsPage};
 
 /// An error from a layer the settings page does not name (the audio device, the MIDI service, the
 /// plugin host). The owning crate's error goes in boxed; its display text is shown as is.
@@ -78,6 +84,9 @@ pub enum SettingsError {
     /// A stored value does not fit the field it is written to.
     #[error("{field} is out of range")]
     InvalidValue { field: &'static str },
+    /// A broadcast setting the broadcaster would refuse; the text says why.
+    #[error("{0}")]
+    Broadcast(String),
     #[error("unknown theme '{id}'")]
     UnknownTheme { id: String },
     #[error("no built-in plugin '{id}'")]

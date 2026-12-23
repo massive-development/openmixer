@@ -1,0 +1,95 @@
+# Video mixing
+
+One clip for deck A and one for deck B, following the decks' positions and faded by the mixer's crossfader, with a live preview in **Settings > Video**. Off until you turn it on. There is no output window yet: the preview is the only place the picture shows, and video has no sound.
+
+## Parts
+
+| Where | What |
+|---|---|
+| `om-video` | Frames, the mixer, PNG and ffmpeg sources, clip sync and `VideoEngine`. No window, no app state. |
+| `openmixer/src/video_service.rs` | The `video.*` target, the `om-video` worker thread, status and the latest frame. `video_service/renderer.rs` owns the engine. |
+| `om-engine/src/video.rs` | `VideoLink`: status atomics copied into `EngineSnapshot::video`. |
+| `om-ui/src/settings/video.rs` | `VideoSettingsPage` over the `video` preferences section. |
+| `web/src/lib/settings/VideoPage.svelte` | The page and its preview. |
+
+## Clips
+
+The source is chosen from the path:
+
+- **PNG file:** a still picture, shown for as long as the deck is past the clip's start.
+- **Folder:** its `.png` files, played at the output frame rate in plain filename order, so zero-pad the numbers (`frame-002.png` before `frame-010.png`). At most 100 000 files.
+- **Anything else:** a video file, decoded by the external `ffmpeg` program.
+
+PNG files over 64 MiB and pictures over 4096×2160 are refused.
+
+### ffmpeg
+
+Nothing is linked: `ffmpeg` is run as a subprocess that writes raw RGBA frames to a pipe. `OPENMIXER_FFMPEG` names the program; otherwise `ffmpeg` on `PATH` is used. PNG clips need neither.
+
+- No shell: arguments are passed one by one, so a file name cannot add options or commands.
+- The input is given as `file:<path>` with `-protocol_whitelist file`, so a clip cannot make ffmpeg fetch from the network. `-nostdin` and `-an` are set.
+- A frame that takes more than 5 s is an error. A failed clip stays failed (it is not respawned every tick) until **Reload clips** or a path change.
+- ffmpeg scales and pads to the output size itself, and resamples to the output rate.
+
+## Following the decks
+
+Video deck A follows deck 1 and video deck B follows deck 2. The position is track time, `position_frames / file_sample_rate` from the engine snapshot; a deck with no track has none. The clip frame is
+
+```
+index = floor((position - start) * clip_fps)
+```
+
+so pause, scrub, hot cues, loops, reverse and tempo changes need no state: the picture is wherever the deck is. Before the start time there is no frame. With **Loop clips** the index wraps past the end; without it the clip ends and drops out.
+
+For video files, moving forward by up to 2 s reads through the running ffmpeg; anything further, or backwards, restarts it with `-ss`. A file's length is not probed: it is learnt when the stream ends, so the first loop wrap (or a first jump past the end) can read the whole file and stall the picture.
+
+## The mix
+
+Each picture is scaled (nearest neighbour) to fit the output keeping its shape, on black. With two pictures the output is `A * (1 - x) + B * x`, where `x` is the crossfader position, `0..=1`, taken linearly: the crossfader curve and channel assignments that shape the audio do not apply. A lone picture shows in full whatever the crossfader says, and with none the output is black.
+
+## Threads
+
+The `om-video` worker owns the engine and renders at the output rate. A decode can block for seconds, so it is never run on the control loop or the audio thread. The worker sleeps while video is off; turning video off drops the engine, which kills any ffmpeg child. Stopping waits up to 2 s, then leaves a still-blocked thread to finish on its own.
+
+The preview PNG is encoded only when the page asks, on the window's thread.
+
+## Settings
+
+The `video` section of `preferences.json` (version 8):
+
+| Key | Default | Range |
+|---|---|---|
+| `enabled` | false | |
+| `deckAPath`, `deckBPath` | empty (no clip) | |
+| `deckAOffsetSeconds`, `deckBOffsetSeconds` | 0 | 0 to 86 400 |
+| `loopClips` | true | |
+| `width` | 640 | 160 to 1920 |
+| `height` | 360 | 120 to 1080 |
+| `fps` | 30 | 1 to 60 |
+
+Edits apply live. A new path or output size reopens the clips; a new start time or loop setting only re-times them.
+
+## Ids and state
+
+- `video.enable`: 0.5 or more enables, below disables. It changes the running state, not the stored setting.
+- `video.reload`: 0.5 or more reopens the clips; ignored while video is off.
+- Read-only `video.enabled`, `video.frames` (frames rendered), `video.ready.a`, `video.ready.b`.
+
+## Status and preview
+
+Each deck reports `empty` (no clip), `idle` (clip open, no track), `waiting` (before the start), `showing`, `ended` or `failed` with the reason. A missing ffmpeg also gives a hint naming `OPENMIXER_FFMPEG`. The page reads status about 4 times a second and the frame about 8 times a second while it is open and visible, so the preview is choppier than the output rate. The frame arrives as base64 PNG and is shown through a `blob:` URL, which the window's content policy allows.
+
+## Tests
+
+- `om-video/tests`: frames, sources, sync and the engine. ffmpeg behaviour is tested against a fake script.
+- `openmixer/src/video_service/tests.rs`: PNG clips in temp folders with set deck positions: mixing, offsets, looping, live setting changes, reload, bad paths, the ids, the snapshot and the worker.
+- `web/src/lib/settings/video.test.ts`: the page's wording, frame decoding and request guard.
+
+## Limits
+
+- No fullscreen or projector window, and no output to other software.
+- Two video decks only (decks 1 and 2); no audio from video files.
+- A real `ffmpeg` has not been run against this: the ffmpeg path is tested with fake programs only.
+- Nearest-neighbour scaling for PNG clips.
+- Large output sizes are costly: mixing runs on the CPU, and encoding a 1920×1080 preview on the window's thread can make the window stutter while the page is open. This has not been measured.
+- `video.*` ids are not in the MIDI learn list.

@@ -11,8 +11,10 @@ publish = false
 workspace = true
 
 [dependencies]
+om-broadcast.workspace = true
 om-core.workspace = true
 om-dsp.workspace = true
+om-dvs.workspace = true
 om-engine.workspace = true
 om-analysis.workspace = true
 om-library.workspace = true

@@ -9,6 +9,7 @@
   import LatencyReadout from './lib/header/LatencyReadout.svelte';
   import LoudnessMeter from './lib/header/LoudnessMeter.svelte';
   import RecordButton from './lib/header/RecordButton.svelte';
+  import BroadcastButton from './lib/header/BroadcastButton.svelte';
   import { DeckData } from './lib/decks.svelte';
   import { artworks } from './lib/artworkCache.svelte';
   import { Instruments } from './lib/instruments.svelte';
@@ -275,6 +276,7 @@
         <LatencyReadout bar={header.state.audio} />
         <LoudnessMeter meter={header.state.loudness} {header} />
         <RecordButton bar={header.state.record} {header} />
+        <BroadcastButton bar={header.state.broadcast} {header} />
       {/if}
       <button type="button" class="settings-button" onclick={() => { settingsPage = undefined; settingsOpen = true; }}>Settings</button>
     </header>

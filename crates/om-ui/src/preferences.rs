@@ -6,6 +6,7 @@
 //! the next save. No UI or subsystem knowledge here: `PreferencesApplier` pushes values into
 //! subsystems.
 
+use om_broadcast::{BroadcastConfig, DEFAULT_BITRATE_KBPS, MAX_BITRATE_KBPS, MIN_BITRATE_KBPS};
 use om_engine::{SyncMode, SyncSettings};
 use serde_json::{Map, Value};
 use std::ffi::OsStr;
@@ -21,8 +22,89 @@ use thiserror::Error;
 /// reads with the defaults (live stems on) and is written back as the current version on the next
 /// save. The `plugins` section gained `clapScan` and `clapWarningAccepted` without a bump: the
 /// section is old and both keys are optional. `density` and the `sync` section came without a bump
-/// too: a file without them reads with the defaults, and an older build ignores them.
-pub const PREFERENCES_VERSION: i64 = 5;
+/// too: a file without them reads with the defaults, and an older build ignores them. 6 adds
+/// `broadcast` (live broadcast). 7 adds `dvs` (digital vinyl system). 8 adds `video` (video
+/// mixing).
+pub const PREFERENCES_VERSION: i64 = 8;
+
+/// Longest clip offset, in seconds of deck position.
+pub const MAX_VIDEO_OFFSET_SECONDS: f64 = 86_400.0;
+pub const MIN_VIDEO_WIDTH: u32 = 160;
+pub const MAX_VIDEO_WIDTH: u32 = 1_920;
+pub const MIN_VIDEO_HEIGHT: u32 = 120;
+pub const MAX_VIDEO_HEIGHT: u32 = 1_080;
+pub const MIN_VIDEO_FPS: u32 = 1;
+pub const MAX_VIDEO_FPS: u32 = 60;
+
+/// Video mixing settings. Video is off until the user turns it on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VideoPrefs {
+    pub enabled: bool,
+    /// PNG still, folder of PNG frames or video file; empty is no clip.
+    pub deck_a_path: String,
+    pub deck_b_path: String,
+    /// Deck position at which the clip's first frame shows.
+    pub deck_a_offset_seconds: f64,
+    pub deck_b_offset_seconds: f64,
+    pub loop_clips: bool,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+}
+
+impl Default for VideoPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            deck_a_path: String::new(),
+            deck_b_path: String::new(),
+            deck_a_offset_seconds: 0.0,
+            deck_b_offset_seconds: 0.0,
+            loop_clips: true,
+            width: 640,
+            height: 360,
+            fps: 30,
+        }
+    }
+}
+
+pub const DEFAULT_DVS_VINYL_SECONDS: u32 = 900;
+pub const MIN_DVS_VINYL_SECONDS: u32 = 30;
+pub const MAX_DVS_VINYL_SECONDS: u32 = 3_600;
+/// Decks DVS can control (the grammar's `deck.0` to `deck.3`).
+pub const DVS_DECKS: u8 = om_core::param_id::MAX_DECKS;
+
+/// Digital vinyl system settings. DVS is off until the user turns it on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DvsPrefs {
+    pub enabled: bool,
+    /// An [`om_dvs::DvsMode`] name.
+    pub mode: String,
+    /// Deck index, 0 to 3.
+    pub deck: u8,
+    /// Input device name; empty is the system default.
+    pub input_device: String,
+    pub vinyl_length_seconds: u32,
+}
+
+impl Default for DvsPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: om_dvs::DvsMode::Absolute.as_str().to_owned(),
+            deck: 0,
+            input_device: String::new(),
+            vinyl_length_seconds: DEFAULT_DVS_VINYL_SECONDS,
+        }
+    }
+}
+
+impl DvsPrefs {
+    /// The stored mode; absolute when the name is unknown.
+    pub fn mode(&self) -> om_dvs::DvsMode {
+        self.mode.parse().unwrap_or(om_dvs::DvsMode::Absolute)
+    }
+}
 
 /// Compute devices the live stems setting accepts, as stored. `gpu` stands for the platform's GPU
 /// provider; the app maps each name to its device and falls back to CPU when it is not built in.
@@ -115,6 +197,81 @@ impl Default for RecordPrefs {
             stop_on_low_disk: true,
         }
     }
+}
+
+/// Live broadcast settings: the Icecast server and what the stream says about itself. `Debug`
+/// redacts the password; the preferences file holds it in plain text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BroadcastPrefs {
+    /// `http://host[:port]` or `https://host[:port]`; empty = not set up.
+    pub server: String,
+    /// Mount point, starting with `/`.
+    pub mount: String,
+    /// Empty = the server's default source user.
+    pub username: String,
+    pub password: String,
+    /// Stream name listeners see.
+    pub name: String,
+    pub description: String,
+    pub genre: String,
+    pub bitrate_kbps: u32,
+}
+
+pub const DEFAULT_BROADCAST_MOUNT: &str = "/openmixer";
+pub const DEFAULT_BROADCAST_NAME: &str = "OpenMixer DJ";
+
+impl Default for BroadcastPrefs {
+    fn default() -> Self {
+        Self {
+            server: String::new(),
+            mount: DEFAULT_BROADCAST_MOUNT.to_owned(),
+            username: String::new(),
+            password: String::new(),
+            name: DEFAULT_BROADCAST_NAME.to_owned(),
+            description: String::new(),
+            genre: String::new(),
+            bitrate_kbps: DEFAULT_BITRATE_KBPS,
+        }
+    }
+}
+
+impl std::fmt::Debug for BroadcastPrefs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Built through the crate's config so the two redact the same way.
+        let mut shown = self.config();
+        shown.password = shown.password.map(|_| String::new());
+        f.debug_tuple("BroadcastPrefs").field(&shown).finish()
+    }
+}
+
+impl BroadcastPrefs {
+    /// The broadcaster's settings. Empty user name and password are left out.
+    pub fn config(&self) -> BroadcastConfig {
+        let set = |s: &str| (!s.is_empty()).then(|| s.to_owned());
+        let mut c = BroadcastConfig::new(self.server.clone(), self.mount.clone());
+        c.username = set(&self.username);
+        c.password = set(&self.password);
+        c.name = self.name.clone();
+        c.description = self.description.clone();
+        c.genre = self.genre.clone();
+        c.bitrate_kbps = self.bitrate_kbps;
+        c
+    }
+
+    /// Why a broadcast cannot start with these settings; `None` when it can try.
+    pub fn problem(&self) -> Option<String> {
+        if self.server.is_empty() {
+            return Some("enter a server address".to_owned());
+        }
+        self.config().validate().err().map(|e| e.to_string())
+    }
+}
+
+/// Checks one edited field against the broadcaster's rules; the other fields are known good.
+pub fn check_broadcast_field(edit: impl FnOnce(&mut BroadcastConfig)) -> Result<(), String> {
+    let mut probe = BroadcastConfig::new("http://localhost:8000", DEFAULT_BROADCAST_MOUNT);
+    edit(&mut probe);
+    probe.validate().map_err(|e| e.to_string())
 }
 
 /// A format string if it is one of [`RECORD_FORMATS`], else `None`.
@@ -272,7 +429,7 @@ impl Default for StemsPrefs {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Preferences {
     pub theme: String,
     /// Roomy, Compact or Automatic (from the window height). A file without it reads Automatic.
@@ -289,6 +446,9 @@ pub struct Preferences {
     pub record: RecordPrefs,
     /// Sync mode and what keeps sync on. A file without the section reads beat lock, all kept.
     pub sync: SyncSettings,
+    pub broadcast: BroadcastPrefs,
+    pub dvs: DvsPrefs,
+    pub video: VideoPrefs,
 }
 
 impl Default for Preferences {
@@ -305,6 +465,9 @@ impl Default for Preferences {
             automix: AutomixPrefs::default(),
             record: RecordPrefs::default(),
             sync: SyncSettings::default(),
+            broadcast: BroadcastPrefs::default(),
+            dvs: DvsPrefs::default(),
+            video: VideoPrefs::default(),
         }
     }
 }
@@ -455,6 +618,12 @@ impl Preferences {
         record.insert("stopOnLowDisk".into(), self.record.stop_on_low_disk.into());
         root.insert("record".into(), Value::Object(record));
         root.insert("sync".into(), Value::Object(write_sync(&self.sync)));
+        root.insert(
+            "broadcast".into(),
+            Value::Object(write_broadcast(&self.broadcast)),
+        );
+        root.insert("dvs".into(), Value::Object(write_dvs(&self.dvs)));
+        root.insert("video".into(), Value::Object(write_video(&self.video)));
         Value::Object(root).to_string()
     }
 
@@ -495,6 +664,9 @@ impl Preferences {
         read_automix(section(root, "automix"), &mut p.automix);
         read_record(section(root, "record"), &mut p.record);
         read_sync(section(root, "sync"), &mut p.sync);
+        read_broadcast(section(root, "broadcast"), &mut p.broadcast);
+        read_dvs(section(root, "dvs"), &mut p.dvs);
+        read_video(section(root, "video"), &mut p.video);
         Ok(p)
     }
 
@@ -525,9 +697,131 @@ impl Preferences {
         let mut tmp = path.as_os_str().to_owned();
         tmp.push(".tmp");
         let tmp = PathBuf::from(tmp);
-        fs::write(&tmp, self.to_json())?;
+        write_private(&tmp, &self.to_json())?;
         fs::rename(&tmp, path)?;
         Ok(())
+    }
+}
+
+/// Writes a file only the user can read: the preferences can hold a broadcast password.
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
+    // A leftover file keeps its old mode, so set it again before writing the text.
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    std::io::Write::write_all(&mut file, text.as_bytes())
+}
+
+fn write_broadcast(b: &BroadcastPrefs) -> Map<String, Value> {
+    let mut s = Map::new();
+    s.insert("server".into(), b.server.clone().into());
+    s.insert("mount".into(), b.mount.clone().into());
+    s.insert("username".into(), b.username.clone().into());
+    s.insert("password".into(), b.password.clone().into());
+    s.insert("name".into(), b.name.clone().into());
+    s.insert("description".into(), b.description.clone().into());
+    s.insert("genre".into(), b.genre.clone().into());
+    s.insert("bitrateKbps".into(), b.bitrate_kbps.into());
+    s
+}
+
+/// Each field that the broadcaster would refuse falls back to its default on its own; the bitrate
+/// is clamped to the supported range.
+fn read_broadcast(s: &Map<String, Value>, b: &mut BroadcastPrefs) {
+    let text = |key: &str, fallback: &str, edit: fn(&mut BroadcastConfig, String)| {
+        s.get(key)
+            .and_then(Value::as_str)
+            .filter(|v| check_broadcast_field(|c| edit(c, (*v).to_owned())).is_ok())
+            .unwrap_or(fallback)
+            .to_owned()
+    };
+    b.server = text("server", "", |c, v| c.server = v);
+    b.mount = text("mount", DEFAULT_BROADCAST_MOUNT, |c, v| c.mount = v);
+    b.username = text("username", "", |c, v| c.username = Some(v));
+    b.password = text("password", "", |c, v| c.password = Some(v));
+    b.name = text("name", DEFAULT_BROADCAST_NAME, |c, v| c.name = v);
+    b.description = text("description", "", |c, v| c.description = v);
+    b.genre = text("genre", "", |c, v| c.genre = v);
+    if let Some(kbps) = s.get("bitrateKbps").and_then(Value::as_u64) {
+        b.bitrate_kbps = kbps.clamp(MIN_BITRATE_KBPS.into(), MAX_BITRATE_KBPS.into()) as u32;
+    }
+}
+
+fn write_video(v: &VideoPrefs) -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("enabled".into(), v.enabled.into());
+    m.insert("deckAPath".into(), v.deck_a_path.clone().into());
+    m.insert("deckBPath".into(), v.deck_b_path.clone().into());
+    m.insert("deckAOffsetSeconds".into(), v.deck_a_offset_seconds.into());
+    m.insert("deckBOffsetSeconds".into(), v.deck_b_offset_seconds.into());
+    m.insert("loopClips".into(), v.loop_clips.into());
+    m.insert("width".into(), v.width.into());
+    m.insert("height".into(), v.height.into());
+    m.insert("fps".into(), v.fps.into());
+    m
+}
+
+/// Numbers are clamped; a path with a NUL is dropped.
+fn read_video(s: &Map<String, Value>, v: &mut VideoPrefs) {
+    v.enabled = bool_or(s.get("enabled"), v.enabled);
+    v.loop_clips = bool_or(s.get("loopClips"), v.loop_clips);
+    for (key, path) in [
+        ("deckAPath", &mut v.deck_a_path),
+        ("deckBPath", &mut v.deck_b_path),
+    ] {
+        if let Some(text) = s.get(key).and_then(Value::as_str) {
+            if !text.contains('\0') {
+                text.clone_into(path);
+            }
+        }
+    }
+    for (key, offset) in [
+        ("deckAOffsetSeconds", &mut v.deck_a_offset_seconds),
+        ("deckBOffsetSeconds", &mut v.deck_b_offset_seconds),
+    ] {
+        if let Some(seconds) = s.get(key).and_then(Value::as_f64) {
+            *offset = seconds.clamp(0.0, MAX_VIDEO_OFFSET_SECONDS);
+        }
+    }
+    for (key, slot, lo, hi) in [
+        ("width", &mut v.width, MIN_VIDEO_WIDTH, MAX_VIDEO_WIDTH),
+        ("height", &mut v.height, MIN_VIDEO_HEIGHT, MAX_VIDEO_HEIGHT),
+        ("fps", &mut v.fps, MIN_VIDEO_FPS, MAX_VIDEO_FPS),
+    ] {
+        if let Some(n) = s.get(key).and_then(Value::as_u64) {
+            *slot = n.clamp(lo.into(), hi.into()) as u32;
+        }
+    }
+}
+
+fn write_dvs(d: &DvsPrefs) -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("enabled".into(), d.enabled.into());
+    m.insert("mode".into(), d.mode.clone().into());
+    m.insert("deck".into(), d.deck.into());
+    m.insert("inputDevice".into(), d.input_device.clone().into());
+    m.insert("vinylLengthSeconds".into(), d.vinyl_length_seconds.into());
+    m
+}
+
+/// An unknown mode or deck falls back on its own; the vinyl length is clamped.
+fn read_dvs(s: &Map<String, Value>, d: &mut DvsPrefs) {
+    d.enabled = bool_or(s.get("enabled"), d.enabled);
+    if let Some(mode) = s.get("mode").and_then(Value::as_str) {
+        if let Ok(mode) = mode.parse::<om_dvs::DvsMode>() {
+            d.mode = mode.as_str().to_owned();
+        }
+    }
+    let last = i64::from(DVS_DECKS) - 1;
+    d.deck = int_or(s.get("deck"), 0, last, d.deck.into()) as u8;
+    d.input_device = string_or(s.get("inputDevice"), d.input_device.clone());
+    if let Some(seconds) = s.get("vinylLengthSeconds").and_then(Value::as_u64) {
+        d.vinyl_length_seconds =
+            seconds.clamp(MIN_DVS_VINYL_SECONDS.into(), MAX_DVS_VINYL_SECONDS.into()) as u32;
     }
 }
 
@@ -737,6 +1031,29 @@ mod tests {
                     on_load: false,
                 },
             },
+            broadcast: BroadcastPrefs {
+                server: "https://radio.example:8443".into(),
+                mount: "/live".into(),
+                username: "dj".into(),
+                password: "hunter2".into(),
+                name: "My set".into(),
+                description: "d".into(),
+                genre: "house".into(),
+                bitrate_kbps: 192,
+            },
+            dvs: DvsPrefs {
+                enabled: true,
+                mode: "relative".into(),
+                deck: 1,
+                input_device: "Phono".into(),
+                vinyl_length_seconds: 600,
+            },
+            video: VideoPrefs {
+                enabled: true,
+                deck_a_path: "/clips/a".into(),
+                deck_a_offset_seconds: 2.5,
+                ..VideoPrefs::default()
+            },
         }
     }
 
@@ -774,6 +1091,143 @@ mod tests {
             (p.record.format.as_str(), p.record.folder.as_str()),
             ("pcm16", "/ok")
         );
+    }
+
+    #[test]
+    fn broadcast_section_is_additive_and_hostile_values_fall_back() {
+        let p = Preferences::from_json(r#"{"version":5}"#).unwrap();
+        assert_eq!(p.broadcast, BroadcastPrefs::default());
+        assert_eq!(p.broadcast.mount, "/openmixer");
+        assert_eq!(p.broadcast.name, "OpenMixer DJ");
+        assert_eq!(p.broadcast.bitrate_kbps, 128);
+        let p = Preferences::from_json(
+            r#"{"version":6,"broadcast":{"server":"ftp://x","mount":"live","username":"a:b",
+                "password":"p\r\nq","name":7,"genre":"g","bitrateKbps":100000}}"#,
+        )
+        .unwrap();
+        let expected = BroadcastPrefs {
+            genre: "g".into(),
+            bitrate_kbps: MAX_BITRATE_KBPS,
+            ..BroadcastPrefs::default()
+        };
+        assert_eq!(p.broadcast, expected);
+        let low = Preferences::from_json(r#"{"version":6,"broadcast":{"bitrateKbps":1}}"#).unwrap();
+        assert_eq!(low.broadcast.bitrate_kbps, MIN_BITRATE_KBPS);
+        // A password in the URL is not kept.
+        let p = Preferences::from_json(
+            r#"{"version":6,"broadcast":{"server":"http://u:pw@host:8000"}}"#,
+        )
+        .unwrap();
+        assert_eq!(p.broadcast.server, "");
+    }
+
+    #[test]
+    fn dvs_section_is_additive_roundtrips_and_hostile_values_fall_back() {
+        let old = Preferences::from_json(r#"{"version":6}"#).unwrap();
+        assert_eq!(old.dvs, DvsPrefs::default());
+        assert!(!old.dvs.enabled);
+        assert_eq!(old.dvs.mode(), om_dvs::DvsMode::Absolute);
+        assert_eq!(old.dvs.vinyl_length_seconds, 900);
+
+        let hostile = Preferences::from_json(
+            r#"{"version":7,"dvs":{"enabled":"yes","mode":"warp","deck":4,"inputDevice":3,
+                "vinylLengthSeconds":5}}"#,
+        )
+        .unwrap();
+        let expected = DvsPrefs {
+            vinyl_length_seconds: MIN_DVS_VINYL_SECONDS,
+            ..DvsPrefs::default()
+        };
+        assert_eq!(hostile.dvs, expected);
+        let long = Preferences::from_json(r#"{"version":7,"dvs":{"vinylLengthSeconds":99999}}"#);
+        assert_eq!(long.unwrap().dvs.vinyl_length_seconds, 3_600);
+
+        let set = DvsPrefs {
+            enabled: true,
+            mode: "thru".into(),
+            deck: 3,
+            input_device: "USB Phono".into(),
+            vinyl_length_seconds: 1_200,
+        };
+        let p = Preferences {
+            dvs: set.clone(),
+            ..Preferences::default()
+        };
+        assert_eq!(Preferences::from_json(&p.to_json()).unwrap().dvs, set);
+    }
+
+    #[test]
+    fn video_section_is_additive_roundtrips_and_hostile_values_are_clamped() {
+        let old = Preferences::from_json(r#"{"version":7}"#).unwrap();
+        assert_eq!(old.video, VideoPrefs::default());
+        assert!(!old.video.enabled);
+        assert!(old.video.loop_clips);
+        assert_eq!(
+            (old.video.width, old.video.height, old.video.fps),
+            (640, 360, 30)
+        );
+
+        let hostile = Preferences::from_json(
+            r#"{"version":8,"video":{"enabled":"yes","deckAPath":"a\u0000b","deckBPath":7,
+                "deckAOffsetSeconds":-5,"deckBOffsetSeconds":1e12,"loopClips":0,"width":1,
+                "height":99999,"fps":0}}"#,
+        )
+        .unwrap();
+        let expected = VideoPrefs {
+            deck_b_offset_seconds: MAX_VIDEO_OFFSET_SECONDS,
+            width: MIN_VIDEO_WIDTH,
+            height: MAX_VIDEO_HEIGHT,
+            fps: MIN_VIDEO_FPS,
+            ..VideoPrefs::default()
+        };
+        assert_eq!(hostile.video, expected);
+
+        let set = VideoPrefs {
+            enabled: true,
+            deck_a_path: "/clips/a.png".into(),
+            deck_b_path: "/clips/b".into(),
+            deck_a_offset_seconds: 1.5,
+            deck_b_offset_seconds: 30.0,
+            loop_clips: false,
+            width: 1_280,
+            height: 720,
+            fps: 25,
+        };
+        let p = Preferences {
+            video: set.clone(),
+            ..Preferences::default()
+        };
+        assert_eq!(Preferences::from_json(&p.to_json()).unwrap().video, set);
+    }
+
+    #[test]
+    fn broadcast_debug_never_shows_the_password_and_problem_explains_why_not() {
+        let mut b = BroadcastPrefs {
+            password: "hunter2".into(),
+            ..BroadcastPrefs::default()
+        };
+        assert!(!format!("{b:?}").contains("hunter2"));
+        let p = Preferences {
+            broadcast: b.clone(),
+            ..Preferences::default()
+        };
+        assert!(!format!("{p:?}").contains("hunter2"));
+        assert!(b.problem().is_some(), "no server yet");
+        b.server = "http://localhost:8000".into();
+        assert_eq!(b.problem(), None);
+        b.mount = "nope".into();
+        assert!(b.problem().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_saved_file_is_private_to_the_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch();
+        let path = dir.path().join("p.json");
+        Preferences::default().save(&path).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]
@@ -850,7 +1304,10 @@ mod tests {
             ("auto", "auto")
         );
         let root: Value = serde_json::from_str(&p.to_json()).unwrap();
-        assert_eq!(root["version"], 5, "written back as the current version");
+        assert_eq!(
+            root["version"], PREFERENCES_VERSION,
+            "written back as the current version"
+        );
         assert_eq!(root["stems"]["live"], true);
     }
 
@@ -998,7 +1455,7 @@ mod tests {
             "[]",
             "{}",
             r#"{"version":0}"#,
-            r#"{"version":6}"#,
+            r#"{"version":9}"#,
             r#"{"version":"1"}"#,
         ] {
             assert!(Preferences::from_json(bad).is_err(), "{bad}");

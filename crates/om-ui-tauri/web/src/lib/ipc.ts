@@ -393,6 +393,23 @@ export interface RecordBarState {
   error: string;
 }
 
+/** The On air button. */
+export interface BroadcastBarState {
+  live: boolean;
+  connecting: boolean;
+  failed: boolean;
+  /** `Go live`, `Connecting`, `Live 01:15` or `Failed`. */
+  label: string;
+  elapsedMs: number;
+  bytesSent: number;
+  droppedFrames: number;
+  bitrateKbps: number;
+  /** Data sent, bitrate and dropped frames, for the tooltip. */
+  detail: string;
+  /** Why the last start or broadcast failed; empty when nothing did. */
+  error: string;
+}
+
 /** The latency readout. */
 export interface AudioBarState {
   /** `13 ms  0 dropouts`, or `No audio`. */
@@ -422,6 +439,7 @@ export interface LoudnessState {
 export interface HeaderState {
   automix: AutomixBarState;
   record: RecordBarState;
+  broadcast: BroadcastBarState;
   audio: AudioBarState;
   loudness: LoudnessState;
 }
@@ -442,6 +460,9 @@ export const automixPress = (action: AutomixAction): Promise<void> => invoke<voi
 
 /** Starts or stops the mix recording. */
 export const recordToggle = (): Promise<void> => invoke<void>('record_toggle');
+
+/** Goes on or off air. */
+export const broadcastToggle = (): Promise<void> => invoke<void>('broadcast_toggle');
 
 /** Starts the integrated loudness, the range and the true peak again. */
 export const loudnessReset = (): Promise<void> => invoke<void>('loudness_reset');
@@ -748,6 +769,149 @@ export const recordSettings = (): Promise<RecordPage> => invoke<RecordPage>('rec
 
 /** Applies one edit (stored, pushed to the recorder, saved); the page as it stands, or why it was refused. */
 export const recordChange = (change: RecordChange): Promise<RecordPage> => invoke<RecordPage>('record_change', { change });
+
+/** The Broadcast settings page. The stored password is never sent to the front end. */
+export interface BroadcastPage {
+  server: string;
+  mount: string;
+  username: string;
+  hasPassword: boolean;
+  name: string;
+  description: string;
+  genre: string;
+  bitrateKbps: number;
+  bitrates: number[];
+  /** Why a broadcast cannot start; empty when it can try. */
+  problem: string;
+}
+
+/** One edit of the Broadcast page; an empty password clears the stored one. */
+export type BroadcastChange =
+  | { field: 'server' | 'mount' | 'username' | 'password' | 'name' | 'description' | 'genre'; value: string }
+  | { field: 'bitrateKbps'; value: number };
+
+export const broadcastSettings = (): Promise<BroadcastPage> => invoke<BroadcastPage>('broadcast_settings');
+
+/** Applies one edit (stored, pushed to the broadcaster, saved); the page, or why it was refused. */
+export const broadcastChange = (change: BroadcastChange): Promise<BroadcastPage> => invoke<BroadcastPage>('broadcast_change', { change });
+
+/** The DVS settings page. `enabled` and `mode` are the ones in force. */
+export interface DvsPage {
+  enabled: boolean;
+  mode: string;
+  /** Deck index, 0 to 3. */
+  deck: number;
+  decks: number;
+  /** Empty is the system default input. */
+  inputDevice: string;
+  vinylLengthSeconds: number;
+  vinylMinSeconds: number;
+  vinylMaxSeconds: number;
+}
+
+/** One edit of the DVS page. */
+export type DvsChange =
+  | { field: 'enabled'; value: boolean }
+  | { field: 'mode' | 'inputDevice'; value: string }
+  | { field: 'deck' | 'vinylLengthSeconds'; value: number };
+
+export type DvsState = 'noSignal' | 'stopped' | 'unreadable' | 'acquiring' | 'locked';
+
+/** What DVS is doing now. */
+export interface DvsStatus {
+  enabled: boolean;
+  mode: string;
+  deck: number;
+  state: DvsState;
+  locked: boolean;
+  speed: number;
+  positionSeconds: number;
+  remainingSeconds: number;
+  /** The open input device; empty while none is open. */
+  inputDevice: string;
+  /** Why there is no input; empty when fine. */
+  error: string;
+  issues: { code: string; hint: string }[];
+}
+
+export const dvsSettings = (): Promise<DvsPage> => invoke<DvsPage>('dvs_settings');
+
+/** Applies one edit (stored, applied to the running DVS, saved); the page, or why it was refused. */
+export const dvsChange = (change: DvsChange): Promise<DvsPage> => invoke<DvsPage>('dvs_change', { change });
+
+export const dvsStatus = (): Promise<DvsStatus> => invoke<DvsStatus>('dvs_status');
+
+export const dvsDevices = (): Promise<string[]> => invoke<string[]>('dvs_devices');
+
+/** The Video settings page. `enabled` is the one in force; the bounds come from Rust. */
+export interface VideoPage {
+  enabled: boolean;
+  /** Empty is no clip. */
+  deckAPath: string;
+  deckBPath: string;
+  deckAOffsetSeconds: number;
+  deckBOffsetSeconds: number;
+  loopClips: boolean;
+  width: number;
+  height: number;
+  fps: number;
+  maxOffsetSeconds: number;
+  minWidth: number;
+  maxWidth: number;
+  minHeight: number;
+  maxHeight: number;
+  minFps: number;
+  maxFps: number;
+}
+
+/** One edit of the Video page; `reload` reopens the clips. */
+export type VideoChange =
+  | { field: 'enabled' | 'loopClips'; value: boolean }
+  | { field: 'deckAPath' | 'deckBPath'; value: string }
+  | { field: 'deckAOffsetSeconds' | 'deckBOffsetSeconds' | 'width' | 'height' | 'fps'; value: number }
+  | { field: 'reload' };
+
+export type VideoDeckState = 'empty' | 'idle' | 'waiting' | 'showing' | 'ended' | 'failed';
+
+export interface VideoDeckStatus {
+  path: string;
+  ready: boolean;
+  state: VideoDeckState;
+  /** Why the clip failed; empty when fine. */
+  error: string;
+}
+
+/** What video is doing now. */
+export interface VideoStatus {
+  enabled: boolean;
+  running: boolean;
+  framesRendered: number;
+  width: number;
+  height: number;
+  fps: number;
+  deckA: VideoDeckStatus;
+  deckB: VideoDeckStatus;
+  /** Extra help, such as that ffmpeg is missing; empty when there is none. */
+  hint: string;
+}
+
+/** The latest mixed frame: a base64 PNG without its `data:` prefix. */
+export interface VideoFrame {
+  width: number;
+  height: number;
+  /** Rises with every rendered frame. */
+  frame: number;
+  pngBase64: string;
+}
+
+export const videoSettings = (): Promise<VideoPage> => invoke<VideoPage>('video_settings');
+
+/** Applies one edit (stored, applied to the running video, saved); the page, or why it was refused. */
+export const videoChange = (change: VideoChange): Promise<VideoPage> => invoke<VideoPage>('video_change', { change });
+
+export const videoStatus = (): Promise<VideoStatus> => invoke<VideoStatus>('video_status');
+
+export const videoFrame = (): Promise<VideoFrame | null> => invoke<VideoFrame | null>('video_frame');
 
 /** The Sync settings page; every label comes from Rust. */
 export interface SyncPage {

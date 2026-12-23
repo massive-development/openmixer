@@ -10,6 +10,8 @@ pub enum AudioError {
     AlreadyRunning,
     #[error("no audio output device is available")]
     NoDevice,
+    #[error("no audio input device is available")]
+    NoInputDevice,
     #[error("unsupported device configuration: {0}")]
     Unsupported(String),
     #[error("audio stream error: {0}")]

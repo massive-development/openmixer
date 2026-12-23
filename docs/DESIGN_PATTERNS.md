@@ -28,7 +28,7 @@ pub trait AudioDevice: Send {
 ```
 
 ### Lock-free SPSC ring buffer (`rtrb`)
-- **Where:** `om-engine` (`stage.rs`, the insert command and retired-stage rings; also the deck decoder, sampler, recorder and loudness rings). `rtrb` is used directly; `om-core` has no wrapper.
+- **Where:** `om-engine` (`stage.rs`, the insert command and retired-stage rings; also the deck decoder, sampler, recorder, loudness and broadcast rings). `rtrb` is used directly; `om-core` has no wrapper.
 - **Why:** pass audio between a worker thread and the audio callback without locks or allocation.
 - **Reuse when:** any realtime thread needs data from a non-realtime producer (decode, analysis results, MIDI events).
 - **Notes:** `rtrb::RingBuffer::new(capacity)` returns a `(Producer, Consumer)` pair. Exactly one producer and one consumer thread, and the pair must be created before the audio thread starts.
@@ -75,7 +75,7 @@ pub trait AudioCallback: Send {
 - **Why:** an id string is parsed once, on the control thread, into a `ParamId`. Engine targets match on the enum, so a malformed id fails at parse time and no engine object carries its own string parser.
 - **Reuse when:** adding any user-controllable parameter (a MIDI map target, a UI control, a test driver). Add the grammar and variant in `ParamId`, then match it in the owning target. The steps are in `docs/guidelines/control-ids.md`, "How to add a control id".
 - **Notes:**
-  - `ParamId` is the canonical form: `FromStr` parses and `Display` prints the canonical id (`hotcue01` prints `hotcue1`). The namespaces `deck`, `mixer`, `fx`, `sync`, `stem`, `sampler`, `automix` and `record` are reserved: a malformed id in them is an error. Any other prefix parses to `ParamId::Ext`, which plugins own.
+  - `ParamId` is the canonical form: `FromStr` parses and `Display` prints the canonical id (`hotcue01` prints `hotcue1`). The namespaces `deck`, `mixer`, `fx`, `sync`, `stem`, `sampler`, `automix`, `record`, `broadcast`, `dvs` and `video` are reserved: a malformed id in them is an error. Any other prefix parses to `ParamId::Ext`, which plugins own.
   - `ParameterRouter::dispatch(&ParamId, f64)` routes each typed id to the `ParamTarget` registered for its `Namespace` (`register_typed`). A target's `set_param` returns `false` for variants it does not own.
   - `Command::Param { id, value }` is the one variant the router wires today. The Tauri front end sends `(id, value)` through `dispatch_control`, which parses and validates the id and dispatches it once on the main thread (never the audio thread); MIDI mappings and plugins use the string façade below, and the `om-ui` widget bindings (`DeckBinding::typed`, `MixerBinding::typed`) remain the typed path in tests and the control-spec models. Tests use either path. `CommandSink::send` returns `CommandError::Rejected` when no target takes the id. `LoadStems` is carried by the engine sink (`DjEngine::command_sink`), which the window and the loader use (Todo 30). `SamplerAssign` is carried by the engine sink; `Automix` is routed by the router's sink to the `automix` typed target (Todo 38).
   - The string façade is `ParameterTarget::set_parameter(&str, f64) -> bool` on the router. It parses the id once and dispatches typed ids the same way. Ids the grammar rejects, and `Ext` ids, go to the prefix registry (`register_target`, longest prefix wins). Engine namespaces cannot be registered as string prefixes.
@@ -428,8 +428,19 @@ pub trait AudioCallback: Send {
 - **Latest-wins flags beside the ring:** a lost command must not strand a voice. `held[pad]` (set before a trigger is queued, cleared before a release) is polled each block to end gate voices. Loop pads latch (second trigger stops); release never ends a loop.
 - **Notes:** `Arc` clones on trigger are an atomic increment, not an allocation. Voices that must outlive a stolen or replaced slot get spare slots so a fade-out never needs the slot of the voice that replaces it.
 
-### Audio-thread tap with an off-thread worker (recorder, loudness)
-- **Where:** `om-engine/src/recorder/` (`RecorderTap`, `RecorderControl`) and `om-engine/src/loudness/` (`LoudnessTap`, `LoudnessControl`); both are created as a `(tap, control)` pair and the tap lives in `DjEngineAudio`.
+### Device input fanned into rings, with a control-side worker (DVS)
+- **Where:** `om-audio/src/input.rs` (`open_input`), `om-dvs` (`DvsInput`), `om-engine/src/dvs.rs` (`DvsThruTap`, `DvsLink`), `openmixer/src/dvs_service.rs`.
+- **Why:** the capture callback only pushes into preallocated rings, one for the decoder thread and one for the output audio thread. The worker opens the device, decides, and sends ordinary control ids; status returns to the engine snapshot through atomics.
+- **Reuse when:** adding another live input (microphone, line-in). Inject the opener so tests run without hardware.
+
+### Blocking media worker that follows the snapshot (video)
+- **Where:** `openmixer/src/video_service.rs` (`VideoService`, worker) and `video_service/renderer.rs` (`Renderer`), over `om-video`.
+- **Why:** decoding can block for seconds, so it cannot share the control loop. The worker reads deck positions and the crossfader from the engine snapshot, renders at its own rate and publishes status atomics (`VideoLink`) and the latest frame.
+- **Reuse when:** an output follows the mix but may block (lighting, visuals). Keep the blocking part thread-free so tests step it, and inject the inputs.
+- **Notes:** settings changes bump a revision that wakes the worker; stop is bounded and detaches a thread stuck in a read.
+
+### Audio-thread tap with an off-thread worker (recorder, loudness, broadcast)
+- **Where:** `om-engine/src/recorder/` (`RecorderTap`, `RecorderControl`), `om-engine/src/loudness/` (`LoudnessTap`, `LoudnessControl`) and `om-broadcast` (`BroadcastTap`, `BroadcastControl`); each is created as a `(tap, control)` pair and the tap lives in `DjEngineAudio`. A worker whose stop can wait on the network is stopped on a helper thread by its service (`openmixer/src/broadcast_service.rs`).
 - **Why:** measuring or writing the master output needs allocation, files or heavy maths that the audio thread may not do. The tap copies each master block into a preallocated `rtrb` ring behind an atomic enable flag; a worker thread owned by the control side drains it. A full ring drops frames and counts them (`dropped_frames`); the audio thread never blocks.
 - **Reuse when:** a feature has to observe the audio the callback produces (meters, recording, analysis of the live output) without touching the render path's real-time rules.
 - **Notes:** off by default (one relaxed load per block, no thread until `enable()`); results come back through atomics (`LoudnessControl::reading`) or a status call, never a lock the callback takes. `assert_no_alloc` tests cover the tap (`om-engine/tests/loudness_alloc.rs`, the recorder tests).

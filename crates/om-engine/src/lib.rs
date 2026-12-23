@@ -16,6 +16,7 @@ pub mod deck_control;
 #[cfg(feature = "ffmpeg")]
 pub mod decode_ffmpeg;
 pub mod dj_engine;
+pub mod dvs;
 pub mod fx;
 pub mod fx_routing;
 pub mod grid;
@@ -31,10 +32,12 @@ pub mod slip;
 mod stage;
 pub mod stem_control;
 pub mod sync;
+pub mod video;
 
 pub use callback::AudioCallback;
 pub use deck_control::DeckControl;
 pub use dj_engine::{DjEngine, DjEngineAudio};
+pub use dvs::{DvsLink, DvsThruTap};
 pub use fx_routing::FxRouting;
 pub use latency::{LatencyMonitor, LatencyStats};
 pub use loudness::{
@@ -50,3 +53,4 @@ pub use sampler::{PadMode, Sample, SampleRegistry, SamplerAudio, SamplerControl,
 pub use stage::{ProcessStage, StageChain, StageInsert, INTERFACE_VERSION, MAX_STAGES};
 pub use stem_control::{EngineCommands, StemSetEntry, StemSetRegistry};
 pub use sync::{KeepSync, Sync, SyncMode, SyncSettings, SyncState, TempoMatch};
+pub use video::VideoLink;

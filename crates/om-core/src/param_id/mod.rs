@@ -16,10 +16,13 @@
 //! sampler.pad<p>.trigger | volume | gate | pitch | mode      p < 8
 //! automix.enable | start | cancel | style
 //! record.start | stop | toggle        value >= 0.5 triggers
+//! broadcast.start | stop | toggle     value >= 0.5 triggers
+//! dvs.enable | mode                   enable: >= 0.5 on, below off; mode: 0 absolute, 1 relative, 2 internal, 3 thru
+//! video.enable | reload              enable: >= 0.5 on, below off; reload: >= 0.5 reopens the clips
 //! <prefix>.<rest>                                     any other id: Ext, routed by prefix
 //! ```
-//! `<d>` < [`MAX_DECKS`]. Namespaces `deck`, `mixer`, `fx`, `sync`, `stem`, `sampler`, `automix`, `record`
-//! are reserved: a malformed id in them is an error, never an `Ext`. Plugin prefixes must avoid them.
+//! `<d>` < [`MAX_DECKS`]. Namespaces `deck`, `mixer`, `fx`, `sync`, `stem`, `sampler`, `automix`, `record`,
+//! `broadcast`, `dvs`, `video` are reserved: a malformed id in them is an error, never an `Ext`. Plugin prefixes must avoid them.
 //!
 //! Threads: pure data and parsing; usable from any thread.
 
@@ -71,6 +74,9 @@ pub enum ParamId {
     },
     Automix(AutomixParam),
     Record(RecordParam),
+    Broadcast(BroadcastParam),
+    Dvs(DvsParam),
+    Video(VideoParam),
     /// An id outside the engine namespaces, routed to a registered prefix with `rest` as its id.
     Ext {
         prefix: String,
@@ -90,10 +96,13 @@ pub enum Namespace {
     Sampler,
     Automix,
     Record,
+    Broadcast,
+    Dvs,
+    Video,
 }
 
 impl Namespace {
-    pub const ALL: [Namespace; 8] = [
+    pub const ALL: [Namespace; 11] = [
         Namespace::Deck,
         Namespace::Mixer,
         Namespace::Fx,
@@ -102,6 +111,9 @@ impl Namespace {
         Namespace::Sampler,
         Namespace::Automix,
         Namespace::Record,
+        Namespace::Broadcast,
+        Namespace::Dvs,
+        Namespace::Video,
     ];
 
     /// The root segment of this namespace's ids.
@@ -115,6 +127,9 @@ impl Namespace {
             Self::Sampler => "sampler",
             Self::Automix => "automix",
             Self::Record => "record",
+            Self::Broadcast => "broadcast",
+            Self::Dvs => "dvs",
+            Self::Video => "video",
         }
     }
 
@@ -245,6 +260,33 @@ pub enum RecordParam {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BroadcastParam {
+    /// A value of 0.5 or more goes on air.
+    Start,
+    /// A value of 0.5 or more goes off air.
+    Stop,
+    /// A value of 0.5 or more toggles the broadcast.
+    Toggle,
+}
+
+/// The digital vinyl system. v1 has no per-deck id: the controlled deck is a preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DvsParam {
+    /// A value of 0.5 or more enables DVS; below disables it.
+    Enable,
+    /// 0 absolute, 1 relative, 2 internal, 3 thru (rounded and clamped by the service).
+    Mode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoParam {
+    /// A value of 0.5 or more enables video mixing; below disables it.
+    Enable,
+    /// A value of 0.5 or more reopens the configured clips; ignored while video is off.
+    Reload,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutomixParam {
     Enable,
     Start,
@@ -265,6 +307,9 @@ impl ParamId {
             Self::Sampler { .. } => Some(Namespace::Sampler),
             Self::Automix(_) => Some(Namespace::Automix),
             Self::Record(_) => Some(Namespace::Record),
+            Self::Broadcast(_) => Some(Namespace::Broadcast),
+            Self::Dvs(_) => Some(Namespace::Dvs),
+            Self::Video(_) => Some(Namespace::Video),
             Self::Ext { .. } => None,
         }
     }
@@ -286,6 +331,9 @@ impl fmt::Display for ParamId {
             Self::Sampler { pad, p } => write!(f, "sampler.pad{pad}.{p}"),
             Self::Automix(p) => write!(f, "automix.{p}"),
             Self::Record(p) => write!(f, "record.{p}"),
+            Self::Broadcast(p) => write!(f, "broadcast.{p}"),
+            Self::Dvs(p) => write!(f, "dvs.{p}"),
+            Self::Video(p) => write!(f, "video.{p}"),
             Self::Ext { prefix, rest } => write!(f, "{prefix}.{rest}"),
         }
     }
@@ -412,6 +460,34 @@ impl fmt::Display for RecordParam {
             Self::Start => "start",
             Self::Stop => "stop",
             Self::Toggle => "toggle",
+        })
+    }
+}
+
+impl fmt::Display for BroadcastParam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Toggle => "toggle",
+        })
+    }
+}
+
+impl fmt::Display for DvsParam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Enable => "enable",
+            Self::Mode => "mode",
+        })
+    }
+}
+
+impl fmt::Display for VideoParam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Enable => "enable",
+            Self::Reload => "reload",
         })
     }
 }

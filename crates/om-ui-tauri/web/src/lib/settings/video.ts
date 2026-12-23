@@ -1,0 +1,53 @@
+/** The Video page's wording and request handling; values and limits come from Rust. */
+import type { VideoDeckState, VideoFrame } from '../ipc';
+
+const DECK_STATES: Record<VideoDeckState, string> = {
+  empty: 'No clip',
+  idle: 'Ready, no track on the deck',
+  waiting: 'Waiting for the clip to start',
+  showing: 'Showing',
+  ended: 'Clip finished',
+  failed: 'Cannot play this clip',
+};
+
+export function deckText(state: VideoDeckState): string {
+  return DECK_STATES[state];
+}
+
+/** The headline: off, still opening the clips, or the output being rendered. */
+export function outputText(status: { enabled: boolean; running: boolean; width: number; height: number; fps: number }): string {
+  if (!status.enabled) return 'Off';
+  if (!status.running) return 'Starting';
+  return `Rendering ${status.width}×${status.height} at ${status.fps} fps`;
+}
+
+/** The frame as a PNG blob: the window's content policy allows `blob:` images, not `data:`. */
+export function frameBlob(frame: VideoFrame): Blob {
+  const raw = atob(frame.pngBase64);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+  return new Blob([bytes], { type: 'image/png' });
+}
+
+/** A typed number, or null when the text is not one. */
+export function typedNumber(text: string): number | null {
+  const value = Number(text);
+  return text.trim() === '' || !Number.isFinite(value) || value < 0 ? null : value;
+}
+
+/**
+ * Runs `task` unless the previous run is still going, so a slow frame never queues up more
+ * requests behind it.
+ */
+export function singleFlight(task: () => Promise<void>): () => Promise<void> {
+  let running = false;
+  return async () => {
+    if (running) return;
+    running = true;
+    try {
+      await task();
+    } finally {
+      running = false;
+    }
+  };
+}

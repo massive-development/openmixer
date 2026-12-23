@@ -123,6 +123,16 @@ const GOLDEN: &[&str] = &[
     "record.start",
     "record.stop",
     "record.toggle",
+    // Broadcast
+    "broadcast.start",
+    "broadcast.stop",
+    "broadcast.toggle",
+    // DVS
+    "dvs.enable",
+    "dvs.mode",
+    // Video
+    "video.enable",
+    "video.reload",
     // Plugin and other prefixes
     "plugin.x",
     "test.knob",
@@ -212,6 +222,20 @@ const NEGATIVE: &[&str] = &[
     "record.bogus",
     "record.start.x",
     "record.Start",
+    "broadcast",
+    "broadcast.bogus",
+    "broadcast.toggle.x",
+    "broadcast.Toggle",
+    "dvs",
+    "dvs.bogus",
+    "dvs.mode.x",
+    "dvs.Enable",
+    "dvs.0.enable",
+    "video",
+    "video.bogus",
+    "video.enable.x",
+    "video.Reload",
+    "video.0.enable",
 ];
 
 #[test]
@@ -303,7 +327,18 @@ fn leading_zeros_parse_but_print_canonically() {
 
 fn grammar_like() -> impl Strategy<Value = String> {
     let head = prop::sample::select(vec![
-        "deck", "mixer", "fx", "sync", "stem", "sampler", "automix", "record", "plugin",
+        "deck",
+        "mixer",
+        "fx",
+        "sync",
+        "stem",
+        "sampler",
+        "automix",
+        "record",
+        "broadcast",
+        "dvs",
+        "video",
+        "plugin",
     ]);
     let segment = prop::sample::select(vec![
         "0",

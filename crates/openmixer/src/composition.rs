@@ -13,7 +13,9 @@ use crate::app_targets::{
     AppPreferencesTargets, AppTargetsState, AudioDeviceControl, AudioSink, PluginSink,
 };
 use crate::automix_service::AutomixShared;
+use crate::broadcast_service::BroadcastService;
 use crate::control_timer::ControlTimer;
+use crate::dvs_service::DvsService;
 use crate::engine_state::EngineStateReader;
 use crate::error::AppError;
 use crate::live_setup::{LiveSettings, RateSource};
@@ -21,6 +23,7 @@ use crate::midi::{FeedbackThread, MidiService};
 use crate::plugin_state::{state_file_for, PluginStateStore};
 use crate::record_service::RecordService;
 use crate::stems_host::StemsHost;
+use crate::video_service::VideoService;
 use om_audio::{DjEngine, DjEngineAudio};
 use om_core::param_id::Namespace;
 use om_core::{AutomixSink, CommandSink, ParamId, ParameterRouter, StateReader};
@@ -148,6 +151,12 @@ pub struct AppComposition {
     pub automix_sink: Arc<dyn CommandSink>,
     /// Mix recording: the `record.*` target is registered with the router.
     pub record: Arc<RecordService>,
+    /// Live broadcast: the `broadcast.*` target is registered with the router.
+    pub broadcast: Arc<BroadcastService>,
+    /// DVS: the `dvs.*` target is registered with the router. The window attaches the input.
+    pub dvs: Arc<DvsService>,
+    /// Video mixing: the `video.*` target is registered with the router. The window starts it.
+    pub video: Arc<VideoService>,
     /// The sample bank the control thread pumps once it is attached.
     sample_slot: Arc<OnceLock<Arc<SampleBank>>>,
     /// Keeps the feedback thread running for as long as the MIDI service is attached.
@@ -189,6 +198,14 @@ impl AppComposition {
         let sample_slot = Arc::new(OnceLock::new());
         let record = RecordService::new(engine.recorder_handle(), &prefs.record);
         router.register_typed(Namespace::Record, record.clone());
+        let broadcast = BroadcastService::new(engine.broadcast_handle(), &prefs.broadcast);
+        router.register_typed(Namespace::Broadcast, broadcast.clone());
+        // Opens nothing until the window attaches an input and starts its worker.
+        let dvs = DvsService::new(Arc::clone(&engine), &router, &prefs.dvs);
+        router.register_typed(Namespace::Dvs, dvs.clone());
+        // Decodes nothing until the window starts its worker.
+        let video = VideoService::new(&engine, &prefs.video);
+        router.register_typed(Namespace::Video, video.clone());
         let automix = AutomixShared::new();
         router.register_typed(Namespace::Automix, automix.control());
         // User input (any control, MIDI, string targets) reaches the controller through the
@@ -214,6 +231,9 @@ impl AppComposition {
             automix,
             automix_sink,
             record,
+            broadcast,
+            dvs,
+            video,
             sample_slot,
             engine,
             router,

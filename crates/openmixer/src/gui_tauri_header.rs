@@ -4,12 +4,15 @@
 //! settings, so they go through the settings host (`gui_tauri_settings`), which owns the one copy
 //! of the preferences.
 
-use om_core::{AutomixSnapshot, ParameterRouter, ParameterTarget, RecordSnapshot};
+use om_core::{
+    AutomixSnapshot, BroadcastSnapshot, ParameterRouter, ParameterTarget, RecordSnapshot,
+};
 use om_engine::{DjEngine, LoudnessReading};
 use om_ui::settings::AudioStats;
 use om_ui_tauri::{AutomixAction, HeaderHost};
 use openmixer::audio_settings::SharedOutput;
 use openmixer::automix_service::AutomixShared;
+use openmixer::broadcast_service::BroadcastService;
 use openmixer::record_service::RecordService;
 use std::sync::Arc;
 
@@ -18,6 +21,7 @@ pub struct TauriHeader {
     router: Arc<ParameterRouter>,
     automix: Arc<AutomixShared>,
     record: Arc<RecordService>,
+    broadcast: Arc<BroadcastService>,
     output: SharedOutput,
 }
 
@@ -28,6 +32,7 @@ impl TauriHeader {
         router: Arc<ParameterRouter>,
         automix: Arc<AutomixShared>,
         record: Arc<RecordService>,
+        broadcast: Arc<BroadcastService>,
         output: SharedOutput,
     ) -> Self {
         if let Err(error) = engine.loudness().enable() {
@@ -38,6 +43,7 @@ impl TauriHeader {
             router,
             automix,
             record,
+            broadcast,
             output,
         }
     }
@@ -58,6 +64,17 @@ impl HeaderHost for TauriHeader {
 
     fn toggle_record(&self) {
         let _ = self.router.set_parameter("record.toggle", 1.0);
+    }
+
+    fn broadcast(&self) -> (BroadcastSnapshot, String) {
+        (
+            self.engine.snapshot().broadcast,
+            self.broadcast.last_error(),
+        )
+    }
+
+    fn toggle_broadcast(&self) {
+        let _ = self.router.set_parameter("broadcast.toggle", 1.0);
     }
 
     fn audio(&self) -> AudioStats {
@@ -87,7 +104,9 @@ mod tests {
         router.register_typed(Namespace::Automix, automix.control());
         let record = RecordService::new(engine.recorder_handle(), &Default::default());
         router.register_typed(Namespace::Record, record.clone());
-        TauriHeader::new(engine, router, automix, record, mock_output())
+        let broadcast = BroadcastService::new(engine.broadcast_handle(), &Default::default());
+        router.register_typed(Namespace::Broadcast, broadcast.clone());
+        TauriHeader::new(engine, router, automix, record, broadcast, mock_output())
     }
 
     #[test]
@@ -120,5 +139,15 @@ mod tests {
         header.automix.control().set_enabled(false);
         assert!(!header.automix().enabled);
         assert_eq!(header.record().1, "");
+        assert_eq!(header.broadcast().1, "");
+    }
+
+    #[test]
+    fn the_on_air_button_without_a_server_says_why_and_stays_off() {
+        let header = header();
+        header.toggle_broadcast();
+        let (snapshot, error) = header.broadcast();
+        assert!(!snapshot.live && !snapshot.connecting);
+        assert!(error.contains("Settings"), "{error}");
     }
 }

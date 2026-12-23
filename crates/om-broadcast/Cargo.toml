@@ -1,0 +1,27 @@
+[package]
+name = "om-broadcast"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+om-core.workspace = true
+rtrb.workspace = true
+rubato.workspace = true
+base64.workspace = true
+opus-pure.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+# HTTPS sources; the same rustls major and root bundle already in the lock file.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
+
+[dev-dependencies]
+assert_no_alloc = "1.1"
+om-testing.workspace = true

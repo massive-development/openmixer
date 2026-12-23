@@ -207,6 +207,192 @@ pub enum RecordChange {
     StopOnLowDisk(bool),
 }
 
+/// The Broadcast page. The stored password is write-only: it never goes back to the front end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BroadcastPage {
+    pub server: String,
+    pub mount: String,
+    pub username: String,
+    pub has_password: bool,
+    pub name: String,
+    pub description: String,
+    pub genre: String,
+    pub bitrate_kbps: u32,
+    pub bitrates: Vec<u32>,
+    /// Why a broadcast cannot start with these settings; empty when it can try.
+    pub problem: String,
+}
+
+/// One edit of the Broadcast page. `Debug` redacts the password.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "field", content = "value", rename_all = "camelCase")]
+pub enum BroadcastChange {
+    Server(String),
+    Mount(String),
+    Username(String),
+    /// Empty clears the stored password.
+    Password(String),
+    Name(String),
+    Description(String),
+    Genre(String),
+    BitrateKbps(u32),
+}
+
+impl std::fmt::Debug for BroadcastChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (field, value) = match self {
+            Self::Server(_) => ("Server", "<url>"),
+            Self::Password(_) => ("Password", "<redacted>"),
+            Self::Mount(v) => ("Mount", v.as_str()),
+            Self::Username(v) => ("Username", v.as_str()),
+            Self::Name(v) => ("Name", v.as_str()),
+            Self::Description(v) => ("Description", v.as_str()),
+            Self::Genre(v) => ("Genre", v.as_str()),
+            Self::BitrateKbps(v) => return write!(f, "BitrateKbps({v})"),
+        };
+        write!(f, "{field}({value:?})")
+    }
+}
+
+/// The DVS page's settings. `enabled` and `mode` are the ones in force, so a change made by a
+/// controller shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DvsPage {
+    pub enabled: bool,
+    /// `absolute`, `relative`, `internal` or `thru`.
+    pub mode: String,
+    /// Deck index, 0 to 3.
+    pub deck: u8,
+    /// Decks the engine has.
+    pub decks: u8,
+    /// Empty is the system default input.
+    pub input_device: String,
+    pub vinyl_length_seconds: u32,
+    pub vinyl_min_seconds: u32,
+    pub vinyl_max_seconds: u32,
+}
+
+/// One edit of the DVS page.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "field", content = "value", rename_all = "camelCase")]
+pub enum DvsChange {
+    Enabled(bool),
+    Mode(String),
+    Deck(u8),
+    InputDevice(String),
+    VinylLengthSeconds(u32),
+}
+
+/// One calibration finding with its fix-it sentence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DvsIssue {
+    pub code: String,
+    pub hint: String,
+}
+
+/// What DVS is doing now.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DvsStatus {
+    pub enabled: bool,
+    pub mode: String,
+    pub deck: u8,
+    /// `noSignal`, `stopped`, `unreadable`, `acquiring` or `locked`.
+    pub state: String,
+    pub locked: bool,
+    pub speed: f64,
+    pub position_seconds: f64,
+    pub remaining_seconds: f64,
+    /// The open input device; empty while none is open.
+    pub input_device: String,
+    /// Why there is no input; empty when fine.
+    pub error: String,
+    pub issues: Vec<DvsIssue>,
+}
+
+/// The Video page's settings. `enabled` is the one in force, so a change made by a controller
+/// shows. The bounds come with the page so the front end types none of them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoPage {
+    pub enabled: bool,
+    /// Empty is no clip.
+    pub deck_a_path: String,
+    pub deck_b_path: String,
+    pub deck_a_offset_seconds: f64,
+    pub deck_b_offset_seconds: f64,
+    pub loop_clips: bool,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub max_offset_seconds: f64,
+    pub min_width: u32,
+    pub max_width: u32,
+    pub min_height: u32,
+    pub max_height: u32,
+    pub min_fps: u32,
+    pub max_fps: u32,
+}
+
+/// One edit of the Video page. `Reload` reopens the clips and stores nothing.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "field", content = "value", rename_all = "camelCase")]
+pub enum VideoChange {
+    Enabled(bool),
+    DeckAPath(String),
+    DeckBPath(String),
+    DeckAOffsetSeconds(f64),
+    DeckBOffsetSeconds(f64),
+    LoopClips(bool),
+    Width(u32),
+    Height(u32),
+    Fps(u32),
+    Reload,
+}
+
+/// What one video deck is doing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoDeckStatus {
+    pub path: String,
+    pub ready: bool,
+    /// `empty`, `idle`, `waiting`, `showing`, `ended` or `failed`.
+    pub state: String,
+    /// Why the clip failed; empty when fine.
+    pub error: String,
+}
+
+/// What video is doing now.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoStatus {
+    pub enabled: bool,
+    pub running: bool,
+    pub frames_rendered: u64,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub deck_a: VideoDeckStatus,
+    pub deck_b: VideoDeckStatus,
+    /// Extra help, such as that ffmpeg is missing; empty when there is none.
+    pub hint: String,
+}
+
+/// The latest mixed frame, for the preview.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoFrameDto {
+    pub width: u32,
+    pub height: u32,
+    /// Rises with every rendered frame.
+    pub frame: u64,
+    /// The frame as a PNG, base64 without a `data:` prefix.
+    pub png_base64: String,
+}
+
 /// The stored scan preferences of the Library page.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -290,6 +476,26 @@ pub trait SettingsHost {
     fn record(&self) -> RecordPage;
     /// Applies one edit (saved, and pushed to the recorder for the next recording).
     fn change_record(&self, change: RecordChange) -> Result<RecordPage, String>;
+    /// The Broadcast page as it stands.
+    fn broadcast(&self) -> BroadcastPage;
+    /// Applies one edit (saved, and pushed to the broadcaster for the next broadcast).
+    fn change_broadcast(&self, change: BroadcastChange) -> Result<BroadcastPage, String>;
+    /// The DVS page as it stands.
+    fn dvs(&self) -> DvsPage;
+    /// Applies one edit (saved, and applied to the running DVS).
+    fn change_dvs(&self, change: DvsChange) -> Result<DvsPage, String>;
+    /// The live DVS status; cheap enough to poll.
+    fn dvs_status(&self) -> DvsStatus;
+    /// Names of the input devices; empty when there are none or on the mock device.
+    fn dvs_devices(&self) -> Vec<String>;
+    /// The Video page as it stands.
+    fn video(&self) -> VideoPage;
+    /// Applies one edit (saved, and applied to the running video).
+    fn change_video(&self, change: VideoChange) -> Result<VideoPage, String>;
+    /// The live video status; cheap enough to poll.
+    fn video_status(&self) -> VideoStatus;
+    /// The latest mixed frame; none while video is off or before the first one.
+    fn video_frame(&self) -> Option<VideoFrameDto>;
     /// The library's scan preferences as they stand.
     fn library_prefs(&self) -> LibraryPrefsPage;
     /// Applies one edit (saved, clamped to what the page allows); the preferences afterwards.
@@ -363,6 +569,60 @@ mod tests {
         let c: AutomixChange =
             serde_json::from_str(r#"{"field":"queue","value":{"kind":"search"}}"#).unwrap();
         assert!(matches!(c, AutomixChange::Queue(q) if q.playlist == 0));
+    }
+
+    #[test]
+    fn a_broadcast_change_reads_its_field_and_hides_the_password_in_debug() {
+        let c: BroadcastChange =
+            serde_json::from_str(r#"{"field":"bitrateKbps","value":192}"#).unwrap();
+        assert_eq!(c, BroadcastChange::BitrateKbps(192));
+        let c: BroadcastChange =
+            serde_json::from_str(r#"{"field":"password","value":"hunter2"}"#).unwrap();
+        assert!(!format!("{c:?}").contains("hunter2"));
+        assert!(serde_json::from_str::<BroadcastChange>(r#"{"field":"bogus","value":1}"#).is_err());
+    }
+
+    #[test]
+    fn a_dvs_change_reads_its_field_and_the_status_is_camel_case() {
+        let c: DvsChange =
+            serde_json::from_str(r#"{"field":"vinylLengthSeconds","value":600}"#).unwrap();
+        assert_eq!(c, DvsChange::VinylLengthSeconds(600));
+        let c: DvsChange =
+            serde_json::from_str(r#"{"field":"inputDevice","value":"Phono"}"#).unwrap();
+        assert_eq!(c, DvsChange::InputDevice("Phono".into()));
+        assert!(serde_json::from_str::<DvsChange>(r#"{"field":"deck","value":-1}"#).is_err());
+        let json = serde_json::to_value(DvsStatus::default()).unwrap();
+        for key in ["positionSeconds", "remainingSeconds", "inputDevice"] {
+            assert!(json.get(key).is_some(), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_video_change_reads_its_field_and_the_dtos_are_camel_case() {
+        let read = |json: &str| serde_json::from_str::<VideoChange>(json);
+        assert_eq!(
+            read(r#"{"field":"deckAOffsetSeconds","value":1.5}"#).unwrap(),
+            VideoChange::DeckAOffsetSeconds(1.5)
+        );
+        assert_eq!(
+            read(r#"{"field":"deckBPath","value":"/clips/b"}"#).unwrap(),
+            VideoChange::DeckBPath("/clips/b".into())
+        );
+        assert_eq!(read(r#"{"field":"reload"}"#).unwrap(), VideoChange::Reload);
+        assert!(read(r#"{"field":"width","value":-1}"#).is_err());
+        let page = serde_json::to_value(VideoPage::default()).unwrap();
+        for key in ["deckAPath", "deckBOffsetSeconds", "loopClips", "maxFps"] {
+            assert!(page.get(key).is_some(), "{key}");
+        }
+        let status = serde_json::to_value(VideoStatus::default()).unwrap();
+        assert!(status["framesRendered"].is_number() && status["deckA"]["state"].is_string());
+        let frame = VideoFrameDto {
+            width: 1,
+            height: 1,
+            frame: 1,
+            png_base64: "AA==".into(),
+        };
+        assert_eq!(serde_json::to_value(frame).unwrap()["pngBase64"], "AA==");
     }
 
     #[test]

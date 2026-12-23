@@ -1,0 +1,687 @@
+//! The digital vinyl system in the app: the `dvs.*` target, the input stream and the deck it
+//! drives.
+//!
+//! `om-dvs` holds the codec and the mode logic; this service owns their lifetime. A worker thread
+//! (`om-dvs`) opens the input while DVS is enabled, decodes it, and turns the controller's actions
+//! into ordinary `deck.<d>.*` ids on the router; it never writes engine state. The input callback
+//! only pushes into two lock-free rings (decoder and thru).
+//!
+//! Threads: `set_param` and `set_prefs` only store what is wanted (they never touch the device),
+//! so they are safe from the window and MIDI threads. [`DvsService::step`] does the work; tests call
+//! it directly with a fake input.
+
+use om_core::param_id::{DeckParam, DvsParam};
+use om_core::sync::LockExt;
+use om_core::{DvsSnapshot, ParamId, ParamTarget, ParameterRouter};
+use om_dvs::{
+    CalibrationIssue, CalibrationReport, Channel, DvsAction, DvsController, DvsInput,
+    DvsInputConsumer, DvsMode, DvsReading, SignalState, TimecodeDecoder, MAX_SAMPLE_RATE,
+    MIN_SAMPLE_RATE,
+};
+use om_engine::{DjEngine, DvsLink, DvsThruTap};
+use om_ui::preferences::DvsPrefs;
+use om_ui::settings::DvsHost;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+/// Receives interleaved stereo on the input device's thread.
+pub type InputHandler = Box<dyn FnMut(&[f32]) + Send>;
+
+/// A running input. Dropping `lost` must stop the stream and drop the handler.
+pub struct OpenedInput {
+    pub name: String,
+    pub sample_rate: u32,
+    /// True once the device has gone away. Owns the stream.
+    pub lost: Box<dyn Fn() -> bool + Send>,
+}
+
+/// Opens a named input (`None` for the system default), preferably at a rate.
+pub type InputOpener =
+    Box<dyn Fn(Option<&str>, Option<u32>, InputHandler) -> Result<OpenedInput, String> + Send>;
+
+/// The sound card's inputs through `om-audio`.
+pub fn system_input() -> InputOpener {
+    Box::new(|device, rate, handler| {
+        let stream = om_audio::open_input(device, rate, handler).map_err(|e| e.to_string())?;
+        Ok(OpenedInput {
+            name: stream.name().to_owned(),
+            sample_rate: stream.sample_rate(),
+            lost: Box::new(move || stream.is_lost()),
+        })
+    })
+}
+
+/// For runs that must stay off the sound card: every open fails with `reason`.
+pub fn no_input(reason: &'static str) -> InputOpener {
+    Box::new(move |_, _, _| Err(reason.to_owned()))
+}
+
+/// What the window shows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DvsStatus {
+    pub enabled: bool,
+    pub mode: DvsMode,
+    /// Deck index, 0 to 3.
+    pub deck: u8,
+    pub state: SignalState,
+    pub locked: bool,
+    pub speed: f64,
+    pub position_s: f64,
+    pub remaining_s: f64,
+    /// Name of the open input device; empty while none is open.
+    pub input: String,
+    /// Why there is no input; empty when fine.
+    pub error: String,
+    pub issues: Vec<CalibrationIssue>,
+}
+
+/// Controller updates per second.
+const CONTROL_INTERVAL: f64 = 1.0 / 60.0;
+/// Seconds between attempts to open an input that failed or vanished.
+const RETRY_SECONDS: f64 = 2.0;
+/// With no audio for this long the record counts as gone.
+const SILENCE_SECONDS: f64 = 0.25;
+/// Audio analysed per calibration report.
+const CALIBRATION_SECONDS: f64 = 0.5;
+/// Speeds within this range are close enough to normal for calibration.
+const CALIBRATION_SPEEDS: std::ops::RangeInclusive<f64> = 0.8..=1.25;
+/// A seek is assumed to have landed after this long.
+const SEEK_SETTLE_SECONDS: f64 = 0.15;
+/// A deck this close to a position is there.
+const SEEK_TOLERANCE: f64 = 0.25;
+/// A deck this close to the end of its track is finished and is not restarted.
+const END_SECONDS: f64 = 0.5;
+/// Samples drained from the ring per pass.
+const DRAIN_SAMPLES: usize = 4_096;
+
+/// `stored` is the last preferences applied; `live` also carries `dvs.*` changes, so editing one
+/// setting does not undo what a controller switched.
+struct Settings {
+    stored: DvsPrefs,
+    live: DvsPrefs,
+}
+
+/// Sends the thru producer home when the input callback is dropped, for the next stream.
+struct LentTap {
+    tap: Option<DvsThruTap>,
+    home: SyncSender<DvsThruTap>,
+}
+
+impl LentTap {
+    fn push(&mut self, frames: &[f32]) {
+        if let Some(tap) = &mut self.tap {
+            tap.push(frames);
+        }
+    }
+}
+
+impl Drop for LentTap {
+    fn drop(&mut self) {
+        if let Some(tap) = self.tap.take() {
+            // The channel has room for the only tap there is.
+            let _ = self.home.try_send(tap);
+        }
+    }
+}
+
+/// The deck being driven, as the controller last saw it.
+struct DeckDriver {
+    index: u8,
+    controller: DvsController,
+    /// Loaded length in frames; a change means another track, which needs a fresh controller.
+    track: i64,
+    /// Where the last seek went and how long ago, until the deck reports it.
+    seeking: Option<(f64, f64)>,
+    /// The record is playing forward, so the deck should be.
+    wants_play: bool,
+}
+
+impl DeckDriver {
+    fn new(index: u8, mode: DvsMode, vinyl: f64) -> Option<Self> {
+        Some(Self {
+            index,
+            controller: DvsController::new(usize::from(index), mode, vinyl).ok()?,
+            track: 0,
+            seeking: None,
+            wants_play: false,
+        })
+    }
+
+    fn set_mode(&mut self, mode: DvsMode) {
+        if mode != self.controller.mode() {
+            self.controller.set_mode(mode);
+            self.wants_play = false;
+            self.seeking = None;
+        }
+    }
+
+    /// The deck's track time, or where a seek in flight will put it.
+    fn position(&mut self, actual: f64, speed: f64, dt: f64) -> f64 {
+        let Some((target, age)) = self.seeking else {
+            return actual;
+        };
+        let age = age + dt;
+        if (actual - target).abs() < SEEK_TOLERANCE || age > SEEK_SETTLE_SECONDS {
+            self.seeking = None;
+            return actual;
+        }
+        self.seeking = Some((target, age));
+        target + speed * age
+    }
+
+    /// One controller step, appending the deck ids to send.
+    fn drive(
+        &mut self,
+        engine: &DjEngine,
+        reading: &DvsReading,
+        dt: f64,
+        vinyl: f64,
+        ops: &mut Vec<(ParamId, f64)>,
+    ) {
+        if usize::from(self.index) >= engine.num_decks() {
+            return;
+        }
+        let deck = engine.deck(usize::from(self.index));
+        let (length, rate) = (deck.length_frames(), deck.file_sample_rate());
+        let track = if deck.is_loaded() { length } else { 0 };
+        if track != self.track {
+            let mode = self.controller.mode();
+            if let Some(fresh) = Self::new(self.index, mode, vinyl) {
+                *self = Self { track, ..fresh };
+            }
+        }
+        if track <= 0 || rate <= 0.0 {
+            return;
+        }
+        let end = length as f64 / rate;
+        let actual = deck.position_frames() as f64 / rate;
+        let position = self.position(actual, reading.speed, dt);
+        let id = |p| ParamId::Deck {
+            deck: self.index,
+            p,
+        };
+        let update = self.controller.update(reading, position, dt);
+        let mut sent_play = false;
+        for action in update.actions.as_slice() {
+            match *action {
+                DvsAction::SetRate(speed) => ops.push((id(DeckParam::Rate), speed)),
+                DvsAction::SeekSeconds(seconds) => {
+                    // A record longer than the track would otherwise seek to the end forever.
+                    if seconds < end || position < end - END_SECONDS {
+                        let target = seconds.min(end);
+                        ops.push((id(DeckParam::Seek), target / end));
+                        self.seeking = Some((target, 0.0));
+                    }
+                }
+                DvsAction::SetPlaying(playing) => {
+                    ops.push((id(DeckParam::Play), f64::from(u8::from(playing))));
+                    self.wants_play = playing;
+                    sent_play = true;
+                }
+                // Thru follows the mode directly, not the deck.
+                DvsAction::Thru(_) => {}
+            }
+        }
+        // The record is the transport: a deck stopped behind its back (end of track, then a needle
+        // drop) is started again.
+        if self.wants_play && !sent_play && !deck.is_playing() && position < end - END_SECONDS {
+            ops.push((id(DeckParam::Play), 1.0));
+        }
+    }
+}
+
+/// One open input and everything fed from it.
+struct Session {
+    requested: String,
+    input: OpenedInput,
+    consumer: DvsInputConsumer,
+    decoder: TimecodeDecoder,
+    driver: DeckDriver,
+    vinyl_seconds: u32,
+    reading: DvsReading,
+    issues: Vec<CalibrationIssue>,
+    /// Interleaved audio collected for the next calibration report.
+    window: Vec<f32>,
+    window_samples: usize,
+    chunk: Vec<f32>,
+    silent_for: f64,
+    since_update: f64,
+}
+
+impl Session {
+    fn new(
+        input: OpenedInput,
+        consumer: DvsInputConsumer,
+        prefs: &DvsPrefs,
+    ) -> Result<Self, String> {
+        let rate = f64::from(input.sample_rate);
+        let vinyl = f64::from(prefs.vinyl_length_seconds);
+        let decoder = TimecodeDecoder::new(rate, vinyl).map_err(|e| e.to_string())?;
+        let driver = DeckDriver::new(prefs.deck, prefs.mode(), vinyl)
+            .ok_or_else(|| format!("invalid vinyl length: {vinyl} s"))?;
+        let window_samples = (rate * CALIBRATION_SECONDS) as usize * 2;
+        Ok(Self {
+            requested: prefs.input_device.clone(),
+            input,
+            consumer,
+            decoder,
+            driver,
+            vinyl_seconds: prefs.vinyl_length_seconds,
+            reading: DvsReading {
+                remaining_seconds: vinyl,
+                ..DvsReading::default()
+            },
+            issues: Vec::new(),
+            window: Vec::with_capacity(window_samples),
+            window_samples,
+            chunk: vec![0.0; DRAIN_SAMPLES],
+            silent_for: 0.0,
+            since_update: 0.0,
+        })
+    }
+
+    /// Follows live setting changes that do not need another stream.
+    fn follow(&mut self, prefs: &DvsPrefs) {
+        let vinyl = f64::from(prefs.vinyl_length_seconds);
+        if prefs.vinyl_length_seconds != self.vinyl_seconds {
+            let rate = f64::from(self.input.sample_rate);
+            if let (Ok(decoder), Some(driver)) = (
+                TimecodeDecoder::new(rate, vinyl),
+                DeckDriver::new(prefs.deck, prefs.mode(), vinyl),
+            ) {
+                self.decoder = decoder;
+                self.driver = driver;
+                self.vinyl_seconds = prefs.vinyl_length_seconds;
+            }
+        }
+        if prefs.deck != self.driver.index {
+            if let Some(driver) = DeckDriver::new(prefs.deck, prefs.mode(), vinyl) {
+                self.driver = driver;
+            }
+        }
+        self.driver.set_mode(prefs.mode());
+    }
+
+    fn decode(&mut self, dt: f64) {
+        let mut heard = false;
+        loop {
+            let n = self.consumer.drain_into(&mut self.chunk);
+            if n == 0 {
+                break;
+            }
+            heard = true;
+            self.reading = self.decoder.process(&self.chunk[..n]);
+            self.calibrate(n);
+        }
+        if heard {
+            self.silent_for = 0.0;
+            return;
+        }
+        self.silent_for += dt;
+        if self.silent_for > SILENCE_SECONDS {
+            self.lose_signal();
+        }
+    }
+
+    /// The device stopped delivering audio: nothing is known about the record any more.
+    fn lose_signal(&mut self) {
+        self.reading = DvsReading {
+            position_seconds: self.reading.position_seconds,
+            remaining_seconds: self.reading.remaining_seconds,
+            state: SignalState::NoSignal,
+            ..DvsReading::default()
+        };
+        self.window.clear();
+        if self.driver.controller.mode() != DvsMode::Thru {
+            self.issues = vec![
+                CalibrationIssue::NoSignal(Channel::Left),
+                CalibrationIssue::NoSignal(Channel::Right),
+            ];
+        }
+    }
+
+    fn calibrate(&mut self, samples: usize) {
+        // An ordinary record on thru is not timecode; a slow or fast one misreads the channels.
+        let off_speed =
+            self.reading.locked && !CALIBRATION_SPEEDS.contains(&self.reading.speed.abs());
+        if self.driver.controller.mode() == DvsMode::Thru {
+            self.issues.clear();
+            self.window.clear();
+            return;
+        }
+        if off_speed || self.reading.state == SignalState::Stopped {
+            self.window.clear();
+            return;
+        }
+        let room = self.window_samples - self.window.len();
+        self.window
+            .extend_from_slice(&self.chunk[..samples.min(room)]);
+        if self.window.len() < self.window_samples {
+            return;
+        }
+        let rate = f64::from(self.input.sample_rate);
+        if let Ok(report) = CalibrationReport::analyse(&self.window, rate) {
+            self.issues = report.issues();
+        }
+        self.window.clear();
+    }
+
+    fn run(&mut self, engine: &DjEngine, dt: f64, ops: &mut Vec<(ParamId, f64)>) {
+        self.decode(dt);
+        self.since_update += dt;
+        if self.since_update + 1e-6 < CONTROL_INTERVAL {
+            return;
+        }
+        let vinyl = f64::from(self.vinyl_seconds);
+        self.driver
+            .drive(engine, &self.reading, self.since_update, vinyl, ops);
+        self.since_update = 0.0;
+    }
+}
+
+/// Worker-owned state.
+struct Runtime {
+    opener: Option<InputOpener>,
+    thru_tap: Option<DvsThruTap>,
+    tap_home: SyncSender<DvsThruTap>,
+    tap_returned: Receiver<DvsThruTap>,
+    session: Option<Session>,
+    /// The device name of the last failed or lost open; another name retries at once.
+    failed_device: Option<String>,
+    retry_in: f64,
+    error: String,
+}
+
+impl Runtime {
+    fn close(&mut self) {
+        self.session = None;
+        while let Ok(tap) = self.tap_returned.try_recv() {
+            self.thru_tap = Some(tap);
+        }
+    }
+
+    fn fail(&mut self, device: &str, error: String) {
+        if error != self.error {
+            tracing::warn!(%error, "dvs input");
+        }
+        self.error = error;
+        self.failed_device = Some(device.to_owned());
+        self.retry_in = RETRY_SECONDS;
+    }
+
+    /// Opens, closes or replaces the stream to match `prefs`.
+    fn reconcile(&mut self, prefs: &DvsPrefs, output_rate: u32, dt: f64) {
+        if !prefs.enabled {
+            self.close();
+            self.error.clear();
+            self.failed_device = None;
+            return;
+        }
+        if self.session.as_ref().is_some_and(|s| (s.input.lost)()) {
+            self.close();
+            self.fail(&prefs.input_device, "the input device was lost".to_owned());
+        }
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.requested != prefs.input_device)
+        {
+            self.close();
+        }
+        if self.session.is_some() {
+            return;
+        }
+        let same_failure = self.failed_device.as_deref() == Some(prefs.input_device.as_str());
+        if same_failure && self.retry_in > 0.0 {
+            self.retry_in -= dt;
+            return;
+        }
+        match self.open(prefs, output_rate) {
+            Ok(session) => {
+                self.session = Some(session);
+                self.failed_device = None;
+                self.error.clear();
+            }
+            Err(error) => {
+                self.close();
+                self.fail(&prefs.input_device, error);
+            }
+        }
+    }
+
+    fn open(&mut self, prefs: &DvsPrefs, output_rate: u32) -> Result<Session, String> {
+        self.close();
+        let opener = self
+            .opener
+            .as_ref()
+            .ok_or("audio input is not started yet")?;
+        let (mut decode_tap, consumer) = DvsInput::create();
+        let mut thru = LentTap {
+            tap: self.thru_tap.take(),
+            home: self.tap_home.clone(),
+        };
+        let handler: InputHandler = Box::new(move |frames| {
+            decode_tap.push(frames);
+            thru.push(frames);
+        });
+        let device = Some(prefs.input_device.as_str()).filter(|d| !d.is_empty());
+        // Matching the output saves thru a resample, but only at a rate the decoder reads.
+        let readable = MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE;
+        let rate = Some(output_rate).filter(|r| readable.contains(&f64::from(*r)));
+        let input = opener(device, rate, handler)?;
+        Session::new(input, consumer, prefs)
+    }
+}
+
+/// The `dvs.*` target, the live settings and the worker's state.
+pub struct DvsService {
+    engine: Arc<DjEngine>,
+    link: Arc<DvsLink>,
+    /// Weak: the router holds this service as a target.
+    router: Weak<ParameterRouter>,
+    settings: Mutex<Settings>,
+    runtime: Mutex<Runtime>,
+    status: Mutex<DvsStatus>,
+    worker: AtomicBool,
+}
+
+impl DvsService {
+    pub fn new(
+        engine: Arc<DjEngine>,
+        router: &Arc<ParameterRouter>,
+        prefs: &DvsPrefs,
+    ) -> Arc<Self> {
+        let (tap_home, tap_returned) = sync_channel(1);
+        let runtime = Runtime {
+            opener: None,
+            thru_tap: engine.take_dvs_thru_tap(),
+            tap_home,
+            tap_returned,
+            session: None,
+            failed_device: None,
+            retry_in: 0.0,
+            error: String::new(),
+        };
+        let status = DvsStatus {
+            mode: prefs.mode(),
+            deck: prefs.deck,
+            ..DvsStatus::default()
+        };
+        Arc::new(Self {
+            link: engine.dvs_link(),
+            engine,
+            router: Arc::downgrade(router),
+            settings: Mutex::new(Settings {
+                stored: prefs.clone(),
+                live: prefs.clone(),
+            }),
+            runtime: Mutex::new(runtime),
+            status: Mutex::new(status),
+            worker: AtomicBool::new(false),
+        })
+    }
+
+    /// Chooses where input comes from. Nothing opens before this.
+    pub fn attach_input(&self, opener: InputOpener) {
+        let mut runtime = self.runtime.lock_unpoisoned();
+        runtime.close();
+        runtime.failed_device = None;
+        runtime.opener = Some(opener);
+    }
+
+    /// Starts the worker thread; a second call does nothing. It ends when the service is dropped.
+    pub fn start(self: &Arc<Self>) {
+        if self.worker.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let service = Arc::downgrade(self);
+        let spawned = std::thread::Builder::new()
+            .name("om-dvs".into())
+            .spawn(move || run_worker(&service));
+        if let Err(error) = spawned {
+            self.worker.store(false, Ordering::Release);
+            tracing::warn!(%error, "dvs worker");
+        }
+    }
+
+    /// New settings from the page. Only the fields that changed override the live ones.
+    pub fn set_prefs(&self, prefs: &DvsPrefs) {
+        let mut s = self.settings.lock_unpoisoned();
+        let Settings { stored, live } = &mut *s;
+        if prefs.enabled != stored.enabled {
+            live.enabled = prefs.enabled;
+        }
+        if prefs.mode != stored.mode {
+            live.mode.clone_from(&prefs.mode);
+        }
+        if prefs.deck != stored.deck {
+            live.deck = prefs.deck;
+        }
+        if prefs.input_device != stored.input_device {
+            live.input_device.clone_from(&prefs.input_device);
+        }
+        if prefs.vinyl_length_seconds != stored.vinyl_length_seconds {
+            live.vinyl_length_seconds = prefs.vinyl_length_seconds;
+        }
+        stored.clone_from(prefs);
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        self.settings.lock_unpoisoned().live.enabled = enabled;
+    }
+
+    pub fn set_mode(&self, mode: DvsMode) {
+        mode.as_str()
+            .clone_into(&mut self.settings.lock_unpoisoned().live.mode);
+    }
+
+    /// The settings in force, `dvs.*` changes included.
+    pub fn live_prefs(&self) -> DvsPrefs {
+        self.settings.lock_unpoisoned().live.clone()
+    }
+
+    pub fn status(&self) -> DvsStatus {
+        self.status.lock_unpoisoned().clone()
+    }
+
+    /// One worker pass, `dt` seconds after the previous one. Returns whether DVS is enabled.
+    pub fn step(&self, dt: f64) -> bool {
+        let prefs = self.live_prefs();
+        let mut ops = Vec::new();
+        {
+            let mut runtime = self.runtime.lock_unpoisoned();
+            runtime.reconcile(&prefs, self.link.output_rate(), dt);
+            let thru = prefs.mode() == DvsMode::Thru && runtime.session.is_some();
+            if let Some(session) = &mut runtime.session {
+                self.link.set_input_rate(session.input.sample_rate);
+                session.follow(&prefs);
+                session.run(&self.engine, dt, &mut ops);
+            }
+            self.link.set_thru(thru);
+            self.publish(&prefs, &runtime);
+        }
+        // Sent without the lock: a deck id may reach code that asks for our status.
+        if let Some(router) = self.router.upgrade() {
+            for (id, value) in ops {
+                router.dispatch(&id, value);
+            }
+        }
+        prefs.enabled
+    }
+
+    fn publish(&self, prefs: &DvsPrefs, runtime: &Runtime) {
+        let mut status = DvsStatus {
+            enabled: prefs.enabled,
+            mode: prefs.mode(),
+            deck: prefs.deck,
+            error: runtime.error.clone(),
+            ..DvsStatus::default()
+        };
+        if let Some(session) = &runtime.session {
+            let reading = &session.reading;
+            status.state = reading.state;
+            status.locked = reading.locked;
+            status.speed = reading.speed;
+            status.position_s = reading.position_seconds;
+            status.remaining_s = reading.remaining_seconds;
+            status.input.clone_from(&session.input.name);
+            status.issues.clone_from(&session.issues);
+        }
+        self.link.publish(DvsSnapshot {
+            enabled: status.enabled,
+            locked: status.locked,
+            position_s: status.position_s,
+            speed: status.speed,
+            remaining_s: status.remaining_s,
+        });
+        *self.status.lock_unpoisoned() = status;
+    }
+}
+
+fn run_worker(service: &Weak<DvsService>) {
+    let mut last = Instant::now();
+    let mut pause = Duration::from_millis(3);
+    loop {
+        std::thread::sleep(pause);
+        let Some(service) = service.upgrade() else {
+            return;
+        };
+        let now = Instant::now();
+        let enabled = service.step(now.duration_since(last).as_secs_f64());
+        last = now;
+        pause = Duration::from_millis(if enabled { 3 } else { 50 });
+    }
+}
+
+impl ParamTarget for DvsService {
+    fn set_param(&self, id: &ParamId, value: f64) -> bool {
+        let ParamId::Dvs(p) = id else {
+            return false;
+        };
+        if value.is_finite() {
+            match p {
+                DvsParam::Enable => self.set_enabled(value >= 0.5),
+                DvsParam::Mode => {
+                    if let Some(mode) = DvsMode::from_value(value.clamp(0.0, 3.0)) {
+                        self.set_mode(mode);
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+/// Lets the DVS page push edits into the service.
+pub struct AppDvsHost(pub Arc<DvsService>);
+
+impl DvsHost for AppDvsHost {
+    fn apply(&mut self, prefs: &DvsPrefs) {
+        self.0.set_prefs(prefs);
+    }
+}
+
+#[cfg(test)]
+mod tests;

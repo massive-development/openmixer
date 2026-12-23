@@ -34,6 +34,7 @@ use om_ui_tauri::{
 use openmixer::audio_settings::SharedOutput;
 use openmixer::automix_settings::apply_automix_prefs;
 use openmixer::composition::{library_options, prefs_save_target, AppComposition};
+use openmixer::dvs_service;
 use openmixer::flags::DemoScene;
 use openmixer::startup::{
     demo_user_track, ingest_demo_tracks, load_demo_deck_b, open_output, scope_demo_writes,
@@ -305,6 +306,15 @@ fn run_window(
     let Some((output, banner)) = start_audio(&mut composition, &device) else {
         return ExitCode::FAILURE;
     };
+    // After the audio start, so the input can match the output rate. Mock and demo runs stay off
+    // the sound card.
+    composition.dvs.attach_input(if device.mock {
+        dvs_service::no_input("audio input is off on the mock device")
+    } else {
+        dvs_service::system_input()
+    });
+    composition.dvs.start();
+    composition.video.start();
     let record_service = Arc::clone(&composition.record);
     let recording = demo.as_ref().is_some_and(|d| d.record);
     if recording {
@@ -481,6 +491,7 @@ fn header_host(
         Arc::clone(router),
         Arc::clone(&composition.automix),
         Arc::clone(&composition.record),
+        Arc::clone(&composition.broadcast),
         output.clone(),
     )
 }
@@ -746,7 +757,11 @@ mod tests {
             settings_of(&args(&["--settings=recording"])),
             Ok(Some("recording".to_owned()))
         );
-        assert!(settings_of(&args(&["--settings=video"])).is_err());
+        assert_eq!(
+            settings_of(&args(&["--settings=video"])),
+            Ok(Some("video".to_owned()))
+        );
+        assert!(settings_of(&args(&["--settings=lighting"])).is_err());
     }
 
     #[test]

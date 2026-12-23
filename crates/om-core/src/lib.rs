@@ -22,9 +22,10 @@ pub use param_id::{Namespace, ParamError, ParamId};
 pub use parameter::{ParamTarget, ParameterTarget};
 pub use router::{AutomixSink, InputObserver, ParameterRouter};
 pub use snapshot::{
-    AutomixSnapshot, AutomixState, AutomixStyle, ChannelSnapshot, DeckSnapshot, EngineSnapshot,
-    FxSnapshot, FxUnitSnapshot, LiveStemState, MixerSnapshot, PadMode, PadSnapshot, RecordSnapshot,
-    SamplerSnapshot, StemSnapshot, SyncState, XfaderAssign,
+    AutomixSnapshot, AutomixState, AutomixStyle, BroadcastSnapshot, ChannelSnapshot, DeckSnapshot,
+    DvsSnapshot, EngineSnapshot, FxSnapshot, FxUnitSnapshot, LiveStemState, MixerSnapshot, PadMode,
+    PadSnapshot, RecordSnapshot, SamplerSnapshot, StemSnapshot, SyncState, VideoSnapshot,
+    XfaderAssign,
 };
 pub use state::{StateKey, StateReader};
 pub use state_id::StateId;

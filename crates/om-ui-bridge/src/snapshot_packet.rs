@@ -138,6 +138,9 @@ mod tests {
             sampler: Default::default(),
             automix: Default::default(),
             record: Default::default(),
+            broadcast: Default::default(),
+            dvs: Default::default(),
+            video: Default::default(),
         }
     }
 

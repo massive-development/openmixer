@@ -148,7 +148,7 @@ Automix is described under [Automix](#automix). The Record button writes a strea
 
 ## Settings
 
-Open **Settings** in the top bar. The overlay has ten pages in this order: Audio, Appearance, Library, Sync, Automix, Recording, MIDI, Mapping, Plugins, Stems. Close with Escape, the Close button or a click on the scrim. Changes are saved to the preferences file and pushed to the running app where the subsystem allows it. On launch, `--settings[=TAB]` opens the overlay at the named page (for example `--settings=midi`); the Settings button also works.
+Open **Settings** in the top bar. The overlay has these pages, in this order: Audio, Appearance, Library, Sync, Automix, Recording, Broadcast, Turntables, Video, MIDI, Mapping, Plugins, Stems. Close with Escape, the Close button or a click on the scrim. Changes are saved to the preferences file and pushed to the running app where the subsystem allows it. On launch, `--settings[=TAB]` opens the overlay at the named page (for example `--settings=midi`; the Turntables page is `dvs`); the Settings button also works.
 
 ### Audio
 
@@ -187,6 +187,10 @@ Off by default; nothing is mixed automatically until you turn it on.
 
 - **Folder** (typed or Browse; empty means the default `<music folder or home>/OpenMixer Recordings`), **Format** (16-bit, 24-bit default, 32-bit float), **Stop a recording that runs the disk below 200 MB** (on by default).
 - Changes apply to the next recording, not one in progress. Recordings are WAV files, split into `-partN.wav` parts before the 4 GiB WAV limit; stopping sends a desktop notification with the path/parts or error.
+
+### Video
+
+Turn on **Mix video clips with decks A and B**, then give each deck a clip: a PNG picture, a folder of PNG frames or a video file (video files need `ffmpeg` installed, or `OPENMIXER_FFMPEG` set to it). The picture follows the deck's position and the crossfader fades from A's clip to B's. It shows only in the preview on this page: there is no output window yet, and video has no sound. See [video](features/video.md).
 
 ### MIDI
 

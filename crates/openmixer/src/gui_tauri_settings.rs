@@ -3,30 +3,41 @@
 //! `apply_changes` does.
 
 use crate::gui_tauri_devices::Devices;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
+use om_dvs::{CalibrationIssue, Channel, SignalState};
 use om_engine::{SyncMode, SyncSettings};
 use om_ui::preferences::RECORD_FORMATS;
 use om_ui::preferences::{
-    valid_live_tier, valid_stem_device, AutomixPrefs, LibraryPrefs, Preferences,
-    MAX_BPM_GAP_PERCENT,
+    valid_live_tier, valid_stem_device, AutomixPrefs, LibraryPrefs, Preferences, DVS_DECKS,
+    MAX_BPM_GAP_PERCENT, MAX_DVS_VINYL_SECONDS, MAX_VIDEO_FPS, MAX_VIDEO_HEIGHT,
+    MAX_VIDEO_OFFSET_SECONDS, MAX_VIDEO_WIDTH, MIN_DVS_VINYL_SECONDS, MIN_VIDEO_FPS,
+    MIN_VIDEO_HEIGHT, MIN_VIDEO_WIDTH,
 };
 use om_ui::settings::{
     length_label, stats_text, sync_mode_label, sync_mode_note, AppearanceSettingsPage,
-    AudioSettingsModel, AudioSettingsPage, AutomixSettingsPage, KeepEvent, LibrarySettingsPage,
-    QueueChoice, RecordSettingsPage, SettingsResult, StemsSettingsPage, LENGTH_CHOICES,
+    AudioSettingsModel, AudioSettingsPage, AutomixSettingsPage, BroadcastSettingsPage,
+    DvsSettingsPage, KeepEvent, LibrarySettingsPage, QueueChoice, RecordSettingsPage,
+    SettingsResult, StemsSettingsPage, VideoSettingsPage, BITRATE_CHOICES, LENGTH_CHOICES,
     RECORD_FORMAT_LABELS, STYLE_LABELS, SYNC_MODE_ORDER,
 };
 use om_ui::theme::DensityChoice;
 use om_ui_tauri::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
-    AutomixPage, DevicesHost, FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange,
-    LibraryPrefsPage, QueueSource, RecordChange, RecordPage, SettingsHost, StemsPrefsChange,
-    StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice,
+    AutomixPage, BroadcastChange, BroadcastPage, DevicesHost, DvsChange, DvsIssue, DvsPage,
+    DvsStatus, FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage,
+    QueueSource, RecordChange, RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage,
+    SyncChange, SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckStatus, VideoFrameDto,
+    VideoPage, VideoStatus,
 };
 use openmixer::app_targets::AudioDeviceControl;
 use openmixer::audio_settings::SharedOutput;
 use openmixer::automix_settings::AppAutomixSettings;
+use openmixer::broadcast_service::AppBroadcastHost;
 use openmixer::composition::AppComposition;
+use openmixer::dvs_service::{self, AppDvsHost};
 use openmixer::record_service::{default_folder, AppRecordHost};
+use openmixer::video_service::{self, AppVideoHost};
 use std::cell::{RefCell, RefMut};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -340,6 +351,133 @@ impl SettingsHost for TauriSettings {
         Ok(record_page(&composition.prefs.record))
     }
 
+    fn broadcast(&self) -> BroadcastPage {
+        broadcast_page(&self.composition().prefs.broadcast)
+    }
+
+    fn change_broadcast(&self, change: BroadcastChange) -> Result<BroadcastPage, String> {
+        let mut composition = self.composition();
+        let mut host = AppBroadcastHost(composition.broadcast.clone());
+        let changed = {
+            let mut page = BroadcastSettingsPage::new(&mut composition.prefs, &mut host);
+            match change {
+                BroadcastChange::Server(v) => page.set_server(&v),
+                BroadcastChange::Mount(v) => page.set_mount(&v),
+                BroadcastChange::Username(v) => page.set_username(&v),
+                BroadcastChange::Password(v) => page.set_password(&v),
+                BroadcastChange::Name(v) => page.set_name(&v),
+                BroadcastChange::Description(v) => page.set_description(&v),
+                BroadcastChange::Genre(v) => page.set_genre(&v),
+                BroadcastChange::BitrateKbps(kbps) => page.set_bitrate_kbps(kbps),
+            }
+            .map_err(|e| e.to_string())?
+        };
+        if changed {
+            self.store.save_and_apply(&mut composition);
+        }
+        Ok(broadcast_page(&composition.prefs.broadcast))
+    }
+
+    fn dvs(&self) -> DvsPage {
+        let composition = self.composition();
+        dvs_page(&composition.dvs.live_prefs(), self.decks)
+    }
+
+    fn change_dvs(&self, change: DvsChange) -> Result<DvsPage, String> {
+        let mut composition = self.composition();
+        let service = composition.dvs.clone();
+        let mut host = AppDvsHost(service.clone());
+        let changed = {
+            let mut page = DvsSettingsPage::new(&mut composition.prefs, &mut host);
+            match &change {
+                DvsChange::Enabled(v) => page.set_enabled(*v),
+                DvsChange::Mode(v) => page.set_mode(v),
+                DvsChange::Deck(v) => page.set_deck(*v),
+                DvsChange::InputDevice(v) => page.set_input_device(v),
+                DvsChange::VinylLengthSeconds(v) => page.set_vinyl_length_seconds(*v),
+            }
+            .map_err(|e| e.to_string())?
+        };
+        // The toggle and the mode show what is in force, which a controller may have switched
+        // away from the stored value, so they apply even when nothing stored changed.
+        match change {
+            DvsChange::Enabled(v) => service.set_enabled(v),
+            DvsChange::Mode(_) => service.set_mode(composition.prefs.dvs.mode()),
+            _ => {}
+        }
+        if changed {
+            self.store.save_and_apply(&mut composition);
+        }
+        Ok(dvs_page(&service.live_prefs(), self.decks))
+    }
+
+    fn dvs_status(&self) -> DvsStatus {
+        dvs_status_dto(&self.composition().dvs.status())
+    }
+
+    fn dvs_devices(&self) -> Vec<String> {
+        if self.mock {
+            return Vec::new();
+        }
+        om_audio::input_device_names().unwrap_or_else(|error| {
+            tracing::warn!(%error, "listing audio inputs");
+            Vec::new()
+        })
+    }
+
+    fn video(&self) -> VideoPage {
+        video_page(&self.composition().video.live_prefs())
+    }
+
+    fn change_video(&self, change: VideoChange) -> Result<VideoPage, String> {
+        let mut composition = self.composition();
+        let service = composition.video.clone();
+        if change == VideoChange::Reload {
+            service.reload();
+            return Ok(video_page(&service.live_prefs()));
+        }
+        let mut host = AppVideoHost(service.clone());
+        let changed = {
+            let mut page = VideoSettingsPage::new(&mut composition.prefs, &mut host);
+            match &change {
+                VideoChange::Enabled(v) => page.set_enabled(*v),
+                VideoChange::DeckAPath(v) => page.set_deck_a_path(v),
+                VideoChange::DeckBPath(v) => page.set_deck_b_path(v),
+                VideoChange::DeckAOffsetSeconds(v) => page.set_deck_a_offset_seconds(*v),
+                VideoChange::DeckBOffsetSeconds(v) => page.set_deck_b_offset_seconds(*v),
+                VideoChange::LoopClips(v) => page.set_loop_clips(*v),
+                VideoChange::Width(v) => page.set_width(*v),
+                VideoChange::Height(v) => page.set_height(*v),
+                VideoChange::Fps(v) => page.set_fps(*v),
+                VideoChange::Reload => Ok(false),
+            }
+            .map_err(|e| e.to_string())?
+        };
+        // The toggle shows what is in force, which a controller may have switched away from the
+        // stored value, so it applies even when nothing stored changed.
+        if let VideoChange::Enabled(v) = change {
+            service.set_enabled(v);
+        }
+        if changed {
+            self.store.save_and_apply(&mut composition);
+        }
+        Ok(video_page(&service.live_prefs()))
+    }
+
+    fn video_status(&self) -> VideoStatus {
+        video_status_dto(&self.composition().video.status())
+    }
+
+    fn video_frame(&self) -> Option<VideoFrameDto> {
+        let service = self.composition().video.clone();
+        service.frame_png().map(|view| VideoFrameDto {
+            width: view.width,
+            height: view.height,
+            frame: view.frame,
+            png_base64: STANDARD.encode(view.png),
+        })
+    }
+
     fn library_prefs(&self) -> LibraryPrefsPage {
         library_page(&self.composition().prefs.library)
     }
@@ -484,6 +622,119 @@ fn sync_page(s: &SyncSettings) -> SyncPage {
     }
 }
 
+fn dvs_page(d: &om_ui::preferences::DvsPrefs, decks: usize) -> DvsPage {
+    DvsPage {
+        enabled: d.enabled,
+        mode: d.mode().as_str().to_owned(),
+        deck: d.deck,
+        decks: decks.min(usize::from(DVS_DECKS)) as u8,
+        input_device: d.input_device.clone(),
+        vinyl_length_seconds: d.vinyl_length_seconds,
+        vinyl_min_seconds: MIN_DVS_VINYL_SECONDS,
+        vinyl_max_seconds: MAX_DVS_VINYL_SECONDS,
+    }
+}
+
+fn video_page(v: &om_ui::preferences::VideoPrefs) -> VideoPage {
+    VideoPage {
+        enabled: v.enabled,
+        deck_a_path: v.deck_a_path.clone(),
+        deck_b_path: v.deck_b_path.clone(),
+        deck_a_offset_seconds: v.deck_a_offset_seconds,
+        deck_b_offset_seconds: v.deck_b_offset_seconds,
+        loop_clips: v.loop_clips,
+        width: v.width,
+        height: v.height,
+        fps: v.fps,
+        max_offset_seconds: MAX_VIDEO_OFFSET_SECONDS,
+        min_width: MIN_VIDEO_WIDTH,
+        max_width: MAX_VIDEO_WIDTH,
+        min_height: MIN_VIDEO_HEIGHT,
+        max_height: MAX_VIDEO_HEIGHT,
+        min_fps: MIN_VIDEO_FPS,
+        max_fps: MAX_VIDEO_FPS,
+    }
+}
+
+fn video_status_dto(s: &video_service::VideoStatus) -> VideoStatus {
+    let deck = |d: &video_service::VideoDeckStatus| VideoDeckStatus {
+        path: d.path.clone(),
+        ready: d.ready,
+        state: d.state.name().to_owned(),
+        error: d.error.clone(),
+    };
+    VideoStatus {
+        enabled: s.enabled,
+        running: s.running,
+        frames_rendered: s.frames_rendered,
+        width: s.width,
+        height: s.height,
+        fps: s.fps,
+        deck_a: deck(&s.deck_a),
+        deck_b: deck(&s.deck_b),
+        hint: s.hint.clone(),
+    }
+}
+
+fn dvs_status_dto(s: &dvs_service::DvsStatus) -> DvsStatus {
+    let state = match s.state {
+        SignalState::NoSignal => "noSignal",
+        SignalState::Stopped => "stopped",
+        SignalState::Unreadable => "unreadable",
+        SignalState::Acquiring => "acquiring",
+        SignalState::Locked => "locked",
+    };
+    DvsStatus {
+        enabled: s.enabled,
+        mode: s.mode.as_str().to_owned(),
+        deck: s.deck,
+        state: state.to_owned(),
+        locked: s.locked,
+        speed: s.speed,
+        position_seconds: s.position_s,
+        remaining_seconds: s.remaining_s,
+        input_device: s.input.clone(),
+        error: s.error.clone(),
+        issues: s.issues.iter().map(|&i| dvs_issue(i)).collect(),
+    }
+}
+
+fn dvs_issue(issue: CalibrationIssue) -> DvsIssue {
+    let code = match issue {
+        CalibrationIssue::NoSignal(Channel::Left) => "noSignalLeft",
+        CalibrationIssue::NoSignal(Channel::Right) => "noSignalRight",
+        CalibrationIssue::LowSignal(Channel::Left) => "lowSignalLeft",
+        CalibrationIssue::LowSignal(Channel::Right) => "lowSignalRight",
+        CalibrationIssue::Clipping => "clipping",
+        CalibrationIssue::InsufficientHeadroom => "headroom",
+        CalibrationIssue::MonoSignal => "mono",
+        CalibrationIssue::LeftRightSwapped => "swapped",
+        CalibrationIssue::LowFrequencyInterference => "lowFrequency",
+        CalibrationIssue::ExcessiveNoise => "noise",
+        CalibrationIssue::InvalidSignal => "invalid",
+    };
+    DvsIssue {
+        code: code.to_owned(),
+        hint: issue.hint().to_owned(),
+    }
+}
+
+/// The Broadcast page's data for the stored settings; the password itself is not sent.
+fn broadcast_page(b: &om_ui::preferences::BroadcastPrefs) -> BroadcastPage {
+    BroadcastPage {
+        server: b.server.clone(),
+        mount: b.mount.clone(),
+        username: b.username.clone(),
+        has_password: !b.password.is_empty(),
+        name: b.name.clone(),
+        description: b.description.clone(),
+        genre: b.genre.clone(),
+        bitrate_kbps: b.bitrate_kbps,
+        bitrates: BITRATE_CHOICES.to_vec(),
+        problem: b.problem().unwrap_or_default(),
+    }
+}
+
 /// The Recording page's data for the stored settings.
 fn record_page(r: &om_ui::preferences::RecordPrefs) -> RecordPage {
     RecordPage {
@@ -562,6 +813,19 @@ mod tests {
         assert!(edit_sync(&mut s, &SyncChange::Mode("warp".into())).is_err());
         assert!(edit_sync(&mut s, &keep("reverse")).is_err());
         assert_eq!(s, before);
+    }
+
+    #[test]
+    fn the_broadcast_page_never_carries_the_password_and_says_why_it_cannot_start() {
+        let mut b = om_ui::preferences::BroadcastPrefs {
+            password: "hunter2".to_owned(),
+            ..Default::default()
+        };
+        let page = broadcast_page(&b);
+        assert!(page.has_password && !page.problem.is_empty());
+        assert!(!format!("{page:?}").contains("hunter2"));
+        b.server = "http://localhost:8000".to_owned();
+        assert_eq!(broadcast_page(&b).problem, "");
     }
 
     #[test]

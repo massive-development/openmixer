@@ -15,7 +15,9 @@ use crate::instruments::{Instruments, SamplerDto, StemAction, StemsDto};
 use crate::library::LibraryQueue;
 use crate::settings::{
     with_host, AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage,
-    AutomixChange, AutomixPage, RecordChange, RecordPage, SyncChange, SyncPage,
+    AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, DvsChange, DvsPage, DvsStatus,
+    RecordChange, RecordPage, SyncChange, SyncPage, VideoChange, VideoFrameDto, VideoPage,
+    VideoStatus,
 };
 use crate::stream::{PacketSink, StreamConfig};
 use crate::stream_slot::StreamSlot;
@@ -470,6 +472,66 @@ pub fn record_settings() -> Result<RecordPage, String> {
 #[tauri::command]
 pub fn record_change(change: RecordChange) -> Result<RecordPage, String> {
     with_host(|host| host.change_record(change))?
+}
+
+/// The Broadcast settings page as it stands.
+#[tauri::command]
+pub fn broadcast_settings() -> Result<BroadcastPage, String> {
+    with_host(|host| host.broadcast())
+}
+
+/// One edit of the Broadcast page: stored, pushed to the broadcaster and saved.
+#[tauri::command]
+pub fn broadcast_change(change: BroadcastChange) -> Result<BroadcastPage, String> {
+    with_host(|host| host.change_broadcast(change))?
+}
+
+/// The DVS settings page as it stands.
+#[tauri::command]
+pub fn dvs_settings() -> Result<DvsPage, String> {
+    with_host(|host| host.dvs())
+}
+
+/// One edit of the DVS page: stored, applied to the running DVS and saved.
+#[tauri::command]
+pub fn dvs_change(change: DvsChange) -> Result<DvsPage, String> {
+    with_host(|host| host.change_dvs(change))?
+}
+
+/// The live DVS status, for the page's polling.
+#[tauri::command]
+pub fn dvs_status() -> Result<DvsStatus, String> {
+    with_host(|host| host.dvs_status())
+}
+
+/// The input devices DVS can listen to.
+#[tauri::command]
+pub fn dvs_devices() -> Result<Vec<String>, String> {
+    with_host(|host| host.dvs_devices())
+}
+
+/// The Video settings page as it stands.
+#[tauri::command]
+pub fn video_settings() -> Result<VideoPage, String> {
+    with_host(|host| host.video())
+}
+
+/// One edit of the Video page: stored, applied to the running video and saved.
+#[tauri::command]
+pub fn video_change(change: VideoChange) -> Result<VideoPage, String> {
+    with_host(|host| host.change_video(change))?
+}
+
+/// The live video status, for the page's polling.
+#[tauri::command]
+pub fn video_status() -> Result<VideoStatus, String> {
+    with_host(|host| host.video_status())
+}
+
+/// The latest mixed frame for the preview, if there is one.
+#[tauri::command]
+pub fn video_frame() -> Result<Option<VideoFrameDto>, String> {
+    with_host(|host| host.video_frame())
 }
 
 /// The Sync settings page as it stands.

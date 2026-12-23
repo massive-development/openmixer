@@ -11,6 +11,7 @@
 use crate::callback::AudioCallback;
 use crate::deck::{Deck, DeckAudio, StemWindow, DEFAULT_RING_FRAMES, NUM_CUES};
 use crate::deck_control::{DeckBank, DeckControl};
+use crate::dvs::{DvsLink, DvsThruAudio, DvsThruTap};
 use crate::fx_routing::FxRouting;
 use crate::grid::{BeatGrid, PhraseGrid};
 use crate::loudness::{Loudness, LoudnessControl, LoudnessTap};
@@ -19,14 +20,17 @@ use crate::recorder::{Recorder, RecorderControl, RecorderTap};
 use crate::sampler::{Sample, SampleRegistry, SamplerAudio, SamplerControl, SamplerError};
 use crate::stem_control::{snapshot_stems, EngineCommands, StemBank, StemSetRegistry};
 use crate::sync::{Sync, SyncDeckState};
+use crate::video::VideoLink;
+use om_broadcast::{BroadcastControl, BroadcastState, BroadcastTap, Broadcaster};
 use om_core::param_id::Namespace;
+use om_core::sync::LockExt;
 use om_core::{
-    AutomixSnapshot, ChannelSnapshot, CommandSink, DeckSnapshot, EngineSnapshot, MixerSnapshot,
-    ParameterRouter, SampleId, StemSetRef, StemSnapshot, XfaderAssign,
+    AutomixSnapshot, BroadcastSnapshot, ChannelSnapshot, CommandSink, DeckSnapshot, EngineSnapshot,
+    MixerSnapshot, ParameterRouter, SampleId, StemSetRef, StemSnapshot, XfaderAssign,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 // The id grammar (om-core) and the engine must agree on every limit. A mismatch fails the build, so
 // the parser never accepts an index the engine cannot hold. The engine has one deck per mixer
@@ -47,6 +51,13 @@ pub struct DjEngine {
     samples: Arc<SampleRegistry>,
     recorder: Arc<RecorderControl>,
     loudness: Arc<LoudnessControl>,
+    broadcast: Arc<BroadcastControl>,
+    /// DVS status and the thru switch.
+    dvs: Arc<DvsLink>,
+    /// The one thru producer, until the DVS service takes it.
+    dvs_tap: Mutex<Option<DvsThruTap>>,
+    /// Video status, written by the app's video service.
+    video: Arc<VideoLink>,
     /// Control-timer ticks so far; stamps [`EngineSnapshot::ticks`].
     ticks: AtomicU64,
     /// Snapshots built so far; stamps [`EngineSnapshot::built`].
@@ -64,6 +75,10 @@ pub struct DjEngineAudio {
     recorder: RecorderTap,
     /// Taps the same final master output for EBU R128 metering (idle until enabled).
     loudness: LoudnessTap,
+    /// Taps the same final master output for the live broadcast (idle until started).
+    broadcast: BroadcastTap,
+    /// Mixes the DVS input into master while thru is on.
+    dvs: DvsThruAudio,
     max_block: usize,
 }
 
@@ -114,6 +129,8 @@ impl DjEngine {
         let fx = Arc::new(FxRouting::with_decks(&mixer_control, &decks));
         let (recorder_tap, recorder) = Recorder::create();
         let (loudness_tap, loudness) = Loudness::create();
+        let (broadcast_tap, broadcast) = Broadcaster::create();
+        let (dvs_tap, dvs_audio, dvs) = crate::dvs::create();
         let engine = Self {
             decks,
             controls,
@@ -125,6 +142,10 @@ impl DjEngine {
             samples: Arc::new(SampleRegistry::default()),
             recorder: Arc::new(recorder),
             loudness: Arc::new(loudness),
+            broadcast: Arc::new(broadcast),
+            dvs,
+            dvs_tap: Mutex::new(Some(dvs_tap)),
+            video: Arc::default(),
             ticks: AtomicU64::new(0),
             builds: AtomicU64::new(0),
         };
@@ -136,6 +157,8 @@ impl DjEngine {
             cue: StereoBuffer::new(),
             recorder: recorder_tap,
             loudness: loudness_tap,
+            broadcast: broadcast_tap,
+            dvs: dvs_audio,
             max_block: 0,
         };
         (engine, audio)
@@ -208,6 +231,31 @@ impl DjEngine {
     /// Shared handle to the recorder, for the app's `record.*` target.
     pub fn recorder_handle(&self) -> Arc<RecorderControl> {
         Arc::clone(&self.recorder)
+    }
+
+    /// DVS status and the thru switch, shared with the DVS service.
+    pub fn dvs_link(&self) -> Arc<DvsLink> {
+        Arc::clone(&self.dvs)
+    }
+
+    /// Video status, shared with the video service.
+    pub fn video_link(&self) -> Arc<VideoLink> {
+        Arc::clone(&self.video)
+    }
+
+    /// The single thru producer; `None` once taken.
+    pub fn take_dvs_thru_tap(&self) -> Option<DvsThruTap> {
+        self.dvs_tap.lock_unpoisoned().take()
+    }
+
+    /// The live broadcaster's control side.
+    pub fn broadcast(&self) -> &BroadcastControl {
+        &self.broadcast
+    }
+
+    /// Shared handle to the broadcaster, for the app's `broadcast.*` target.
+    pub fn broadcast_handle(&self) -> Arc<BroadcastControl> {
+        Arc::clone(&self.broadcast)
     }
 
     /// The sampler's control side.
@@ -398,7 +446,24 @@ impl DjEngine {
             sampler: self.sampler.snapshot(),
             automix: AutomixSnapshot::default(),
             record: self.recorder.snapshot(),
+            broadcast: broadcast_snapshot(&self.broadcast),
+            dvs: self.dvs.status(),
+            video: self.video.status(),
         }
+    }
+}
+
+/// The broadcaster's atomics as readers see them; lock-free.
+fn broadcast_snapshot(control: &BroadcastControl) -> BroadcastSnapshot {
+    let s = control.status();
+    BroadcastSnapshot {
+        live: s.state == BroadcastState::Streaming,
+        connecting: s.state == BroadcastState::Connecting,
+        failed: s.has_error,
+        elapsed_s: s.elapsed_ms as f64 / 1000.0,
+        bytes: s.bytes_sent,
+        dropped_frames: s.dropped_frames,
+        bitrate_kbps: s.bitrate_kbps,
     }
 }
 
@@ -423,9 +488,16 @@ impl DjEngineAudio {
             &mut self.cue.left[..n],
             &mut self.cue.right[..n],
         );
+        self.dvs.mix_into(
+            &mut self.master.left[..n],
+            &mut self.master.right[..n],
+            self.mixer.master_gain(),
+        );
         self.recorder
             .process(&self.master.left[..n], &self.master.right[..n]);
         self.loudness
+            .process(&self.master.left[..n], &self.master.right[..n]);
+        self.broadcast
             .process(&self.master.left[..n], &self.master.right[..n]);
 
         let channels = outputs.len();
@@ -465,6 +537,8 @@ impl AudioCallback for DjEngineAudio {
         self.mixer.prepare(sample_rate, self.max_block);
         self.recorder.prepare(sample_rate);
         self.loudness.prepare(sample_rate);
+        self.broadcast.prepare(sample_rate);
+        self.dvs.prepare(sample_rate);
         for buf in &mut self.deck_buffers {
             buf.resize(self.max_block);
         }
