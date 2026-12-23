@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{write_wav, Tags, TempDir};
+use common::{stored, write_wav, Tags, TempDir};
 use om_analysis::{
     AnalysisContext, AnalysisService, Analyzer, AnalyzerRegistry, AudioClip, BeatGridModel,
     BpmResult, ClipSource, KeyResult, MemoryClipSource, MusicalKey,
@@ -281,6 +281,30 @@ fn prep_queue_dao_enqueues_only_unanalysed_tracks_that_were_never_queued() {
         0,
         "a second pass adds nothing"
     );
+}
+
+#[test]
+fn prep_queue_dao_enqueues_grid_tracks_with_a_bpm_for_waveform_analysis() {
+    let f = Fixture::new(2);
+    let grid = BeatGridModel::constant(126.0, 44_100.0, 0.0, 4);
+    let id = f
+        .lib
+        .tracks()
+        .insert(&TrackRecord {
+            path: "/music/grid.wav".into(),
+            bpm: Some(126.0),
+            colour_argb: 0xff11_2233,
+            beat_grid: Some(grid.clone()),
+            ..TrackRecord::default()
+        })
+        .unwrap();
+    let dao = f.lib.prep_queue();
+    assert_eq!(dao.enqueue_unanalysed().unwrap(), 1);
+    assert_eq!(dao.find(id).unwrap().unwrap().status, PrepStatus::Queued);
+    assert_eq!(dao.enqueue_unanalysed().unwrap(), 0);
+    let row = f.lib.tracks().find_by_id(id).unwrap().unwrap();
+    assert_eq!(row.bpm, Some(126.0));
+    assert_eq!(row.beat_grid, Some(grid));
 }
 
 #[test]
@@ -741,6 +765,48 @@ fn scan_enqueues_new_unanalysed_tracks_once() {
     assert_eq!(second.unchanged, 3);
     assert_eq!(second.enqueued, 0);
     assert_eq!(lib.prep_queue().all().unwrap().len(), 3);
+}
+
+#[test]
+fn scan_enqueues_imported_grid_track_for_waveform_analysis() {
+    let lib = Library::open(":memory:", OpenMode::ReadWrite, core_migrations()).unwrap();
+    let tmp = TempDir::new().unwrap();
+    let file = write_wav(
+        &tmp.path().join("imported.wav"),
+        1.0,
+        &Tags::default(),
+        220.0,
+    );
+    let grid = BeatGridModel::constant(126.0, 8000.0, 0.0, 4);
+    let id = lib
+        .tracks()
+        .insert(&TrackRecord {
+            path: stored(&file),
+            title: "Imported".into(),
+            bpm: Some(126.0),
+            colour_argb: 0xff11_2233,
+            beat_grid: Some(grid.clone()),
+            ..TrackRecord::default()
+        })
+        .unwrap();
+
+    let (first, ok) = scan(&lib, tmp.path());
+    assert!(ok);
+    assert_eq!(first.updated, 1);
+    assert_eq!(first.enqueued, 1);
+    assert_eq!(
+        lib.prep_queue().find(id).unwrap().unwrap().status,
+        PrepStatus::Queued
+    );
+    let row = lib.tracks().find_by_id(id).unwrap().unwrap();
+    assert_eq!(row.bpm, Some(126.0));
+    assert_eq!(row.beat_grid, Some(grid));
+    assert_eq!(row.colour_argb, 0xff11_2233);
+
+    let (second, ok) = scan(&lib, tmp.path());
+    assert!(ok);
+    assert_eq!(second.unchanged, 1);
+    assert_eq!(second.enqueued, 0);
 }
 
 #[test]

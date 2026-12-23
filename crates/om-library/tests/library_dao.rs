@@ -200,6 +200,73 @@ mod library_tracks {
     }
 
     #[test]
+    fn update_follows_only_the_persisted_grid_bpm() {
+        let lib = memory_library();
+        let stored_grid = BeatGridModel::constant(124.0, 44_100.0, 0.0, 4);
+        let incoming_grid = BeatGridModel::constant(128.0, 44_100.0, 0.0, 4);
+        let id = lib
+            .tracks()
+            .insert(&TrackRecord {
+                path: "/m/grid.wav".into(),
+                bpm: Some(124.0),
+                beat_grid: Some(stored_grid.clone()),
+                ..TrackRecord::default()
+            })
+            .unwrap();
+        lib.tracks()
+            .update(&TrackRecord {
+                id,
+                path: "/m/grid.wav".into(),
+                title: "changed".into(),
+                bpm: Some(130.0),
+                beat_grid: Some(incoming_grid.clone()),
+                ..TrackRecord::default()
+            })
+            .unwrap();
+        let got = lib.tracks().find_by_id(id).unwrap().unwrap();
+        assert_eq!(got.beat_grid, Some(stored_grid.clone()));
+        assert_eq!(got.bpm, Some(124.0), "incoming grid is not persisted");
+
+        lib.tracks()
+            .upsert_by_path(&TrackRecord {
+                path: "/m/grid.wav".into(),
+                title: "upserted".into(),
+                bpm: Some(130.0),
+                beat_grid: Some(incoming_grid.clone()),
+                ..TrackRecord::default()
+            })
+            .unwrap();
+        let got = lib.tracks().find_by_id(id).unwrap().unwrap();
+        assert_eq!(got.beat_grid, Some(stored_grid));
+        assert_eq!(got.bpm, Some(124.0));
+
+        let plain = lib
+            .tracks()
+            .insert(&TrackRecord {
+                path: "/m/plain.wav".into(),
+                bpm: Some(132.0),
+                ..TrackRecord::default()
+            })
+            .unwrap();
+        lib.tracks()
+            .update(&TrackRecord {
+                id: plain,
+                path: "/m/plain.wav".into(),
+                bpm: Some(140.0),
+                beat_grid: Some(incoming_grid),
+                ..TrackRecord::default()
+            })
+            .unwrap();
+        let got = lib.tracks().find_by_id(plain).unwrap().unwrap();
+        assert!(got.beat_grid.is_none());
+        assert_eq!(
+            got.bpm,
+            Some(140.0),
+            "incoming bpm used without a stored grid"
+        );
+    }
+
+    #[test]
     fn update_analysis_ignores_bpm_when_a_grid_is_stored() {
         let lib = memory_library();
         let id = add_track(&lib, "/m/a.wav");
@@ -208,6 +275,26 @@ mod library_tracks {
             .expect("update_analysis");
         let got = lib.tracks().find_by_id(id).unwrap().unwrap();
         assert_eq!(got.bpm, Some(124.0));
+
+        lib.database()
+            .exec(format!("UPDATE tracks SET bpm=NULL WHERE id={id};").as_str())
+            .unwrap();
+        lib.tracks().update_analysis(id, Some(128.0), None).unwrap();
+        assert_eq!(
+            lib.tracks().find_by_id(id).unwrap().unwrap().bpm,
+            Some(124.0),
+            "a later analysis repairs a NULL BPM from the stored grid"
+        );
+
+        lib.database()
+            .exec(format!("UPDATE tracks SET bpm=77 WHERE id={id};").as_str())
+            .unwrap();
+        lib.tracks().update_analysis(id, None, None).unwrap();
+        assert_eq!(
+            lib.tracks().find_by_id(id).unwrap().unwrap().bpm,
+            Some(124.0),
+            "no incoming BPM still writes the stored grid tempo"
+        );
 
         let plain = lib
             .tracks()

@@ -11,10 +11,12 @@ Beat grids and track colours use the shared import model:
 
 - `ImportedBeatGrid` has one or more `ImportedBeatMarker`s in seconds (`start_sec`, `bpm`, optional
   1-based `beat_in_bar`) and a `beats_per_bar`. `import_grid.rs` converts it to the library's
-  frame-based `BeatGridModel` at the track's sample rate (44100 when unknown). The first marker
-  anchors the beat grid; later markers keep beats continuous, using `beat_in_bar` only to nudge a
-  near beat onto its bar phase. Grid anchors may be slightly negative (a downbeat before the file
-  starts) and are kept; BPM bounds are 10..=1000 inclusive, shared with `BeatGridModel`.
+  frame-based `BeatGridModel` at the track's sample rate (44100 when unknown; valid rates are
+  finite 8 kHz to 384 kHz; a nonzero out-of-range rate refuses the grid with a report error). The
+  first marker anchors the beat grid; later markers keep beats continuous, using `beat_in_bar`
+  only to nudge a near beat onto its bar phase. Grid anchors may be slightly negative (a downbeat
+  before the file starts) and are kept; BPM bounds are 10..=1000 inclusive, shared with
+  `BeatGridModel`.
 - The writer stores the grid as JSON in `tracks.beat_grid` and the colour as opaque ARGB
   (`0xFFRRGGBB`; 0 = none) in `tracks.colour_argb`. Migration 9 adds both columns with defaults;
   older databases open unchanged. An imported grid that cannot be built is counted in the report's
@@ -33,6 +35,10 @@ Beat grids and track colours use the shared import model:
   or beat grid is kept; an absent one is filled, and the BPM column is then brought in line with
   whichever grid wins. Re-import is idempotent. A folder scan's row update leaves colour, grid and
   the stored grid's BPM untouched, including when the file content changes and analysis reruns.
+- Background analysis discovery treats a stored grid as needing only the waveform/key: the prep
+  queue selects tracks with no BPM or with a stored grid and no queue row, import completion
+  queues them, and an ingest pass queues a grid track it refreshes. Analysis then keeps the grid
+  and its BPM.
 
 ## Rekordbox XML
 

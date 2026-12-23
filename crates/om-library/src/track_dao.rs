@@ -107,19 +107,11 @@ impl<'a> TrackDao<'a> {
         Ok(id)
     }
 
-    /// Rewrites the file-derived fields of an existing row (by `id`). Column BPM follows a stored
-    /// beat grid, kept across scans, rather than the incoming tag value.
+    /// Rewrites the file-derived fields of an existing row (by `id`). The grid columns are not
+    /// changed here, so BPM follows the grid already stored on the row; if the row has no stored
+    /// grid, the incoming `bpm` is used. An incoming `beat_grid` is not persisted by this call.
     pub fn update(&self, t: &TrackRecord) -> Result<()> {
-        let bpm = match t.beat_grid.as_ref().and_then(grid_bpm) {
-            Some(bpm) => Some(bpm),
-            None => {
-                let stored = self.find_by_id(t.id)?;
-                stored
-                    .and_then(|row| row.beat_grid)
-                    .and_then(|grid| grid_bpm(&grid))
-                    .or(t.bpm)
-            }
-        };
+        let bpm = self.stored_grid_bpm(t.id)?.or(t.bpm);
         self.run_checked(
             "UPDATE tracks SET content_hash=?2, title=?3, artist=?4, album=?5, genre=?6, year=?7, \
              duration_sec=?8, bpm=?9, musical_key=?10, camelot=?11, comment=?12 WHERE id=?1;",
@@ -179,7 +171,8 @@ impl<'a> TrackDao<'a> {
     }
 
     /// Writes only the values that are set, leaving the rest of the row alone. `COALESCE` keeps an
-    /// unset column's value in one atomic statement. A stored beat grid keeps its BPM.
+    /// unset column's value in one atomic statement. A stored beat grid always writes its BPM
+    /// (even when the caller passes none), repairing a missing or inconsistent BPM column.
     pub fn update_analysis(
         &self,
         id: i64,
@@ -194,11 +187,7 @@ impl<'a> TrackDao<'a> {
             }
             None => (None, None),
         };
-        let bpm = if self.stored_grid_bpm(id)?.is_some() {
-            None
-        } else {
-            bpm
-        };
+        let bpm = self.stored_grid_bpm(id)?.or(bpm);
         self.run_checked(
             "UPDATE tracks SET bpm=COALESCE(?2, bpm), musical_key=COALESCE(?3, musical_key), \
              camelot=COALESCE(?4, camelot) WHERE id=?1;",

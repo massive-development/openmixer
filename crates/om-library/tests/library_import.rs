@@ -8,10 +8,10 @@ use common::{write_wav, Tags, TempDir};
 use om_analysis::MusicalKey;
 use om_library::{
     core_migrations, import_cues, import_library_file, merge_track_record, normalise_key, CueKind,
-    ImportReport, ImportSource, ImportedCue, ImportedLibrary, ImportedTrack, IngestSummary,
-    Ingestor, ItunesImporter, Library, LibraryImporter, LibraryImporterRegistry,
-    MetadataReaderRegistry, OpenMode, Playlist, RekordboxImporter, SearchEngine, TrackRecord,
-    ASSUMED_SAMPLE_RATE, FIRST_MEMORY_SLOT,
+    ImportReport, ImportSource, ImportWriter, ImportedBeatGrid, ImportedBeatMarker, ImportedCue,
+    ImportedLibrary, ImportedTrack, IngestSummary, Ingestor, ItunesImporter, Library,
+    LibraryImporter, LibraryImporterRegistry, MetadataReaderRegistry, OpenMode, Playlist,
+    RekordboxImporter, SearchEngine, TrackRecord, ASSUMED_SAMPLE_RATE, FIRST_MEMORY_SLOT,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -228,6 +228,89 @@ fn rekordbox_unknown_sample_rate_assumes_44100() {
     import_cues(&lib.cues(), id, &t, &mut r).unwrap();
     assert_eq!(lib.cues().cues(id).unwrap()[0].position_frames, 88_200);
     assert_eq!(ASSUMED_SAMPLE_RATE, 44_100.0);
+}
+
+#[test]
+fn hostile_sample_rate_never_stores_a_nan_grid() {
+    let xml = r#"<DJ_PLAYLISTS Version="1.0.0"><COLLECTION Entries="1">
+      <TRACK TrackID="1" Name="Hostile Rate" AverageBpm="120" SampleRate="1e308"
+             Location="file://localhost/music/hostile-rate.wav">
+        <TEMPO Inizio="0.5" Bpm="128.00" Metro="4/4" Battito="1"/>
+      </TRACK></COLLECTION></DJ_PLAYLISTS>"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hostile.xml");
+    std::fs::write(&path, xml).unwrap();
+    let parsed = ImportSource::new(&path);
+    let mut data = ImportedLibrary::default();
+    let mut report = ImportReport::default();
+    RekordboxImporter
+        .parse(&parsed, &mut data, &mut report)
+        .unwrap();
+    assert_eq!(
+        data.tracks[0].sample_rate, 0.0,
+        "hostile rate treated as unknown"
+    );
+
+    let lib = memory_library();
+    let mut report = ImportReport::default();
+    import_library_file(
+        &lib,
+        &LibraryImporterRegistry::with_defaults(),
+        &path,
+        &mut report,
+    )
+    .unwrap();
+    let stored = lib
+        .tracks()
+        .find_by_path("/music/hostile-rate.wav")
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.bpm, Some(128.0));
+    let grid = stored.beat_grid.expect("grid built at the assumed rate");
+    assert_eq!(grid.sample_rate(), ASSUMED_SAMPLE_RATE);
+    assert!(grid
+        .markers()
+        .iter()
+        .all(|m| { m.frame.is_finite() && m.beat.is_finite() && m.bpm.is_finite() }));
+    assert!(stored.bpm.is_some_and(f64::is_finite));
+}
+
+#[test]
+fn writer_refuses_a_hostile_sample_rate_with_a_clean_error() {
+    let mut data = ImportedLibrary::default();
+    data.tracks.push(ImportedTrack {
+        key: "1".into(),
+        record: TrackRecord {
+            path: "/music/bad-rate.wav".into(),
+            bpm: Some(120.0),
+            ..TrackRecord::default()
+        },
+        sample_rate: 1e308,
+        beat_grid: Some(ImportedBeatGrid {
+            beats_per_bar: 4,
+            markers: vec![ImportedBeatMarker {
+                start_sec: 0.5,
+                bpm: 128.0,
+                beat_in_bar: Some(1),
+            }],
+        }),
+        ..Default::default()
+    });
+    let lib = memory_library();
+    let mut report = ImportReport::default();
+    ImportWriter::new(&lib, &mut report).write(&data).unwrap();
+    assert_eq!(report.errors, 1);
+    assert!(report
+        .messages
+        .iter()
+        .any(|message| message.starts_with("unusable beat grid in /music/bad-rate.wav")));
+    let stored = lib
+        .tracks()
+        .find_by_path("/music/bad-rate.wav")
+        .unwrap()
+        .unwrap();
+    assert!(stored.beat_grid.is_none());
+    assert_eq!(stored.bpm, Some(120.0));
 }
 
 #[test]

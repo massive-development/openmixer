@@ -4,17 +4,17 @@
 //! phase decorates them. Imported grids are marked manual so re-analysis leaves them alone.
 
 use crate::import_cues::ASSUMED_SAMPLE_RATE;
-use crate::import_fields::{plausible_bpm, plausible_grid_seconds};
+use crate::import_fields::{plausible_bpm, plausible_grid_seconds, plausible_sample_rate};
 use crate::import_model::{ImportedBeatGrid, ImportedBeatMarker};
 use om_analysis::{BeatGridModel, TempoMarker};
 
-/// `None` when no marker is usable. An unknown sample rate falls back to [`ASSUMED_SAMPLE_RATE`],
-/// like cues.
+/// `None` when no marker is usable or the sample rate is invalid. An unknown rate (0) falls back
+/// to [`ASSUMED_SAMPLE_RATE`], like cues; a nonzero out-of-range or non-finite rate is refused.
 pub fn build_beat_grid(grid: &ImportedBeatGrid, sample_rate: f64) -> Option<BeatGridModel> {
-    let rate = if sample_rate > 0.0 {
-        sample_rate
-    } else {
+    let rate = if sample_rate == 0.0 {
         ASSUMED_SAMPLE_RATE
+    } else {
+        plausible_sample_rate(sample_rate)?
     };
     let beats_per_bar = grid.beats_per_bar.clamp(1, 32);
     let mut markers: Vec<&ImportedBeatMarker> = grid
@@ -106,11 +106,33 @@ mod tests {
             beats_per_bar: 4,
             markers: vec![marker(0.0, 120.0, Some(2)), marker(4.0, 60.0, Some(3))],
         };
-        let built = build_beat_grid(&grid, 1000.0).expect("valid");
-        assert!((built.frame_at_beat(0.0) - -500.0).abs() < 1e-6);
-        assert!((built.beat_at_frame(4000.0) - 9.0).abs() < 1e-6);
-        assert!((built.bpm_at_frame(4000.0) - 60.0).abs() < 1e-9);
+        let built = build_beat_grid(&grid, 8000.0).expect("valid");
+        assert!((built.frame_at_beat(0.0) - -4000.0).abs() < 1e-6);
+        assert!((built.beat_at_frame(32_000.0) - 9.0).abs() < 1e-6);
+        assert!((built.bpm_at_frame(32_000.0) - 60.0).abs() < 1e-9);
         assert_eq!(built.markers().len(), 2);
+    }
+
+    #[test]
+    fn hostile_sample_rates_are_refused_for_grids() {
+        let grid = ImportedBeatGrid {
+            beats_per_bar: 4,
+            markers: vec![marker(0.5, 128.0, Some(1))],
+        };
+        for bad in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            1e308,
+            -44_100.0,
+            1.0,
+            384_001.0,
+        ] {
+            assert!(build_beat_grid(&grid, bad).is_none(), "{bad}");
+        }
+        assert!(build_beat_grid(&grid, 384_000.0).is_some());
+        let built = build_beat_grid(&grid, 0.0).expect("unknown rate uses assumed");
+        assert_eq!(built.sample_rate(), ASSUMED_SAMPLE_RATE);
     }
 
     #[test]

@@ -29,6 +29,12 @@ pub fn plausible_seconds(value: f64) -> Option<f64> {
     (0.0..=MAX_SECONDS).contains(&value).then_some(value)
 }
 
+/// `value` when it is a finite sample rate in the range audio files use (8 kHz to 384 kHz).
+pub fn plausible_sample_rate(value: f64) -> Option<f64> {
+    const RANGE: std::ops::RangeInclusive<f64> = 8_000.0..=384_000.0;
+    RANGE.contains(&value).then_some(value)
+}
+
 /// `value` when it can anchor a beat grid, including a downbeat just before the file start.
 pub fn plausible_grid_seconds(value: f64) -> Option<f64> {
     (-MAX_SECONDS..=MAX_SECONDS)
@@ -202,5 +208,24 @@ mod tests {
         assert_eq!(plausible_bpm(1000.0), Some(1000.0));
         assert_eq!(plausible_bpm(9.999), None);
         assert_eq!(plausible_bpm(1000.001), None);
+    }
+
+    #[test]
+    fn sample_rates_must_be_finite_and_in_audio_range() {
+        assert_eq!(plausible_sample_rate(8_000.0), Some(8_000.0));
+        assert_eq!(plausible_sample_rate(44_100.0), Some(44_100.0));
+        assert_eq!(plausible_sample_rate(384_000.0), Some(384_000.0));
+        for bad in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            1e308,
+            0.0,
+            -44_100.0,
+            7_999.0,
+            384_001.0,
+        ] {
+            assert_eq!(plausible_sample_rate(bad), None, "{bad}");
+        }
     }
 }

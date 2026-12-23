@@ -476,6 +476,10 @@ impl LibraryServices {
     fn finish_import(&mut self, result: Result<ImportReport, LibraryError>) {
         self.import_status = match result {
             Ok(report) => {
+                // Imported grid tracks need waveform analysis even though their grid supplied BPM.
+                if let Err(error) = self.prep.enqueue_unanalysed() {
+                    self.report(&format!("could not queue new tracks for analysis: {error}"));
+                }
                 self.notify_library_changed();
                 ImportStatus::Done(report)
             }

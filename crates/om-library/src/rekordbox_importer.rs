@@ -6,7 +6,7 @@
 use crate::error::ImportError;
 use crate::file_url::file_url_to_path;
 use crate::import_fields::{
-    hex_colour_argb, integer, number, plausible_bpm, plausible_grid_seconds,
+    hex_colour_argb, integer, number, plausible_bpm, plausible_grid_seconds, plausible_sample_rate,
 };
 use crate::import_model::{
     CueKind, ImportReport, ImportedBeatGrid, ImportedBeatMarker, ImportedCue, ImportedLibrary,
@@ -186,7 +186,9 @@ fn read_track(
 ) {
     let mut track = ImportedTrack {
         key: e.string_attribute("TrackID"),
-        sample_rate: e.double_attribute("SampleRate"),
+        sample_rate: number(e, "SampleRate")
+            .and_then(plausible_sample_rate)
+            .unwrap_or(0.0),
         ..ImportedTrack::default()
     };
     fill_record(e, &mut track.record);

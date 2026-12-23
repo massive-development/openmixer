@@ -5,6 +5,7 @@
 
 use crate::cue_dao::{CueDao, CuePoint, SavedLoop};
 use crate::error::Result;
+use crate::import_fields::plausible_sample_rate;
 use crate::import_model::{CueKind, ImportReport, ImportedCue, ImportedTrack};
 use std::collections::BTreeSet;
 
@@ -65,10 +66,10 @@ pub fn import_cues(
     for l in dao.loops(track_id)? {
         loop_plan.mark_used(l.slot, l.start_frames);
     }
-    let rate = if track.sample_rate > 0.0 {
-        track.sample_rate
-    } else {
+    let rate = if track.sample_rate == 0.0 {
         ASSUMED_SAMPLE_RATE
+    } else {
+        plausible_sample_rate(track.sample_rate).unwrap_or(ASSUMED_SAMPLE_RATE)
     };
     // Hotcues first: a memory cue at the same position must not shadow the hotcue.
     let (hot, memory): (Vec<&ImportedCue>, Vec<&ImportedCue>) =
