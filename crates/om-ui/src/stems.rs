@@ -281,6 +281,8 @@ pub fn watermark_of(library: &Library) -> i64 {
 pub struct StemQueue {
     jobs: BTreeMap<i64, JobHandle>,
     watermark: i64,
+    /// Jobs whose final status has not been reported by [`Self::take_finished`].
+    unreported: Vec<JobHandle>,
 }
 
 impl StemQueue {
@@ -289,6 +291,7 @@ impl StemQueue {
         Self {
             jobs: BTreeMap::new(),
             watermark,
+            unreported: Vec::new(),
         }
     }
 
@@ -342,6 +345,7 @@ impl StemQueue {
                 StemLabel::None | StemLabel::Failed => {}
             }
             let handle = host.submit(track.clone())?;
+            self.unreported.push(handle.clone());
             self.jobs.insert(track.track_id, handle);
             queued += 1;
         }
@@ -365,6 +369,22 @@ impl StemQueue {
     /// Jobs queued or running.
     pub fn in_flight(&self) -> usize {
         self.jobs.values().filter(|job| !job.is_finished()).count()
+    }
+
+    /// Final statuses of jobs that finished since the last call. The jobs stay in the map so
+    /// their Ready and Failed labels remain; a queue that emptied reports each job once.
+    pub fn take_finished(&mut self) -> Vec<JobStatus> {
+        let mut pending = Vec::new();
+        let mut finished = Vec::new();
+        for job in std::mem::take(&mut self.unreported) {
+            if job.is_finished() {
+                finished.push(job.status());
+            } else {
+                pending.push(job);
+            }
+        }
+        self.unreported = pending;
+        finished
     }
 
     /// Auto-prepare for a track whose analysis finished. Returns whether a job was queued. Does
@@ -547,6 +567,32 @@ mod tests {
             .on_analysed(&mut host, &library, fresh, PrepStatus::Done)
             .expect("no error when the model is missing"));
         assert!(host.submitted.is_empty());
+    }
+
+    #[test]
+    fn a_finished_job_is_reported_once_and_keeps_its_label() {
+        let library = memory_library();
+        let id = add_track(&library, "/music/a.wav");
+        let mut queue = StemQueue::default();
+        let mut host = FakeHost::new(ModelState::Installed(1));
+        let job = StemJob {
+            track_id: id,
+            path: PathBuf::from("/music/a.wav"),
+            content_hash: "ab".repeat(32),
+        };
+        assert_eq!(queue.prepare(&mut host, &library, &[job]).unwrap(), 1);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while queue.in_flight() > 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(queue.in_flight(), 0);
+        assert_eq!(queue.take_finished(), vec![JobStatus::Done]);
+        assert!(queue.take_finished().is_empty(), "reported once");
+        assert_eq!(
+            queue.label(&library, id, ("htdemucs", 1)),
+            StemLabel::None,
+            "the finished handle stays in the queue"
+        );
     }
 
     #[test]

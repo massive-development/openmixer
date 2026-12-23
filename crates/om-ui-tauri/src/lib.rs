@@ -21,6 +21,7 @@ mod library;
 mod library_commands;
 mod library_settings;
 mod live_dto;
+mod notifications;
 mod pacer;
 mod plugin_window;
 mod settings;
@@ -127,6 +128,10 @@ pub struct RunOptions {
     pub fx_open: bool,
     /// Start deck A on its stems tab (`--demo-scene=stems`).
     pub stems_tab: bool,
+    /// Send a desktop notification when a recording stops and when the stem queue empties. The
+    /// binary turns it off for `--smoke`, `--ui-bench`, `--ui-drive-out` and demo runs; tests leave
+    /// it off.
+    pub notifications: bool,
 }
 
 impl Default for RunOptions {
@@ -142,6 +147,7 @@ impl Default for RunOptions {
             sampler_open: false,
             fx_open: false,
             stems_tab: false,
+            notifications: false,
         }
     }
 }
@@ -209,7 +215,12 @@ pub fn run(
         smoke::spawn_watchdog(app.handle().clone(), wait, smoke::bench_timeout(seconds))?;
     }
     let drive_state = options.drive_out.as_ref().map(|d| d.state.clone());
-    let control = shared.spawn_control(&app, engine, library, tick, drive_state)?;
+    let notifier = if options.notifications {
+        notifications::Notifier::system()
+    } else {
+        notifications::Notifier::disabled()
+    };
+    let control = shared.spawn_control(&app, engine, library, tick, drive_state, notifier)?;
     let code = app.run_return(|_, _| {});
     settings::uninstall();
     shared.shut_down(control);
@@ -324,6 +335,7 @@ impl Shared {
         setup: Option<LibrarySetup>,
         tick: Option<TickSetup>,
         drive_state: Option<PathBuf>,
+        notifier: notifications::Notifier,
     ) -> Result<JoinHandle<()>, ShellError> {
         let control = ControlLoop {
             engine,
@@ -334,6 +346,7 @@ impl Shared {
             stop: Arc::clone(&self.stop),
             drive_state,
             instruments: Arc::clone(&self.instruments),
+            notifier,
             artwork: Arc::clone(&self.artwork),
             artwork_runtime: None,
         };
