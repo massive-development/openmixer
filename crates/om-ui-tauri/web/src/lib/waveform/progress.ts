@@ -62,6 +62,26 @@ export function showsPendingRemainder(
   return p.state === 'complete' && hasPeaks && clampCoverage(coverage) < 1;
 }
 
+/**
+ * Whether existing peaks stay drawn while the next generation is fetched. Kept for partial growth,
+ * for a completion fetch, and for a legacy silhouette filling in on its format-3 rebuild; anything
+ * else clears immediately so another track's peaks are never shown.
+ */
+export function keepsPeaksWhileFetching(
+  sameTrack: boolean,
+  sameSource: boolean,
+  previousState: string | null | undefined,
+  nextState: string | null | undefined,
+  hasPeaks: boolean,
+): boolean {
+  if (!hasPeaks) return false;
+  return (
+    (sameSource && nextState === 'partial' && previousState === 'partial') ||
+    (sameTrack && nextState === 'complete' && previousState === 'partial') ||
+    (sameTrack && nextState === 'partial' && previousState === 'complete')
+  );
+}
+
 /** Share of the track with real peaks: 1 once complete, else its clamped coverage. */
 export function coveredFraction(progress: Progress | null | undefined): number {
   if (!progress) return 0;

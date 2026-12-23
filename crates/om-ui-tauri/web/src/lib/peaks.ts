@@ -77,7 +77,9 @@ export class PeakSync {
   /** A fetch asked at `requested` returned peaks of `received`; true when they are to be shown. */
   onPeaks(requested: number, received: number): boolean {
     if (this.fetching === requested) this.fetching = null;
-    if (received !== this.latest) return false;
+    // A response tagged with another generation was packed from a different layout; reject it
+    // so the consumer re-fetches the queued generation with the matching metadata.
+    if (received !== requested || received !== this.latest) return false;
     this.shown = received;
     return true;
   }

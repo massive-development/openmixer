@@ -22,7 +22,13 @@
   import { WaveGl, laneInk, type LaneInk, type LanePaint, type PeakTexture } from './gl';
   import { ticker } from '../ticker';
   import { laneKey } from './lanekeys';
-  import { coveredFraction, effectiveProgress, showsPendingRemainder, uploadedCoverage } from './progress';
+  import {
+    coveredFraction,
+    effectiveProgress,
+    keepsPeaksWhileFetching,
+    showsPendingRemainder,
+    uploadedCoverage,
+  } from './progress';
   import { Scrub } from './scrub';
   import { SectionLayer } from './sectionLayer';
   import { LaneSliders } from './sliders.svelte';
@@ -242,11 +248,13 @@
       const growing =
         lane.peaks !== null &&
         hasLevels &&
-        ((sameSource &&
-          progress?.state === 'partial' &&
-          previousProgress?.state === 'partial') ||
-          (sameTrack && progress?.state === 'complete' && previousProgress?.state === 'partial') ||
-          (sameTrack && progress?.state === 'partial' && previousProgress?.state === 'complete'));
+        keepsPeaksWhileFetching(
+          sameTrack,
+          sameSource,
+          previousProgress?.state,
+          progress?.state,
+          true,
+        );
       lane.peakMeta.set(info.peaksGeneration, {
         levels: info.levels,
         numSamples: info.numSamples,
@@ -270,10 +278,11 @@
       const peaks = await deckPeaks(deck);
       if (lanes[deck] !== lane) return;
       if (lane.sync.onPeaks(requested, peaks.generation)) {
-        const meta = lane.peakMeta.get(requested) ?? {
-          levels: lane.info?.levels ?? [],
-          numSamples: lane.info?.numSamples ?? 0,
-        };
+        const meta = lane.peakMeta.get(peaks.generation) ??
+          lane.peakMeta.get(requested) ?? {
+            levels: lane.info?.levels ?? [],
+            numSamples: lane.info?.numSamples ?? 0,
+          };
         setPeaks(lane, wgl && meta.levels.length > 0 ? wgl.upload(meta.levels, peaks.bytes) : null, meta.levels);
       }
     } catch (error) {

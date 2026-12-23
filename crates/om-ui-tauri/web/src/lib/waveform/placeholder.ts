@@ -31,30 +31,37 @@ export function placeholderGeometry(
   return { period, stripe, half };
 }
 
-export interface Stripe {
+export interface PlaceholderSegment {
   x: number;
   width: number;
+  /** Brightness factor: 1 for a lit stripe, `PLACEHOLDER_DIM` for the gap. */
+  factor: number;
 }
 
 /**
- * Stripes visible from `startPx` to `widthPx`, on one global phase grid so partial coverage
- * increasing never shifts the stripes of the already-drawn remainder.
+ * Lit and unlit stripes visible from `startPx` to `widthPx`, on one global phase grid and with the
+ * shader's `PLACEHOLDER_DIM` gap brightness, so both renderers draw the same pattern.
  */
-export function placeholderStripes(
+export function placeholderSegments(
   startPx: number,
   widthPx: number,
   period: number,
   stripe: number,
-): Stripe[] {
+): PlaceholderSegment[] {
   if (widthPx <= startPx || period <= 0 || stripe <= 0) return [];
   const start = Math.max(0, startPx);
   const end = Math.max(0, widthPx);
   const first = Math.floor(start / period) * period;
-  const out: Stripe[] = [];
+  const out: PlaceholderSegment[] = [];
   for (let x = first; x < end; x += period) {
-    const left = Math.max(start, x);
-    const right = Math.min(end, x + stripe);
-    if (right > left) out.push({ x: left, width: right - left });
+    const litLeft = Math.max(start, x);
+    const litRight = Math.min(end, x + stripe);
+    if (litRight > litLeft) out.push({ x: litLeft, width: litRight - litLeft, factor: 1 });
+    const dimLeft = Math.max(start, x + stripe);
+    const dimRight = Math.min(end, x + period);
+    if (dimRight > dimLeft) {
+      out.push({ x: dimLeft, width: dimRight - dimLeft, factor: PLACEHOLDER_DIM });
+    }
   }
   return out;
 }

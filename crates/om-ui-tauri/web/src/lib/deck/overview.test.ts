@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { overviewColumns, overviewLevel, packedCoverage } from './overview';
+import { levelOffset, overviewColumns, overviewLevel, packedCoverage } from './overview';
 
 const levels = [
   { samplesPerPoint: 256, len: 16 },
@@ -36,4 +36,36 @@ test('packed coverage follows the request layout and rejects mismatched bytes', 
   expect(packedCoverage(levels, total - 4, 4096)).toBe(0);
   expect(packedCoverage(levels, total, 0)).toBe(0);
   expect(packedCoverage([], 0, 4096)).toBe(0);
+});
+
+test('a kept older prefix draws with its own layout rather than the newer levels', () => {
+  // Old prefix: 4 base points then 1 overview point. New completion: 16 base points, 4 overview.
+  const oldLayout = [
+    { samplesPerPoint: 256, len: 4 },
+    { samplesPerPoint: 1024, len: 1 },
+  ];
+  const newLayout = [
+    { samplesPerPoint: 256, len: 16 },
+    { samplesPerPoint: 1024, len: 4 },
+  ];
+  const bytes = new Uint8Array(5 * 4);
+  bytes[16] = 255; // the one old overview point starts after 4 base points
+  const oldCols = overviewColumns(
+    bytes,
+    levelOffset(oldLayout, 1),
+    oldLayout[1].len,
+    1024,
+    4096,
+    4,
+  );
+  const newCols = overviewColumns(
+    bytes,
+    levelOffset(newLayout, 1),
+    newLayout[1].len,
+    1024,
+    4096,
+    4,
+  );
+  expect(oldCols.body[0]).toBe(1);
+  expect(newCols.body[0]).toBe(0);
 });

@@ -108,6 +108,39 @@ test('a failed fetch is retried on the next info', () => {
   expect(sync.onInfo(1, true)).toBe(true);
 });
 
+test('a response from another generation is rejected and the queued generation is fetched again', () => {
+  const sync = new PeakSync();
+  expect(sync.onInfo(1, true)).toBe(true);
+  expect(sync.onInfo(2, true)).toBe(false);
+  // The backend answered with generation 2 while generation 1's metadata was requested.
+  expect(sync.onPeaks(1, 2)).toBe(false);
+  expect(sync.shown).toBeNull();
+  expect(sync.takeNext()).toBe(2);
+  expect(sync.onPeaks(2, 2)).toBe(true);
+  expect(sync.shown).toBe(2);
+});
+
+test('a response newer than the newest info is rejected until that generation is requested', () => {
+  const sync = new PeakSync();
+  expect(sync.onInfo(1, true)).toBe(true);
+  expect(sync.onPeaks(1, 2)).toBe(false);
+  expect(sync.shown).toBeNull();
+  expect(sync.onInfo(2, true)).toBe(true);
+  expect(sync.onPeaks(2, 2)).toBe(true);
+  expect(sync.shown).toBe(2);
+});
+
+test('completion repairs after a mismatched partial response', () => {
+  const sync = new PeakSync();
+  expect(sync.onInfo(1, true)).toBe(true);
+  expect(sync.onInfo(2, true)).toBe(false); // completion generation queued
+  expect(sync.onPeaks(1, 2)).toBe(false); // partial asked, completion answered
+  expect(sync.takeNext()).toBe(2);
+  expect(sync.onPeaks(2, 2)).toBe(true);
+  expect(sync.shown).toBe(2);
+  expect(sync.showsOlder()).toBe(false);
+});
+
 test('progressive partial generations supersede each other and stale answers lose', () => {
   const sync = new PeakSync();
   // Pending analysis has no levels yet: nothing to fetch, and the shown generation catches up.

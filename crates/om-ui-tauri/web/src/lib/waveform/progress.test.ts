@@ -5,6 +5,7 @@ import {
   clampCoverage,
   coveredFraction,
   effectiveProgress,
+  keepsPeaksWhileFetching,
   neutralProgress,
   showsPendingRemainder,
   showsPlaceholder,
@@ -66,6 +67,19 @@ test('a complete deck keeps the remainder pending until its full peaks have arri
   expect(showsPendingRemainder(full({ state: 'pending', coverage: 0 }), 0, false)).toBe(true);
   expect(showsPendingRemainder(full({ state: 'failed', coverage: 0 }), 0, false)).toBe(false);
   expect(showsPendingRemainder(full({ version: 2, state: 'pending' }), 0, false)).toBe(false);
+});
+
+test('kept peaks cover partial growth, completion fetches and legacy fill-in only', () => {
+  // Normal partial -> partial and partial -> complete on the same track/attempt.
+  expect(keepsPeaksWhileFetching(true, true, 'partial', 'partial', true)).toBe(true);
+  expect(keepsPeaksWhileFetching(true, true, 'partial', 'complete', true)).toBe(true);
+  // A legacy silhouette (complete) filling in on its format-3 rebuild has a new attempt.
+  expect(keepsPeaksWhileFetching(true, false, 'complete', 'partial', true)).toBe(true);
+  // Anything else clears: new track, failed, missing levels.
+  expect(keepsPeaksWhileFetching(false, false, 'partial', 'complete', true)).toBe(false);
+  expect(keepsPeaksWhileFetching(true, true, 'failed', 'pending', true)).toBe(false);
+  expect(keepsPeaksWhileFetching(true, true, 'partial', 'partial', false)).toBe(false);
+  expect(keepsPeaksWhileFetching(true, false, 'complete', 'partial', false)).toBe(false);
 });
 
 test('uploaded coverage never exceeds the texture base level or claimed progress', () => {
