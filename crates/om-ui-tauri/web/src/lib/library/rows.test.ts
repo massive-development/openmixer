@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Column } from './ipc';
-import { clock, columnWidths, filledStars, OVERSCAN, prepSummary, rowWindow, shownColumns, sortGlyph } from './rows';
+import { clock, columnWidths, detailFits, DETAIL_MIN_MAIN_WIDTH, filledStars, OVERSCAN, prepSummary, rowWindow, shownColumns, sortGlyph } from './rows';
 
 const column = (id: number, width: number, minWindowW = 0): Column => ({
   id,
@@ -32,6 +32,11 @@ test('narrow windows hide the columns that ask for width', () => {
   const columns = [column(1, 0), column(7, 120, 1400)];
   expect(shownColumns(columns, 1399).map((c) => c.id)).toEqual([1]);
   expect(shownColumns(columns, 1400).map((c) => c.id)).toEqual([1, 7]);
+});
+
+test('the detail pane only shows when the actual main column fits it', () => {
+  expect(detailFits(DETAIL_MIN_MAIN_WIDTH - 1)).toBe(false);
+  expect(detailFits(DETAIL_MIN_MAIN_WIDTH)).toBe(true);
 });
 
 test('flexible columns share what the fixed ones leave, never under the minimum', () => {

@@ -1,12 +1,18 @@
 /** The history and detail panes' display strings: pure functions the views share with their tests. */
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** Local start of `ms`'s day, so "Today" and "Yesterday" follow the DJ's clock. */
-function dayStart(ms: number): number {
+/** Local calendar day of a timestamp, independent of DST day length. */
+function localDay(ms: number): { year: number; month: number; date: number; key: number } {
   const d = new Date(ms);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
+  const year = d.getFullYear();
+  const month = d.getMonth();
+  const date = d.getDate();
+  return { year, month, date, key: year * 10000 + (month + 1) * 100 + date };
+}
+
+/** The local calendar day before `day`'s day; constructing the date rolls months/years and DST. */
+function previousDay(day: { year: number; month: number; date: number }): number {
+  const prev = new Date(day.year, day.month, day.date - 1);
+  return localDay(prev.getTime()).key;
 }
 
 function clockOf(ms: number): string {
@@ -17,11 +23,11 @@ function clockOf(ms: number): string {
 /** When a play happened: "Today 10:42", "Yesterday 18:05", or "Dec 22, 10:42". */
 export function playedLabel(ms: number, now = Date.now()): string {
   if (!Number.isFinite(ms) || ms <= 0) return '—';
-  const day = dayStart(ms);
-  const today = dayStart(now);
+  const day = localDay(ms);
+  const today = localDay(now);
   const clock = clockOf(ms);
-  if (day === today) return `Today ${clock}`;
-  if (day === today - DAY_MS) return `Yesterday ${clock}`;
+  if (day.key === today.key) return `Today ${clock}`;
+  if (day.key === previousDay(today)) return `Yesterday ${clock}`;
   const date = new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   return `${date}, ${clock}`;
 }
@@ -29,10 +35,10 @@ export function playedLabel(ms: number, now = Date.now()): string {
 /** Just the date of a timestamp: "Today", "Yesterday", or "Dec 22, 2026". */
 export function dateLabel(ms: number | null, now = Date.now()): string {
   if (ms === null || !Number.isFinite(ms) || ms <= 0) return '—';
-  const day = dayStart(ms);
-  const today = dayStart(now);
-  if (day === today) return 'Today';
-  if (day === today - DAY_MS) return 'Yesterday';
+  const day = localDay(ms);
+  const today = localDay(now);
+  if (day.key === today.key) return 'Today';
+  if (day.key === previousDay(today)) return 'Yesterday';
   return new Date(ms).toLocaleDateString(undefined, {
     month: 'short',
     day: 'numeric',
@@ -41,11 +47,10 @@ export function dateLabel(ms: number | null, now = Date.now()): string {
 }
 
 /** How many plays the history view holds, in words. */
-export function historySummary(count: number, limit: number): string {
-  if (count === 0) return 'No recent plays';
-  const noun = count === 1 ? 'play' : 'plays';
-  if (limit > 0 && count >= limit) return `Latest ${count} ${noun}`;
-  return `${count} recent ${noun}`;
+export function historySummary(total: number, shown = total): string {
+  if (total === 0) return 'No recent plays';
+  if (shown < total) return `Showing ${shown} of ${total} plays`;
+  return total === 1 ? '1 recent play' : `${total} recent plays`;
 }
 
 /** The empty history view's explanation. */
@@ -68,4 +73,28 @@ export function bpmLabel(bpm: number | null): string {
 /** The key field: Camelot code when known, else the musical key, else a dash. */
 export function keyLabel(camelot: string, key: string): string {
   return camelot.trim() || key.trim() || '—';
+}
+
+/**
+ * Guards the history row's Load action: a double-click fires two clicks in a few dozen
+ * milliseconds, so the same track loads once within `windowMs`; another track or a later press is
+ * allowed.
+ */
+export class LoadGate {
+  private last: { trackId: number; at: number } | null = null;
+
+  constructor(
+    private readonly windowMs = 500,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** Whether this load may run; records it when allowed. */
+  allow(trackId: number): boolean {
+    const at = this.now();
+    if (this.last && this.last.trackId === trackId && at - this.last.at < this.windowMs) {
+      return false;
+    }
+    this.last = { trackId, at };
+    return true;
+  }
 }

@@ -3,7 +3,7 @@
   import { artworkAlt } from '../artwork';
   import Button from '../controls/Button.svelte';
   import type { Drag } from './dragger.svelte';
-  import { bpmLabel, HISTORY_EMPTY, historySummary, keyLabel, playedLabel } from './history';
+  import { bpmLabel, HISTORY_EMPTY, historySummary, keyLabel, LoadGate, playedLabel } from './history';
   import type { HistoryEntry, HistoryView } from './ipc';
   import { clock, deckLetter } from './rows';
 
@@ -11,42 +11,45 @@
     history: HistoryView;
     drag: Drag;
     onload: (trackId: number) => void;
+    onmore: () => void;
   }
 
-  let { history, drag, onload }: Props = $props();
+  let { history, drag, onload, onmore }: Props = $props();
 
   const entries = $derived(history.entries);
-  const summary = $derived(historySummary(entries.length, history.limit));
+  const summary = $derived(history.error ? 'History unavailable' : historySummary(history.total, entries.length));
+  const gate = new LoadGate();
+
+  function load(entry: HistoryEntry): void {
+    if (gate.allow(entry.trackId)) onload(entry.trackId);
+  }
 
   function press(event: PointerEvent, entry: HistoryEntry, row: number): void {
     if (event.target instanceof Element && event.target.closest('button')) return;
     drag.press(event, { kind: 'track', trackId: entry.trackId, row, label: entry.title });
   }
 
-  function click(event: MouseEvent, entry: HistoryEntry): void {
+  function doubleClick(event: MouseEvent, entry: HistoryEntry): void {
     if (drag.justDragged()) return;
-    // A double-click on the Load button must not load twice; the button's own click handles it.
-    if (event.type === 'dblclick' && event.target instanceof Element && event.target.closest('button')) return;
-    onload(entry.trackId);
-  }
-
-  function key(event: KeyboardEvent, trackId: number): void {
-    if (event.target !== event.currentTarget) return;
-    if (event.key !== 'Enter' && event.key !== ' ') return;
-    event.preventDefault();
-    onload(trackId);
+    // A double-click on the Load button is the button's own click; the gate also stops a second load.
+    if (event.target instanceof Element && event.target.closest('button')) return;
+    load(entry);
   }
 </script>
 
 <section class="history" aria-label="Recent plays">
   <div class="summary-row">
     <h2 class="summary" role="status">{summary}</h2>
-    <span class="hint">Double-click a play, or drag it to a deck, to load it.</span>
+    {#if !history.error}
+      <span class="hint">Double-click a play, or drag it to a deck, to load it.</span>
+    {/if}
   </div>
-  {#if entries.length === 0}
+  {#if history.error}
+    <p class="error" role="alert">Couldn't read play history: {history.error}</p>
+  {:else if entries.length === 0}
     <p class="empty" role="status">{HISTORY_EMPTY}</p>
   {:else}
-    <div class="table" role="table" aria-label="Recent plays" aria-rowcount={entries.length}>
+    <div class="table" role="table" aria-label="Recent plays" aria-rowcount={history.total}>
       <div class="head" role="row">
         <span class="th" role="columnheader">Played</span>
         <span class="th" role="columnheader">Title</span>
@@ -59,19 +62,17 @@
       </div>
       <div class="body" role="rowgroup">
         {#each entries as entry, row (entry.playId)}
-          <!-- Keys are the row's own Enter/Space and the Load button's click. -->
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+          <!-- Double-click is a mouse shortcut; the Load button in the row is the keyboard path. -->
+          <!-- svelte-ignore a11y_no_static_element_interactions, a11y_interactive_supports_focus -->
           <div
             class="row"
             class:broken={entry.error !== null}
             role="row"
-            tabindex="0"
             onpointerdown={(e) => press(e, entry, row)}
-            ondblclick={(e) => click(e, entry)}
-            onkeydown={(e) => key(e, entry.trackId)}
+            ondblclick={(e) => doubleClick(e, entry)}
           >
-            <div class="td num" role="gridcell">{playedLabel(entry.playedMs)}</div>
-            <div class="td title" role="gridcell">
+            <div class="td num" role="cell">{playedLabel(entry.playedMs)}</div>
+            <div class="td title" role="cell">
               <Artwork trackId={entry.trackId} alt={artworkAlt(entry.title)} variant="row" />
               {#if entry.onDeck !== null}
                 <span class="mark" style:color="var(--om-accent-{entry.onDeck})">{deckLetter(entry.onDeck)}</span>
@@ -79,13 +80,21 @@
               <span class="text">{entry.title}</span>
               {#if entry.error}<span class="reason">{entry.error}</span>{/if}
             </div>
-            <div class="td" role="gridcell"><span class="text">{entry.artist || '—'}</span></div>
-            <div class="td numeric" role="gridcell">{bpmLabel(entry.bpm)}</div>
-            <div class="td numeric" role="gridcell">{keyLabel(entry.camelot, entry.key)}</div>
-            <div class="td numeric" role="gridcell">{clock(entry.durationSec)}</div>
-            <div class="td numeric" role="gridcell">{entry.deck === null ? '—' : deckLetter(entry.deck)}</div>
-            <div class="td action" role="gridcell">
-              <Button onpress={(e) => { e.stopPropagation(); onload(entry.trackId); }} label={`Load ${entry.title} to deck`}>
+            <div class="td" role="cell"><span class="text">{entry.artist || '—'}</span></div>
+            <div class="td numeric" role="cell">{bpmLabel(entry.bpm)}</div>
+            <div class="td numeric" role="cell">{keyLabel(entry.camelot, entry.key)}</div>
+            <div class="td numeric" role="cell">{clock(entry.durationSec)}</div>
+            <div class="td numeric" role="cell">{entry.deck === null ? '—' : deckLetter(entry.deck)}</div>
+            <div class="td action" role="cell">
+              <Button
+                onpress={(e) => {
+                  e.stopPropagation();
+                  load(entry);
+                }}
+                label={entry.artist
+                  ? `Load ${entry.title} by ${entry.artist} to deck`
+                  : `Load ${entry.title} to deck`}
+              >
                 Load
               </Button>
             </div>
@@ -93,13 +102,19 @@
         {/each}
       </div>
     </div>
+    {#if entries.length < history.total}
+      <div class="more">
+        <Button onpress={onmore}>Load more</Button>
+        <span class="note" role="status">Showing {entries.length} of {history.total} plays</span>
+      </div>
+    {/if}
   {/if}
 </section>
 
 <style>
   .history {
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
     min-width: 0;
     min-height: 0;
   }
@@ -129,11 +144,16 @@
     white-space: nowrap;
   }
 
-  .empty {
+  .empty,
+  .error {
     margin: 0;
     padding: var(--om-gap) var(--om-inner-gap);
-    color: var(--om-text-secondary);
+    color: var(--om-text-primary);
     font-size: var(--om-type-body);
+  }
+
+  .empty {
+    color: var(--om-text-secondary);
   }
 
   .table {
@@ -169,6 +189,7 @@
   }
 
   .body {
+    min-width: 0;
     overflow: hidden auto;
   }
 
@@ -228,6 +249,19 @@
 
   .reason {
     flex: none;
+    color: var(--om-text-secondary);
+    font-size: var(--om-type-label);
+  }
+
+  .more {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--om-gap);
+    padding: var(--om-density-space-1) var(--om-inner-gap);
+  }
+
+  .note {
     color: var(--om-text-secondary);
     font-size: var(--om-type-label);
   }

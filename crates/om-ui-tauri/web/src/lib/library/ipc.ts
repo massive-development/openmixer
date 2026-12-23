@@ -12,12 +12,14 @@ export type SidebarKind =
   | 'prep';
 
 export interface SidebarLine {
-  /** Position in the flattened tree; `selectSidebar` takes it back. */
+  /** Position in the flattened tree; kept as the list key, not used for selection. */
   index: number;
   depth: number;
   kind: SidebarKind;
   label: string;
   playlistId: number;
+  /** Watch-folder path; empty for other kinds. */
+  path: string;
   selected: boolean;
   selectable: boolean;
 }
@@ -97,10 +99,13 @@ export interface HistoryEntry {
   error: string | null;
 }
 
-/** The history view: the newest plays, up to `limit`. */
+/** The history view: the newest plays, up to `limit`, out of `total`, or the read error. */
 export interface HistoryView {
   limit: number;
+  total: number;
   entries: HistoryEntry[];
+  /** Why the history could not be read; absent when it could. */
+  error: string | null;
 }
 
 /** The selected track's full metadata for the detail pane. */
@@ -163,11 +168,15 @@ export type NameAction = 'new-playlist' | 'new-folder' | 'rename' | 'text' | 'su
 type View = Promise<LibraryView>;
 
 export const libraryView = (window: RowWindow): View => invoke('library_view', { window });
-export const librarySearch = (text: string, commit: boolean, window: RowWindow): View =>
-  invoke('library_search', { text, commit, window });
+export const librarySearch = (text: string, window: RowWindow): View =>
+  invoke('library_search', { text, window });
 export const libraryClearSearch = (window: RowWindow): View => invoke('library_clear_search', { window });
-export const librarySelectSidebar = (index: number, window: RowWindow): View =>
-  invoke('library_select_sidebar', { index, window });
+export const librarySelectSidebar = (
+  kind: SidebarKind,
+  playlistId: number,
+  path: string,
+  window: RowWindow,
+): View => invoke('library_select_sidebar', { kind, playlistId, path, window });
 export const librarySort = (column: number, window: RowWindow): View => invoke('library_sort', { column, window });
 export const librarySelectRow = (row: number, extend: boolean, window: RowWindow): View =>
   invoke('library_select_row', { row, extend, window });
@@ -178,6 +187,7 @@ export const libraryLoad = (deck: number, trackId: number, window: RowWindow): V
   invoke('library_load', { deck, trackId, window });
 export const libraryHistoryLoad = (trackId: number, window: RowWindow): View =>
   invoke('library_history_load', { trackId, window });
+export const libraryHistoryMore = (window: RowWindow): View => invoke('library_history_more', { window });
 export const libraryAnalyse = (window: RowWindow): View => invoke('library_analyse', { window });
 export const libraryStems = (cancel: boolean, window: RowWindow): View => invoke('library_stems', { cancel, window });
 export const libraryName = (action: NameAction, text: string | null, window: RowWindow): View =>

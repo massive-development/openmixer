@@ -9,8 +9,8 @@
   interface Props {
     view: LibraryView;
     drag: Drag;
-    /** The window's width, which decides the columns shown. */
-    windowWidth: number;
+    /** Text shown when the table has no rows (a folder has its own explanation). */
+    empty?: string;
     onwindow: (first: number, count: number) => void;
     onsort: (column: number) => void;
     onselect: (row: number, extend: boolean) => void;
@@ -19,7 +19,7 @@
     follow: number | null;
   }
 
-  let { view, drag, windowWidth, onwindow, onsort, onselect, onactivate, follow }: Props = $props();
+  let { view, drag, empty = 'No tracks match', onwindow, onsort, onselect, onactivate, follow }: Props = $props();
 
   let scroller: HTMLElement | undefined = $state();
   let listWidth = $state(800);
@@ -28,7 +28,7 @@
   // The row height is a theme token; read once the page has it.
   let rowHeight = $state(24);
 
-  const shown = $derived(shownColumns(view.columns, windowWidth));
+  const shown = $derived(shownColumns(view.columns, listWidth));
   const widths = $derived(columnWidths(shown, listWidth));
   const index = $derived(shown.map((c) => view.columns.findIndex((v) => v.id === c.id)));
   const titleIndex = $derived(view.columns.findIndex((c) => c.title === 'Title'));
@@ -100,7 +100,7 @@
   </div>
   <div class="body" bind:this={scroller} onscroll={() => scroller && (scrollTop = scroller.scrollTop)}>
     {#if view.rowCount === 0}
-      <p class="empty">No tracks match</p>
+      <p class="empty">{empty}</p>
     {/if}
     <div class="spacer" style:height="{total}px">
       {#each view.rows as row (row.row)}

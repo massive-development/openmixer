@@ -11,7 +11,15 @@ export function rowWindow(scrollTop: number, viewport: number, rowHeight: number
   return { first: Math.min(top, total), count: Math.max(0, bottom - top) };
 }
 
-/** The columns a window `width` px wide shows. */
+/** The narrowest library main column that fits the table and the detail pane beside it. */
+export const DETAIL_MIN_MAIN_WIDTH = 920;
+
+/** Whether the main column is wide enough for the track table and its detail pane. */
+export function detailFits(mainWidth: number): boolean {
+  return mainWidth >= DETAIL_MIN_MAIN_WIDTH;
+}
+
+/** The columns a container `width` px wide shows. */
 export function shownColumns(columns: readonly Column[], width: number): Column[] {
   return columns.filter((c) => width >= c.minWindowW);
 }

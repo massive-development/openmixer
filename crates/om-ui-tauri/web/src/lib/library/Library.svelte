@@ -15,6 +15,7 @@
     libraryDropOnRow,
     libraryDropPlaylist,
     libraryHistoryLoad,
+    libraryHistoryMore,
     libraryKey,
     libraryLoad,
     libraryName,
@@ -25,9 +26,10 @@
     librarySort,
     libraryStems,
     type NameAction,
+    type SidebarLine,
   } from './ipc';
-  import { clock, prepSummary } from './rows';
-  import { SEARCH_DEBOUNCE_MS, SearchScheduler } from './search';
+  import { clock, detailFits, prepSummary } from './rows';
+  import { SEARCH_DEBOUNCE_MS, SearchSession } from './search';
   import Sidebar from './Sidebar.svelte';
   import TrackDetail from './TrackDetail.svelte';
   import TrackTable from './TrackTable.svelte';
@@ -47,34 +49,59 @@
     }
   });
 
-  let windowWidth = $state(window.innerWidth);
   let search: HTMLInputElement | undefined = $state();
   let root: HTMLElement | undefined = $state();
+  let main: HTMLElement | undefined = $state();
+  let mainWidth = $state(0);
   let follow: number | null = $state(null);
   // The box's own text while it is focused: it is what the user types, whatever the shell last said.
   let typed = $state('');
   let boxFocused = $state(false);
   let searching = $state(false);
+  let namingWasOpen = false;
 
   // Typing is debounced here; the shell runs the query when asked and answers with its rows.
-  const searchScheduler = new SearchScheduler(SEARCH_DEBOUNCE_MS, (text) => void runSearch(text, false));
+  const searchSession = new SearchSession(
+    SEARCH_DEBOUNCE_MS,
+    (text) => browser.run((w) => librarySearch(text, w)),
+    () => browser.invalidate(),
+    (busy) => {
+      searching = busy;
+    },
+  );
 
   const naming = $derived(view?.naming ?? null);
   const boxText = $derived(boxFocused ? typed : (naming?.text ?? view?.search ?? ''));
+  const showDetail = $derived(detailFits(mainWidth));
+  const selectedLine = $derived(view?.sidebar.find((line) => line.selected) ?? null);
+  const emptyText = $derived(
+    selectedLine?.kind === 'folder' ? 'Folders hold playlists; choose a playlist to see its tracks.' : 'No tracks match',
+  );
 
-  onMount(() => browser.start());
+  onMount(() => {
+    const stop = browser.start();
+    return () => {
+      stop();
+      searchSession.dispose();
+    };
+  });
 
-  async function runSearch(text: string, commit: boolean): Promise<void> {
-    await browser.run((w) => librarySearch(text, commit, w));
-    if (typed === text) searching = false;
-  }
+  // Measure the main column itself: the table columns and detail pane follow its width, not the window's.
+  $effect(() => {
+    if (!main) return;
+    mainWidth = main.clientWidth;
+    const resize = new ResizeObserver(() => {
+      if (main) mainWidth = main.clientWidth;
+    });
+    resize.observe(main);
+    return () => resize.disconnect();
+  });
 
   // Naming a playlist takes the box: it shows the prompt and the text so far, and takes the keyboard.
   $effect(() => {
-    if (naming) {
-      searchScheduler.cancel();
-      searching = false;
-    }
+    const open = Boolean(naming);
+    if (open && !namingWasOpen) searchSession.cancel();
+    namingWasOpen = open;
     if (naming && search && document.activeElement !== search) {
       typed = naming.text;
       search.focus();
@@ -84,38 +111,36 @@
   function type(text: string): void {
     typed = text;
     if (naming) {
-      searchScheduler.cancel();
+      searchSession.cancel();
       void browser.run((w) => libraryName('text', text, w));
     } else {
-      // Drop any reply still in flight for older text before the debounce fires.
-      browser.invalidate();
-      searching = true;
-      searchScheduler.schedule(text);
+      searchSession.type(text);
     }
   }
 
   function blur(): void {
     boxFocused = false;
-    if (!naming && searchScheduler.pending) searchScheduler.flush(typed);
+    searchSession.blur();
   }
 
   function boxKey(event: KeyboardEvent): void {
     event.stopPropagation();
     if (event.key === 'Enter') {
       event.preventDefault();
-      searchScheduler.cancel();
       if (naming) void browser.run((w) => libraryName('submit', null, w));
-      else void runSearch(typed, true);
+      else searchSession.commit(typed);
     } else if (event.key === 'Escape') {
       event.preventDefault();
-      searchScheduler.cancel();
-      searching = false;
+      searchSession.cancel();
       typed = '';
-      browser.invalidate();
       if (naming) void browser.run((w) => libraryName('cancel', null, w));
       else void browser.run((w) => libraryClearSearch(w));
       root?.focus();
     }
+  }
+
+  function selectSidebar(line: SidebarLine): void {
+    void browser.run((w) => librarySelectSidebar(line.kind, line.playlistId, line.path, w));
   }
 
   async function copy(): Promise<void> {
@@ -126,7 +151,7 @@
   // Keys for the table while no control or text box has the keyboard.
   async function key(event: KeyboardEvent): Promise<void> {
     if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, button, [contenteditable="true"]')) return;
-    if (view?.history) return;
+    if (view?.history || searching) return;
     if ((event.ctrlKey || event.metaKey) && event.key === 'c') {
       event.preventDefault();
       await copy();
@@ -148,16 +173,14 @@
   const selectedTrack = $derived(analysis?.track ?? null);
 </script>
 
-<svelte:window bind:innerWidth={windowWidth} />
-
 <!-- The card takes the keyboard for the table (arrows, Enter, p, /, Ctrl+C), as the window's library did. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <section class="library" bind:this={root} tabindex="0" aria-label="Library" aria-busy={searching} onkeydown={key}>
   {#if browser.problem && !view}
     <p class="problem" role="status">Library could not open. Open Settings &gt; Library. ({browser.problem})</p>
   {:else if view}
-    <Sidebar lines={view.sidebar} {drag} onselect={(i) => void browser.run((w) => librarySelectSidebar(i, w))} />
-    <div class="main">
+    <Sidebar lines={view.sidebar} {drag} onselect={selectSidebar} />
+    <div class="main" bind:this={main}>
       <div class="toolbar">
         {#if view.history && !naming}
           <h2 class="view-title">History</h2>
@@ -233,20 +256,25 @@
           history={view.history}
           {drag}
           onload={(trackId) => void browser.run((w) => libraryHistoryLoad(trackId, w))}
+          onmore={() => void browser.run((w) => libraryHistoryMore(w))}
         />
       {:else}
-        <div class="content" class:has-detail={windowWidth >= 1100}>
+        <div class="content" class:has-detail={showDetail}>
           <TrackTable
             {view}
             {drag}
-            {windowWidth}
+            empty={emptyText}
             {follow}
             onwindow={(first, count) => browser.show({ first, count })}
             onsort={(c) => void browser.run((w) => librarySort(c, w))}
-            onselect={(row, extend) => void browser.run((w) => librarySelectRow(row, extend, w))}
-            onactivate={(row) => void browser.run((w) => libraryActivate(row, w))}
+            onselect={(row, extend) => {
+              if (!searching) void browser.run((w) => librarySelectRow(row, extend, w));
+            }}
+            onactivate={(row) => {
+              if (!searching) void browser.run((w) => libraryActivate(row, w));
+            }}
           />
-          {#if windowWidth >= 1100}
+          {#if showDetail}
             <TrackDetail detail={view.detail} />
           {/if}
         </div>

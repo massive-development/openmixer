@@ -5,6 +5,7 @@ import {
   HISTORY_EMPTY,
   historySummary,
   keyLabel,
+  LoadGate,
   playedLabel,
   ratingStars,
 } from './history';
@@ -29,11 +30,44 @@ test('a date label keeps today and yesterday in words', () => {
 });
 
 test('the history count is in words', () => {
-  expect(historySummary(0, 100)).toBe('No recent plays');
-  expect(historySummary(1, 100)).toBe('1 recent play');
-  expect(historySummary(4, 100)).toBe('4 recent plays');
-  expect(historySummary(100, 100)).toBe('Latest 100 plays');
+  expect(historySummary(0)).toBe('No recent plays');
+  expect(historySummary(1)).toBe('1 recent play');
+  expect(historySummary(4)).toBe('4 recent plays');
+  expect(historySummary(100)).toBe('100 recent plays');
+  expect(historySummary(100, 50)).toBe('Showing 50 of 100 plays');
+  expect(historySummary(105, 100)).toBe('Showing 100 of 105 plays');
   expect(HISTORY_EMPTY).toContain('No plays recorded yet');
+});
+
+test('yesterday follows the calendar day across DST transitions', () => {
+  const previous = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  try {
+    // 2026-11-01 is a 25-hour fall-back day in New York.
+    const now = new Date(2026, 10, 2, 12, 0).getTime();
+    const yesterday = new Date(2026, 10, 1, 23, 30).getTime();
+    expect(playedLabel(yesterday, now)).toBe('Yesterday 23:30');
+    expect(dateLabel(yesterday, now)).toBe('Yesterday');
+    // 2026-03-08 is a 23-hour spring-forward day.
+    const springNow = new Date(2026, 2, 9, 12, 0).getTime();
+    const springYesterday = new Date(2026, 2, 8, 0, 15).getTime();
+    expect(playedLabel(springYesterday, springNow)).toBe('Yesterday 00:15');
+    expect(dateLabel(springYesterday, springNow)).toBe('Yesterday');
+  } finally {
+    process.env.TZ = previous;
+  }
+});
+
+test('the load gate stops a double-click load but allows a later or different one', () => {
+  let now = 1000;
+  const gate = new LoadGate(500, () => now);
+  expect(gate.allow(7)).toBe(true);
+  now = 1100;
+  expect(gate.allow(7)).toBe(false);
+  now = 1200;
+  expect(gate.allow(8)).toBe(true);
+  now = 1800;
+  expect(gate.allow(7)).toBe(true);
 });
 
 test('metadata labels fall back to a dash and ratings speak their value', () => {

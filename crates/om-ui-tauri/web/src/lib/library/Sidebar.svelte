@@ -1,18 +1,16 @@
 <script lang="ts">
   import type { Drag } from './dragger.svelte';
   import type { SidebarLine } from './ipc';
+  import { nextLineIndex } from './sidebar';
 
   interface Props {
     lines: SidebarLine[];
     drag: Drag;
-    onselect: (index: number) => void;
+    onselect: (line: SidebarLine) => void;
   }
 
   let { lines, drag, onselect }: Props = $props();
   let nav: HTMLElement | undefined = $state();
-
-  // Headings group the tree; folders stay selectable and are drop targets for playlists.
-  const isHeading = (line: SidebarLine): boolean => line.kind === 'playlists' || line.kind === 'watches';
 
   // A line that is a drop target: playlists take tracks, folders and the heading take playlists.
   function dropValue(line: SidebarLine): string | null {
@@ -29,30 +27,24 @@
 
   function click(line: SidebarLine): void {
     if (drag.justDragged()) return;
-    onselect(line.index);
+    onselect(line);
   }
 
   // Arrow keys move between sidebar rows instead of reaching the table's selection keys.
   function navKey(event: KeyboardEvent): void {
-    const move = event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End';
-    if (!move) return;
-    event.preventDefault();
     event.stopPropagation();
     const buttons = nav ? Array.from(nav.querySelectorAll<HTMLButtonElement>('button.line')) : [];
-    const at = buttons.indexOf(event.currentTarget as HTMLButtonElement);
-    if (at < 0 || buttons.length === 0) return;
-    let next = at;
-    if (event.key === 'ArrowDown') next = Math.min(buttons.length - 1, at + 1);
-    else if (event.key === 'ArrowUp') next = Math.max(0, at - 1);
-    else if (event.key === 'Home') next = 0;
-    else next = buttons.length - 1;
+    const current = buttons.indexOf(event.currentTarget as HTMLButtonElement);
+    const next = nextLineIndex(current, buttons.length, event.key);
+    if (next === null) return;
+    event.preventDefault();
     buttons[next]?.focus();
   }
 </script>
 
 <nav class="tree" bind:this={nav} aria-label="Library and playlists">
   {#each lines as line (line.index)}
-    {#if isHeading(line)}
+    {#if !line.selectable}
       <div class="line heading" style:--depth={line.depth} data-drop={dropValue(line)}>
         <span class="label" title={line.label}>{line.label}</span>
       </div>

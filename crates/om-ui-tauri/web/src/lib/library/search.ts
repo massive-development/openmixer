@@ -3,7 +3,8 @@ export const SEARCH_DEBOUNCE_MS = 120;
 
 /**
  * Debounces search typing: each keystroke replaces the pending call, and `flush` runs at once
- * (Enter or leaving the box). `cancel` drops a pending call without running it (Escape, naming).
+ * (a direct caller that wants the query now). `cancel` drops a pending call without running it
+ * (Escape, naming, unmount).
  */
 export class SearchScheduler {
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -62,5 +63,78 @@ export class ReplyGuard {
   /** Makes every request in flight stale. */
   invalidate(): void {
     this.latest++;
+  }
+}
+
+/**
+ * The search box's session: debounces typing, commits on Enter, drops stale replies, and reports
+ * whether results are busy so row actions can wait. Leaving the box does not flush ahead of a row
+ * click (the click would then target a row index from the old result list); the timer still runs.
+ */
+export class SearchSession {
+  private readonly scheduler: SearchScheduler;
+  private generation = 0;
+  private busy = false;
+
+  constructor(
+    delayMs: number,
+    private readonly run: (text: string) => Promise<void>,
+    private readonly invalidate: () => void,
+    private readonly onChange: (busy: boolean) => void,
+  ) {
+    this.scheduler = new SearchScheduler(delayMs, (text) => void this.fire(text));
+  }
+
+  /** True while typing is waiting on the debounce or a query is in flight. */
+  get isBusy(): boolean {
+    return this.busy;
+  }
+
+  /** The user typed; drop old replies and schedule the query. */
+  type(text: string): void {
+    this.generation++;
+    this.setBusy(true);
+    this.invalidate();
+    this.scheduler.schedule(text);
+  }
+
+  /** Enter: cancel the debounce and run now. */
+  commit(text: string): void {
+    this.generation++;
+    this.scheduler.cancel();
+    this.setBusy(true);
+    this.invalidate();
+    void this.fire(text);
+  }
+
+  /** Focus left the box: keep the debounce timer, never jump the queue of a row action. */
+  blur(): void {}
+
+  /** Escape, naming or a reset: drop the pending query and stale replies. */
+  cancel(): void {
+    this.generation++;
+    this.scheduler.cancel();
+    this.invalidate();
+    this.setBusy(false);
+  }
+
+  /** The library view unmounted or hid: cancel the debounce and ignore replies in flight. */
+  dispose(): void {
+    this.cancel();
+  }
+
+  private async fire(text: string): Promise<void> {
+    const token = this.generation;
+    try {
+      await this.run(text);
+    } finally {
+      if (token === this.generation && !this.scheduler.pending) this.setBusy(false);
+    }
+  }
+
+  private setBusy(busy: boolean): void {
+    if (this.busy === busy) return;
+    this.busy = busy;
+    this.onChange(busy);
   }
 }
