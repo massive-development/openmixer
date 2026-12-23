@@ -32,7 +32,7 @@ cargo run -p openmixer -- --mock-device --smoke
 | Crate | Owns | Depends on |
 |---|---|---|
 | `om-ui-bridge` | Toolkit-free conversions, tested headless, no `unsafe`: the snapshot packet (`pack_snapshot`, `packet_len`), packed waveform peaks (`pack_peaks`, `peak_levels`), the slice's control keys and ids (`slice_control_ids`) and their specs from the `om-ui` widget models (`slice_controls`), a knob's printed value (`caption_text`), validated dispatch (`dispatch_control`), and theme tokens as CSS (`theme_css`). Errors: `BridgeError`. | `om-core`, `om-analysis`, `om-ui` |
-| `om-ui-tauri` | The Tauri v2 window: the commands, the `deck-changed` event, the stream thread, the control thread that pumps the demo library and track loader, strip ink, the bench report, the `--ui-drive-out` layout map and state file, and the smoke watchdog. The Svelte front end is in `web/`, the icons in `icons/`. No `unsafe`. Errors: `ShellError`, `BenchError`, `DriveError`. | `om-ui-bridge`, `om-engine`, `om-ui`, `om-analysis`, `om-core`, `tauri` 2 |
+| `om-ui-tauri` | The Tauri v2 window: the commands, the `deck-changed` and `artwork-changed` events, the stream thread, the control thread that pumps the demo library, track loader and artwork worker, strip ink, the bench report, the `--ui-drive-out` layout map and state file, and the smoke watchdog. The Svelte front end is in `web/`, the icons in `icons/`. No `unsafe`. Errors: `ShellError`, `BenchError`, `DriveError`. | `om-ui-bridge`, `om-engine`, `om-ui`, `om-analysis`, `om-core`, `tauri` 2 |
 
 The composition (engine, router, theme, demo library) comes from the binary: `crates/openmixer/src/gui_tauri.rs`, using the start-up steps in `openmixer::startup` (mock output, starting the output, demo tracks and decks), and `openmixer::wiring` for the stems host, the automix runner and saved preferences. `main.rs` dispatches to it unless `--headless` is given.
 
@@ -86,7 +86,8 @@ A wrong magic, a wrong version or a buffer shorter than the counts say is refuse
 
 ### Deck data
 
-- `deck_info(deck)` returns the track (`title`, `artist`, `bpm`, `key`), the header words GPUI's `TrackHeader` printed (`titleText`, `keyText`), `firstBeatFrame` (the beat grid's beat 0), `sampleRate`, `numSamples`, `spectral`, the peak level table `levels` (`samplesPerPoint`, `len` per level), `hotcues` (eight frames or null), `generation` (counts every change: track, waveform, hot cues) and `peaksGeneration` (counts waveform changes only: a new `WaveformData`, or going to or from none). A beat grid's BPM takes precedence over the track's, as in GPUI.
+- `deck_info(deck)` returns the track (`title`, `artist`, `bpm`, `key`), `trackId` (the library row loaded in the deck, null when empty or not from a library), the header words GPUI's `TrackHeader` printed (`titleText`, `keyText`), `firstBeatFrame` (the beat grid's beat 0), `sampleRate`, `numSamples`, `spectral`, the peak level table `levels` (`samplesPerPoint`, `len` per level), `hotcues` (eight frames or null), `generation` (counts every change: track, waveform, hot cues) and `peaksGeneration` (counts waveform changes only: a new `WaveformData`, or going to or from none). A beat grid's BPM takes precedence over the track's, as in GPUI.
+- `artwork(trackId)` returns raw bytes (`ArrayBuffer`): generation (u64 LE), kind (u8: 0 none, 1 PNG, 2 JPEG), width and height (u32 LE), then the image bytes. Generation 0 means the cover is not loaded yet and the command queued a request for the control thread; later answers carry the stored generation. `artwork-changed` (payload `{ trackId, generation }`) is emitted when the worker finishes a track, including a track with no usable cover. The worker is `om_ui::artwork_binding::ArtworkLoader` (thread `om-ui-artwork`, read-only library connection and its own 16-track LRU cache); `om_ui_tauri::ArtworkStore` keeps the latest 64 views, deduplicates requests, bounds the waiting request queue to the 64 newest tracks (so fast scrolling drops stale reads instead of queueing them) and hands results to the control thread and commands, so neither the UI nor the audio thread reads the library for art. Cover-art cache invalidation on rescan is not implemented yet (tracked in #153): a stored cover or miss stays until evicted or the app restarts. The deck headers and the library's Art column share the front end's `ArtworkCache` (`lib/artwork.ts`, `lib/artworkCache.svelte.ts`): object URLs are created once per track and revoked when no component shows the cover. A missing cover shows the token-coloured placeholder tile; a loaded image's alt text is `Cover art for <title>`.
 - `deck_peaks(deck)` returns raw bytes (an `ArrayBuffer`): first the deck's `peaksGeneration` as a little-endian u64 (8 bytes, read together with the peaks so a late answer is recognised), then every level of the track's `WaveformData`, finest first, back to back, four bytes per point: body, low, mid, high. Each byte is the height (0 to 1 of the half-height, before `FILL`) the GPUI Low-Band strip drew for that point, normalised by the track's reference, times 255. With `spectral` false the whole height is in the low byte and the lane is a colourless silhouette. No peak bytes (only the 8-byte generation) while the deck has no waveform.
 - `deck-changed` (payload `{ deck, generation }`) is emitted from the control thread when a deck's track, waveform or hot cues change; the generation counts the changes. Installing the demo library's track loader measures every deck under the same lock and emits the changes at once, so `deck_peaks` read before the first tick already carries the generation of the waveform it returns. The deck headers, panels, lanes and overview reload `deck_info` on every event, so cue flags, cue ticks and titles follow at once. The lanes and the overview call `deck_peaks` (and the lanes upload a texture, the overview redraws its canvas) only when `peaksGeneration` differs from the one they last showed; a hot cue or title change fetches no peaks. An answer whose generation is not the newest the deck info named is dropped, so a late answer never replaces newer peaks (`lib/peaks.ts`, `PeakSync`).
 
@@ -103,9 +104,10 @@ A wrong magic, a wrong version or a buffer shorter than the counts say is refuse
 | Thread | Name | Runs | Stops |
 |---|---|---|---|
 | Main | (Tauri event loop) | the window and the synchronous commands (`theme_css`, `run_config`, `bench_done`, `smoke_play`, `ready`, `waveform_style`, `strip_ink`, `control`, `controls`, `ui_layout`) | when the window closes or the app exits |
-| Tauri async runtime | (Tauri's) | `start_stream`, `deck_peaks`, `deck_info`, the `library_*` commands (each waits up to 5 s for the control thread's answer) | with the app |
+| Tauri async runtime | (Tauri's) | `start_stream`, `deck_peaks`, `deck_info`, `artwork`, the `library_*` commands (each waits up to 5 s for the control thread's answer) | with the app |
+| Artwork | `om-ui-artwork` | reads covers from the library file read-only for the control thread's `ArtworkLoader` (its own 16-track LRU cache) | when the channels close with the app |
 | Stream | `om-ui-stream` | packs and sends snapshot packets at 30 Hz | when `start_stream` replaces it, when the sink fails (the webview is gone), or when `run` closes the stream slot after the window closes; it is joined |
-| Control | `om-ui-control` | builds the library hub (services, track loader and the browser's `LibraryPanel`; none can move between threads), then at 30 Hz runs the library calls the commands queued, the queued loads (emitting `load-failed` for the ones that fail), ticks the panel (which pumps the services and the track loader), publishes each deck's track, waveform and header text and emits `deck-changed`; with `--ui-drive-out`, every third tick (10 Hz) it rewrites the state file from `DjEngine::snapshot()` | when `run` sets its stop flag after the window closes; it is joined |
+| Control | `om-ui-control` | builds the library hub (services, track loader and the browser's `LibraryPanel`; none can move between threads), then at 30 Hz runs the library calls the commands queued, the queued loads (emitting `load-failed` for the ones that fail), ticks the panel (which pumps the services and the track loader), publishes each deck's track, waveform and header text and emits `deck-changed`, forwards queued cover requests to the artwork worker and emits `artwork-changed` for finished results; with `--ui-drive-out`, every third tick (10 Hz) it rewrites the state file from `DjEngine::snapshot()` | when `run` sets its stop flag after the window closes; it is joined |
 | Watchdog | `om-ui-smoke` | smoke and bench runs only: waits for `ready` (60 s) or the bench report (60 s plus the bench length) | when the signal arrives; on timeout it exits the app with code 1 |
 
 Nothing in the web window runs on the audio thread or waits on a plugin.
@@ -125,6 +127,7 @@ Nothing in the web window runs on the audio thread or waits on a plugin.
 | `control` | `control(key, value)` (sends `{ id, value }`) | nothing, or the dispatch error |
 | `start_stream` | `startStream(onSnapshot)` (sends a `Channel`) | nothing; packets arrive on the channel |
 | `deck_info` | `deckInfo(deck)` | `DeckInfo`; an error for an unknown deck |
+| `artwork` | `artwork(trackId)` | raw bytes: generation, kind, width, height and image bytes (none while loading) |
 | `deck_peaks` | `deckPeaks(deck)` | `{ generation, bytes }`: the peaks generation and the packed peaks |
 | `ui_layout` | `uiLayout(map)` | nothing; `--ui-drive-out` runs only (else an error): checks the layout map (see Driving the window) and writes it with every control's spec |
 | `audio_settings` | `audioSettings()` | the Audio page: choices and current pick (`AudioPage`); an error where the run has no settings host |
@@ -159,9 +162,10 @@ Nothing in the web window runs on the audio thread or waits on a plugin.
 | event `fx-state` | `onFxState(cb)` | one `FxRack`, when it changed |
 | event `stems-state` | `onStemsState(cb)` | `StemsState` of one deck, when it changed |
 | event `deck-changed` | `onDeckChanged(cb)` | `{ deck, generation }` |
+| event `artwork-changed` | `onArtworkChanged(cb)` | `{ trackId, generation }` |
 | event `load-failed` | `onLoadFailed(cb)` | `{ deck, file, reason }` |
 
-The window's capability (`capabilities/default.json`) grants `core:default`, `dialog:allow-open` (the Load button's file dialog and the map import, `tauri-plugin-dialog`) and `dialog:allow-save` (the map export) to the `main` window; the app's own commands are allowed by `tauri-build`. The content security policy in `tauri.conf.json` allows only the app's own scripts, styles, fonts and images, inline styles (`style-src 'unsafe-inline'`) and the IPC endpoint.
+The window's capability (`capabilities/default.json`) grants `core:default`, `dialog:allow-open` (the Load button's file dialog and the map import, `tauri-plugin-dialog`) and `dialog:allow-save` (the map export) to the `main` window; the app's own commands are allowed by `tauri-build`. The content security policy in `tauri.conf.json` allows only the app's own scripts, styles, fonts and images, inline styles (`style-src 'unsafe-inline'`), `blob:` object URLs for cover art (`img-src 'self' blob:`) and the IPC endpoint.
 
 ## Rendering, as implemented
 
@@ -192,6 +196,7 @@ All under `crates/om-ui-tauri/web/src/`.
 | `lib/bench.ts` | Frame recorder and the bench summary |
 | `lib/drive.ts` | The `--ui-drive-out` layout map: every `data-control` element's rectangle |
 | `lib/theme.ts` | Puts the theme CSS in its style element |
+| `lib/artwork.ts`, `lib/artworkCache.svelte.ts`, `lib/Artwork.svelte` | The `artwork` answer decoder and alt text, the shared `ArtworkCache` (requests by track id, `artwork-changed`, object URLs released with the last viewer) and the cover tile with its placeholder |
 | `lib/decks.svelte.ts` | Per-deck track info and ink, reloaded on `deck-changed` |
 | `lib/peaks.ts` | The `deck_peaks` answer and `PeakSync`: when peaks are fetched (a new `peaksGeneration` only) and which answer is shown |
 | `lib/meter.ts` | Meter scale, zones, fall and write threshold (`om_ui::meter::MeterScale`) |
@@ -207,7 +212,7 @@ All under `crates/om-ui-tauri/web/src/`.
 | `lib/deck/StemsPanel.svelte` | The deck's Stems tab: Load stems or Stems off, Prepare, All on, and per stem mute, solo, volume and filter. In a deck column of 400 px or less (windows up to about 1500 px wide) the deck's tabs take a row of their own and the Stems tab covers the loop row, which stays on Cues |
 | `lib/waveform/` | `Waveforms.svelte` (lanes and overlays), `LaneSlider.svelte` and `sliders.svelte.ts` (each lane's keyboard slider and what it shares with the lanes), `gl.ts`, `shader.ts`, `view.ts` (zoom, level choice, grid, frame cap), `scrub.ts`, `lanekeys.ts` (`laneKey`: what a key does to a lane) |
 | `lib/icons/` | `icons.ts`, `Icon.svelte`, `LICENSE-LUCIDE` |
-| `lib/library/` | The library browser: `Library.svelte` (toolbar, search box, status and analysis line, keys), `Sidebar.svelte`, `TrackTable.svelte` (virtualised rows), `browser.svelte.ts` (the view and its row window), `ipc.ts`, `rows.ts` (row window, column widths, sort glyph) and `drag.ts` (pointer drags of tracks and playlists) |
+| `lib/library/` | The library browser: `Library.svelte` (toolbar, search box, status and analysis line, keys), `Sidebar.svelte`, `TrackTable.svelte` (virtualised rows, the Art column's cover tiles and the title's deck mark), `browser.svelte.ts` (the view and its row window), `ipc.ts`, `rows.ts` (row window, column widths, sort glyph) and `drag.ts` (pointer drags of tracks and playlists) |
 
 Layout: a top bar, the two deck headers (with their overviews), the waveform lanes, then deck A's panel, the mixer and deck B's panel. Source order is deck A, mixer, deck B, which is the reading and Tab order; each lane's keyboard slider sits in the source right after its deck's header (so after its overview) and is laid over its lane in the waveforms row.
 
@@ -232,7 +237,7 @@ Deck B is deck A's mirror image, as in GPUI, by layout only (a `mirrored` prop t
 | Meters | `meter`, "Channel A level", "Master level" | whole dB or `silent`, paced to 250 ms | |
 | Regions | `section`s "Deck A track", "Deck A controls", "Mixer", "Waveforms"; channel strips and master are labelled groups | | Tab follows source order |
 
-The zoomed lanes' canvas carries a text summary ("Scrolling waveforms of Deck A and Deck B, top to bottom"); bar numbers, cue flags, deck letters and the frame counter are hidden from assistive technology. Focus uses the theme's ring (`--om-focus-ring`, `--om-focus-border-width`). With `prefers-reduced-motion` the hover and press transitions are off; meters and waveforms keep moving. The mock-device notice is a `status`.
+The zoomed lanes' canvas carries a text summary ("Scrolling waveforms of Deck A and Deck B, top to bottom"); bar numbers, cue flags, deck letters and the frame counter are hidden from assistive technology. Cover tiles: a loaded cover is an `img` with alt `Cover art for <title>`; an empty placeholder tile is hidden. Focus uses the theme's ring (`--om-focus-ring`, `--om-focus-border-width`). With `prefers-reduced-motion` the hover and press transitions are off; meters and waveforms keep moving. The mock-device notice is a `status`.
 
 ## Icons
 

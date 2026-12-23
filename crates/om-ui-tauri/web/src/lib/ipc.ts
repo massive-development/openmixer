@@ -74,6 +74,8 @@ export interface PeakLevel {
 /** A deck's track as the shell reports it; `null` where the track has no value. */
 export interface DeckInfo {
   title: string;
+  /** The library track loaded in the deck, for its cover art; null when empty or not from a library. */
+  trackId: number | null;
   artist: string;
   bpm: number | null;
   key: string | null;
@@ -225,6 +227,20 @@ export async function control(key: ControlKey, value: number): Promise<void> {
 
 /** Deck `deck`'s track info and peak layout. */
 export const deckInfo = (deck: number): Promise<DeckInfo> => invoke<DeckInfo>('deck_info', { deck });
+
+/** Track `trackId`'s cover: generation, kind, size and bytes; generation 0 while it loads. */
+export const artwork = (trackId: number): Promise<ArrayBuffer> => invoke<ArrayBuffer>('artwork', { trackId });
+
+/** Payload of the `artwork-changed` event: a cover result was stored for `trackId`. */
+export interface ArtworkChanged {
+  trackId: number;
+  generation: number;
+}
+
+/** Calls `cb` whenever a track's cover was loaded or found absent. */
+export function onArtworkChanged(cb: (change: ArtworkChanged) => void): Promise<UnlistenFn> {
+  return listen<ArtworkChanged>('artwork-changed', (event) => cb(event.payload));
+}
 
 /** Deck `deck`'s packed waveform peaks and their generation; no bytes while it has none. */
 export async function deckPeaks(deck: number): Promise<Peaks> {
