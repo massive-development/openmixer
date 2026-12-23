@@ -180,6 +180,14 @@ fn traktor_track_fields() {
         ..TrackRecord::default()
     };
     assert_eq!(data.tracks[0].record, want);
+    assert_eq!(data.tracks[0].record.colour_argb, 0);
+    let grid = data.tracks[0].beat_grid.as_ref().expect("AutoGrid");
+    assert_eq!(grid.beats_per_bar, 4);
+    assert_eq!(grid.markers.len(), 1);
+    assert!((grid.markers[0].start_sec - 0.0965).abs() < 1e-9);
+    assert!((grid.markers[0].bpm - 125.5).abs() < 1e-9);
+    assert_eq!(grid.markers[0].beat_in_bar, Some(1));
+    assert!(data.tracks[1].beat_grid.is_none()); // junk TEMPO and no grid marker
     let paths: Vec<_> = data.tracks.iter().map(|t| t.record.path.clone()).collect();
     assert_eq!(paths[1], native("C:/Music/House/Paper Lanterns.mp3"));
     assert_eq!(paths[2], native("/Volumes/USBSTICK/Sets/stick.flac"));
@@ -231,6 +239,13 @@ fn traktor_import_writes_cues_and_ordered_playlists() {
     assert_eq!(stored_cues(&lib, id), want);
     let roll = (2, 2_646_000, 3_318_525, "Roll".to_owned());
     assert_eq!(stored_loops(&lib, id), vec![roll]);
+    let stored_glass = stored(&lib, GLASS);
+    assert_eq!(stored_glass.colour_argb, 0);
+    let grid = stored_glass.beat_grid.expect("imported grid");
+    assert!(grid.is_manual());
+    assert!((grid.bpm() - 125.5).abs() < 1e-9);
+    assert_eq!(grid.beats_per_bar(), 4);
+    assert!((grid.markers()[0].frame - 0.0965 * 44_100.0).abs() < 0.01);
     let peak = ["Paper Lanterns", "On The Stick", "Glass Harbour"];
     let want = vec![
         ("/Club".to_owned(), vec![]),
@@ -289,10 +304,18 @@ fn virtualdj_track_fields() {
         play_count: 7,
         date_added_ms: 1_583_298_367_000,
         last_played_ms: Some(1_583_384_767_000),
+        colour_argb: 0xffff_0000,
         ..TrackRecord::default()
     };
     assert_eq!(data.tracks[0].record, want);
+    let grid = data.tracks[0].beat_grid.as_ref().expect("beatgrid Poi");
+    assert_eq!(grid.beats_per_bar, 4);
+    assert_eq!(grid.markers.len(), 1);
+    assert!((grid.markers[0].start_sec - 0.05).abs() < 1e-9);
+    assert!((grid.markers[0].bpm - 128.0).abs() < 1e-9);
+    assert_eq!(grid.markers[0].beat_in_bar, Some(1));
     assert!(data.playlists.is_empty());
+    assert!(data.tracks[1].beat_grid.is_none());
 }
 
 #[test]
@@ -343,6 +366,11 @@ fn virtualdj_import_writes_cues_and_loops() {
         (2, 5_292_000, 5_490_450, String::new()),
     ];
     assert_eq!(stored_loops(&lib, id), want);
+    let stored_comet = stored(&lib, COMET);
+    assert_eq!(stored_comet.colour_argb, 0xffff_0000);
+    let grid = stored_comet.beat_grid.expect("imported grid");
+    assert!((grid.bpm() - 128.0).abs() < 1e-9);
+    assert!((grid.markers()[0].frame - 0.05 * 44_100.0).abs() < 0.01);
 }
 
 /// Neither format gives a sample rate, and cues are stored in the file's own frames.

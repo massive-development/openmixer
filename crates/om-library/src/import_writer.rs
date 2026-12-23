@@ -5,6 +5,7 @@
 
 use crate::error::Result;
 use crate::import_cues::import_cues;
+use crate::import_grid::build_beat_grid;
 use crate::import_merge::merge_track_record;
 use crate::import_model::{ImportReport, ImportedLibrary, ImportedPlaylist, ImportedTrack};
 use crate::library::Library;
@@ -53,16 +54,29 @@ impl<'a> ImportWriter<'a> {
     }
 
     fn write_track(&mut self, track: &ImportedTrack) -> Result<()> {
+        let mut record = track.record.clone();
+        record.beat_grid = track
+            .beat_grid
+            .as_ref()
+            .and_then(|grid| build_beat_grid(grid, track.sample_rate));
+        // Why: the grid's tempo is authoritative for a track imported with one.
+        if record.bpm.is_none() {
+            record.bpm = record
+                .beat_grid
+                .as_ref()
+                .map(om_analysis::BeatGridModel::bpm)
+                .filter(|bpm| *bpm > 0.0);
+        }
         let tracks = self.library.tracks();
         // A failed lookup propagates; it must not be read as "new".
-        let id = match tracks.find_by_path(&track.record.path)? {
+        let id = match tracks.find_by_path(&record.path)? {
             Some(mut existing) => {
-                self.update_existing(&mut existing, &track.record)?;
+                self.update_existing(&mut existing, &record)?;
                 self.report.tracks_merged += 1;
                 existing.id
             }
             None => {
-                let id = tracks.insert(&track.record)?;
+                let id = tracks.insert(&record)?;
                 self.report.tracks_added += 1;
                 id
             }
@@ -76,8 +90,9 @@ impl<'a> ImportWriter<'a> {
             return Ok(());
         }
         let dao = self.library.tracks();
-        // update() leaves user data alone, so the rating and play stats are written separately.
+        // update() leaves user data alone, so colour/grid and the rating/play stats go separately.
         dao.update(local)?;
+        dao.set_colour_and_grid(local.id, local.colour_argb, local.beat_grid.as_ref())?;
         dao.set_rating(local.id, local.rating)?;
         dao.set_play_stats(local.id, local.play_count, local.last_played_ms)
     }

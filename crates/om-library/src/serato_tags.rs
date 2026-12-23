@@ -17,6 +17,7 @@ use std::path::Path;
 
 const MARKERS1: &str = "Serato Markers_";
 const MARKERS2: &str = "Serato Markers2";
+const BEATGRID: &str = "Serato BeatGrid";
 const MP4_MEAN: &str = "com.serato.dj";
 /// Marker tags are a few hundred bytes to a few kilobytes.
 const MAX_TAG_BYTES: usize = 1024 * 1024;
@@ -68,6 +69,7 @@ fn from_id3(tag: Option<&Id3v2Tag>) -> MarkerTags {
         match object.descriptor.as_deref() {
             Some(MARKERS1) => tags.markers1 = Some(object.data),
             Some(MARKERS2) => tags.markers2 = Some(object.data),
+            Some(BEATGRID) => tags.beat_grid = Some(object.data),
             _ => {}
         }
     }
@@ -87,10 +89,15 @@ fn marker_object<'a>(frame: &'a Frame<'_>) -> Option<GeneralEncapsulatedObject<'
 
 /// FLAC has no field for the older marker tag.
 fn from_comments(comments: Option<&VorbisComments>) -> MarkerTags {
-    let field = comments.and_then(|c| c.get("SERATO_MARKERS_V2"));
+    let read = |field: &str, name: &str| {
+        comments
+            .and_then(|c| c.get(field))
+            .map(|f| unwrap_text(f.as_bytes(), name))
+    };
     MarkerTags {
         markers1: None,
-        markers2: field.map(|f| unwrap_text(f.as_bytes(), MARKERS2)),
+        markers2: read("SERATO_MARKERS_V2", MARKERS2),
+        beat_grid: read("SERATO_BEATGRID", BEATGRID),
     }
 }
 
@@ -99,6 +106,7 @@ fn from_atoms(atoms: Option<&Ilst>) -> MarkerTags {
     MarkerTags {
         markers1: read("markers", MARKERS1),
         markers2: read("markersv2", MARKERS2),
+        beat_grid: read("beatgrid", BEATGRID),
     }
 }
 

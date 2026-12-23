@@ -193,6 +193,14 @@ CREATE TABLE track_stems (
 CREATE INDEX idx_track_stems_dir ON track_stems (dir);
 "#;
 
+/// Track colour (ARGB, 0 = none) and the optional library beat grid as JSON (`BeatGridModel`).
+/// A stored grid is imported or user-corrected and wins over automatic analysis. Existing rows
+/// get defaults (no colour, no grid), so older libraries open unchanged.
+const SCHEMA_V9: &str = r#"
+ALTER TABLE tracks ADD COLUMN colour_argb INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tracks ADD COLUMN beat_grid TEXT;
+"#;
+
 const CORE_MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -240,6 +248,12 @@ const CORE_MIGRATIONS: &[Migration] = &[
         version: 8,
         name: "track stem cache index",
         sql: SCHEMA_V8,
+        needs_fts5: false,
+    },
+    Migration {
+        version: 9,
+        name: "track colour and beat grid",
+        sql: SCHEMA_V9,
         needs_fts5: false,
     },
 ];

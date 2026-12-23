@@ -5,8 +5,10 @@
 
 use crate::error::ImportError;
 use crate::file_url::file_url_to_path;
+use crate::import_fields::{hex_colour_argb, integer, number, plausible_bpm, plausible_seconds};
 use crate::import_model::{
-    CueKind, ImportReport, ImportedCue, ImportedLibrary, ImportedPlaylist, ImportedTrack,
+    CueKind, ImportReport, ImportedBeatGrid, ImportedBeatMarker, ImportedCue, ImportedLibrary,
+    ImportedPlaylist, ImportedTrack,
 };
 use crate::import_source::ImportSource;
 use crate::lenient::iso8601_ms;
@@ -106,6 +108,47 @@ fn bpm_of(track: &XmlElement) -> f64 {
         .map_or(0.0, |tempo| tempo.double_attribute("Bpm"))
 }
 
+/// `TEMPO` children carry the beat grid: `Inizio` is the segment start in seconds, `Bpm` its
+/// tempo, `Metro` the meter (`4/4` gives 4 beats per bar) and `Battito` the 1-based beat in the
+/// bar at `Inizio`. Several `TEMPO` elements describe tempo changes.
+fn read_grid(track: &XmlElement) -> Option<ImportedBeatGrid> {
+    let mut beats_per_bar = 4;
+    let mut meter_seen = false;
+    let mut markers = Vec::new();
+    for tempo in track.children_named("TEMPO") {
+        let Some(start_sec) = number(tempo, "Inizio").and_then(plausible_seconds) else {
+            continue;
+        };
+        let Some(bpm) = number(tempo, "Bpm").and_then(plausible_bpm) else {
+            continue;
+        };
+        if !meter_seen {
+            if let Some(beats) = meter_beats(&tempo.string_attribute("Metro")) {
+                beats_per_bar = beats;
+                meter_seen = true;
+            }
+        }
+        let beat_in_bar = integer(tempo, "Battito")
+            .and_then(|b| i32::try_from(b).ok())
+            .filter(|b| (1..=beats_per_bar).contains(b));
+        markers.push(ImportedBeatMarker {
+            start_sec,
+            bpm,
+            beat_in_bar,
+        });
+    }
+    (!markers.is_empty()).then_some(ImportedBeatGrid {
+        beats_per_bar,
+        markers,
+    })
+}
+
+/// Beats per bar from the meter's numerator (`4/4`, `3/4`, `7/8`).
+fn meter_beats(metro: &str) -> Option<i32> {
+    let beats = metro.trim().split('/').next()?.trim().parse::<i32>().ok()?;
+    (1..=32).contains(&beats).then_some(beats)
+}
+
 fn fill_record(e: &XmlElement, r: &mut TrackRecord) {
     r.path = file_url_to_path(&e.string_attribute("Location")).unwrap_or_default();
     r.title = e.string_attribute("Name");
@@ -114,6 +157,7 @@ fn fill_record(e: &XmlElement, r: &mut TrackRecord) {
     r.genre = e.string_attribute("Genre");
     r.comment = e.string_attribute("Comments");
     r.key = e.string_attribute("Tonality");
+    r.colour_argb = hex_colour_argb(&e.string_attribute("Colour"));
     r.year = e.int_attribute("Year", 0) as i32;
     r.duration_sec = e.double_attribute("TotalTime");
     r.play_count = e.int_attribute("PlayCount", 0).max(0) as i32;
@@ -153,6 +197,7 @@ fn read_track(
         return;
     }
     read_marks(e, &mut track);
+    track.beat_grid = read_grid(e);
     by_path.insert(track.record.path.clone(), track.key.clone());
     out.tracks.push(track);
 }

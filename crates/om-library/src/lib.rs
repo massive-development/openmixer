@@ -39,6 +39,7 @@ mod error;
 mod file_url;
 mod import_cues;
 mod import_fields;
+mod import_grid;
 mod import_merge;
 mod import_model;
 mod import_source;
@@ -66,6 +67,7 @@ mod search_fields;
 mod search_keys;
 mod search_parser;
 mod search_query;
+mod serato_beatgrid;
 mod serato_crates;
 mod serato_database;
 mod serato_drive;
@@ -80,6 +82,7 @@ mod track_key;
 mod track_record;
 mod track_stems_dao;
 mod traktor_cues;
+mod traktor_grid;
 mod traktor_importer;
 mod traktor_playlists;
 mod virtualdj_importer;
@@ -97,7 +100,8 @@ pub use file_url::file_url_to_path;
 pub use import_cues::{import_cues, ASSUMED_SAMPLE_RATE, FIRST_MEMORY_SLOT};
 pub use import_merge::merge_track_record;
 pub use import_model::{
-    CueKind, ImportReport, ImportedCue, ImportedLibrary, ImportedPlaylist, ImportedTrack,
+    CueKind, ImportReport, ImportedBeatGrid, ImportedBeatMarker, ImportedCue, ImportedLibrary,
+    ImportedPlaylist, ImportedTrack,
 };
 pub use import_source::ImportSource;
 pub use import_writer::ImportWriter;

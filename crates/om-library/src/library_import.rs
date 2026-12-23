@@ -52,7 +52,7 @@ pub fn write_library(
 /// cannot be read stays at 0 (unknown).
 fn fill_sample_rates(tracks: &mut [ImportedTrack]) {
     for track in tracks {
-        if track.sample_rate <= 0.0 && !track.cues.is_empty() {
+        if track.sample_rate <= 0.0 && (!track.cues.is_empty() || track.beat_grid.is_some()) {
             track.sample_rate = file_sample_rate(Path::new(&track.record.path)).unwrap_or(0.0);
         }
     }

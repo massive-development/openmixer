@@ -1,5 +1,7 @@
 //! Plain data for one library track row. Value type; safe to copy between threads.
 
+use om_analysis::BeatGridModel;
+
 /// One row of the `tracks` table.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TrackRecord {
@@ -28,4 +30,9 @@ pub struct TrackRecord {
     pub date_added_ms: i64,
     pub last_played_ms: Option<i64>,
     pub comment: String,
+    /// 0 = no colour; otherwise an ARGB colour from the source library.
+    pub colour_argb: u32,
+    /// The track's library beat grid (imported or user-corrected). When set it wins over the
+    /// automatic analysis grid and its BPM is kept when analysis runs.
+    pub beat_grid: Option<BeatGridModel>,
 }

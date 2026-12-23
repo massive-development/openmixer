@@ -5,16 +5,19 @@ use crate::database::{Database, Transaction};
 use crate::error::{LibraryError, Result};
 use crate::track_key::set_key;
 use crate::track_record::TrackRecord;
-use om_analysis::MusicalKey;
+use om_analysis::{BeatGridModel, MusicalKey};
 use rusqlite::{params, Params, Row};
 
 /// Column list for `SELECT <SELECT_COLUMNS> FROM tracks`; shared with the search engine.
 pub const SELECT_COLUMNS: &str =
     "id, path, content_hash, title, artist, album, genre, year, duration_sec, \
-     bpm, musical_key, camelot, rating, play_count, date_added_ms, last_played_ms, comment";
+     bpm, musical_key, camelot, rating, play_count, date_added_ms, last_played_ms, comment, \
+     colour_argb, beat_grid";
 
 /// Row mapper for a row selected with [`SELECT_COLUMNS`].
 pub fn read_row(row: &Row<'_>) -> rusqlite::Result<TrackRecord> {
+    let colour = row.get::<_, i64>(17)?;
+    let grid: Option<String> = row.get(18)?;
     Ok(TrackRecord {
         id: row.get(0)?,
         path: row.get(1)?,
@@ -33,6 +36,8 @@ pub fn read_row(row: &Row<'_>) -> rusqlite::Result<TrackRecord> {
         date_added_ms: row.get(14)?,
         last_played_ms: row.get(15)?,
         comment: row.get(16)?,
+        colour_argb: colour as u32,
+        beat_grid: grid.as_deref().and_then(parse_grid),
     })
 }
 
@@ -48,10 +53,12 @@ impl<'a> TrackDao<'a> {
 
     /// Fails if the path already exists. Fills `date_added_ms` with now when it is 0.
     pub fn insert(&self, track: &TrackRecord) -> Result<i64> {
+        let grid = track.beat_grid.as_ref().map(format_grid);
         self.db.connection().execute(
             "INSERT INTO tracks (path, content_hash, title, artist, album, genre, year, duration_sec, bpm, \
-             musical_key, camelot, rating, play_count, date_added_ms, last_played_ms, comment) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16);",
+             musical_key, camelot, rating, play_count, date_added_ms, last_played_ms, comment, \
+             colour_argb, beat_grid) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18);",
             params![
                 track.path,
                 track.content_hash,
@@ -69,13 +76,15 @@ impl<'a> TrackDao<'a> {
                 added_or_now(track),
                 track.last_played_ms,
                 track.comment,
+                i64::from(track.colour_argb),
+                grid,
             ],
         )?;
         Ok(self.db.last_insert_rowid())
     }
 
     /// Insert or refresh by path. File-derived fields are overwritten; id, rating, play count, last
-    /// played and date added are kept. Returns the row id.
+    /// played, date added, colour and the library beat grid are kept. Returns the row id.
     pub fn upsert_by_path(&self, track: &TrackRecord) -> Result<i64> {
         let tx = Transaction::begin(self.db)?;
         // A failed lookup propagates before anything is written.
@@ -183,6 +192,21 @@ impl<'a> TrackDao<'a> {
         )
     }
 
+    /// Writes the fields that are neither file tags nor analysis: colour and library beat grid.
+    /// Kept separate from [`Self::update`] so a folder scan never clears imported data.
+    pub fn set_colour_and_grid(
+        &self,
+        id: i64,
+        colour_argb: u32,
+        beat_grid: Option<&BeatGridModel>,
+    ) -> Result<()> {
+        let grid = beat_grid.map(format_grid);
+        self.run_checked(
+            "UPDATE tracks SET colour_argb=?2, beat_grid=?3 WHERE id=?1;",
+            params![id, i64::from(colour_argb), grid],
+        )
+    }
+
     /// Records one play: appends a `play_history` row and bumps the play count and last-played
     /// time on the track. `deck` is the deck it played on, if known. Atomic; an unknown track
     /// changes nothing.
@@ -287,4 +311,14 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+fn format_grid(grid: &BeatGridModel) -> String {
+    grid.to_json().to_string()
+}
+
+/// A malformed stored grid behaves like no grid instead of failing a whole query.
+fn parse_grid(text: &str) -> Option<BeatGridModel> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    BeatGridModel::from_json(&value).filter(BeatGridModel::is_valid)
 }

@@ -1,5 +1,6 @@
 //! Track, cue/loop and playlist DAOs.
 
+use om_analysis::BeatGridModel;
 use om_library::{core_migrations, CuePoint, Library, OpenMode, Playlist, SavedLoop, TrackRecord};
 
 fn memory_library() -> Library {
@@ -24,6 +25,8 @@ fn sample_track(path: &str) -> TrackRecord {
         date_added_ms: 1000,
         last_played_ms: Some(2000),
         comment: "note".into(),
+        colour_argb: 0xffff_007f,
+        beat_grid: Some(BeatGridModel::constant(124.0, 48_000.0, 2400.0, 4)),
         ..Default::default()
     }
 }
@@ -73,6 +76,19 @@ mod library_tracks {
         assert_eq!(got.date_added_ms, 1000);
         assert_eq!(got.last_played_ms.unwrap_or(0), 2000);
         assert_eq!(got.comment, "note");
+        assert_eq!(got.colour_argb, 0xffff_007f);
+        assert_eq!(got.beat_grid, want.beat_grid);
+    }
+
+    #[test]
+    fn malformed_stored_beat_grid_reads_as_none() {
+        let lib = memory_library();
+        let id = add_track(&lib, "/m/a.wav");
+        lib.database()
+            .exec("UPDATE tracks SET beat_grid = '{not json' WHERE id = 1;")
+            .unwrap();
+        let got = lib.tracks().find_by_id(id).unwrap().unwrap();
+        assert!(got.beat_grid.is_none());
     }
 
     #[test]
@@ -128,6 +144,18 @@ mod library_tracks {
         assert_eq!(got.rating, 5);
         assert_eq!(got.play_count, 4);
         assert_eq!(got.last_played_ms.unwrap(), 9999);
+        // A scan-style row update leaves colour and the library grid alone.
+        assert_eq!(got.colour_argb, 0xffff_007f);
+        assert!(got.beat_grid.is_some());
+
+        let replaced = BeatGridModel::constant(126.0, 44_100.0, 500.0, 4);
+        lib.tracks()
+            .set_colour_and_grid(id, 0xff00_ff00, Some(&replaced))
+            .expect("set_colour_and_grid");
+        let got = lib.tracks().find_by_id(id).unwrap().unwrap();
+        assert_eq!(got.colour_argb, 0xff00_ff00);
+        assert_eq!(got.beat_grid, Some(replaced));
+        assert!(lib.tracks().set_colour_and_grid(id + 100, 0, None).is_err());
     }
 
     #[test]

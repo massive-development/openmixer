@@ -7,7 +7,7 @@ use common::{stored, touch, write_wav, Tags, TempDir};
 use om_analysis::hash_file_content;
 use om_library::{
     core_migrations, current_schema_version, migrate, Database, IngestSummary, Ingestor, Library,
-    MetadataReaderRegistry, OpenMode, TrackDao, TrackRecord, WatchFolderDao,
+    MetadataReaderRegistry, OpenMode, TrackRecord, WatchFolderDao,
 };
 use std::path::{Path, PathBuf};
 
@@ -341,11 +341,8 @@ fn migration_v2_upgrades_a_v1_database_without_touching_tracks() {
     let db = Database::open(":memory:", OpenMode::ReadWrite).unwrap();
     let v1_only = &core_migrations()[..1];
     migrate(&db, v1_only).unwrap();
-    let track = TrackRecord {
-        path: "/x.wav".into(),
-        ..TrackRecord::default()
-    };
-    TrackDao::new(&db).insert(&track).unwrap();
+    db.exec("INSERT INTO tracks (path) VALUES ('/x.wav');")
+        .unwrap();
 
     let latest = core_migrations().last().unwrap().version;
     migrate(&db, core_migrations()).unwrap();

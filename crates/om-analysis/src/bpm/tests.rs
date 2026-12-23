@@ -6,7 +6,7 @@ use super::*;
 use crate::test_signals::{add_noise, click_track, silence, RATE};
 use crate::{
     make_engine_grid, AnalysedBeatGrid, AnalysisJob, AnalysisService, AnalyzerRegistry,
-    BeatGridModel, JobStatus, MemoryClipSource, NullAnalysisContext,
+    BeatGridModel, JobStatus, MemoryClipSource, NullAnalysisContext, TempoMarker,
 };
 use om_engine::grid::{BeatGrid, FixedTempoGrid};
 use om_engine::quantizer::snap_to_nearest;
@@ -163,6 +163,35 @@ fn constant_grid_maps_beats_and_frames() {
     }
     assert_eq!(adapted.frame_at_beat(17.25), fixed.frame_at_beat(17.25));
     assert!(make_engine_grid(&BeatGridModel::default()).is_none());
+}
+
+#[test]
+fn imported_markers_build_a_grid_and_reject_bad_order() {
+    let markers = vec![
+        TempoMarker {
+            frame: 1000.0,
+            beat: 1.0,
+            bpm: 120.0,
+        },
+        TempoMarker {
+            frame: 1000.0 + RATE * 60.0 / 120.0 * 3.0,
+            beat: 4.0,
+            bpm: 90.0,
+        },
+    ];
+    let grid = BeatGridModel::from_tempo_markers(RATE, 4, markers.clone(), true).expect("valid");
+    assert!(grid.is_valid() && grid.is_manual());
+    assert_eq!(grid.beats_per_bar(), 4);
+    assert_near(grid.frame_at_beat(0.0), 1000.0 - RATE * 0.5);
+    assert_near(grid.beat_at_frame(1000.0 + RATE), 3.0);
+
+    let mut reversed = markers.clone();
+    reversed.reverse();
+    assert!(BeatGridModel::from_tempo_markers(RATE, 4, reversed, true).is_none());
+    let mut bad_bpm = markers;
+    bad_bpm[1].bpm = 0.0;
+    assert!(BeatGridModel::from_tempo_markers(RATE, 4, bad_bpm, true).is_none());
+    assert!(BeatGridModel::from_tempo_markers(RATE, 4, Vec::new(), true).is_none());
 }
 
 #[test]

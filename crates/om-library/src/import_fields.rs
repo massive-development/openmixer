@@ -56,6 +56,45 @@ pub fn clamp_stars(value: i64) -> i32 {
     value.clamp(0, MAX_STARS) as i32
 }
 
+/// `0xRRGGBB` or `#RRGGBB` (or an 8-digit ARGB) as opaque ARGB; 0 when absent or unusable.
+pub fn hex_colour_argb(text: &str) -> u32 {
+    let text = text.trim();
+    let hex = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .or_else(|| text.strip_prefix('#'))
+        .unwrap_or(text);
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return 0;
+    }
+    match hex.len() {
+        6 => u32::from_str_radix(hex, 16)
+            .ok()
+            .map(|rgb| 0xff00_0000 | rgb)
+            .unwrap_or(0),
+        8 => u32::from_str_radix(hex, 16)
+            .ok()
+            .map(opaque_argb)
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// A decimal ARGB number as an opaque colour when its alpha byte is clear; 0 stays "no colour".
+pub fn opaque_argb(value: u32) -> u32 {
+    if value == 0 {
+        0
+    } else if value & 0xff00_0000 == 0 {
+        0xff00_0000 | value
+    } else {
+        value
+    }
+}
+
+pub fn decimal_colour_argb(value: i64) -> u32 {
+    u32::try_from(value).map(opaque_argb).unwrap_or(0)
+}
+
 /// Unix seconds as milliseconds; `None` when missing, zero or out of range.
 pub fn unix_ms(e: &XmlElement, name: &str) -> Option<i64> {
     integer(e, name).and_then(unix_seconds_ms)
@@ -128,5 +167,21 @@ mod tests {
         assert_eq!(pad_slot(Some(-1), 0), -1);
         assert_eq!(pad_slot(Some(i64::MIN), 1), -1);
         assert_eq!(pad_slot(None, 0), -1);
+    }
+
+    #[test]
+    fn colours_become_opaque_argb_and_junk_is_none() {
+        assert_eq!(hex_colour_argb("0xFF007F"), 0xffff_007f);
+        assert_eq!(hex_colour_argb("#00ff00"), 0xff00_ff00);
+        assert_eq!(hex_colour_argb("0x0000FF"), 0xff00_00ff);
+        assert_eq!(hex_colour_argb("0x80FF0000"), 0x80ff_0000);
+        assert_eq!(hex_colour_argb("0x000000"), 0xff00_0000);
+        for junk in ["", "red", "0x12345", "0xGGGGGG", "123456789"] {
+            assert_eq!(hex_colour_argb(junk), 0, "{junk}");
+        }
+        assert_eq!(decimal_colour_argb(4_294_901_760), 0xffff_0000);
+        assert_eq!(decimal_colour_argb(0x00ff_0000), 0xffff_0000);
+        assert_eq!(decimal_colour_argb(0), 0);
+        assert_eq!(decimal_colour_argb(-1), 0);
     }
 }
