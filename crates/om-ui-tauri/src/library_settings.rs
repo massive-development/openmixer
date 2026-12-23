@@ -1,0 +1,197 @@
+//! The Library settings page. Its scan preferences come from the settings host (the main thread);
+//! the watch folders, the scan and the import from the library on the control thread. They are
+//! separate commands because the page polls the second part, and a poll must not hold the main
+//! thread, which draws the window.
+
+use crate::commands::ShellState;
+use crate::devices::{Notice, View};
+use crate::settings::{with_host, LibraryPrefsChange, LibraryPrefsPage};
+use om_ui::library::hub::LibraryPanel;
+use om_ui::library::{import_summary, scan_summary, ImportStatus, LibraryServices};
+use om_ui::settings::{LibraryControl, SettingsResult};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use tauri::State;
+
+/// Where the last import stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ImportDto {
+    /// `idle`, `reading`, `waitingForScan`, `writing`, `done` or `failed`.
+    pub state: &'static str,
+    /// The state in words; empty when idle.
+    pub line: String,
+    /// The first few entries that did not come over, and why.
+    pub problems: Vec<String>,
+}
+
+/// Where the library's tracks come from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySourcesPage {
+    /// False for a library without a file, which has no watch folders.
+    pub available: bool,
+    pub folders: Vec<String>,
+    pub scanning: bool,
+    /// What the last scan found, in words; empty before the first one ends.
+    pub scan: String,
+    /// The programs whose libraries can be imported.
+    pub importers: Vec<String>,
+    pub import: ImportDto,
+}
+
+/// One action of the page.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "field", content = "value", rename_all = "camelCase")]
+pub enum LibrarySourcesChange {
+    AddFolder(PathBuf),
+    RemoveFolder(PathBuf),
+    Rescan,
+    Import(PathBuf),
+}
+
+fn import_dto(status: &ImportStatus) -> ImportDto {
+    let (state, line, problems) = match status {
+        ImportStatus::Idle => ("idle", String::new(), Vec::new()),
+        ImportStatus::Reading => (
+            "reading",
+            "Reading the library\u{2026}".to_owned(),
+            Vec::new(),
+        ),
+        ImportStatus::WaitingForScan => (
+            "waitingForScan",
+            "Waiting for the current folder scan to finish\u{2026}".to_owned(),
+            Vec::new(),
+        ),
+        ImportStatus::Writing => (
+            "writing",
+            "Adding the tracks\u{2026} Cues you set now are saved when it is done.".to_owned(),
+            Vec::new(),
+        ),
+        ImportStatus::Done(report) => ("done", import_summary(report), report.messages.clone()),
+        ImportStatus::Failed(why) => ("failed", format!("Import failed: {why}"), Vec::new()),
+    };
+    ImportDto {
+        state,
+        line,
+        problems,
+    }
+}
+
+fn sources(services: &LibraryServices) -> SettingsResult<LibrarySourcesPage> {
+    let folders = LibraryControl::folders(services)?;
+    Ok(LibrarySourcesPage {
+        available: services.available(),
+        folders: folders
+            .iter()
+            .map(|f| f.to_string_lossy().into_owned())
+            .collect(),
+        scanning: services.watch_folders().is_some_and(|w| w.is_scanning()),
+        scan: services
+            .last_scan()
+            .map_or_else(String::new, |scan| scan_summary(&scan)),
+        importers: services.importers().names(),
+        import: import_dto(services.import_status()),
+    })
+}
+
+fn apply(services: &mut LibraryServices, change: LibrarySourcesChange) -> SettingsResult<()> {
+    match change {
+        LibrarySourcesChange::AddFolder(folder) => services.add_watch_folder(folder),
+        LibrarySourcesChange::RemoveFolder(folder) => services.remove_watch_folder(folder),
+        LibrarySourcesChange::Rescan => services.rescan(),
+        LibrarySourcesChange::Import(path) => LibraryControl::start_import(services, path),
+    }
+}
+
+/// Makes `change`, then answers with the page; a refused change is its notice.
+fn view(
+    panel: &LibraryPanel,
+    change: Option<LibrarySourcesChange>,
+) -> Result<View<LibrarySourcesPage>, String> {
+    let mut hub = panel.hub().borrow_mut();
+    let refused = change.and_then(|change| apply(&mut hub.services, change).err());
+    Ok(View {
+        page: sources(&hub.services).map_err(|e| e.to_string())?,
+        notice: refused.map(|error| Notice {
+            text: error.to_string(),
+            error: true,
+        }),
+    })
+}
+
+/// The stored scan preferences.
+#[tauri::command]
+pub fn library_prefs() -> Result<LibraryPrefsPage, String> {
+    with_host(|host| host.library_prefs())
+}
+
+/// One edit of the scan preferences: saved, and a new interval pushed to the running library.
+#[tauri::command]
+pub fn library_prefs_change(
+    change: LibraryPrefsChange,
+    state: State<'_, ShellState>,
+) -> Result<LibraryPrefsPage, String> {
+    let prefs = with_host(|host| host.change_library_prefs(change))?;
+    let minutes = prefs.scan_interval_minutes;
+    // Without a library the preference is stored for the next start.
+    let _ = state.library.call(move |panel| {
+        panel
+            .hub()
+            .borrow_mut()
+            .services
+            .set_scan_interval_minutes(minutes);
+    });
+    Ok(prefs)
+}
+
+/// The watch folders, the scan and the import as they stand.
+#[tauri::command(async)]
+pub fn library_sources(state: State<'_, ShellState>) -> Result<View<LibrarySourcesPage>, String> {
+    state.library.call(|panel| view(panel, None))?
+}
+
+/// Adds or removes a watch folder, rescans, or starts an import; the page afterwards.
+#[tauri::command(async)]
+pub fn library_sources_change(
+    change: LibrarySourcesChange,
+    state: State<'_, ShellState>,
+) -> Result<View<LibrarySourcesPage>, String> {
+    state.library.call(|panel| view(panel, Some(change)))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_statuses_are_words_for_the_library_page() {
+        assert_eq!(import_dto(&ImportStatus::Idle).state, "idle");
+        assert_eq!(
+            import_dto(&ImportStatus::Reading).line,
+            "Reading the library…"
+        );
+        assert_eq!(
+            import_dto(&ImportStatus::WaitingForScan).state,
+            "waitingForScan"
+        );
+        assert!(import_dto(&ImportStatus::Writing)
+            .line
+            .contains("saved when it is done"));
+        assert_eq!(
+            import_dto(&ImportStatus::Failed("bad XML".into())).line,
+            "Import failed: bad XML"
+        );
+    }
+
+    #[test]
+    fn imported_problems_are_capped_and_forwarded_to_the_details_list() {
+        let mut report = om_library::ImportReport::default();
+        for n in 0..30 {
+            report.note(format!("problem {n}"));
+        }
+        let dto = import_dto(&ImportStatus::Done(report));
+        assert_eq!(dto.problems.len(), 20);
+        assert_eq!(dto.problems.first().map(String::as_str), Some("problem 0"));
+        assert_eq!(dto.problems.last().map(String::as_str), Some("problem 19"));
+    }
+}

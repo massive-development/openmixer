@@ -28,10 +28,13 @@ pub use track_table::{
 mod browser;
 mod control;
 mod cue_saver;
+mod import_job;
 mod play_tracker;
 mod track_loader;
 
 pub use browser::{LibraryBrowser, LoadHandler, SearchFeed, SEARCH_PLACEHOLDER};
+pub use control::{import_summary, scan_summary};
 pub use cue_saver::{CueSaver, Cues};
+pub use import_job::ImportStatus;
 pub use play_tracker::{PlayTracker, MAX_STEP, PLAY_THRESHOLD};
 pub use track_loader::{LoadError, StemSource, TrackLoader};

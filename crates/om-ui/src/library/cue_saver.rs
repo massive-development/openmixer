@@ -20,12 +20,15 @@ struct Binding {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CueSaver {
     bound: Vec<Option<Binding>>,
+    /// Edits of tracks that left their deck while the library was busy, oldest first.
+    parked: Vec<(Binding, Cues)>,
 }
 
 impl CueSaver {
     pub fn new(num_decks: usize) -> Self {
         Self {
             bound: vec![None; num_decks],
+            parked: Vec::new(),
         }
     }
 
@@ -56,41 +59,71 @@ impl CueSaver {
         cues: Cues,
         library: &Library,
     ) -> Result<usize, LibraryError> {
-        let Some(binding) = self.bound.get_mut(deck).and_then(Option::as_mut) else {
-            return Ok(0);
-        };
-        let dao = CueDao::new(library.database());
-        let mut written = 0;
-        for (index, now) in cues.iter().copied().enumerate() {
-            if now == binding.last[index] {
-                continue;
-            }
-            let slot = i32::try_from(index).unwrap_or(i32::MAX);
-            match now {
-                Some(position_frames) => {
-                    // Keep what the row already has (colour and label come from the library, not
-                    // the deck), and write only the position.
-                    let (colour_argb, label) = dao
-                        .cues(binding.track_id)?
-                        .into_iter()
-                        .find(|c| c.slot == slot)
-                        .map(|c| (c.colour_argb, c.label))
-                        .unwrap_or_default();
-                    dao.set_cue(&CuePoint {
-                        track_id: binding.track_id,
-                        slot,
-                        position_frames,
-                        colour_argb,
-                        label,
-                    })?;
-                }
-                None => dao.clear_cue(binding.track_id, slot)?,
-            }
-            binding.last[index] = now;
-            written += 1;
+        match self.bound.get_mut(deck).and_then(Option::as_mut) {
+            Some(binding) => write_changes(binding, cues, library),
+            None => Ok(0),
         }
-        Ok(written)
     }
+
+    /// Keeps what `deck` could not save, because its track is about to leave it.
+    pub fn park(&mut self, deck: usize, cues: Cues) {
+        if let Some(binding) = self.bound.get(deck).copied().flatten() {
+            self.parked.push((binding, cues));
+        }
+    }
+
+    /// Writes the parked edits. While the library is still busy they stay parked; edits that fail
+    /// for another reason (their track is gone) are dropped and reported.
+    pub fn save_parked(&mut self, library: &Library) -> Result<(), LibraryError> {
+        while let Some((binding, cues)) = self.parked.first_mut() {
+            let result = write_changes(binding, *cues, library);
+            if matches!(result, Err(LibraryError::Busy)) {
+                return Ok(());
+            }
+            self.parked.remove(0);
+            result?;
+        }
+        Ok(())
+    }
+}
+
+/// Writes every slot that differs from the binding's bank, slot by slot, and remembers it.
+fn write_changes(
+    binding: &mut Binding,
+    cues: Cues,
+    library: &Library,
+) -> Result<usize, LibraryError> {
+    let dao = CueDao::new(library.database());
+    let mut written = 0;
+    for (index, now) in cues.iter().copied().enumerate() {
+        if now == binding.last[index] {
+            continue;
+        }
+        let slot = i32::try_from(index).unwrap_or(i32::MAX);
+        match now {
+            Some(position_frames) => {
+                // Keep what the row already has (colour and label come from the library, not
+                // the deck), and write only the position.
+                let (colour_argb, label) = dao
+                    .cues(binding.track_id)?
+                    .into_iter()
+                    .find(|c| c.slot == slot)
+                    .map(|c| (c.colour_argb, c.label))
+                    .unwrap_or_default();
+                dao.set_cue(&CuePoint {
+                    track_id: binding.track_id,
+                    slot,
+                    position_frames,
+                    colour_argb,
+                    label,
+                })?;
+            }
+            None => dao.clear_cue(binding.track_id, slot)?,
+        }
+        binding.last[index] = now;
+        written += 1;
+    }
+    Ok(written)
 }
 
 #[cfg(test)]

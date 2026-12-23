@@ -457,7 +457,7 @@ impl TrackLoader {
         self.auto_load_stems(engine, services.library(), deck, track);
         // An outdated structure still serves automix, so the deck does not wait for the new one.
         if !found.analysed || services.structure_outdated(track) {
-            services.prep_queue_mut().enqueue(track.id, true)?;
+            services.analyse(track.id, true)?;
         }
         Ok(())
     }
@@ -516,7 +516,12 @@ impl TrackLoader {
             return Err(LoadError::FileMissing);
         }
         let readers = MetadataReaderRegistry::with_defaults();
-        let stored = Ingestor::new(services.library(), &readers).ingest_one(path)?;
+        let stored = match Ingestor::new(services.library(), &readers).ingest_one(path) {
+            Ok(stored) => stored,
+            // A new file cannot be added while an import writes; nothing is wrong with the file.
+            Err(_) if services.writes_held() => return Err(LibraryError::Busy.into()),
+            Err(error) => return Err(error.into()),
+        };
         self.load_path(engine, services, deck, &stored, force)
     }
 
@@ -564,6 +569,13 @@ impl TrackLoader {
             .last_pump
             .map_or(Duration::ZERO, |last| now.duration_since(last));
         self.last_pump = Some(now);
+        // Cue edits stay on the deck until the import is done; the saver then finds them.
+        if services.writes_held() {
+            return;
+        }
+        if let Err(error) = self.cues.save_parked(services.library()) {
+            eprintln!("library: could not save hotcues: {error}");
+        }
         self.observe_playback(engine, services.library(), elapsed);
     }
 
@@ -595,8 +607,10 @@ impl TrackLoader {
     /// Writes the deck's hotcue edits to the track it holds (before the deck's bank changes).
     fn save_cue_edits(&mut self, engine: &DjEngine, library: &Library, deck: usize) {
         let cues = hotcues_of(engine, deck);
-        if let Err(error) = self.cues.save_changes(deck, cues, library) {
-            eprintln!("library: could not save hotcues: {error}");
+        match self.cues.save_changes(deck, cues, library) {
+            Ok(_) => {}
+            Err(LibraryError::Busy) => self.cues.park(deck, cues),
+            Err(error) => eprintln!("library: could not save hotcues: {error}"),
         }
     }
 

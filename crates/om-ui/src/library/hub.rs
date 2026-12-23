@@ -14,7 +14,7 @@ use crate::library::{
     columns, describe_track_drag, parse_track_drag, LibraryBrowser, LibraryServices, LoadError,
     MixLevel, SearchFeed, TrackLoader, STEMS_COLUMN,
 };
-use crate::settings::{LibraryControl, SettingsError, SettingsResult};
+use crate::settings::{SettingsError, SettingsResult};
 use crate::sidebar::SidebarNode;
 use crate::stems::{ModelState, StemHost, StemJob, StemQueue};
 use crate::widgets::deck::TrackInfo;
@@ -22,7 +22,6 @@ use om_analysis::WaveformData;
 use om_core::jobs::JobHandle;
 use om_engine::DjEngine;
 use om_library::{LibraryError, PrepStatus, TrackRecord};
-use std::path::PathBuf;
 
 /// Auto-prepare: the tracks whose analysis finished this tick are queued for stems when the
 /// preference is on (see `StemQueue::on_analysed`). Failures are logged, not shown.
@@ -51,10 +50,6 @@ pub struct LibraryHub {
 }
 
 pub type SharedHub = Rc<RefCell<LibraryHub>>;
-
-/// The settings page's view of the library: the window's shared services, so the page's watch
-/// folders, rescan and import reach the same library the browser shows.
-pub struct HubLibrary(pub SharedHub);
 
 /// The stems page's view of the stems host in the hub, so the page and the browser act on the same
 /// host. Without a host every action says the stems are not available.
@@ -142,36 +137,6 @@ impl StemHost for HubStems {
             Some(host) => host.submit(job),
             None => Err(SettingsError::StemsUnavailable),
         }
-    }
-}
-
-impl LibraryControl for HubLibrary {
-    fn available(&self) -> bool {
-        LibraryControl::available(&self.0.borrow().services)
-    }
-
-    fn folders(&self) -> SettingsResult<Vec<PathBuf>> {
-        LibraryControl::folders(&self.0.borrow().services)
-    }
-
-    fn add_watch_folder(&mut self, folder: PathBuf) -> SettingsResult<()> {
-        LibraryControl::add_watch_folder(&mut self.0.borrow_mut().services, folder)
-    }
-
-    fn remove_watch_folder(&mut self, folder: PathBuf) -> SettingsResult<()> {
-        LibraryControl::remove_watch_folder(&mut self.0.borrow_mut().services, folder)
-    }
-
-    fn set_scan_interval_minutes(&mut self, minutes: i32) {
-        LibraryControl::set_scan_interval_minutes(&mut self.0.borrow_mut().services, minutes);
-    }
-
-    fn rescan(&mut self) -> SettingsResult<()> {
-        LibraryControl::rescan(&mut self.0.borrow_mut().services)
-    }
-
-    fn import_library(&mut self, path: PathBuf) -> SettingsResult<String> {
-        LibraryControl::import_library(&mut self.0.borrow_mut().services, path)
     }
 }
 

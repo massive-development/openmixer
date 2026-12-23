@@ -267,7 +267,8 @@ The band under the decks (the top bar's Library button hides it and the stage gr
 - **Loading.** Double-click or Enter loads into the suggested deck (`LibraryPanel::activate_row`); a row dragged onto a deck loads there (`library_load`); the reason a load failed is the status line's.
 - **Dragging is by pointer** (`drag.ts`), not the webview's drag and drop, which Tauri takes for file drops. A press on a row or a playlist becomes a drag after 5 px; the target under the pointer (`data-drop` or a deck's `data-deck`) is marked with `data-drop-hot`. Tracks go to a deck, a playlist or a row of the open playlist (reorder); playlists and folders go to a folder or the Playlists heading.
 - **Keys** while no text box has the keyboard: Up and Down move the selection, Enter loads it, `p` prepares stems, `/` focuses the search box (Enter runs the query, Escape clears it), Ctrl+C copies the selected tracks as text.
-- **Not here yet:** adding files to the library from the band (a file loaded onto a deck is added; the settings overlay has no Library page yet for watch folders and import).
+- **Settings → Library:** add and remove watch folders, rescan them, set scan-on-start and the scan interval, and import another DJ library from a file or folder. Supported formats come from the Rust importer registry, so adding an importer does not require a front-end format list.
+- **Import work:** reading runs on a worker with its own database connection. Before the atomic merge, the control thread pauses new folder scans, waits for an active scan to finish, and holds watched-folder edits. It defers replayable library writes and makes other edits fail quickly instead of stalling the 30 Hz loop. When the merge ends, queued scans resume. The page shows read, scan-wait and merge progress, plus a bounded report of skipped or invalid items.
 
 ## Installers
 

@@ -101,6 +101,7 @@
           <input
             class="s-field minutes num"
             type="text"
+            size={4}
             inputmode="numeric"
             bind:value={typed}
             onblur={applyInterval}

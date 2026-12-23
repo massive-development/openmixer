@@ -11,8 +11,8 @@ use std::rc::Rc;
 use library_common::*;
 use om_library::{PrepStatus, TrackRecord};
 use om_ui::library::{
-    describe_track_drag, parse_track_drag, LibraryBrowser, LibraryEvent, LibraryServices,
-    LoadError, Options, TrackSource, TrackTableModel, PAGE_SIZE,
+    describe_track_drag, parse_track_drag, ImportStatus, LibraryBrowser, LibraryEvent,
+    LibraryServices, LoadError, Options, TrackSource, TrackTableModel, PAGE_SIZE,
 };
 use om_ui::sidebar::{build_sidebar, SidebarKind};
 
@@ -612,17 +612,18 @@ fn imports_rekordbox_xml_through_the_services() {
     let mut rig = BrowserRig::new();
     let events = rig.services.subscribe();
 
-    let report = rig
-        .browser
-        .import_from(&mut rig.services, Path::new(REKORDBOX_FIXTURE))
-        .expect("fixture imports");
+    rig.services
+        .start_import(REKORDBOX_FIXTURE.into())
+        .expect("import starts");
+    let ImportStatus::Done(report) = rig.services.import_status() else {
+        panic!("fixture imports: {:?}", rig.services.import_status());
+    };
     assert!(report.tracks_added > 0);
     let changes = events
         .try_iter()
         .filter(|e| *e == LibraryEvent::LibraryChanged)
         .count();
     assert_eq!(changes, 1);
-    assert!(rig.browser.status().starts_with("Imported"));
     rig.browser.flush_pending(&mut rig.services);
     assert!(rig.rows() > 4);
     assert!(
@@ -630,11 +631,13 @@ fn imports_rekordbox_xml_through_the_services() {
         "imported playlists show up"
     );
 
-    let missing = rig
-        .browser
-        .import_from(&mut rig.services, Path::new("/does/not/exist.xml"));
-    assert!(missing.is_err());
-    assert!(rig.browser.status().contains("failed"));
+    rig.services
+        .start_import("/does/not/exist.xml".into())
+        .expect("import starts");
+    assert!(matches!(
+        rig.services.import_status(),
+        ImportStatus::Failed(_)
+    ));
 }
 
 #[test]
