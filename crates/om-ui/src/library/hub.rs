@@ -5,9 +5,10 @@
 //! The services and the loader sit in one [`SharedHub`] that the browser's load handler reaches.
 //! The browser itself is a separate field, so nothing borrows the hub while the browser runs.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::library::{
@@ -15,13 +16,13 @@ use crate::library::{
     MixLevel, SearchFeed, TrackLoader, STEMS_COLUMN,
 };
 use crate::settings::{SettingsError, SettingsResult};
-use crate::sidebar::SidebarNode;
+use crate::sidebar::{SidebarKind, SidebarNode};
 use crate::stems::{ModelState, StemHost, StemJob, StemQueue};
 use crate::widgets::deck::TrackInfo;
 use om_analysis::WaveformData;
 use om_core::jobs::{JobHandle, JobStatus};
 use om_engine::DjEngine;
-use om_library::{LibraryError, PrepStatus, TrackRecord};
+use om_library::{HistoryRevision, LibraryError, PlayedTrack, PrepStatus, TrackRecord};
 
 /// Auto-prepare: the tracks whose analysis finished this tick are queued for stems when the
 /// preference is on (see `StemQueue::on_analysed`). Failures are logged, not shown.
@@ -235,6 +236,62 @@ impl NameEntry {
     }
 }
 
+/// One recent play as the history view reads it: the play row, its track, and the live deck state.
+pub struct HistoryRow {
+    pub play_id: i64,
+    pub played_ms: i64,
+    /// The deck the play was recorded on, when known.
+    pub deck: Option<u8>,
+    /// The deck the track is loaded on now, if any.
+    pub on_deck: Option<usize>,
+    /// Why the track would not load, in words, when its last load failed on the file.
+    pub error: Option<&'static str>,
+    pub track: TrackRecord,
+}
+
+/// One read of the history view: one page of rows, the total in the table, this page's offset,
+/// the page size, and any read error instead of an empty history.
+pub struct HistoryRead {
+    pub rows: Vec<HistoryRow>,
+    pub total: usize,
+    /// Index of the first row in `rows` within the whole history.
+    pub offset: usize,
+    /// Rows in one page.
+    pub limit: usize,
+    pub error: Option<String>,
+    /// Changes only when this cached view changes, so the wire DTO can be reused while unchanged.
+    pub stamp: u64,
+}
+
+impl HistoryRead {
+    fn empty(limit: usize) -> Self {
+        Self {
+            rows: Vec::new(),
+            total: 0,
+            offset: 0,
+            limit,
+            error: None,
+            stamp: 0,
+        }
+    }
+}
+
+/// Key of the rendered history page: a change in the DB revision, page, or live markers refreshes
+/// the cached rows; an unchanged key returns them without querying or cloning.
+struct HistoryKey {
+    revision: HistoryRevision,
+    offset: usize,
+    limit: usize,
+    unplayable_rev: u64,
+    decks: Vec<Option<i64>>,
+}
+
+/// How many plays one history page shows. Paging keeps the payload, DOM and serialization bounded
+/// however many plays the history holds.
+pub const HISTORY_PAGE_SIZE: usize = 100;
+
+static NEXT_PANEL_ID: AtomicU64 = AtomicU64::new(1);
+
 pub struct LibraryPanel {
     hub: SharedHub,
     engine: Arc<DjEngine>,
@@ -248,6 +305,16 @@ pub struct LibraryPanel {
     shown_reference: String,
     /// Tracks whose last load failed on the file, with the reason in words.
     unplayable: Rc<RefCell<HashMap<i64, &'static str>>>,
+    /// Bumped when an unplayable mark changes, so the history cache notices the live marker.
+    unplayable_revision: Rc<Cell<u64>>,
+    /// Offset of the history page shown (0 = newest).
+    history_offset: usize,
+    /// The cached history page, updated in place only when its key changes.
+    history_read: HistoryRead,
+    history_key: Option<HistoryKey>,
+    history_stamp: u64,
+    /// Distinguishes this panel from another opened on the same process for the wire DTO cache.
+    instance: u64,
 }
 
 impl LibraryPanel {
@@ -263,7 +330,9 @@ impl LibraryPanel {
         let load_hub = Rc::clone(&hub);
         let load_engine = Arc::clone(&engine);
         let unplayable: Rc<RefCell<HashMap<i64, &'static str>>> = Rc::default();
+        let unplayable_revision = Rc::new(Cell::new(1u64));
         let marks = Rc::clone(&unplayable);
+        let marks_revision = Rc::clone(&unplayable_revision);
         browser.on_load_requested = Some(Box::new(move |deck, track| {
             let mut h = load_hub.borrow_mut();
             let LibraryHub {
@@ -272,11 +341,16 @@ impl LibraryPanel {
             let result = loader.load_track(&load_engine, services, deck, track, false);
             match &result {
                 Ok(()) => {
-                    marks.borrow_mut().remove(&track.id);
+                    if marks.borrow_mut().remove(&track.id).is_some() {
+                        bump(&marks_revision);
+                    }
                 }
                 Err(error) => {
                     if let Some(reason) = error.row_reason() {
-                        marks.borrow_mut().insert(track.id, reason);
+                        let previous = marks.borrow_mut().insert(track.id, reason);
+                        if previous != Some(reason) {
+                            bump(&marks_revision);
+                        }
                     }
                 }
             }
@@ -296,7 +370,18 @@ impl LibraryPanel {
             sort: None,
             shown_reference: String::new(),
             unplayable,
+            unplayable_revision,
+            history_offset: 0,
+            history_read: HistoryRead::empty(HISTORY_PAGE_SIZE),
+            history_key: None,
+            history_stamp: 0,
+            instance: NEXT_PANEL_ID.fetch_add(1, Ordering::Relaxed),
         }
+    }
+
+    /// This panel's unique id, used to keep the wire DTO cache from crossing panels.
+    pub fn instance_id(&self) -> u64 {
+        self.instance
     }
 
     /// The browser's tick: pumps the services and the loader, applies what changed, and follows
@@ -325,6 +410,209 @@ impl LibraryPanel {
         self.browser.model.set_reference_bpm(bpm);
     }
 
+    /// Whether the history view is selected.
+    pub fn is_history(&self) -> bool {
+        self.browser.history_shown()
+    }
+
+    /// The selected track row, if one is.
+    pub fn selected_track(&mut self) -> Option<TrackRecord> {
+        self.browser
+            .selected_row()
+            .and_then(|row| self.browser.model.row_at(row as isize).cloned())
+    }
+
+    /// Reads the history view: one page of joined rows newest first, the total, page offset, or the
+    /// library error that prevented reading. Nothing is queried, counted or cloned while the
+    /// revision, page and live markers are unchanged; metadata updates and new plays change the
+    /// revision and refresh the cached rows.
+    pub fn history_read(&mut self) -> &HistoryRead {
+        let limit = HISTORY_PAGE_SIZE;
+        if !self.is_history() {
+            self.reset_history_view();
+            return &self.history_read;
+        }
+        let revision = {
+            let h = self.hub.borrow();
+            h.services.library().tracks().history_revision()
+        };
+        let revision = match revision {
+            Ok(revision) => revision,
+            Err(error) => {
+                self.set_history_error(&error.to_string(), limit);
+                return &self.history_read;
+            }
+        };
+        let decks = self.deck_ids();
+        let unplayable_rev = self.unplayable_revision.get();
+        let page_same = self.history_key.as_ref().is_some_and(|key| {
+            key.revision == revision && key.offset == self.history_offset && key.limit == limit
+        });
+        let markers_same = self
+            .history_key
+            .as_ref()
+            .is_some_and(|key| key.unplayable_rev == unplayable_rev && key.decks == decks);
+        if page_same && markers_same {
+            return &self.history_read;
+        }
+        if page_same {
+            self.update_history_markers(&decks);
+            if let Some(key) = self.history_key.as_mut() {
+                key.unplayable_rev = unplayable_rev;
+                key.decks = decks;
+            }
+            let stamp = self.next_history_stamp();
+            self.history_read.stamp = stamp;
+            return &self.history_read;
+        }
+        let same_revision = self
+            .history_key
+            .as_ref()
+            .is_some_and(|key| key.revision == revision);
+        let total = if same_revision {
+            self.history_read.total
+        } else {
+            let counted = {
+                let h = self.hub.borrow();
+                h.services.library().tracks().play_history_count()
+            };
+            match counted {
+                Ok(total) => total,
+                Err(error) => {
+                    self.set_history_error(&error.to_string(), limit);
+                    return &self.history_read;
+                }
+            }
+        };
+        let offset = clamp_history_offset(self.history_offset, total, limit);
+        self.history_offset = offset;
+        let plays = {
+            let h = self.hub.borrow();
+            h.services
+                .library()
+                .tracks()
+                .recent_plays_with_tracks_page(limit, offset)
+        };
+        match plays {
+            Ok(plays) => {
+                let rows = self.build_history_rows(plays, &decks);
+                let stamp = self.next_history_stamp();
+                self.history_read = HistoryRead {
+                    rows,
+                    total,
+                    offset,
+                    limit,
+                    error: None,
+                    stamp,
+                };
+                self.history_key = Some(HistoryKey {
+                    revision,
+                    offset,
+                    limit,
+                    unplayable_rev,
+                    decks,
+                });
+            }
+            Err(error) => self.set_history_error(&error.to_string(), limit),
+        }
+        &self.history_read
+    }
+
+    fn deck_ids(&self) -> Vec<Option<i64>> {
+        let h = self.hub.borrow();
+        (0..self.engine.num_decks())
+            .map(|deck| h.loader.loaded_track(deck).map(|track| track.id))
+            .collect()
+    }
+
+    fn build_history_rows(
+        &self,
+        plays: Vec<PlayedTrack>,
+        decks: &[Option<i64>],
+    ) -> Vec<HistoryRow> {
+        let unplayable = self.unplayable.borrow();
+        plays
+            .into_iter()
+            .map(|played| HistoryRow {
+                play_id: played.play.id,
+                played_ms: played.play.played_ms,
+                deck: played.play.deck,
+                on_deck: decks.iter().position(|id| *id == Some(played.track.id)),
+                error: unplayable.get(&played.track.id).copied(),
+                track: played.track,
+            })
+            .collect()
+    }
+
+    fn update_history_markers(&mut self, decks: &[Option<i64>]) {
+        let unplayable = self.unplayable.borrow();
+        for row in &mut self.history_read.rows {
+            row.on_deck = decks.iter().position(|id| *id == Some(row.track.id));
+            row.error = unplayable.get(&row.track.id).copied();
+        }
+    }
+
+    fn set_history_error(&mut self, message: &str, limit: usize) {
+        let unchanged = self.history_key.is_none()
+            && self.history_read.rows.is_empty()
+            && self.history_read.offset == 0
+            && self.history_read.limit == limit
+            && self.history_read.total == 0
+            && self.history_read.error.as_deref() == Some(message);
+        if unchanged {
+            return;
+        }
+        self.history_offset = 0;
+        self.history_key = None;
+        let stamp = self.next_history_stamp();
+        self.history_read = HistoryRead {
+            rows: Vec::new(),
+            total: 0,
+            offset: 0,
+            limit,
+            error: Some(message.to_owned()),
+            stamp,
+        };
+    }
+
+    fn next_history_stamp(&mut self) -> u64 {
+        self.history_stamp = self.history_stamp.wrapping_add(1).max(1);
+        self.history_stamp
+    }
+
+    /// Moves the history view to the next (older) page; returns whether it moved.
+    pub fn load_more_history(&mut self) -> bool {
+        if !self.is_history() || self.history_read.error.is_some() {
+            return false;
+        }
+        let end = self.history_read.offset + self.history_read.rows.len();
+        if end >= self.history_read.total {
+            return false;
+        }
+        let next = self.history_read.offset + HISTORY_PAGE_SIZE;
+        if next == self.history_offset {
+            return false;
+        }
+        self.history_offset = next;
+        true
+    }
+
+    /// Moves the history view to the previous (newer) page; returns whether it moved.
+    pub fn newer_history(&mut self) -> bool {
+        if self.history_offset == 0 {
+            return false;
+        }
+        self.history_offset = self.history_offset.saturating_sub(HISTORY_PAGE_SIZE);
+        true
+    }
+
+    /// Double-click, Enter or Load in the history view: loads that play's track into the suggested
+    /// deck. A missing or unreadable track leaves a status error instead of being dropped.
+    pub fn activate_history_track(&mut self, track_id: i64) -> Result<(), LoadError> {
+        let deck = self.browser.default_deck.as_ref().map_or(0, |f| f());
+        self.load_track_id(deck, track_id)
+    }
+
     /// True while a playlist name is being typed in the search box's place.
     pub fn is_typing(&self) -> bool {
         self.name_entry.is_some()
@@ -333,6 +621,14 @@ impl LibraryPanel {
     /// The search box's text changed: the query runs on the next tick.
     pub fn set_query(&mut self, text: &str) {
         self.browser.type_search(text);
+    }
+
+    /// The search box's text changed and the front end is not waiting for Enter (it already
+    /// debounces keystrokes): apply it now. Kept separately from [`Self::set_query`], which still
+    /// coalesces on the tick for callers that want that.
+    pub fn set_query_now(&mut self, text: &str) {
+        let h = self.hub.borrow();
+        self.browser.set_search_text(&h.services, text);
     }
 
     /// Enter in the search box: the query runs now.
@@ -546,9 +842,28 @@ impl LibraryPanel {
 
     /// Selects a sidebar node. Groups are not selectable; returns whether the node was selected.
     pub fn select_sidebar(&mut self, node: &SidebarNode) -> bool {
-        let h = self.hub.borrow();
-        self.browser
-            .select_sidebar(&h.services, node.kind, node.playlist_id, &node.path)
+        self.select_sidebar_kind(node.kind, node.playlist_id, &node.path)
+    }
+
+    /// Selects a sidebar node by its stable identity (kind, playlist/folder id, path), not by its
+    /// position in the flattened tree, so a tree change between render and click cannot retarget it.
+    pub fn select_sidebar_kind(&mut self, kind: SidebarKind, playlist_id: i64, path: &str) -> bool {
+        let selected = {
+            let h = self.hub.borrow();
+            self.browser
+                .select_sidebar(&h.services, kind, playlist_id, path)
+        };
+        if selected && kind != SidebarKind::History {
+            self.reset_history_view();
+        }
+        selected
+    }
+
+    /// Clears the history page and cache so the next visit starts at the newest page.
+    pub fn reset_history_view(&mut self) {
+        self.history_offset = 0;
+        self.history_key = None;
+        self.history_read = HistoryRead::empty(HISTORY_PAGE_SIZE);
     }
 
     pub fn select_row(&mut self, row: usize) {
@@ -587,15 +902,27 @@ impl LibraryPanel {
         self.browser.click_load(deck);
     }
 
-    /// Loads a track by id into `deck` and reports the outcome in the browser's status line.
+    /// Loads a track by id into `deck` and reports the outcome in the browser's status line. A
+    /// missing or unreadable track also leaves its reason there instead of being dropped.
     pub fn load_track_id(&mut self, deck: usize, track_id: i64) -> Result<(), LoadError> {
-        let track = {
+        let found = {
             let h = self.hub.borrow();
-            h.services
-                .library()
-                .tracks()
-                .find_by_id(track_id)?
-                .ok_or(LoadError::UnknownTrack(track_id))?
+            h.services.library().tracks().find_by_id(track_id)
+        };
+        let track = match found {
+            Ok(Some(track)) => track,
+            Ok(None) => {
+                let error = LoadError::UnknownTrack(track_id);
+                self.browser
+                    .set_status(format!("Couldn't load track {track_id}: {error}"), true);
+                return Err(error);
+            }
+            Err(error) => {
+                let error = LoadError::from(error);
+                self.browser
+                    .set_status(format!("Couldn't load track {track_id}: {error}"), true);
+                return Err(error);
+            }
         };
         self.browser.request_load(deck, &track)
     }
@@ -797,4 +1124,18 @@ impl LibraryPanel {
     pub fn hub(&self) -> &SharedHub {
         &self.hub
     }
+}
+
+/// Clamps a requested history page offset to the last page that still has rows.
+fn clamp_history_offset(offset: usize, total: usize, limit: usize) -> usize {
+    if total == 0 || limit == 0 {
+        return 0;
+    }
+    let last = ((total - 1) / limit) * limit;
+    offset.min(last)
+}
+
+/// Increments a marker revision, wrapping safely.
+fn bump(revision: &Cell<u64>) {
+    revision.set(revision.get().wrapping_add(1));
 }

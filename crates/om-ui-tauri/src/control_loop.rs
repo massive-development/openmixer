@@ -802,11 +802,13 @@ mod tests {
         let engine = Arc::new(DjEngine::new(2).0);
         let control = control(&engine, Some(two_tracks()));
         let (stop, queue) = (Arc::clone(&control.stop), Arc::clone(&control.library));
+        let cache = queue.view_cache();
         let handle = control.spawn(|_| {}, |_| {}, |_| {}, |_| {}).unwrap();
+        let c = Arc::clone(&cache);
         let first = queue
-            .call(|panel| {
+            .call(move |panel| {
                 let name = std::thread::current().name().map(str::to_owned);
-                (name, crate::library::view(panel, 0, 10))
+                (name, crate::library::view_cached(panel, &c, 0, 10))
             })
             .unwrap();
         assert_eq!(first.0.as_deref(), Some(CONTROL_THREAD));
@@ -820,11 +822,12 @@ mod tests {
         );
         assert_eq!(view.rows[0].cells.len(), view.columns.len());
         // A search narrows the list, and the answer already shows it.
+        let c = Arc::clone(&cache);
         let found = queue
-            .call(|panel| {
+            .call(move |panel| {
                 panel.set_query("High");
                 panel.commit_query();
-                crate::library::view(panel, 0, 10)
+                crate::library::view_cached(panel, &c, 0, 10)
             })
             .unwrap();
         assert_eq!(found.row_count, 1);
@@ -835,18 +838,173 @@ mod tests {
             .expect("title column");
         assert_eq!(found.rows[0].cells[title_at], "High");
         // Selecting a row shows its analysis, and a window past the end is empty, not an error.
+        let c = Arc::clone(&cache);
         let picked = queue
-            .call(|panel| {
+            .call(move |panel| {
                 panel.select_row(0);
-                crate::library::view(panel, 50, 10)
+                crate::library::view_cached(panel, &c, 50, 10)
             })
             .unwrap();
         assert!(picked.rows.is_empty());
         assert_eq!(picked.analysis.track.map(|t| t.analysed), Some(true));
+        assert_eq!(
+            picked.detail.as_ref().map(|d| d.title.as_str()),
+            Some("High")
+        );
+
+        // History lists what was recorded, with the track row joined in.
+        let c = Arc::clone(&cache);
+        let history = queue
+            .call(move |panel| {
+                let line = panel
+                    .sidebar_lines()
+                    .into_iter()
+                    .find(|l| l.node.kind == om_ui::sidebar::SidebarKind::History)
+                    .expect("history node");
+                panel.select_sidebar(&line.node);
+                {
+                    let hub = panel.hub().borrow();
+                    hub.services
+                        .library()
+                        .tracks()
+                        .record_play(1, Some(1), 1_234)
+                        .unwrap();
+                }
+                crate::library::view_cached(panel, &c, 0, 10)
+            })
+            .unwrap();
+        let history = history.history.expect("history view payload");
+        assert_eq!(history.entries.len(), 1);
+        assert_eq!(history.total, 1);
+        assert_eq!(history.offset, 0);
+        assert_eq!(history.limit, om_ui::library::hub::HISTORY_PAGE_SIZE);
+        assert!(history.error.is_none());
+        assert_eq!(history.entries[0].title, "Low");
+        assert_eq!(history.entries[0].played_ms, 1_234);
+        assert_eq!(history.entries[0].deck, Some(1));
+        // An unchanged view reuses the cached history DTO (same Arc allocation).
+        let c = Arc::clone(&cache);
+        let cached = queue
+            .call(move |panel| crate::library::view_cached(panel, &c, 0, 10))
+            .unwrap();
+        let cached_history = cached.history.expect("cached history payload");
+        assert!(Arc::ptr_eq(&history.0, &cached_history.0));
+
+        // A history read failure is a DTO error and an error status, never an empty history.
+        let c = Arc::clone(&cache);
+        let broken = queue
+            .call(move |panel| {
+                panel
+                    .hub()
+                    .borrow()
+                    .services
+                    .library()
+                    .database()
+                    .connection()
+                    .execute_batch("ALTER TABLE play_history RENAME TO play_history_gone;")
+                    .unwrap();
+                crate::library::view_cached(panel, &c, 0, 10)
+            })
+            .unwrap();
+        let broken_history = broken.history.expect("history payload still present");
+        assert!(broken_history.error.is_some());
+        assert!(broken.status_is_error);
+        assert!(broken.status.contains("Couldn't read play history"));
+        assert!(broken_history.entries.is_empty());
         stop.store(true, Ordering::Release);
         handle.join().unwrap();
         // With the control thread gone, a call fails at once instead of waiting.
         assert!(queue.call(|_| ()).is_err());
+    }
+
+    #[test]
+    fn history_view_pages_reset_on_reentry_and_reuse_the_cached_page() {
+        let engine = Arc::new(DjEngine::new(2).0);
+        let control = control(&engine, Some(two_tracks()));
+        let (stop, queue) = (Arc::clone(&control.stop), Arc::clone(&control.library));
+        let cache = queue.view_cache();
+        let handle = control.spawn(|_| {}, |_| {}, |_| {}, |_| {}).unwrap();
+        let page = om_ui::library::hub::HISTORY_PAGE_SIZE;
+        let c = Arc::clone(&cache);
+        let first = queue
+            .call(move |panel| {
+                let history = panel
+                    .sidebar_lines()
+                    .into_iter()
+                    .find(|l| l.node.kind == om_ui::sidebar::SidebarKind::History)
+                    .expect("history node");
+                panel.select_sidebar(&history.node);
+                {
+                    let hub = panel.hub().borrow();
+                    let tracks = hub.services.library().tracks();
+                    for play in 0..(page + 5) {
+                        tracks.record_play(1, Some(0), (play + 1) as i64).unwrap();
+                    }
+                }
+                crate::library::view_cached(panel, &c, 0, 10)
+            })
+            .unwrap();
+        let first_history = first.history.expect("history payload");
+        assert_eq!(first_history.total, page + 5);
+        assert_eq!(first_history.offset, 0);
+        assert_eq!(first_history.entries.len(), page);
+        assert_eq!(first_history.entries[0].played_ms, (page + 5) as i64);
+
+        let c = Arc::clone(&cache);
+        let older = queue
+            .call(move |panel| {
+                panel.load_more_history();
+                crate::library::view_cached(panel, &c, 0, 10)
+            })
+            .unwrap();
+        let older_history = older.history.expect("history payload");
+        assert_eq!(older_history.offset, page);
+        assert_eq!(older_history.entries.len(), 5);
+        assert_eq!(older_history.entries[4].played_ms, 1);
+        assert!(!Arc::ptr_eq(&first_history.0, &older_history.0));
+
+        // Leaving History resets its page; returning reopens page 0.
+        let c = Arc::clone(&cache);
+        let left = queue
+            .call(move |panel| {
+                let all = panel
+                    .sidebar_lines()
+                    .into_iter()
+                    .find(|l| l.node.kind == om_ui::sidebar::SidebarKind::AllTracks)
+                    .expect("all tracks node");
+                panel.select_sidebar(&all.node);
+                crate::library::view_cached(panel, &c, 0, 10)
+            })
+            .unwrap();
+        assert!(left.history.is_none());
+
+        let c = Arc::clone(&cache);
+        let back = queue
+            .call(move |panel| {
+                let history = panel
+                    .sidebar_lines()
+                    .into_iter()
+                    .find(|l| l.node.kind == om_ui::sidebar::SidebarKind::History)
+                    .expect("history node");
+                panel.select_sidebar(&history.node);
+                crate::library::view_cached(panel, &c, 0, 10)
+            })
+            .unwrap();
+        let back_history = back.history.expect("history payload");
+        assert_eq!(back_history.offset, 0);
+        assert_eq!(back_history.entries.len(), page);
+        assert_eq!(back_history.entries[0].played_ms, (page + 5) as i64);
+
+        // The cached view is reused again while the page is unchanged.
+        let c = Arc::clone(&cache);
+        let again = queue
+            .call(move |panel| crate::library::view_cached(panel, &c, 0, 10))
+            .unwrap();
+        let again_history = again.history.expect("history payload");
+        assert!(Arc::ptr_eq(&back_history.0, &again_history.0));
+
+        stop.store(true, Ordering::Release);
+        handle.join().unwrap();
     }
 
     #[test]
@@ -943,8 +1101,10 @@ mod tests {
             Duration::from_millis(2),
             playing
         ));
+        let cache = queue.view_cache();
+        let c = Arc::clone(&cache);
         let view = queue
-            .call(|panel| crate::library::view(panel, 0, 5))
+            .call(move |panel| crate::library::view_cached(panel, &c, 0, 5))
             .unwrap();
         assert_eq!(view.rows[0].on_deck, Some(1));
         let loaded = decks.read(1).unwrap();

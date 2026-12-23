@@ -9,8 +9,10 @@
   interface Props {
     view: LibraryView;
     drag: Drag;
-    /** The window's width, which decides the columns shown. */
-    windowWidth: number;
+    /** Text shown when the table has no rows (a folder has its own explanation). */
+    empty?: string;
+    /** A search is pending or in flight: row actions and drags wait and window updates pause. */
+    busy?: boolean;
     onwindow: (first: number, count: number) => void;
     onsort: (column: number) => void;
     onselect: (row: number, extend: boolean) => void;
@@ -19,7 +21,7 @@
     follow: number | null;
   }
 
-  let { view, drag, windowWidth, onwindow, onsort, onselect, onactivate, follow }: Props = $props();
+  let { view, drag, empty = 'No tracks match', busy = false, onwindow, onsort, onselect, onactivate, follow }: Props = $props();
 
   let scroller: HTMLElement | undefined = $state();
   let listWidth = $state(800);
@@ -28,13 +30,14 @@
   // The row height is a theme token; read once the page has it.
   let rowHeight = $state(24);
 
-  const shown = $derived(shownColumns(view.columns, windowWidth));
+  const shown = $derived(shownColumns(view.columns, listWidth));
   const widths = $derived(columnWidths(shown, listWidth));
   const index = $derived(shown.map((c) => view.columns.findIndex((v) => v.id === c.id)));
   const titleIndex = $derived(view.columns.findIndex((c) => c.title === 'Title'));
   const total = $derived(view.rowCount * rowHeight);
 
   $effect(() => {
+    if (busy) return;
     const w = rowWindow(scrollTop, viewport, rowHeight, view.rowCount);
     onwindow(w.first, w.count);
   });
@@ -62,6 +65,7 @@
   });
 
   function press(event: PointerEvent, row: Row): void {
+    if (busy) return;
     drag.press(event, {
       kind: 'track',
       trackId: row.trackId,
@@ -71,14 +75,14 @@
   }
 
   function click(event: MouseEvent, row: Row): void {
-    if (drag.justDragged()) return;
+    if (busy || drag.justDragged()) return;
     onselect(row.row, event.shiftKey);
   }
 
   const template = $derived(widths.map((w) => `${w}px`).join(' '));
 </script>
 
-<div class="table" role="grid" aria-label="Tracks" aria-rowcount={view.rowCount}>
+<div class="table" role="grid" aria-label="Tracks" aria-rowcount={view.rowCount} aria-busy={busy}>
   <div class="head" role="row" style:grid-template-columns={template} style:width="{listWidth}px">
     {#each shown as column, at (column.id)}
       {#if column.sortable}
@@ -88,6 +92,7 @@
           class:numeric={column.numeric}
           role="columnheader"
           aria-sort={ariaSort(view.sort, column.id)}
+          disabled={busy}
           onclick={() => onsort(column.id)}
           style:width="{widths[at]}px"
         >
@@ -100,7 +105,7 @@
   </div>
   <div class="body" bind:this={scroller} onscroll={() => scroller && (scrollTop = scroller.scrollTop)}>
     {#if view.rowCount === 0}
-      <p class="empty">No tracks match</p>
+      <p class="empty">{empty}</p>
     {/if}
     <div class="spacer" style:height="{total}px">
       {#each view.rows as row (row.row)}
@@ -125,7 +130,9 @@
           tabindex="-1"
           onpointerdown={(e) => press(e, row)}
           onclick={(e) => click(e, row)}
-          ondblclick={() => onactivate(row.row)}
+          ondblclick={() => {
+            if (!busy) onactivate(row.row);
+          }}
         >
           {#each shown as column, at (column.id)}
             {@const cell = row.cells[index[at]] ?? ''}
@@ -156,6 +163,7 @@
 <style>
   .table {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: var(--om-density-control-height) minmax(0, 1fr);
     min-width: 0;
     min-height: 0;
@@ -192,6 +200,13 @@
     color: var(--om-text-primary);
   }
 
+  /* Busy (search pending): sortable headers stay readable but do not look clickable. */
+  .th:disabled,
+  .th:disabled:hover {
+    color: var(--om-text-muted);
+    cursor: default;
+  }
+
   .numeric {
     text-align: right;
     justify-content: flex-end;
@@ -205,11 +220,13 @@
 
   .body {
     position: relative;
+    min-width: 0;
     overflow: hidden auto;
   }
 
   .spacer {
     position: relative;
+    min-width: 0;
   }
 
   .empty {

@@ -1,15 +1,25 @@
 import { invoke } from '@tauri-apps/api/core';
 
-/** Which sidebar line this is; headings (`playlists`, `folder`, `watches`) are not selectable. */
-export type SidebarKind = 'all' | 'playlists' | 'folder' | 'playlist' | 'watches' | 'watch' | 'prep';
+/** Which sidebar line this is; headings (`playlists`, `folders`, `watches`) are not selectable. */
+export type SidebarKind =
+  | 'all'
+  | 'history'
+  | 'playlists'
+  | 'folder'
+  | 'playlist'
+  | 'watches'
+  | 'watch'
+  | 'prep';
 
 export interface SidebarLine {
-  /** Position in the flattened tree; `selectSidebar` takes it back. */
+  /** Position in the flattened tree; kept as the list key, not used for selection. */
   index: number;
   depth: number;
   kind: SidebarKind;
   label: string;
   playlistId: number;
+  /** Watch-folder path; empty for other kinds. */
+  path: string;
   selected: boolean;
   selectable: boolean;
 }
@@ -62,7 +72,7 @@ export interface TrackAnalysis {
   prep: 'queued' | 'running' | 'failed' | null;
 }
 
-/** The prep queue's state and what is known of the first selected track. */
+/** The analysis display: the prep queue's state and what is known of the first selected track. */
 export interface Analysis {
   queued: number;
   running: number;
@@ -70,6 +80,56 @@ export interface Analysis {
   /** Mean progress of the running tracks, `0..1`. */
   progress: number;
   track: TrackAnalysis | null;
+}
+
+/** One recorded play in the history view. */
+export interface HistoryEntry {
+  playId: number;
+  trackId: number;
+  /** Unix milliseconds when the play was recorded. */
+  playedMs: number;
+  /** Deck recorded with the play, when known. */
+  deck: number | null;
+  title: string;
+  artist: string;
+  bpm: number | null;
+  key: string;
+  camelot: string;
+  durationSec: number;
+  /** Deck the track is loaded on now, if any. */
+  onDeck: number | null;
+  error: string | null;
+}
+
+/** The history view: one page of the newest plays, its offset, out of `total`, or the read error. */
+export interface HistoryView {
+  limit: number;
+  /** Index of the first entry in this page within the whole history. */
+  offset: number;
+  total: number;
+  entries: HistoryEntry[];
+  /** Why the history could not be read; absent when it could. */
+  error: string | null;
+}
+
+/** The selected track's full metadata for the detail pane. */
+export interface TrackDetail {
+  trackId: number;
+  title: string;
+  artist: string;
+  album: string;
+  genre: string;
+  year: number;
+  durationSec: number;
+  bpm: number | null;
+  key: string;
+  camelot: string;
+  rating: number;
+  playCount: number;
+  dateAddedMs: number;
+  lastPlayedMs: number | null;
+  comment: string;
+  path: string;
 }
 
 /** Everything the browser shows, in one answer. */
@@ -91,6 +151,10 @@ export interface LibraryView {
   first: number;
   rows: Row[];
   analysis: Analysis;
+  /** Present only while the History node is selected. */
+  history: HistoryView | null;
+  /** The selected track's metadata, when one is selected in the table. */
+  detail: TrackDetail | null;
 }
 
 /** The rows to draw: `count` from `first`. */
@@ -108,11 +172,15 @@ export type NameAction = 'new-playlist' | 'new-folder' | 'rename' | 'text' | 'su
 type View = Promise<LibraryView>;
 
 export const libraryView = (window: RowWindow): View => invoke('library_view', { window });
-export const librarySearch = (text: string, commit: boolean, window: RowWindow): View =>
-  invoke('library_search', { text, commit, window });
+export const librarySearch = (text: string, window: RowWindow): View =>
+  invoke('library_search', { text, window });
 export const libraryClearSearch = (window: RowWindow): View => invoke('library_clear_search', { window });
-export const librarySelectSidebar = (index: number, window: RowWindow): View =>
-  invoke('library_select_sidebar', { index, window });
+export const librarySelectSidebar = (
+  kind: SidebarKind,
+  playlistId: number,
+  path: string,
+  window: RowWindow,
+): View => invoke('library_select_sidebar', { kind, playlistId, path, window });
 export const librarySort = (column: number, window: RowWindow): View => invoke('library_sort', { column, window });
 export const librarySelectRow = (row: number, extend: boolean, window: RowWindow): View =>
   invoke('library_select_row', { row, extend, window });
@@ -121,6 +189,10 @@ export const libraryKey = (key: string, window: RowWindow): Promise<[KeyOutcome,
 export const libraryActivate = (row: number, window: RowWindow): View => invoke('library_activate', { row, window });
 export const libraryLoad = (deck: number, trackId: number, window: RowWindow): View =>
   invoke('library_load', { deck, trackId, window });
+export const libraryHistoryLoad = (trackId: number, window: RowWindow): View =>
+  invoke('library_history_load', { trackId, window });
+export const libraryHistoryMore = (window: RowWindow): View => invoke('library_history_more', { window });
+export const libraryHistoryNewer = (window: RowWindow): View => invoke('library_history_newer', { window });
 export const libraryAnalyse = (window: RowWindow): View => invoke('library_analyse', { window });
 export const libraryStems = (cancel: boolean, window: RowWindow): View => invoke('library_stems', { cancel, window });
 export const libraryName = (action: NameAction, text: string | null, window: RowWindow): View =>

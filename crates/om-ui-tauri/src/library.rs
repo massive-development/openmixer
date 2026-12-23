@@ -9,13 +9,15 @@
 
 use crate::lock;
 use om_library::{PrepEntry, PrepStatus, TrackRecord};
-use om_ui::library::hub::{LibraryPanel, RowView};
+use om_ui::library::hub::{HistoryRow, LibraryPanel, RowView};
 use om_ui::library::{columns, Column, MixLevel, SEARCH_PLACEHOLDER, STEMS_COLUMN};
 use om_ui::sidebar::SidebarKind;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use std::collections::HashMap;
+use std::ops::Deref;
+use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// How long a command waits for the control thread before it reports the library as busy.
@@ -29,9 +31,16 @@ type Job = Box<dyn FnOnce(&mut LibraryPanel) + Send>;
 #[derive(Default)]
 pub(crate) struct LibraryQueue {
     jobs: Mutex<Vec<Job>>,
+    /// Reuses the history DTO while its cached panel view is unchanged.
+    view_cache: Arc<Mutex<ViewCache>>,
 }
 
 impl LibraryQueue {
+    /// The cache shared by the commands' view builders.
+    pub(crate) fn view_cache(&self) -> Arc<Mutex<ViewCache>> {
+        Arc::clone(&self.view_cache)
+    }
+
     /// Runs `work` on the control thread and returns its answer. `Err` says why there is none: no
     /// library is open, or the control thread did not get to it in time.
     pub(crate) fn call<T: Send + 'static>(
@@ -69,13 +78,15 @@ impl LibraryQueue {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SidebarDto {
-    /// Position in the flattened tree; `library_select_sidebar` takes it back.
+    /// Position in the flattened tree; the list key, not used to target selection.
     pub index: usize,
     pub depth: usize,
-    /// `all`, `playlists`, `folder`, `playlist`, `watches`, `watch` or `prep`.
+    /// `all`, `history`, `playlists`, `folder`, `playlist`, `watches`, `watch` or `prep`.
     pub kind: &'static str,
     pub label: String,
     pub playlist_id: i64,
+    /// Watch-folder path; empty for other kinds.
+    pub path: String,
     pub selected: bool,
     pub selectable: bool,
 }
@@ -152,6 +163,119 @@ pub struct TrackAnalysisDto {
     pub prep: Option<&'static str>,
 }
 
+/// One recent play in the history view.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntryDto {
+    pub play_id: i64,
+    pub track_id: i64,
+    /// Unix milliseconds when the play was recorded.
+    pub played_ms: i64,
+    /// The deck the play was recorded on, when known.
+    pub deck: Option<u8>,
+    pub title: String,
+    pub artist: String,
+    pub bpm: Option<f64>,
+    pub key: String,
+    pub camelot: String,
+    pub duration_sec: f64,
+    /// The deck the track is loaded on now, if any.
+    pub on_deck: Option<usize>,
+    /// Why the track would not load, in words.
+    pub error: Option<&'static str>,
+}
+
+/// The history view: one page of the newest plays, its offset, out of `total`, or the read error.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryDto {
+    pub limit: usize,
+    /// Index of the first entry in this page within the whole history.
+    pub offset: usize,
+    pub total: usize,
+    pub entries: Vec<HistoryEntryDto>,
+    /// Why the history could not be read; absent when it could.
+    pub error: Option<String>,
+}
+
+/// A history DTO shared between the wire cache and the view, so an unchanged poll only clones an
+/// `Arc` instead of the entries and their strings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SharedHistory(pub Arc<HistoryDto>);
+
+impl SharedHistory {
+    fn new(dto: HistoryDto) -> Self {
+        Self(Arc::new(dto))
+    }
+}
+
+impl Deref for SharedHistory {
+    type Target = HistoryDto;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Serialize for SharedHistory {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        self.0.as_ref().serialize(serializer)
+    }
+}
+
+/// Reuses the history wire DTO while the panel's cached history view has the same stamp. The
+/// panel instance id keeps a new library's panel from reusing a stale cached DTO.
+#[derive(Default)]
+pub(crate) struct ViewCache {
+    history: Option<((u64, u64), SharedHistory)>,
+}
+
+impl ViewCache {
+    fn history(
+        &mut self,
+        instance: u64,
+        stamp: u64,
+        build: impl FnOnce() -> HistoryDto,
+    ) -> SharedHistory {
+        let key = (instance, stamp);
+        if let Some((cached_key, dto)) = &self.history {
+            if *cached_key == key {
+                return dto.clone();
+            }
+        }
+        let dto = SharedHistory::new(build());
+        self.history = Some((key, dto.clone()));
+        dto
+    }
+}
+
+/// The selected track's full metadata, for the detail pane.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackDetailDto {
+    pub track_id: i64,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub genre: String,
+    pub year: i32,
+    pub duration_sec: f64,
+    pub bpm: Option<f64>,
+    pub key: String,
+    pub camelot: String,
+    pub rating: i32,
+    pub play_count: i32,
+    /// Unix milliseconds added to the library.
+    pub date_added_ms: i64,
+    /// Unix milliseconds last played, when known.
+    pub last_played_ms: Option<i64>,
+    pub comment: String,
+    pub path: String,
+}
+
 /// Everything the browser shows, in one answer.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -174,10 +298,29 @@ pub struct LibraryView {
     pub first: usize,
     pub rows: Vec<RowDto>,
     pub analysis: AnalysisDto,
+    /// Present only while the History node is selected.
+    pub history: Option<SharedHistory>,
+    /// The selected track's metadata, when one is selected in the table.
+    pub detail: Option<TrackDetailDto>,
 }
 
-/// Reads the panel: `count` rows from `first` (at most [`MAX_VIEW_ROWS`]).
-pub(crate) fn view(panel: &mut LibraryPanel, first: usize, count: usize) -> LibraryView {
+/// Reads the panel: `count` rows from `first` (at most [`MAX_VIEW_ROWS`]), reusing the history DTO
+/// from `cache` while the panel's cached view is unchanged.
+pub(crate) fn view_cached(
+    panel: &mut LibraryPanel,
+    cache: &Arc<Mutex<ViewCache>>,
+    first: usize,
+    count: usize,
+) -> LibraryView {
+    view_inner(panel, first, count, Some(cache))
+}
+
+fn view_inner(
+    panel: &mut LibraryPanel,
+    first: usize,
+    count: usize,
+    cache: Option<&Arc<Mutex<ViewCache>>>,
+) -> LibraryView {
     let stems_available = panel.hub().borrow().stem_host.is_some();
     let shown = shown_columns(stems_available);
     let row_count = panel.row_count();
@@ -190,6 +333,14 @@ pub(crate) fn view(panel: &mut LibraryPanel, first: usize, count: usize) -> Libr
         .filter_map(|row| panel.row(row))
         .map(|row| row_dto(row, &shown, &prep))
         .collect();
+    let (history, history_failed) = history(panel, cache);
+    let status = if history_failed {
+        "Couldn't read play history".to_owned()
+    } else {
+        om_ui::labels::library_status(panel.browser.status(), row_count)
+    };
+    let status_is_error = history_failed || panel.browser.status_is_error();
+    let detail = panel.selected_track().map(|track| track_detail(&track));
     LibraryView {
         sidebar: sidebar(panel),
         columns: shown.iter().map(|c| column_dto(c)).collect(),
@@ -199,8 +350,8 @@ pub(crate) fn view(panel: &mut LibraryPanel, first: usize, count: usize) -> Libr
             prompt: n.prompt(),
             text: n.text.clone(),
         }),
-        status: om_ui::labels::library_status(panel.browser.status(), row_count),
-        status_is_error: panel.browser.status_is_error(),
+        status,
+        status_is_error,
         row_count,
         selected: panel.browser.selected_rows(),
         sort: panel.sort_indicator(),
@@ -209,7 +360,92 @@ pub(crate) fn view(panel: &mut LibraryPanel, first: usize, count: usize) -> Libr
         first,
         rows,
         analysis: analysis(panel, &prep),
+        history,
+        detail,
     }
+}
+
+fn history(
+    panel: &mut LibraryPanel,
+    cache: Option<&Arc<Mutex<ViewCache>>>,
+) -> (Option<SharedHistory>, bool) {
+    if !panel.is_history() {
+        // Leaving History clears its page/cache even when no other poll calls history_read().
+        panel.reset_history_view();
+        return (None, false);
+    }
+    let instance = panel.instance_id();
+    let read = panel.history_read();
+    let failed = read.error.is_some();
+    let dto = match cache {
+        Some(cache) => {
+            let mut cache = lock(cache);
+            cache.history(instance, read.stamp, || build_history(read))
+        }
+        None => SharedHistory::new(build_history(read)),
+    };
+    (Some(dto), failed)
+}
+
+fn build_history(read: &om_ui::library::hub::HistoryRead) -> HistoryDto {
+    let entries = read.rows.iter().map(history_entry).collect();
+    HistoryDto {
+        limit: read.limit,
+        offset: read.offset,
+        total: read.total,
+        entries,
+        error: read.error.clone(),
+    }
+}
+
+fn history_entry(row: &HistoryRow) -> HistoryEntryDto {
+    HistoryEntryDto {
+        play_id: row.play_id,
+        track_id: row.track.id,
+        played_ms: row.played_ms,
+        deck: row.deck,
+        title: title_of(&row.track),
+        artist: row.track.artist.clone(),
+        bpm: row.track.bpm.filter(|bpm| *bpm > 0.0),
+        key: row.track.key.clone(),
+        camelot: row.track.camelot.clone(),
+        duration_sec: row.track.duration_sec,
+        on_deck: row.on_deck,
+        error: row.error,
+    }
+}
+
+fn track_detail(track: &TrackRecord) -> TrackDetailDto {
+    TrackDetailDto {
+        track_id: track.id,
+        title: title_of(track),
+        artist: track.artist.clone(),
+        album: track.album.clone(),
+        genre: track.genre.clone(),
+        year: track.year,
+        duration_sec: track.duration_sec,
+        bpm: track.bpm.filter(|bpm| *bpm > 0.0),
+        key: track.key.clone(),
+        camelot: track.camelot.clone(),
+        rating: track.rating,
+        play_count: track.play_count,
+        date_added_ms: track.date_added_ms,
+        last_played_ms: track.last_played_ms,
+        comment: track.comment.clone(),
+        path: track.path.clone(),
+    }
+}
+
+/// The track's title, or its file name when the title tag is blank.
+fn title_of(track: &TrackRecord) -> String {
+    let title = track.title.trim();
+    if !title.is_empty() {
+        return track.title.clone();
+    }
+    Path::new(&track.path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// The table's columns; the stems column only when there are stems to show.
@@ -243,6 +479,7 @@ fn sidebar(panel: &LibraryPanel) -> Vec<SidebarDto> {
             selectable: line.node.is_selectable(),
             label: line.node.label,
             playlist_id: line.node.playlist_id,
+            path: line.node.path,
             selected: line.selected,
         })
         .collect()
@@ -251,12 +488,28 @@ fn sidebar(panel: &LibraryPanel) -> Vec<SidebarDto> {
 fn kind_name(kind: SidebarKind) -> &'static str {
     match kind {
         SidebarKind::AllTracks => "all",
+        SidebarKind::History => "history",
         SidebarKind::PlaylistGroup => "playlists",
         SidebarKind::Folder => "folder",
         SidebarKind::Playlist => "playlist",
         SidebarKind::WatchGroup => "watches",
         SidebarKind::WatchFolder => "watch",
         SidebarKind::PrepQueue => "prep",
+    }
+}
+
+/// The sidebar kind a wire name names; `None` for anything else.
+pub(crate) fn sidebar_kind(name: &str) -> Option<SidebarKind> {
+    match name {
+        "all" => Some(SidebarKind::AllTracks),
+        "history" => Some(SidebarKind::History),
+        "playlists" => Some(SidebarKind::PlaylistGroup),
+        "folder" => Some(SidebarKind::Folder),
+        "playlist" => Some(SidebarKind::Playlist),
+        "watches" => Some(SidebarKind::WatchGroup),
+        "watch" => Some(SidebarKind::WatchFolder),
+        "prep" => Some(SidebarKind::PrepQueue),
+        _ => None,
     }
 }
 
@@ -318,9 +571,8 @@ fn analysis(panel: &mut LibraryPanel, prep: &HashMap<i64, PrepEntry>) -> Analysi
         running.iter().sum::<f32>() / running.len() as f32
     };
     let track = panel
-        .browser
-        .selected_row()
-        .and_then(|row| panel.browser.model.row_at(row as isize).cloned())
+        .selected_track()
+        .filter(|_| !panel.is_history())
         .map(|track| track_analysis(&track, prep));
     AnalysisDto {
         queued: count(PrepStatus::Queued),
@@ -437,5 +689,56 @@ mod tests {
         assert_eq!(preparing(&entry(PrepStatus::Running, 1.5)), Some(1.0));
         assert_eq!(preparing(&entry(PrepStatus::Done, 1.0)), None);
         assert_eq!(preparing(&entry(PrepStatus::Failed, 0.2)), None);
+    }
+
+    #[test]
+    fn sidebar_kinds_round_trip_wire_names() {
+        for kind in [
+            SidebarKind::AllTracks,
+            SidebarKind::History,
+            SidebarKind::PlaylistGroup,
+            SidebarKind::Folder,
+            SidebarKind::Playlist,
+            SidebarKind::WatchGroup,
+            SidebarKind::WatchFolder,
+            SidebarKind::PrepQueue,
+        ] {
+            assert_eq!(sidebar_kind(kind_name(kind)), Some(kind));
+        }
+        assert_eq!(sidebar_kind("unknown"), None);
+    }
+
+    #[test]
+    fn history_wire_cache_reuses_the_dto_until_its_stamp_or_panel_changes() {
+        let dto = |title: &str| HistoryDto {
+            limit: 100,
+            offset: 0,
+            total: 1,
+            entries: vec![HistoryEntryDto {
+                play_id: 1,
+                track_id: 1,
+                played_ms: 1,
+                deck: None,
+                title: title.to_owned(),
+                artist: String::new(),
+                bpm: None,
+                key: String::new(),
+                camelot: String::new(),
+                duration_sec: 0.0,
+                on_deck: None,
+                error: None,
+            }],
+            error: None,
+        };
+        let mut cache = ViewCache::default();
+        let first = cache.history(1, 7, || dto("first"));
+        let second = cache.history(1, 7, || panic!("unchanged view must reuse the DTO"));
+        assert!(Arc::ptr_eq(&first.0, &second.0));
+        let moved = cache.history(1, 8, || dto("moved"));
+        assert!(!Arc::ptr_eq(&first.0, &moved.0));
+        assert_eq!(moved.entries[0].title, "moved");
+        let other_panel = cache.history(2, 8, || dto("other panel"));
+        assert!(!Arc::ptr_eq(&moved.0, &other_panel.0));
+        assert_eq!(other_panel.entries[0].title, "other panel");
     }
 }

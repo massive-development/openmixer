@@ -1,6 +1,7 @@
 //! Play history (migration 5): recorded plays, the bump on the track row, cascade delete, and an
 //! upgrade of a schema-4 database copy that keeps its data.
 
+use om_analysis::BeatGridModel;
 use om_library::{
     core_migrations, current_schema_version, CueDao, CuePoint, Library, OpenMode, TrackRecord,
 };
@@ -65,12 +66,162 @@ fn recent_plays_are_newest_first_across_tracks_and_respect_limit() {
 }
 
 #[test]
+fn recent_plays_with_tracks_joins_the_track_row() {
+    let lib = memory_library();
+    let a = add_track(&lib, "/m/a.wav");
+    let b = add_track(&lib, "/m/b.wav");
+    lib.tracks().record_play(a, Some(0), 100).unwrap();
+    lib.tracks().record_play(b, Some(1), 300).unwrap();
+
+    let rows = lib.tracks().recent_plays_with_tracks(10).expect("rows");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].play.track_id, b);
+    assert_eq!(rows[0].play.deck, Some(1));
+    assert_eq!(rows[0].track.title, "/m/b.wav");
+    assert_eq!(rows[1].track.id, a);
+    assert_eq!(rows[1].play.played_ms, 100);
+
+    let one = lib.tracks().recent_plays_with_tracks(1).unwrap();
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].play.track_id, b);
+    assert_eq!(lib.tracks().play_history_count().unwrap(), 2);
+
+    let page = lib.tracks().recent_plays_with_tracks_page(1, 1).unwrap();
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].play.track_id, a, "offset skips the newest play");
+    assert!(lib
+        .tracks()
+        .recent_plays_with_tracks_page(10, 5)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn history_revision_is_lightweight_and_changes_on_plays_and_metadata_only() {
+    let lib = memory_library();
+    let id = add_track(&lib, "/m/a.wav");
+    let before_reads = lib.tracks().history_revision().unwrap();
+    // Reads do not change the revision.
+    let _ = lib.tracks().recent_plays_with_tracks(10).unwrap();
+    let _ = lib.tracks().play_history_count().unwrap();
+    assert_eq!(lib.tracks().history_revision().unwrap(), before_reads);
+
+    lib.tracks().record_play(id, Some(0), 100).unwrap();
+    let after_play = lib.tracks().history_revision().unwrap();
+    assert_ne!(after_play, before_reads);
+
+    lib.tracks().set_rating(id, 5).unwrap();
+    let after_rating = lib.tracks().history_revision().unwrap();
+    assert_ne!(after_rating, after_play);
+
+    lib.tracks().set_analysis(id, 128.0, "Am", "8A").unwrap();
+    let after_analysis = lib.tracks().history_revision().unwrap();
+    assert_ne!(after_analysis, after_rating);
+
+    let mut track = lib.tracks().find_by_id(id).unwrap().unwrap();
+    track.title = "Renamed".to_owned();
+    lib.tracks().update(&track).unwrap();
+    let after_title = lib.tracks().history_revision().unwrap();
+    assert_ne!(after_title, after_analysis);
+
+    // Unrelated library writes (playlists) do not invalidate the history cache.
+    lib.playlists().create("Unrelated", None, false).unwrap();
+    assert_eq!(lib.tracks().history_revision().unwrap(), after_title);
+}
+
+#[test]
+fn history_revision_notices_another_connection_commit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("shared.db");
+    let path = path.to_str().expect("utf-8").to_owned();
+    let first = Library::open(&path, OpenMode::ReadWrite, core_migrations()).unwrap();
+    let before = first.tracks().history_revision().unwrap();
+    let second = Library::open(&path, OpenMode::ReadWrite, core_migrations()).unwrap();
+    add_track(&second, "/m/other.wav");
+    let after = first.tracks().history_revision().unwrap();
+    assert_ne!(after.revision, before.revision);
+    assert_eq!(after.schema_version, before.schema_version);
+}
+
+#[test]
+fn history_count_and_pages_ignore_orphan_play_rows() {
+    let lib = memory_library();
+    let id = add_track(&lib, "/m/a.wav");
+    lib.tracks().record_play(id, Some(0), 1_000).unwrap();
+    lib.database()
+        .connection()
+        .execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             INSERT INTO play_history (track_id, played_ms, deck) VALUES (9999, 2_000, 0);
+             PRAGMA foreign_keys = ON;",
+        )
+        .unwrap();
+    assert_eq!(
+        count(&lib, "SELECT COUNT(*) FROM play_history;"),
+        2,
+        "the orphan row is really in the table"
+    );
+    assert_eq!(lib.tracks().play_history_count().unwrap(), 1);
+    let rows = lib.tracks().recent_plays_with_tracks_page(100, 0).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].track.id, id);
+    assert!(lib
+        .tracks()
+        .recent_plays_with_tracks_page(100, 100)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn recent_play_history_has_an_index_for_the_history_order() {
+    let lib = memory_library();
+    let indexes: Vec<String> = lib
+        .database()
+        .connection()
+        .prepare("SELECT name FROM pragma_index_list('play_history');")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(|name| name.unwrap())
+        .collect();
+    assert!(
+        indexes.iter().any(|name| name == "idx_play_history_recent"),
+        "{indexes:?}"
+    );
+}
+
+#[test]
 fn plays_for_only_returns_that_track() {
     let lib = memory_library();
     let a = add_track(&lib, "/m/a.wav");
     let b = add_track(&lib, "/m/b.wav");
     lib.tracks().record_play(a, None, 1).unwrap();
     assert!(lib.tracks().plays_for(b).unwrap().is_empty());
+}
+
+#[test]
+fn history_rows_carry_colour_and_grid_after_upgrading_from_schema_nine() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("v9.db");
+    let path = path.to_str().expect("utf-8");
+    let grid = BeatGridModel::constant(126.0, 44_100.0, 0.0, 4);
+    {
+        // The schema already released: colour and grid columns, no history index or revision.
+        let lib = Library::open(path, OpenMode::ReadWrite, &core_migrations()[..9]).expect("v9");
+        let id = add_track(&lib, "/m/a.wav");
+        lib.tracks()
+            .set_colour_and_grid(id, 0xffff_0000, Some(&grid))
+            .expect("colour and grid");
+        lib.tracks().record_play(id, Some(0), 100).expect("play");
+    }
+
+    let lib = Library::open(path, OpenMode::ReadWrite, core_migrations()).expect("upgrade");
+    let rows = lib.tracks().recent_plays_with_tracks(10).expect("rows");
+
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].track.colour_argb, 0xffff_0000);
+    assert_eq!(rows[0].track.beat_grid, Some(grid));
+    assert_eq!(lib.tracks().history_revision().unwrap().revision, 0);
 }
 
 #[test]

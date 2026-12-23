@@ -106,7 +106,7 @@ fn query_problems_show_in_the_status_line() {
     );
     assert!(rig.browser.status_is_error());
     rig.set_search("alpha");
-    assert_eq!(rig.browser.status(), "1 tracks");
+    assert_eq!(rig.browser.status(), "1 track");
     assert!(!rig.browser.status_is_error());
 }
 
@@ -265,22 +265,26 @@ fn sidebar_lists_all_tracks_playlists_watch_folders_and_the_prep_queue() {
     rig.browser.flush_pending(&mut rig.services);
 
     let nodes = rig.browser.sidebar_nodes().to_vec();
-    assert_eq!(nodes.len(), 4);
+    assert_eq!(nodes.len(), 5);
     assert_eq!(nodes[0].kind, SidebarKind::AllTracks);
-    assert_eq!(nodes[1].label, "Playlists");
-    assert_eq!(nodes[1].children.len(), 2);
-    assert_eq!(nodes[1].children[0].label, "Sets");
-    assert_eq!(nodes[1].children[0].kind, SidebarKind::Folder);
-    assert_eq!(nodes[1].children[0].children.len(), 1);
-    assert_eq!(nodes[1].children[0].children[0].label, "Warmup");
-    assert_eq!(nodes[1].children[1].label, "Peak");
-    assert_eq!(nodes[2].children.len(), 1);
-    assert_eq!(nodes[2].children[0].path, "/music/house");
-    assert_eq!(nodes[2].children[0].label, "house");
-    assert_eq!(nodes[3].kind, SidebarKind::PrepQueue);
-    assert!(!nodes[1].is_selectable());
+    assert_eq!(nodes[1].label, "History");
+    assert_eq!(nodes[1].kind, SidebarKind::History);
+    assert!(nodes[1].is_selectable());
+    assert_eq!(nodes[2].label, "Playlists");
+    assert_eq!(nodes[2].children.len(), 2);
+    assert_eq!(nodes[2].children[0].label, "Sets");
+    assert_eq!(nodes[2].children[0].kind, SidebarKind::Folder);
+    assert!(nodes[2].children[0].is_selectable());
+    assert_eq!(nodes[2].children[0].children.len(), 1);
+    assert_eq!(nodes[2].children[0].children[0].label, "Warmup");
+    assert_eq!(nodes[2].children[1].label, "Peak");
+    assert_eq!(nodes[3].children.len(), 1);
+    assert_eq!(nodes[3].children[0].path, "/music/house");
+    assert_eq!(nodes[3].children[0].label, "house");
+    assert_eq!(nodes[4].kind, SidebarKind::PrepQueue);
+    assert!(!nodes[2].is_selectable());
     assert_eq!(
-        nodes[1].children[1].scope_query(),
+        nodes[2].children[1].scope_query(),
         format!("playlist:#{peak}")
     );
 
@@ -587,7 +591,7 @@ fn watch_folders_with_the_same_leaf_name_get_distinct_labels() {
     lib.watch_folders().add("/b/music").unwrap();
     lib.watch_folders().add("/c/other").unwrap();
     let nodes = build_sidebar(lib).nodes;
-    let kids = &nodes[2].children;
+    let kids = &nodes[3].children;
     assert_eq!(kids.len(), 3);
     assert_ne!(kids[0].label, kids[1].label);
     assert!(kids[0].label.contains("/a"));
@@ -628,7 +632,7 @@ fn imports_rekordbox_xml_through_the_services() {
     rig.browser.flush_pending(&mut rig.services);
     assert!(rig.rows() > 4);
     assert!(
-        !rig.browser.sidebar_nodes()[1].children.is_empty(),
+        !rig.browser.sidebar_nodes()[2].children.is_empty(),
         "imported playlists show up"
     );
 
@@ -813,7 +817,7 @@ fn file_library_scans_watch_folders_and_notifies_the_owner() {
         changes > 0
     }));
     assert_eq!(services.library().tracks().count().unwrap(), 1);
-    assert_eq!(build_sidebar(services.library()).nodes[2].children.len(), 1);
+    assert_eq!(build_sidebar(services.library()).nodes[3].children.len(), 1);
 }
 
 #[test]
@@ -1056,6 +1060,42 @@ fn dragging_a_duplicate_row_moves_that_entry() {
 }
 
 #[test]
+fn selecting_a_folder_shows_it_with_no_rows_and_keeps_its_rename_target() {
+    let mut rig = BrowserRig::new();
+    let folder = rig
+        .browser
+        .new_folder(&mut rig.services, None, "Sets")
+        .unwrap();
+    let playlist = rig
+        .browser
+        .create_playlist(&mut rig.services, "Warm")
+        .unwrap();
+    rig.browser
+        .add_tracks_to_playlist(&mut rig.services, playlist, &[rig.ids[0]]);
+    assert!(rig
+        .browser
+        .select_sidebar(&rig.services, SidebarKind::Folder, folder, ""));
+    assert_eq!(rig.rows(), 0, "a folder has no tracks of its own");
+    assert_eq!(rig.browser.status(), "Folder: Sets");
+    assert_eq!(
+        rig.browser.selected_folder().map(|f| f.playlist_id),
+        Some(folder)
+    );
+    // A flattened-tree change must not retarget a later click by identity.
+    rig.services
+        .library()
+        .playlists()
+        .create("Ahead", None, false)
+        .unwrap();
+    rig.browser.refresh(&rig.services);
+    assert!(rig
+        .browser
+        .select_sidebar(&rig.services, SidebarKind::Playlist, playlist, ""));
+    assert_eq!(rig.browser.selected_playlist(), Some(playlist));
+    assert_eq!(rig.rows(), 1);
+}
+
+#[test]
 fn folders_can_be_renamed_and_deleted_when_empty() {
     let mut rig = BrowserRig::new();
     let folder = rig
@@ -1068,12 +1108,12 @@ fn folders_can_be_renamed_and_deleted_when_empty() {
     assert!(rig
         .browser
         .rename_selected_playlist(&mut rig.services, " Gigs "));
-    assert_eq!(rig.browser.sidebar_nodes()[1].children[0].label, "Gigs");
+    assert_eq!(rig.browser.sidebar_nodes()[2].children[0].label, "Gigs");
     // Delete asks first, then removes the empty folder.
     assert!(!rig.browser.delete_selected_playlist(&mut rig.services));
     assert!(rig.browser.status().starts_with("Delete Gigs?"));
     assert!(rig.browser.delete_selected_playlist(&mut rig.services));
-    assert!(rig.browser.sidebar_nodes()[1].children.is_empty());
+    assert!(rig.browser.sidebar_nodes()[2].children.is_empty());
 }
 
 #[test]
@@ -1120,7 +1160,7 @@ fn new_folder_nests_under_parent() {
         "a playlist cannot hold folders"
     );
 
-    let group = rig.browser.sidebar_nodes()[1].clone();
+    let group = rig.browser.sidebar_nodes()[2].clone();
     assert_eq!(group.children[0].label, "Sets");
     assert_eq!(group.children[0].kind, SidebarKind::Folder);
     assert_eq!(group.children[0].children[0].playlist_id, friday);
@@ -1143,7 +1183,7 @@ fn playlist_moves_between_folders() {
 
     assert!(rig.browser.move_playlist(&mut rig.services, p, Some(a), 0));
     assert!(rig.browser.move_playlist(&mut rig.services, q, Some(a), 0));
-    let group = rig.browser.sidebar_nodes()[1].clone();
+    let group = rig.browser.sidebar_nodes()[2].clone();
     assert_eq!(group.children.len(), 1, "both left the top level");
     let labels: Vec<&str> = group.children[0]
         .children
@@ -1154,7 +1194,7 @@ fn playlist_moves_between_folders() {
 
     // Back out to the top level.
     assert!(rig.browser.move_playlist(&mut rig.services, p, None, 0));
-    assert_eq!(rig.browser.sidebar_nodes()[1].children[0].label, "P");
+    assert_eq!(rig.browser.sidebar_nodes()[2].children[0].label, "P");
 
     // A folder cannot go into itself or its own descendant, and nothing changes.
     let before = rig.browser.sidebar_nodes().to_vec();

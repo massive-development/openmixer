@@ -42,8 +42,7 @@ pub struct LibraryBrowser {
     num_decks: usize,
     nodes: Vec<SidebarNode>,
     selected: SidebarNode,
-    /// The folder last clicked in the sidebar, which Rename and Delete act on instead of the
-    /// playlist shown. Folders hold no tracks, so the table keeps showing `selected`.
+    /// The selected folder, kept so Rename and Delete target it and the sidebar highlights it.
     folder: Option<SidebarNode>,
     search_text: String,
     search_pending: bool,
@@ -162,9 +161,9 @@ impl LibraryBrowser {
         self.search_pending = true;
     }
 
-    /// Selects a sidebar node by kind and id (playlist id), or by path for a watch folder. Playlist
-    /// folders can be selected too, only to rename or delete them: the table keeps its tracks. The
-    /// other groups and unknown nodes are not selectable; returns whether the node was found.
+    /// Selects a sidebar node by kind and id (playlist or folder id), or by path for a watch
+    /// folder. Headings and unknown nodes are not selectable; returns whether the node was found.
+    /// A folder is selected as a navigation node (the table is empty and Rename/Delete target it).
     pub fn select_sidebar(
         &mut self,
         services: &LibraryServices,
@@ -172,26 +171,17 @@ impl LibraryBrowser {
         id: i64,
         path: &str,
     ) -> bool {
-        if kind == SidebarKind::Folder {
-            let folder = find_node(&self.nodes, &|n| {
-                n.kind == SidebarKind::Folder && n.playlist_id == id
-            });
-            let found = folder.is_some();
-            if found {
-                self.folder = folder;
-            }
-            return found;
-        }
         let found = find_node(&self.nodes, &|n| {
             n.is_selectable()
                 && n.kind == kind
-                && (kind != SidebarKind::Playlist || n.playlist_id == id)
+                && (kind != SidebarKind::Playlist && kind != SidebarKind::Folder
+                    || n.playlist_id == id)
                 && (kind != SidebarKind::WatchFolder || n.path == path)
         });
         match found {
             Some(node) => {
+                self.folder = (node.kind == SidebarKind::Folder).then(|| node.clone());
                 self.selected = node;
-                self.folder = None;
                 self.apply_query(services);
                 true
             }
@@ -621,6 +611,11 @@ impl LibraryBrowser {
         (self.selected.kind == SidebarKind::Playlist).then_some(self.selected.playlist_id)
     }
 
+    /// Whether the history view is the open sidebar node.
+    pub fn history_shown(&self) -> bool {
+        self.selected.kind == SidebarKind::History
+    }
+
     /// Tells the other subscribers and redraws the sidebar and the table now.
     fn playlists_changed(&mut self, services: &mut LibraryServices) {
         services.notify_library_changed();
@@ -766,8 +761,14 @@ impl LibraryBrowser {
     fn apply_query(&mut self, services: &LibraryServices) {
         self.search_pending = false;
         self.stale = false;
+        let history = self.history_shown();
+        let folder = self.selected.kind == SidebarKind::Folder;
         let playlist_order = self.playlist_order_shown();
-        let source: Box<dyn TrackSource> = if self.on_queue() {
+        let source: Box<dyn TrackSource> = if history || folder {
+            // The history view draws its own list and a folder holds no tracks: the table stays
+            // empty behind them.
+            Box::new(PlaylistSource::new(services.library_handle(), Vec::new()))
+        } else if self.on_queue() {
             let entries = services.prep_queue().list().unwrap_or_default();
             Box::new(PrepQueueSource::new(services.library_handle(), entries))
         } else if let Some(entries) =
@@ -793,8 +794,14 @@ impl LibraryBrowser {
         } else if let Some(sidebar_error) = self.sidebar_error.clone() {
             self.set_status(format!("Sidebar unavailable: {sidebar_error}"), true);
         } else {
-            let text = if self.on_queue() {
+            let text = if history {
+                "Recent plays".to_owned()
+            } else if folder {
+                format!("Folder: {}", self.selected.label)
+            } else if self.on_queue() {
                 format!("{count} in the prep queue")
+            } else if count == 1 {
+                "1 track".to_owned()
             } else {
                 format!("{count} tracks")
             };
@@ -802,7 +809,7 @@ impl LibraryBrowser {
         }
     }
 
-    fn set_status(&mut self, text: String, is_error: bool) {
+    pub(super) fn set_status(&mut self, text: String, is_error: bool) {
         self.status = text;
         self.status_is_error = is_error;
     }

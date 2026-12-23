@@ -4,6 +4,7 @@
   import { LibraryBrowser } from './browser.svelte';
   import type { Payload, Target } from './drag';
   import { Drag } from './dragger.svelte';
+  import History from './History.svelte';
   import {
     libraryActivate,
     libraryAnalyse,
@@ -13,6 +14,9 @@
     libraryDropOnPlaylist,
     libraryDropOnRow,
     libraryDropPlaylist,
+    libraryHistoryLoad,
+    libraryHistoryMore,
+    libraryHistoryNewer,
     libraryKey,
     libraryLoad,
     libraryName,
@@ -23,41 +27,102 @@
     librarySort,
     libraryStems,
     type NameAction,
+    type SidebarLine,
   } from './ipc';
-  import { clock, prepSummary } from './rows';
+  import { clock, detailFits, prepSummary } from './rows';
+  import { PageGuard } from './history';
+  import { boxAfterNaming, SEARCH_DEBOUNCE_MS, SearchSession } from './search';
   import Sidebar from './Sidebar.svelte';
+  import TrackDetail from './TrackDetail.svelte';
   import TrackTable from './TrackTable.svelte';
 
   const browser = new LibraryBrowser();
   const view = $derived(browser.view);
-
-  // A drop on a deck, playlist or row, or a playlist moved into a folder.
-  const drag = new Drag((payload: Payload, target: Target) => {
-    if (payload.kind === 'track') {
-      if (target.kind === 'deck') void browser.run((w) => libraryLoad(target.deck, payload.trackId, w));
-      else if (target.kind === 'playlist')
-        void browser.run((w) => libraryDropOnPlaylist(target.id, payload.trackId, w));
-      else if (target.kind === 'row') void browser.run((w) => libraryDropOnRow(payload.row, target.row, w));
-    } else if (target.kind === 'folder') {
-      void browser.run((w) => libraryDropPlaylist(payload.id, target.id, w));
-    }
+  let searching = $state(false);
+  let paging = $state(false);
+  const pageGuard = new PageGuard((busy) => {
+    paging = busy;
   });
 
-  let windowWidth = $state(window.innerWidth);
+  // Typing is debounced here; the shell runs the query when asked and answers with its rows.
+  const searchSession = new SearchSession(
+    SEARCH_DEBOUNCE_MS,
+    (text) => browser.run((w) => librarySearch(text, w)),
+    () => browser.invalidate(),
+    (busy) => {
+      searching = busy;
+    },
+  );
+
+  // A drop on a deck, playlist or row, or a playlist moved into a folder. Drops wait for the
+  // search to settle, so a stale row index or playlist target cannot be used.
+  const drag = new Drag((payload: Payload, target: Target) => {
+    searchSession.whenIdle(() => {
+      if (payload.kind === 'track') {
+        if (target.kind === 'deck') void browser.run((w) => libraryLoad(target.deck, payload.trackId, w));
+        else if (target.kind === 'playlist')
+          void browser.run((w) => libraryDropOnPlaylist(target.id, payload.trackId, w));
+        else if (target.kind === 'row') void browser.run((w) => libraryDropOnRow(payload.row, target.row, w));
+      } else if (target.kind === 'folder') {
+        void browser.run((w) => libraryDropPlaylist(payload.id, target.id, w));
+      }
+    });
+  });
+
   let search: HTMLInputElement | undefined = $state();
   let root: HTMLElement | undefined = $state();
+  let main: HTMLElement | undefined = $state();
+  let mainWidth = $state(0);
   let follow: number | null = $state(null);
   // The box's own text while it is focused: it is what the user types, whatever the shell last said.
   let typed = $state('');
   let boxFocused = $state(false);
+  let namingWasOpen = false;
+  let savedSearch = '';
 
   const naming = $derived(view?.naming ?? null);
   const boxText = $derived(boxFocused ? typed : (naming?.text ?? view?.search ?? ''));
+  const showDetail = $derived(detailFits(mainWidth));
+  const selectedLine = $derived(view?.sidebar.find((line) => line.selected) ?? null);
+  const emptyText = $derived(
+    selectedLine?.kind === 'folder' ? 'Folders hold playlists; choose a playlist to see its tracks.' : 'No tracks match',
+  );
 
-  onMount(() => browser.start());
+  onMount(() => {
+    const stop = browser.start();
+    return () => {
+      stop();
+      searchSession.dispose();
+    };
+  });
 
-  // Naming a playlist takes the box: it shows the prompt and the text so far, and takes the keyboard.
+  // Measure the main column itself: the table columns and detail pane follow its width, not the window's.
   $effect(() => {
+    if (!main) return;
+    mainWidth = main.clientWidth;
+    const resize = new ResizeObserver(() => {
+      if (main) mainWidth = main.clientWidth;
+    });
+    resize.observe(main);
+    return () => resize.disconnect();
+  });
+
+  // Naming a playlist takes the box: it shows the prompt and the text so far, and takes the
+  // keyboard. When naming closes, the library query comes back and the card takes the keyboard.
+  $effect(() => {
+    const open = Boolean(naming);
+    if (open && !namingWasOpen) {
+      savedSearch = view?.search ?? '';
+      searchSession.cancel();
+    }
+    if (!open && namingWasOpen) {
+      const restored = boxAfterNaming(view?.search ?? savedSearch);
+      typed = restored.typed;
+      boxFocused = restored.focused;
+      search?.blur();
+      root?.focus();
+    }
+    namingWasOpen = open;
     if (naming && search && document.activeElement !== search) {
       typed = naming.text;
       search.focus();
@@ -66,8 +131,17 @@
 
   function type(text: string): void {
     typed = text;
-    if (naming) void browser.run((w) => libraryName('text', text, w));
-    else void browser.run((w) => librarySearch(text, false, w));
+    if (naming) {
+      searchSession.cancel();
+      void browser.run((w) => libraryName('text', text, w));
+    } else {
+      searchSession.type(text);
+    }
+  }
+
+  function blur(): void {
+    boxFocused = false;
+    searchSession.blur();
   }
 
   function boxKey(event: KeyboardEvent): void {
@@ -75,9 +149,10 @@
     if (event.key === 'Enter') {
       event.preventDefault();
       if (naming) void browser.run((w) => libraryName('submit', null, w));
-      else void browser.run((w) => librarySearch(typed, true, w));
+      else searchSession.commit(typed);
     } else if (event.key === 'Escape') {
       event.preventDefault();
+      searchSession.cancel();
       typed = '';
       if (naming) void browser.run((w) => libraryName('cancel', null, w));
       else void browser.run((w) => libraryClearSearch(w));
@@ -85,14 +160,52 @@
     }
   }
 
+  function selectSidebar(line: SidebarLine): void {
+    searchSession.whenIdle(() => {
+      void browser.run((w) => librarySelectSidebar(line.kind, line.playlistId, line.path, w));
+    });
+  }
+
   async function copy(): Promise<void> {
+    if (!searchSession.idle) return;
     const text = await libraryCopy().catch(() => '');
     if (text) await navigator.clipboard?.writeText(text).catch(() => undefined);
   }
 
-  // Keys for the table while no text box has the keyboard.
+  function analyse(): void {
+    searchSession.whenIdle(() => void browser.run((w) => libraryAnalyse(w)));
+  }
+
+  function stems(cancel: boolean): void {
+    searchSession.whenIdle(() => void browser.run((w) => libraryStems(cancel, w)));
+  }
+
+  function deletePlaylist(): void {
+    searchSession.whenIdle(() => void browser.run((w) => libraryDeletePlaylist(w)));
+  }
+
+  function removeFromPlaylist(): void {
+    searchSession.whenIdle(() => void browser.run((w) => libraryRemoveFromPlaylist(w)));
+  }
+
+  function historyLoad(trackId: number): void {
+    searchSession.whenIdle(() => void browser.run((w) => libraryHistoryLoad(trackId, w)));
+  }
+
+  function historyOlder(): void {
+    if (!searchSession.idle) return;
+    void pageGuard.run(() => browser.run((w) => libraryHistoryMore(w)));
+  }
+
+  function historyNewer(): void {
+    if (!searchSession.idle) return;
+    void pageGuard.run(() => browser.run((w) => libraryHistoryNewer(w)));
+  }
+
+  // Keys for the table while no control or text box has the keyboard.
   async function key(event: KeyboardEvent): Promise<void> {
-    if (event.target instanceof HTMLInputElement) return;
+    if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, button, [contenteditable="true"]')) return;
+    if (view?.history || searching) return;
     if ((event.ctrlKey || event.metaKey) && event.key === 'c') {
       event.preventDefault();
       await copy();
@@ -107,55 +220,61 @@
     else if (outcome === 'moved') follow = browser.view?.selected[0] ?? null;
   }
 
-  const name = (action: NameAction): void => void browser.run((w) => libraryName(action, null, w));
+  const name = (action: NameAction): void => {
+    searchSession.whenIdle(() => void browser.run((w) => libraryName(action, null, w)));
+  };
   const status = $derived(view?.status ?? '');
   const analysis = $derived(view?.analysis ?? null);
   const queue = $derived(analysis ? prepSummary(analysis.queued, analysis.running, analysis.failed) : '');
   const selectedTrack = $derived(analysis?.track ?? null);
 </script>
 
-<svelte:window bind:innerWidth={windowWidth} />
-
 <!-- The card takes the keyboard for the table (arrows, Enter, p, /, Ctrl+C), as the window's library did. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-<section class="library" bind:this={root} tabindex="0" aria-label="Library" onkeydown={key}>
+<section class="library" bind:this={root} tabindex="0" aria-label="Library" aria-busy={searching} onkeydown={key}>
   {#if browser.problem && !view}
     <p class="problem" role="status">Library could not open. Open Settings &gt; Library. ({browser.problem})</p>
   {:else if view}
-    <Sidebar lines={view.sidebar} {drag} onselect={(i) => void browser.run((w) => librarySelectSidebar(i, w))} />
-    <div class="main">
+    <Sidebar lines={view.sidebar} {drag} busy={searching} onselect={selectSidebar} />
+    <div class="main" bind:this={main}>
       <div class="toolbar">
-        <input
-          class="search"
-          type="search"
-          bind:this={search}
-          value={boxText}
-          placeholder={naming?.prompt ?? view.placeholder}
-          aria-label={naming?.prompt ?? 'Search the library'}
-          onfocus={() => {
-            typed = boxText;
-            boxFocused = true;
-          }}
-          onblur={() => (boxFocused = false)}
-          oninput={(e) => type(e.currentTarget.value)}
-          onkeydown={boxKey}
-        />
-        <Button onpress={() => void copy()}>Copy</Button>
-        <Button onpress={() => void browser.run((w) => libraryAnalyse(w))}>Analyse</Button>
-        {#if view.stemsAvailable}
-          <Button onpress={() => void browser.run((w) => libraryStems(false, w))}>Split stems</Button>
-          {#if view.stemsInFlight > 0}
-            <Button onpress={() => void browser.run((w) => libraryStems(true, w))}>Cancel stems</Button>
-          {/if}
+        {#if view.history && !naming}
+          <h2 class="view-title">History</h2>
+        {:else}
+          <input
+            class="search"
+            type="search"
+            bind:this={search}
+            value={boxText}
+            placeholder={naming?.prompt ?? view.placeholder}
+            aria-label={naming?.prompt ?? 'Search the library'}
+            onfocus={() => {
+              typed = boxText;
+              boxFocused = true;
+            }}
+            onblur={blur}
+            oninput={(e) => type(e.currentTarget.value)}
+            onkeydown={boxKey}
+          />
         {/if}
-        <span class="rule" aria-hidden="true"></span>
-        <Button onpress={() => name('new-playlist')}>New</Button>
-        <Button onpress={() => name('rename')}>Rename</Button>
-        <Button onpress={() => name('new-folder')}>New folder</Button>
+        {#if !view.history}
+          <Button disabled={searching} onpress={() => void copy()}>Copy</Button>
+          <Button disabled={searching} onpress={analyse}>Analyse</Button>
+          {#if view.stemsAvailable}
+            <Button disabled={searching} onpress={() => stems(false)}>Split stems</Button>
+            {#if view.stemsInFlight > 0}
+              <Button disabled={searching} onpress={() => stems(true)}>Cancel stems</Button>
+            {/if}
+          {/if}
+          <span class="rule" aria-hidden="true"></span>
+        {/if}
+        <Button disabled={searching} onpress={() => name('new-playlist')}>New</Button>
+        <Button disabled={searching} onpress={() => name('rename')}>Rename</Button>
+        <Button disabled={searching} onpress={() => name('new-folder')}>New folder</Button>
         <span class="spread"></span>
         <span class="rule" aria-hidden="true"></span>
-        <Button onpress={() => void browser.run((w) => libraryDeletePlaylist(w))}>Delete playlist</Button>
-        <Button onpress={() => void browser.run((w) => libraryRemoveFromPlaylist(w))}>Remove from playlist</Button>
+        <Button disabled={searching} onpress={deletePlaylist}>Delete playlist</Button>
+        <Button disabled={searching} onpress={removeFromPlaylist}>Remove from playlist</Button>
       </div>
       <div class="status" class:error={view.statusIsError}>
         <span class="line" role="status">{status}</span>
@@ -188,16 +307,35 @@
           </span>
         {/if}
       </div>
-      <TrackTable
-        {view}
-        {drag}
-        {windowWidth}
-        {follow}
-        onwindow={(first, count) => browser.show({ first, count })}
-        onsort={(c) => void browser.run((w) => librarySort(c, w))}
-        onselect={(row, extend) => void browser.run((w) => librarySelectRow(row, extend, w))}
-        onactivate={(row) => void browser.run((w) => libraryActivate(row, w))}
-      />
+      {#if view.history}
+        <History
+          history={view.history}
+          {drag}
+          busy={searching || paging}
+          onload={historyLoad}
+          onolder={historyOlder}
+          onnewer={historyNewer}
+        />
+      {:else}
+        <div class="content" class:has-detail={showDetail}>
+          <TrackTable
+            {view}
+            {drag}
+            empty={emptyText}
+            busy={searching}
+            {follow}
+            onwindow={(first, count) => browser.show({ first, count })}
+            onsort={(c) => searchSession.whenIdle(() => void browser.run((w) => librarySort(c, w)))}
+            onselect={(row, extend) =>
+              searchSession.whenIdle(() => void browser.run((w) => librarySelectRow(row, extend, w)))}
+            onactivate={(row) =>
+              searchSession.whenIdle(() => void browser.run((w) => libraryActivate(row, w)))}
+          />
+          {#if showDetail}
+            <TrackDetail detail={view.detail} />
+          {/if}
+        </div>
+      {/if}
     </div>
   {:else}
     <p class="problem" role="status">Opening the library…</p>
@@ -227,11 +365,35 @@
     padding: var(--om-density-space-1) var(--om-density-space-2) 0;
   }
 
+  .content {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .content.has-detail {
+    grid-template-columns: minmax(0, 1fr) calc(var(--om-library-sidebar-width) * 1.2);
+  }
+
   .toolbar {
     display: flex;
     align-items: center;
     gap: var(--om-density-space-1);
     min-height: var(--om-density-control-height);
+  }
+
+  .view-title {
+    flex: 1 1 auto;
+    margin: 0;
+    overflow: hidden;
+    color: var(--om-text-primary);
+    font-family: var(--om-font-display);
+    font-size: var(--om-type-body);
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .search {

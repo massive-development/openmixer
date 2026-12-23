@@ -34,7 +34,7 @@ The window is the Tauri window with a Svelte front end; the GPUI window these ch
 - [ ] Cover art (#338): deck headers and the library Art column show real covers; a track with no usable cover shows the placeholder tile; a cover added, removed or replaced in a track file refreshes after a rescan, without a restart (a removed cover shows the placeholder).
 - [ ] Library: the track table scrolls smoothly with a large library, sort arrows show, row selection works, the sidebar tree selects folders and playlists.
 - [ ] Buttons fire on click release (this changed from press); a drag off the button cancels.
-- [ ] Keys: `/` focuses library search and does not type a slash; Escape clears it and returns focus; keys 1 to 8 trigger sampler pads only when no text field is focused, and type digits when the search box or a settings field is focused.
+- [ ] Keys: `/` focuses library search and does not type a slash; typing searches as-you-type after a short debounce, Enter commits at once, Escape clears it and returns focus; focus stays in the box while results arrive, stale replies do not overwrite newer text, and leaving the box does not cause a row click to select the wrong row; while a search is pending/in flight the toolbar and row actions wait (and naming returns the box to the previous query, not the playlist name); sidebar rows move with ArrowUp/ArrowDown/Home/End; Up/Down move table selection, Enter loads, `p` prepares stems and Ctrl+C copies; keys 1 to 8 trigger sampler pads only when no text field is focused, and type digits when the search box or a settings field is focused.
 - [ ] Dialogs: clear stem cache, reset mapping, and leave with unsaved mapping each ask before acting and Cancel does nothing.
 - [ ] Notices: the mock-device notice shows in the top bar, and the settings pages show their status messages.
 - [ ] Keyboard-only: Tab reaches every control in settings and the library; focus rings are visible.
@@ -94,6 +94,7 @@ Needs a build with `--features clap` and at least one real CLAP plugin (also try
 - [ ] Startup, scanning a large folder and analysing tracks are noticeably faster than before.
 - [ ] Power-loss behaviour (accepted risk): the library database and analysis cache now use `synchronous=NORMAL` in WAL mode. After a hard power-off, the last few seconds of changes may be missing but the database must open and not be corrupt. Optional: pull the plug during a scan and check it opens.
 - [ ] A library created before this change still opens.
+- [ ] Play some tracks, open Library → History: the plays appear newest first with deck and time; **Load** loads one (a double-click loads once), a deleted/missing file reports a status error, **Older** and **Newer** reach plays past the first 100 and back to the newest (a rapid double-click moves one page only), leaving and returning to History starts at the newest page, and the history survives a restart.
 
 ## Reporting
 

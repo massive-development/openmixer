@@ -17,15 +17,17 @@ pub struct Window {
     pub count: usize,
 }
 
-/// Runs `act` on the panel, then answers with the view of `window`.
+/// Runs `act` on the panel, then answers with the view of `window`, reusing the cached history DTO
+/// while unchanged.
 fn act(
     state: &ShellState,
     window: Window,
     act: impl FnOnce(&mut LibraryPanel) + Send + 'static,
 ) -> Result<LibraryView, String> {
+    let cache = state.library.view_cache();
     state.library.call(move |panel| {
         act(panel);
-        library::view(panel, window.first, window.count)
+        library::view_cached(panel, &cache, window.first, window.count)
     })
 }
 
@@ -35,19 +37,16 @@ pub fn library_view(window: Window, state: State<'_, ShellState>) -> Result<Libr
     act(&state, window, |_| {})
 }
 
-/// The search box's text changed (`commit` is Enter: the query runs now; else it runs shortly).
+/// The search box's text changed. The front end debounces and commits (Enter) on its side, so the
+/// shell applies the query now and answers with matching rows.
 #[tauri::command(async)]
 pub fn library_search(
     text: String,
-    commit: bool,
     window: Window,
     state: State<'_, ShellState>,
 ) -> Result<LibraryView, String> {
     act(&state, window, move |panel| {
-        panel.set_query(&text);
-        if commit {
-            panel.commit_query();
-        }
+        panel.set_query_now(&text);
     })
 }
 
@@ -60,16 +59,19 @@ pub fn library_clear_search(
     act(&state, window, |panel| panel.clear_query())
 }
 
-/// A click on sidebar line `index` (a heading does nothing).
+/// A click on sidebar line `kind`/`playlist_id`/`path` (a heading does nothing). The stable
+/// identity is used rather than the flattened index, which can move when the tree changes.
 #[tauri::command(async)]
 pub fn library_select_sidebar(
-    index: usize,
+    kind: String,
+    playlist_id: i64,
+    path: String,
     window: Window,
     state: State<'_, ShellState>,
 ) -> Result<LibraryView, String> {
     act(&state, window, move |panel| {
-        if let Some(line) = panel.sidebar_lines().into_iter().nth(index) {
-            panel.select_sidebar(&line.node);
+        if let Some(kind) = library::sidebar_kind(&kind) {
+            panel.select_sidebar_kind(kind, playlist_id, &path);
         }
     })
 }
@@ -111,9 +113,13 @@ pub fn library_key(
     window: Window,
     state: State<'_, ShellState>,
 ) -> Result<(String, LibraryView), String> {
+    let cache = state.library.view_cache();
     state.library.call(move |panel| {
         let outcome = library::key(panel, &key).to_owned();
-        (outcome, library::view(panel, window.first, window.count))
+        (
+            outcome,
+            library::view_cached(panel, &cache, window.first, window.count),
+        )
     })
 }
 
@@ -140,6 +146,40 @@ pub fn library_load(
 ) -> Result<LibraryView, String> {
     act(&state, window, move |panel| {
         let _ = panel.load_track_id(deck, track_id);
+    })
+}
+
+/// A double-click, Enter or Load in the history view: loads its track into the suggested deck.
+#[tauri::command(async)]
+pub fn library_history_load(
+    track_id: i64,
+    window: Window,
+    state: State<'_, ShellState>,
+) -> Result<LibraryView, String> {
+    act(&state, window, move |panel| {
+        let _ = panel.activate_history_track(track_id);
+    })
+}
+
+/// History's next (older) page.
+#[tauri::command(async)]
+pub fn library_history_more(
+    window: Window,
+    state: State<'_, ShellState>,
+) -> Result<LibraryView, String> {
+    act(&state, window, |panel| {
+        panel.load_more_history();
+    })
+}
+
+/// History's previous (newer) page.
+#[tauri::command(async)]
+pub fn library_history_newer(
+    window: Window,
+    state: State<'_, ShellState>,
+) -> Result<LibraryView, String> {
+    act(&state, window, |panel| {
+        panel.newer_history();
     })
 }
 
@@ -178,9 +218,10 @@ pub fn library_name(
     window: Window,
     state: State<'_, ShellState>,
 ) -> Result<LibraryView, String> {
+    let cache = state.library.view_cache();
     state.library.call(move |panel| {
         library::name_action(panel, &action, text.as_deref());
-        library::view(panel, window.first, window.count)
+        library::view_cached(panel, &cache, window.first, window.count)
     })
 }
 
