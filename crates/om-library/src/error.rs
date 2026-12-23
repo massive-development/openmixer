@@ -3,9 +3,12 @@
 /// Why a library operation failed.
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {
-    /// A statement failed to prepare, step or commit (busy, constraint, missing table, read-only).
+    /// A statement failed to prepare, step or commit (constraint, missing table, read-only).
     #[error(transparent)]
-    Sqlite(#[from] rusqlite::Error),
+    Sqlite(rusqlite::Error),
+    /// Another connection held the write lock for longer than this one waits.
+    #[error("the library is busy; try again in a moment")]
+    Busy,
     /// The addressed row does not exist.
     #[error("{0}")]
     NotFound(&'static str),
@@ -42,6 +45,15 @@ pub enum LibraryError {
     Fts5Required,
 }
 
+impl From<rusqlite::Error> for LibraryError {
+    fn from(error: rusqlite::Error) -> Self {
+        match error.sqlite_error_code() {
+            Some(rusqlite::ErrorCode::DatabaseBusy) => Self::Busy,
+            _ => Self::Sqlite(error),
+        }
+    }
+}
+
 /// Why an import file was rejected. Its display text is the message shown in the UI status line.
 #[derive(Debug, thiserror::Error)]
 pub enum ImportError {
@@ -61,6 +73,12 @@ pub enum ImportError {
     /// The document parsed but is not an iTunes property list.
     #[error("Not an iTunes property list")]
     Plist,
+    /// A known format in a version, or with a layout, that the importer does not know.
+    #[error("Unsupported library version: {what}")]
+    Unsupported { what: String },
+    /// A library kept in SQLite cannot be opened or read.
+    #[error("Cannot read the library database: {0}")]
+    Database(#[from] rusqlite::Error),
     /// No registered importer recognises the document root.
     #[error("Unrecognised library format: {file}")]
     Unrecognised { file: String },

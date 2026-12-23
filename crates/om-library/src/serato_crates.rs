@@ -2,6 +2,7 @@
 //! file name holds the nesting (`Parent%%Child.crate`) and `neworder.pref` the display order.
 
 use crate::import_model::{ImportReport, ImportedPlaylist};
+use crate::playlist_tree::{playlist_or_folder, MAX_LEVELS};
 use crate::serato_database::note_truncated;
 use crate::serato_drive::relative_path;
 use crate::serato_folder::{files_in, read_capped};
@@ -10,8 +11,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const LEVEL_SEPARATOR: &str = "%%";
-/// Playlist trees are walked recursively.
-const MAX_LEVELS: usize = 32;
 
 /// A crate can hold tracks and crates at once; a library playlist cannot.
 #[derive(Default)]
@@ -114,22 +113,7 @@ fn track_key(track: &Record<'_>) -> Option<String> {
     relative_path(&utf16_text(path.data)?)
 }
 
-/// A crate with both tracks and children becomes a folder whose first playlist has its name.
 fn playlist_from(node: CrateNode) -> ImportedPlaylist {
-    let own = node.tracks.map(|track_keys| ImportedPlaylist {
-        name: node.name.clone(),
-        track_keys,
-        ..ImportedPlaylist::default()
-    });
-    if node.children.is_empty() {
-        return own.unwrap_or_default();
-    }
-    let own = own.filter(|p| !p.track_keys.is_empty());
-    let children = node.children.into_iter().map(playlist_from);
-    ImportedPlaylist {
-        name: node.name,
-        is_folder: true,
-        children: own.into_iter().chain(children).collect(),
-        ..ImportedPlaylist::default()
-    }
+    let children = node.children.into_iter().map(playlist_from).collect();
+    playlist_or_folder(node.name, node.tracks.unwrap_or_default(), children)
 }

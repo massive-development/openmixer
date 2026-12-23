@@ -6,20 +6,21 @@ use crate::gui_tauri_devices::Devices;
 use om_engine::{SyncMode, SyncSettings};
 use om_ui::preferences::RECORD_FORMATS;
 use om_ui::preferences::{
-    valid_live_tier, valid_stem_device, AutomixPrefs, Preferences, MAX_BPM_GAP_PERCENT,
+    valid_live_tier, valid_stem_device, AutomixPrefs, LibraryPrefs, Preferences,
+    MAX_BPM_GAP_PERCENT,
 };
 use om_ui::settings::{
     length_label, stats_text, sync_mode_label, sync_mode_note, AppearanceSettingsPage,
-    AudioSettingsModel, AudioSettingsPage, AutomixSettingsPage, KeepEvent, QueueChoice,
-    RecordSettingsPage, SettingsResult, StemsSettingsPage, LENGTH_CHOICES, RECORD_FORMAT_LABELS,
-    STYLE_LABELS, SYNC_MODE_ORDER,
+    AudioSettingsModel, AudioSettingsPage, AutomixSettingsPage, KeepEvent, LibrarySettingsPage,
+    QueueChoice, RecordSettingsPage, SettingsResult, StemsSettingsPage, LENGTH_CHOICES,
+    RECORD_FORMAT_LABELS, STYLE_LABELS, SYNC_MODE_ORDER,
 };
 use om_ui::theme::DensityChoice;
 use om_ui_tauri::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
-    AutomixPage, DevicesHost, FormatChoice, KeepChoice, LengthChoice, QueueSource, RecordChange,
-    RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice,
-    SyncPage, ThemeChoice,
+    AutomixPage, DevicesHost, FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange,
+    LibraryPrefsPage, QueueSource, RecordChange, RecordPage, SettingsHost, StemsPrefsChange,
+    StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice,
 };
 use openmixer::app_targets::AudioDeviceControl;
 use openmixer::audio_settings::SharedOutput;
@@ -339,6 +340,25 @@ impl SettingsHost for TauriSettings {
         Ok(record_page(&composition.prefs.record))
     }
 
+    fn library_prefs(&self) -> LibraryPrefsPage {
+        library_page(&self.composition().prefs.library)
+    }
+
+    fn change_library_prefs(&self, change: LibraryPrefsChange) -> LibraryPrefsPage {
+        self.store.edit_prefs(|prefs| {
+            let before = prefs.library.clone();
+            match change {
+                LibraryPrefsChange::ScanOnStart(on) => prefs.library.scan_on_start = on,
+                LibraryPrefsChange::ScanIntervalMinutes(minutes) => {
+                    prefs.library.scan_interval_minutes =
+                        minutes.clamp(1, LibrarySettingsPage::MAX_INTERVAL_MINUTES);
+                }
+            }
+            prefs.library != before
+        });
+        self.library_prefs()
+    }
+
     fn sync(&self) -> SyncPage {
         sync_page(&self.composition().engine.sync().settings())
     }
@@ -369,6 +389,14 @@ impl SettingsHost for TauriSettings {
 }
 
 /// The Automix page's data for the stored settings.
+fn library_page(library: &LibraryPrefs) -> LibraryPrefsPage {
+    LibraryPrefsPage {
+        scan_on_start: library.scan_on_start,
+        scan_interval_minutes: library.scan_interval_minutes,
+        max_interval_minutes: LibrarySettingsPage::MAX_INTERVAL_MINUTES,
+    }
+}
+
 fn automix_page(a: &AutomixPrefs) -> AutomixPage {
     let queue = if a.queue_search {
         QueueSource {

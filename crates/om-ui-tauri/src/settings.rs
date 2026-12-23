@@ -207,6 +207,23 @@ pub enum RecordChange {
     StopOnLowDisk(bool),
 }
 
+/// The stored scan preferences of the Library page.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryPrefsPage {
+    pub scan_on_start: bool,
+    pub scan_interval_minutes: i32,
+    pub max_interval_minutes: i32,
+}
+
+/// One edit of the scan preferences.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "field", content = "value", rename_all = "camelCase")]
+pub enum LibraryPrefsChange {
+    ScanOnStart(bool),
+    ScanIntervalMinutes(i32),
+}
+
 /// One sync mode the Sync page offers: the stored id, its label and what it does.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SyncModeChoice {
@@ -273,6 +290,10 @@ pub trait SettingsHost {
     fn record(&self) -> RecordPage;
     /// Applies one edit (saved, and pushed to the recorder for the next recording).
     fn change_record(&self, change: RecordChange) -> Result<RecordPage, String>;
+    /// The library's scan preferences as they stand.
+    fn library_prefs(&self) -> LibraryPrefsPage;
+    /// Applies one edit (saved, clamped to what the page allows); the preferences afterwards.
+    fn change_library_prefs(&self, change: LibraryPrefsChange) -> LibraryPrefsPage;
     /// The Sync page as it stands.
     fn sync(&self) -> SyncPage;
     /// Applies one edit (saved, and pushed to the engine).
@@ -350,6 +371,16 @@ mod tests {
             serde_json::from_str(r#"{"field":"stopOnLowDisk","value":false}"#).unwrap();
         assert_eq!(c, RecordChange::StopOnLowDisk(false));
         assert!(serde_json::from_str::<RecordChange>(r#"{"field":"bogus","value":1}"#).is_err());
+    }
+
+    #[test]
+    fn a_library_change_reads_its_field_and_value() {
+        let c: LibraryPrefsChange =
+            serde_json::from_str(r#"{"field":"scanIntervalMinutes","value":30}"#).unwrap();
+        assert_eq!(c, LibraryPrefsChange::ScanIntervalMinutes(30));
+        let c: LibraryPrefsChange =
+            serde_json::from_str(r#"{"field":"scanOnStart","value":false}"#).unwrap();
+        assert_eq!(c, LibraryPrefsChange::ScanOnStart(false));
     }
 
     #[test]

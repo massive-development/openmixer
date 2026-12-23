@@ -2,7 +2,7 @@
 
 This is the short, ordered version of the alpha gate in issue #128. Run it on a native Linux install with a real sound card and headphones or monitors, on the installed package or `cargo run --release -p openmixer`. Tick a box only after you saw or heard it. Write what you saw next to any failure and open an issue per failure. The longer checklist for optional features is [hardware-checklist.md](hardware-checklist.md).
 
-The Tauri window is the only window (the GPUI window was removed). It has the decks, mixer and meters, Load by dialog or drop, the library browser, the Automix bar and the Record button, the stems and sampler, and the settings pages, including the headphone cue output (Audio) and MIDI and Mapping. The loudness meter is not ported yet.
+The Tauri window is the only window (the GPUI window was removed). It has the decks, mixer and meters, Load by dialog or drop, the library browser, the Automix bar and the Record button, the stems and sampler, and the settings pages, including the headphone cue output (Audio), Library (watch folders, scanning and DJ-library import), MIDI and Mapping. The loudness meter is in the top bar but has not yet been compared with another meter.
 
 Use scratch data so your own files stay untouched:
 
@@ -60,6 +60,14 @@ Stems are in each deck's Stems tab and the sampler is in the drawer; Automix and
 
 - [ ] With an output that has a second channel pair (Settings, Audio, Headphone cue output): the cue stream plays on that pair (it failed on WSLg).
 - [ ] With a class-compliant MIDI controller: it appears in the input list and the generic map moves the right controls.
+
+## 8. Library settings and import
+
+- [ ] In Settings → Library, add and remove a watch folder with the folder picker and press **Scan now**; check the scan status and result.
+- [ ] Change scan-on-start and the interval, restart with the scratch preferences, and confirm the saved values persist.
+- [ ] Import a DJ-library export with both the file and folder pickers; check progress, imported tracks/playlists/cues, and the bounded problems report for invalid entries.
+- [ ] Start a rescan of a large watch folder and begin an import while it is still running; confirm the import waits for the scan.
+- [ ] During the merge, request another rescan; confirm it runs after the import finishes.
 
 ## Report
 

@@ -1,6 +1,7 @@
 //! The library page: watch folders, rescan, scan settings and library import.
 
 use super::{set_if_changed, SettingsError, SettingsResult};
+use crate::library::ImportStatus;
 use crate::preferences::Preferences;
 use std::path::PathBuf;
 
@@ -18,10 +19,13 @@ pub trait LibraryControl {
     /// Changes the time between automatic rescans of the running library. Libraries that cannot
     /// change it ignore the call; the new value then applies at the next start.
     fn set_scan_interval_minutes(&mut self, _minutes: i32) {}
-    /// Imports another program's library (iTunes, Rekordbox, Traktor or VirtualDJ file, Serato
-    /// folder); returns the one-line outcome for the page.
-    fn import_library(&mut self, _path: PathBuf) -> SettingsResult<String> {
+    /// Starts importing another program's library (iTunes, Rekordbox, Traktor or VirtualDJ file,
+    /// Serato or Engine DJ folder). [`Self::import_status`] says where it stands.
+    fn start_import(&mut self, _path: PathBuf) -> SettingsResult<()> {
         Err(SettingsError::ImportUnavailable)
+    }
+    fn import_status(&self) -> ImportStatus {
+        ImportStatus::Idle
     }
 }
 
@@ -73,10 +77,10 @@ impl<'a> LibrarySettingsPage<'a> {
         self.library.rescan()
     }
 
-    /// Imports the library file or folder of another program at `path`.
-    pub fn import_library(&mut self, path: PathBuf) -> SettingsResult<String> {
+    /// Starts importing the library file or folder of another program at `path`.
+    pub fn start_import(&mut self, path: PathBuf) -> SettingsResult<()> {
         self.require_available()?;
-        self.library.import_library(path)
+        self.library.start_import(path)
     }
 
     fn require_available(&self) -> SettingsResult<()> {
@@ -287,7 +291,7 @@ mod tests {
         let mut prefs = Preferences::default();
         let mut library = NoLibrary;
         let mut page = LibrarySettingsPage::new(&mut prefs, &mut library);
-        assert!(page.import_library(PathBuf::from("/tmp/x.xml")).is_err());
+        assert!(page.start_import(PathBuf::from("/tmp/x.xml")).is_err());
 
         struct Bare;
         impl PluginHost for Bare {

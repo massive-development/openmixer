@@ -3,9 +3,9 @@
 //! notifications).
 //!
 //! The scan thread opens its own `Library` connection (WAL and the busy timeout let it run next to
-//! the caller's). Add, remove and list go through a second connection behind a mutex. Open the
-//! database read-write (migrated) before any read-only open, and use a file-backed database:
-//! `:memory:` is private to one connection.
+//! the caller's). It can be paused while another thread holds a long write transaction. Add, remove
+//! and list go through a second connection behind a mutex. Open the database read-write (migrated)
+//! before any read-only open, and use a file-backed database: `:memory:` is private to one connection.
 
 use crate::database::OpenMode;
 use crate::error::{LibraryError, Result};
@@ -62,6 +62,10 @@ impl Default for WatchFolderOptions {
 #[derive(Default)]
 struct WakeState {
     triggered: bool,
+    /// A pass is running.
+    scanning: bool,
+    /// No new pass starts until resumed; a queued trigger is preserved.
+    paused: bool,
     stopping: bool,
     passes: usize,
 }
@@ -72,6 +76,8 @@ struct Shared {
     done: Condvar,
     /// Set on drop; aborts a scan in progress between files.
     stop: AtomicBool,
+    /// Rejects watched-folder edits while a bulk import holds the database write lock.
+    writes_held: AtomicBool,
     /// Time between automatic rescans; the scan thread reads it on every poll.
     interval_ms: AtomicI64,
 }
@@ -100,6 +106,7 @@ impl WatchFolders {
             wake: Condvar::new(),
             done: Condvar::new(),
             stop: AtomicBool::new(false),
+            writes_held: AtomicBool::new(false),
             interval_ms: AtomicI64::new(options.interval_ms),
         });
         let worker = {
@@ -117,6 +124,9 @@ impl WatchFolders {
     /// Adds a folder and asks for a scan. Fails if `folder` is not a directory. Adding a folder
     /// twice is a no-op success.
     pub fn add(&self, folder: &Path) -> Result<()> {
+        if self.shared.writes_held.load(Ordering::SeqCst) {
+            return Err(LibraryError::Busy);
+        }
         if !folder.is_dir() {
             return Err(LibraryError::Ingest(format!(
                 "not a folder: {}",
@@ -124,6 +134,9 @@ impl WatchFolders {
             )));
         }
         let control = self.lock_control();
+        if self.shared.writes_held.load(Ordering::SeqCst) {
+            return Err(LibraryError::Busy);
+        }
         control
             .watch_folders()
             .add(&full_path(folder).to_string_lossy())?;
@@ -132,7 +145,14 @@ impl WatchFolders {
     }
 
     pub fn remove(&self, folder: &Path) -> Result<()> {
-        self.lock_control()
+        if self.shared.writes_held.load(Ordering::SeqCst) {
+            return Err(LibraryError::Busy);
+        }
+        let control = self.lock_control();
+        if self.shared.writes_held.load(Ordering::SeqCst) {
+            return Err(LibraryError::Busy);
+        }
+        control
             .watch_folders()
             .remove(&full_path(folder).to_string_lossy())
     }
@@ -153,6 +173,40 @@ impl WatchFolders {
     pub fn trigger_scan(&self) {
         self.lock_state().triggered = true;
         self.shared.wake.notify_all();
+    }
+
+    /// Stops new passes from starting. A pass already running finishes normally.
+    pub fn pause(&self) {
+        self.lock_state().paused = true;
+        self.shared.wake.notify_all();
+    }
+
+    /// Lets pending and interval-driven passes start again.
+    pub fn resume(&self) {
+        self.lock_state().paused = false;
+        self.shared.wake.notify_all();
+    }
+
+    /// Whether a scan pass is executing, excluding a queued trigger.
+    pub fn is_scan_running(&self) -> bool {
+        self.lock_state().scanning
+    }
+
+    /// Prevents folder-list edits during a bulk write. Existing edits finish before this returns.
+    pub fn hold_writes(&self) {
+        let _control = self.lock_control();
+        self.shared.writes_held.store(true, Ordering::SeqCst);
+    }
+
+    /// Allows folder-list edits after a bulk write has ended.
+    pub fn release_writes(&self) {
+        self.shared.writes_held.store(false, Ordering::SeqCst);
+    }
+
+    /// Whether a pass runs or is about to.
+    pub fn is_scanning(&self) -> bool {
+        let state = self.lock_state();
+        state.triggered || state.scanning
     }
 
     /// Passes finished so far.
@@ -222,6 +276,14 @@ fn run(
 
     let mut state = shared.state.lock_unpoisoned();
     while !state.stopping {
+        if state.paused {
+            state = shared
+                .wake
+                .wait_timeout(state, poll)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+            continue;
+        }
         let now = clock();
         if !state.triggered && now - last_scan < shared.interval_ms.load(Ordering::SeqCst) {
             state = shared
@@ -232,6 +294,7 @@ fn run(
             continue;
         }
         state.triggered = false;
+        state.scanning = true;
         last_scan = now;
         drop(state);
 
@@ -281,6 +344,7 @@ fn run(
         }
 
         state = shared.state.lock_unpoisoned();
+        state.scanning = false;
         state.passes += 1;
         shared.done.notify_all();
     }

@@ -107,6 +107,10 @@ What the trial window does not yet match or prove, so the measurements are read 
 - **Device choice (partly closed).** The window opens the stored or default output device (amendment of 2026-11-17) and now has a Settings overlay whose Audio page changes the device, rate, buffer, master and cue output. Its MIDI, Mapping and Plugins pages follow; it has no other settings page yet.
 - **The mock-device notice points at Settings,** which the web window now has (its Audio page only): it shows GPUI's text for `Notice::Demo` ("Choose an output in Settings."), and `om_ui::labels` has no notice that says the same without it (`Notice::NoDevice` is the failed-device notice).
 
+### Amendment — 2026-12-23
+
+The Settings overlay now includes Audio, Appearance, Library, Sync, Automix, Recording, MIDI, Mapping, Plugins and Stems. The mock-device notice points at the multi-page overlay; the Audio-only wording above records the original slice state.
+
 ## References
 
 - Spike source: `openmixer-tauri-spike/` beside this repo

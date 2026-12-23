@@ -5,7 +5,7 @@
 use crate::commands::ShellState;
 use crate::live_dto::LiveFactsDto;
 use crate::settings::{with_host, StemsPrefsChange, StemsPrefsPage};
-use om_ui::library::hub::LibraryPanel;
+use om_ui::library::hub::{HubStems, LibraryPanel};
 use om_ui::settings::format_gib;
 use om_ui::stems::{LiveStemsState, ModelState, StemHost};
 use serde::Serialize;
@@ -199,12 +199,15 @@ pub fn stems_cancel_download(state: State<'_, ShellState>) -> Result<(), String>
 /// end confirms first.
 #[tauri::command(async)]
 pub fn stems_clear_cache(state: State<'_, ShellState>) -> Result<usize, String> {
-    state.library.call(
-        |panel| match panel.hub().borrow_mut().stem_host.as_deref_mut() {
-            Some(host) => host.clear_cache().map_err(|e| e.to_string()),
-            None => Err("stems are not available".to_owned()),
-        },
-    )?
+    state.library.call(|panel| {
+        if panel.hub().borrow().stem_host.is_none() {
+            return Err("stems are not available".to_owned());
+        }
+        // Through the hub host so a writing import refuses the clear at once (see HubStems).
+        HubStems(std::rc::Rc::clone(panel.hub()))
+            .clear_cache()
+            .map_err(|e| e.to_string())
+    })?
 }
 
 #[cfg(test)]
