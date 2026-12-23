@@ -282,6 +282,7 @@ fn run_window(
         sampler_open: scene == Some(DemoScene::Sampler),
         fx_open: scene == Some(DemoScene::Fx),
         stems_tab: scene == Some(DemoScene::Stems),
+        media_keys: !window.smoke,
     };
     let router = Arc::clone(&composition.router);
     if scene == Some(DemoScene::Fx) {

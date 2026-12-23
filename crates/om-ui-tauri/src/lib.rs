@@ -19,6 +19,7 @@ mod instruments;
 mod library;
 mod library_commands;
 mod live_dto;
+mod media_keys;
 mod pacer;
 mod plugin_window;
 mod settings;
@@ -73,6 +74,7 @@ use control_loop::ControlLoop;
 use decks::Decks;
 use instruments::{InstrumentEvent, Instruments};
 use library::LibraryQueue;
+use media_keys::{MediaSession, MediaWorker};
 use om_core::ParameterRouter;
 use om_engine::DjEngine;
 use om_ui::binding::MixerBinding;
@@ -85,7 +87,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use stream_slot::StreamSlot;
-use tauri::{App, Emitter};
+use tauri::{App, Emitter, Manager};
 
 /// The event the front end hears when a deck's track, waveform or hot cues change.
 pub const DECK_CHANGED_EVENT: &str = "deck-changed";
@@ -121,6 +123,8 @@ pub struct RunOptions {
     pub fx_open: bool,
     /// Start deck A on its stems tab (`--demo-scene=stems`).
     pub stems_tab: bool,
+    /// Registers with the OS media controls (media keys, now-playing). Off for `--smoke`.
+    pub media_keys: bool,
 }
 
 impl Default for RunOptions {
@@ -136,6 +140,7 @@ impl Default for RunOptions {
             sampler_open: false,
             fx_open: false,
             stems_tab: false,
+            media_keys: true,
         }
     }
 }
@@ -187,6 +192,12 @@ pub fn run(
     let shared = Shared::new(&engine, &router, samples);
     // A smoke run with a library proves a control round trip on the deck it loads.
     let smoke_play = options.smoke && library.is_some();
+    let (media, media_worker) = if options.media_keys {
+        let (session, worker) = MediaSession::split();
+        (Some(session), Some(worker))
+    } else {
+        (None, None)
+    };
     let (bench, bench_wait) = bench_run(&options);
     let (state, ready_wait) = shared.shell_state(theme, &options, smoke_play, bench.clone());
     settings::install(settings);
@@ -195,7 +206,7 @@ pub fn run(
         Some(parts) => (Some(parts.host), parts.tick),
         None => (None, None),
     };
-    let app = build_app(Arc::clone(&engine), router, state, host)?;
+    let app = build_app(Arc::clone(&engine), router, state, host, media_worker)?;
     if options.smoke {
         smoke::spawn_watchdog(app.handle().clone(), ready_wait, SMOKE_TIMEOUT)?;
     }
@@ -203,7 +214,7 @@ pub fn run(
         smoke::spawn_watchdog(app.handle().clone(), wait, smoke::bench_timeout(seconds))?;
     }
     let drive_state = options.drive_out.as_ref().map(|d| d.state.clone());
-    let control = shared.spawn_control(&app, engine, library, tick, drive_state)?;
+    let control = shared.spawn_control(&app, engine, library, tick, drive_state, media)?;
     let code = app.run_return(|_, _| {});
     settings::uninstall();
     shared.shut_down(control);
@@ -244,6 +255,7 @@ struct Shared {
     instruments: Arc<Instruments>,
     library: Arc<LibraryQueue>,
     stop: Arc<AtomicBool>,
+    router: Arc<ParameterRouter>,
 }
 
 impl Shared {
@@ -271,6 +283,7 @@ impl Shared {
             decks: Arc::new(Decks::new(engine)),
             library: Arc::default(),
             stop: Arc::new(AtomicBool::new(false)),
+            router: Arc::clone(router),
         }
     }
 
@@ -315,9 +328,11 @@ impl Shared {
         setup: Option<LibrarySetup>,
         tick: Option<TickSetup>,
         drive_state: Option<PathBuf>,
+        media: Option<MediaSession>,
     ) -> Result<JoinHandle<()>, ShellError> {
         let control = ControlLoop {
             engine,
+            router: Arc::clone(&self.router),
             decks: Arc::clone(&self.decks),
             library: Arc::clone(&self.library),
             setup,
@@ -325,6 +340,7 @@ impl Shared {
             stop: Arc::clone(&self.stop),
             drive_state,
             instruments: Arc::clone(&self.instruments),
+            media,
         };
         let handle = app.handle().clone();
         let emit = move |change: DeckChanged| {
@@ -369,9 +385,22 @@ fn build_app(
     router: Arc<ParameterRouter>,
     state: ShellState,
     header: Option<Arc<dyn HeaderHost>>,
+    media_worker: Option<MediaWorker>,
 ) -> Result<App, ShellError> {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            if let Some(worker) = media_worker {
+                let hwnd = app
+                    .get_webview_window("main")
+                    .as_ref()
+                    .and_then(media_keys::window_handle_address);
+                if let Err(error) = worker.spawn(hwnd) {
+                    tracing::warn!(%error, "media keys are off");
+                }
+            }
+            Ok(())
+        })
         .manage(engine)
         .manage(router)
         .manage(state)

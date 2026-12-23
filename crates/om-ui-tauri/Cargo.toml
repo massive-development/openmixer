@@ -21,6 +21,8 @@ om-ui-bridge.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 raw-window-handle = "0.6"
+# OS media keys and now-playing (#323). `use_zbus` keeps libdbus (a system library) out of the build.
+souvlaki = { version = "=0.9.3", default-features = false, features = ["use_zbus"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2.8"
 thiserror.workspace = true
@@ -31,3 +33,7 @@ om-testing.workspace = true
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+# Probe the session bus before souvlaki's zbus backend attaches, so headless runs fail softly.
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
+zbus = "5"
