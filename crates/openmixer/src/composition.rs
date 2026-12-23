@@ -15,6 +15,7 @@ use crate::app_targets::{
 use crate::automix_service::AutomixShared;
 use crate::broadcast_service::BroadcastService;
 use crate::control_timer::ControlTimer;
+use crate::dvs_service::DvsService;
 use crate::engine_state::EngineStateReader;
 use crate::error::AppError;
 use crate::live_setup::{LiveSettings, RateSource};
@@ -151,6 +152,8 @@ pub struct AppComposition {
     pub record: Arc<RecordService>,
     /// Live broadcast: the `broadcast.*` target is registered with the router.
     pub broadcast: Arc<BroadcastService>,
+    /// DVS: the `dvs.*` target is registered with the router. The window attaches the input.
+    pub dvs: Arc<DvsService>,
     /// The sample bank the control thread pumps once it is attached.
     sample_slot: Arc<OnceLock<Arc<SampleBank>>>,
     /// Keeps the feedback thread running for as long as the MIDI service is attached.
@@ -194,6 +197,9 @@ impl AppComposition {
         router.register_typed(Namespace::Record, record.clone());
         let broadcast = BroadcastService::new(engine.broadcast_handle(), &prefs.broadcast);
         router.register_typed(Namespace::Broadcast, broadcast.clone());
+        // Opens nothing until the window attaches an input and starts its worker.
+        let dvs = DvsService::new(Arc::clone(&engine), &router, &prefs.dvs);
+        router.register_typed(Namespace::Dvs, dvs.clone());
         let automix = AutomixShared::new();
         router.register_typed(Namespace::Automix, automix.control());
         // User input (any control, MIDI, string targets) reaches the controller through the
@@ -220,6 +226,7 @@ impl AppComposition {
             automix_sink,
             record,
             broadcast,
+            dvs,
             sample_slot,
             engine,
             router,

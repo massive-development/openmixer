@@ -581,6 +581,8 @@ mod typed_tests {
             "record.start",
             "broadcast",
             "broadcast.toggle",
+            "dvs",
+            "dvs.enable",
         ] {
             assert_eq!(
                 router.register_target(prefix, plug.clone()),

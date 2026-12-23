@@ -16,6 +16,7 @@ pub mod deck_control;
 #[cfg(feature = "ffmpeg")]
 pub mod decode_ffmpeg;
 pub mod dj_engine;
+pub mod dvs;
 pub mod fx;
 pub mod fx_routing;
 pub mod grid;
@@ -35,6 +36,7 @@ pub mod sync;
 pub use callback::AudioCallback;
 pub use deck_control::DeckControl;
 pub use dj_engine::{DjEngine, DjEngineAudio};
+pub use dvs::{DvsLink, DvsThruTap};
 pub use fx_routing::FxRouting;
 pub use latency::{LatencyMonitor, LatencyStats};
 pub use loudness::{

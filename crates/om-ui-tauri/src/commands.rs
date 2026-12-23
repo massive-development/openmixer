@@ -15,8 +15,8 @@ use crate::instruments::{Instruments, SamplerDto, StemAction, StemsDto};
 use crate::library::LibraryQueue;
 use crate::settings::{
     with_host, AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage,
-    AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, RecordChange, RecordPage,
-    SyncChange, SyncPage,
+    AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, DvsChange, DvsPage, DvsStatus,
+    RecordChange, RecordPage, SyncChange, SyncPage,
 };
 use crate::stream::{PacketSink, StreamConfig};
 use crate::stream_slot::StreamSlot;
@@ -483,6 +483,30 @@ pub fn broadcast_settings() -> Result<BroadcastPage, String> {
 #[tauri::command]
 pub fn broadcast_change(change: BroadcastChange) -> Result<BroadcastPage, String> {
     with_host(|host| host.change_broadcast(change))?
+}
+
+/// The DVS settings page as it stands.
+#[tauri::command]
+pub fn dvs_settings() -> Result<DvsPage, String> {
+    with_host(|host| host.dvs())
+}
+
+/// One edit of the DVS page: stored, applied to the running DVS and saved.
+#[tauri::command]
+pub fn dvs_change(change: DvsChange) -> Result<DvsPage, String> {
+    with_host(|host| host.change_dvs(change))?
+}
+
+/// The live DVS status, for the page's polling.
+#[tauri::command]
+pub fn dvs_status() -> Result<DvsStatus, String> {
+    with_host(|host| host.dvs_status())
+}
+
+/// The input devices DVS can listen to.
+#[tauri::command]
+pub fn dvs_devices() -> Result<Vec<String>, String> {
+    with_host(|host| host.dvs_devices())
 }
 
 /// The Sync settings page as it stands.

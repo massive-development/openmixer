@@ -11,7 +11,7 @@
 
 use crate::param_id::{StemParam, HOTCUES_PER_DECK, SAMPLER_PADS, STEMS_PER_DECK};
 use crate::state_id::{
-    BroadcastState, ChannelState, DeckState, MixerState, PadState, RecordState, StateId,
+    BroadcastState, ChannelState, DeckState, DvsState, MixerState, PadState, RecordState, StateId,
 };
 
 /// One consistent-enough copy of the engine. See the module docs.
@@ -33,6 +33,7 @@ pub struct EngineSnapshot {
     pub automix: AutomixSnapshot,
     pub record: RecordSnapshot,
     pub broadcast: BroadcastSnapshot,
+    pub dvs: DvsSnapshot,
 }
 
 impl EngineSnapshot {
@@ -50,6 +51,7 @@ impl EngineSnapshot {
             StateId::Sampler { pad, p } => self.sampler.pads.get(*pad).map(|s| s.read(p)),
             StateId::Record(p) => Some(self.record.read(*p)),
             StateId::Broadcast(p) => Some(self.broadcast.read(*p)),
+            StateId::Dvs(p) => Some(self.dvs.read(*p)),
         }
     }
 }
@@ -518,6 +520,33 @@ impl RecordSnapshot {
     }
 }
 
+/// The digital vinyl system as readers see it (filled by the engine from the atomics the app's DVS
+/// service writes; all default while DVS is off).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct DvsSnapshot {
+    pub enabled: bool,
+    /// Speed and position are both valid.
+    pub locked: bool,
+    /// Needle position in vinyl seconds.
+    pub position_s: f64,
+    /// Signed speed factor, 1.0 normal.
+    pub speed: f64,
+    /// Vinyl seconds left.
+    pub remaining_s: f64,
+}
+
+impl DvsSnapshot {
+    fn read(&self, p: DvsState) -> f64 {
+        match p {
+            DvsState::Enabled => flag(self.enabled),
+            DvsState::Locked => flag(self.locked),
+            DvsState::Position => self.position_s,
+            DvsState::Speed => self.speed,
+            DvsState::Remaining => self.remaining_s,
+        }
+    }
+}
+
 /// The live broadcast as readers see it (filled by the engine from the broadcaster's atomics).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct BroadcastSnapshot {
@@ -567,6 +596,22 @@ fn flag(on: bool) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dvs_reads_its_flags_and_values() {
+        let d = DvsSnapshot {
+            enabled: true,
+            locked: false,
+            position_s: 12.5,
+            speed: -0.5,
+            remaining_s: 887.5,
+        };
+        assert_eq!(d.read(DvsState::Enabled), 1.0);
+        assert_eq!(d.read(DvsState::Locked), 0.0);
+        assert_eq!(d.read(DvsState::Position), 12.5);
+        assert_eq!(d.read(DvsState::Speed), -0.5);
+        assert_eq!(d.read(DvsState::Remaining), 887.5);
+    }
 
     #[test]
     fn broadcast_reads_its_state_code_and_counters() {

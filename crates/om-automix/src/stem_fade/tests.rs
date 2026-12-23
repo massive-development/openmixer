@@ -55,6 +55,7 @@ fn engine(decks: usize, with_stems: &[usize]) -> EngineSnapshot {
         automix: AutomixSnapshot::default(),
         record: Default::default(),
         broadcast: Default::default(),
+        dvs: Default::default(),
     }
 }
 

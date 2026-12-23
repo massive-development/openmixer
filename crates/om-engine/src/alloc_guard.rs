@@ -990,3 +990,32 @@ fn live_stems_reader_does_not_allocate() {
         "{stats:?}"
     );
 }
+
+/// DVS thru: switching it on and off and mixing the input into master does not allocate, and the
+/// injected input reaches master only while it is on.
+#[test]
+fn dj_engine_process_does_not_allocate_with_dvs_thru() {
+    use crate::callback::AudioCallback;
+    use crate::dj_engine::DjEngine;
+
+    let (engine, mut audio) = DjEngine::new(2);
+    audio.prepare(RATE, BLOCK);
+    let link = engine.dvs_link();
+    let mut tap = engine.take_dvs_thru_tap().expect("one tap");
+    assert!(engine.take_dvs_thru_tap().is_none());
+    let input = [0.25_f32; BLOCK * 4];
+    let mut pump = [[0.0_f32; BLOCK]; 4];
+    for (on, expected) in [(false, 0.0), (true, 0.25), (false, 0.0), (true, 0.25)] {
+        link.set_thru(on);
+        for _ in 0..4 {
+            let [a, b, c, d] = &mut pump;
+            let mut outs: [&mut [f32]; 4] = [a, b, c, d];
+            assert_no_alloc(|| {
+                tap.push(&input);
+                audio.process(&[], &mut outs);
+            });
+            assert!(outs[0].iter().all(|&v| v == expected), "thru {on}");
+            assert!(outs[1].iter().all(|&v| v == expected), "thru {on}");
+        }
+    }
+}

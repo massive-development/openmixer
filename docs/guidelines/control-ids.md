@@ -28,6 +28,11 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 - `broadcast.start | stop | toggle`: a value of 0.5 or more triggers. `broadcast` is a reserved namespace; the target is `openmixer::broadcast_service::BroadcastService`.
 - Read-only `broadcast.live | state | elapsed | bytes | dropped`; `state` is 0 off, 1 connecting, 2 live, 3 error. See [broadcasting](../features/broadcasting.md).
 
+## DVS ids
+
+- `dvs.enable` (0.5 or more enables, below disables) and `dvs.mode` (0 absolute, 1 relative, 2 internal, 3 thru; rounded and clamped). `dvs` is a reserved namespace; the target is `openmixer::dvs_service::DvsService`. The controlled deck is a preference, not part of the id.
+- Read-only `dvs.enabled | locked | position | speed | remaining`; position and remaining are vinyl seconds. See [DVS](../features/dvs.md).
+
 ## Plugin control targets
 
 - A plugin registers its target with the router (`register_target`, a string prefix). The router holds its reentrant gate across every target call, and registration and unregistration wait on the same gate. So a slow or blocking `set_parameter` stalls MIDI and UI dispatch for everything else. Do not block, wait on I/O or take a long lock in `set_parameter`; hand the work to a thread or queue and return `true` at once.

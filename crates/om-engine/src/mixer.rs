@@ -105,6 +105,11 @@ impl Mixer {
         self.prepared = true;
     }
 
+    /// Audio thread: the master gain, for signals mixed in after the mixer.
+    pub(crate) fn master_gain(&self) -> f32 {
+        self.shared.master_gain.load()
+    }
+
     /// Audio thread. Renders `master_l.len()` frames into the four outputs, which are overwritten.
     /// `inputs` holds one entry per channel; missing entries are silent. Before `prepare` the
     /// outputs are silenced.

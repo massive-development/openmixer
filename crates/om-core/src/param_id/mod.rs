@@ -17,10 +17,11 @@
 //! automix.enable | start | cancel | style
 //! record.start | stop | toggle        value >= 0.5 triggers
 //! broadcast.start | stop | toggle     value >= 0.5 triggers
+//! dvs.enable | mode                   enable: >= 0.5 on, below off; mode: 0 absolute, 1 relative, 2 internal, 3 thru
 //! <prefix>.<rest>                                     any other id: Ext, routed by prefix
 //! ```
 //! `<d>` < [`MAX_DECKS`]. Namespaces `deck`, `mixer`, `fx`, `sync`, `stem`, `sampler`, `automix`, `record`,
-//! `broadcast` are reserved: a malformed id in them is an error, never an `Ext`. Plugin prefixes must avoid them.
+//! `broadcast`, `dvs` are reserved: a malformed id in them is an error, never an `Ext`. Plugin prefixes must avoid them.
 //!
 //! Threads: pure data and parsing; usable from any thread.
 
@@ -73,6 +74,7 @@ pub enum ParamId {
     Automix(AutomixParam),
     Record(RecordParam),
     Broadcast(BroadcastParam),
+    Dvs(DvsParam),
     /// An id outside the engine namespaces, routed to a registered prefix with `rest` as its id.
     Ext {
         prefix: String,
@@ -93,10 +95,11 @@ pub enum Namespace {
     Automix,
     Record,
     Broadcast,
+    Dvs,
 }
 
 impl Namespace {
-    pub const ALL: [Namespace; 9] = [
+    pub const ALL: [Namespace; 10] = [
         Namespace::Deck,
         Namespace::Mixer,
         Namespace::Fx,
@@ -106,6 +109,7 @@ impl Namespace {
         Namespace::Automix,
         Namespace::Record,
         Namespace::Broadcast,
+        Namespace::Dvs,
     ];
 
     /// The root segment of this namespace's ids.
@@ -120,6 +124,7 @@ impl Namespace {
             Self::Automix => "automix",
             Self::Record => "record",
             Self::Broadcast => "broadcast",
+            Self::Dvs => "dvs",
         }
     }
 
@@ -257,6 +262,15 @@ pub enum BroadcastParam {
     Toggle,
 }
 
+/// The digital vinyl system. v1 has no per-deck id: the controlled deck is a preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DvsParam {
+    /// A value of 0.5 or more enables DVS; below disables it.
+    Enable,
+    /// 0 absolute, 1 relative, 2 internal, 3 thru (rounded and clamped by the service).
+    Mode,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutomixParam {
     Enable,
@@ -279,6 +293,7 @@ impl ParamId {
             Self::Automix(_) => Some(Namespace::Automix),
             Self::Record(_) => Some(Namespace::Record),
             Self::Broadcast(_) => Some(Namespace::Broadcast),
+            Self::Dvs(_) => Some(Namespace::Dvs),
             Self::Ext { .. } => None,
         }
     }
@@ -301,6 +316,7 @@ impl fmt::Display for ParamId {
             Self::Automix(p) => write!(f, "automix.{p}"),
             Self::Record(p) => write!(f, "record.{p}"),
             Self::Broadcast(p) => write!(f, "broadcast.{p}"),
+            Self::Dvs(p) => write!(f, "dvs.{p}"),
             Self::Ext { prefix, rest } => write!(f, "{prefix}.{rest}"),
         }
     }
@@ -436,6 +452,15 @@ impl fmt::Display for BroadcastParam {
             Self::Start => "start",
             Self::Stop => "stop",
             Self::Toggle => "toggle",
+        })
+    }
+}
+
+impl fmt::Display for DvsParam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Enable => "enable",
+            Self::Mode => "mode",
         })
     }
 }

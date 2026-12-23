@@ -10,6 +10,7 @@ mod appearance;
 mod audio;
 mod automix;
 mod broadcast;
+mod dvs;
 mod library;
 mod midi;
 mod panel;
@@ -24,6 +25,7 @@ pub use automix::{
     length_label, AutomixControl, AutomixSettingsPage, QueueChoice, LENGTH_CHOICES, STYLE_LABELS,
 };
 pub use broadcast::{BroadcastHost, BroadcastSettingsPage, BITRATE_CHOICES};
+pub use dvs::{DvsHost, DvsSettingsPage};
 pub use library::{LibraryControl, LibrarySettingsPage};
 pub use midi::{learnable_targets, MidiHost, MidiInputs, MidiPage, MidiSettingsPage};
 pub use panel::{PageKind, SettingsPanel};

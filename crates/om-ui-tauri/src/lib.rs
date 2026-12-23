@@ -70,9 +70,10 @@ pub use library::{
 pub use live_dto::{reason_id, ChoiceDto, LiveDeckDto, LiveFactsDto, LiveReadyDto};
 pub use settings::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
-    AutomixPage, BroadcastChange, BroadcastPage, FormatChoice, KeepChoice, LengthChoice,
-    LibraryPrefsChange, LibraryPrefsPage, QueueSource, RecordChange, RecordPage, SettingsHost,
-    StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice,
+    AutomixPage, BroadcastChange, BroadcastPage, DvsChange, DvsIssue, DvsPage, DvsStatus,
+    FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage, QueueSource,
+    RecordChange, RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange,
+    SyncModeChoice, SyncPage, ThemeChoice,
 };
 pub use smoke::{bench_timeout, SMOKE_TIMEOUT};
 pub use stream::{run_stream, spawn_stream, PacketSink, StreamConfig, STREAM_THREAD};
@@ -544,6 +545,10 @@ fn build_app(
             commands::record_change,
             commands::broadcast_settings,
             commands::broadcast_change,
+            commands::dvs_settings,
+            commands::dvs_change,
+            commands::dvs_status,
+            commands::dvs_devices,
             library_settings::library_prefs,
             library_settings::library_prefs_change,
             library_settings::library_sources,

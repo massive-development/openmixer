@@ -255,6 +255,64 @@ impl std::fmt::Debug for BroadcastChange {
     }
 }
 
+/// The DVS page's settings. `enabled` and `mode` are the ones in force, so a change made by a
+/// controller shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DvsPage {
+    pub enabled: bool,
+    /// `absolute`, `relative`, `internal` or `thru`.
+    pub mode: String,
+    /// Deck index, 0 to 3.
+    pub deck: u8,
+    /// Decks the engine has.
+    pub decks: u8,
+    /// Empty is the system default input.
+    pub input_device: String,
+    pub vinyl_length_seconds: u32,
+    pub vinyl_min_seconds: u32,
+    pub vinyl_max_seconds: u32,
+}
+
+/// One edit of the DVS page.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "field", content = "value", rename_all = "camelCase")]
+pub enum DvsChange {
+    Enabled(bool),
+    Mode(String),
+    Deck(u8),
+    InputDevice(String),
+    VinylLengthSeconds(u32),
+}
+
+/// One calibration finding with its fix-it sentence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DvsIssue {
+    pub code: String,
+    pub hint: String,
+}
+
+/// What DVS is doing now.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DvsStatus {
+    pub enabled: bool,
+    pub mode: String,
+    pub deck: u8,
+    /// `noSignal`, `stopped`, `unreadable`, `acquiring` or `locked`.
+    pub state: String,
+    pub locked: bool,
+    pub speed: f64,
+    pub position_seconds: f64,
+    pub remaining_seconds: f64,
+    /// The open input device; empty while none is open.
+    pub input_device: String,
+    /// Why there is no input; empty when fine.
+    pub error: String,
+    pub issues: Vec<DvsIssue>,
+}
+
 /// The stored scan preferences of the Library page.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -342,6 +400,14 @@ pub trait SettingsHost {
     fn broadcast(&self) -> BroadcastPage;
     /// Applies one edit (saved, and pushed to the broadcaster for the next broadcast).
     fn change_broadcast(&self, change: BroadcastChange) -> Result<BroadcastPage, String>;
+    /// The DVS page as it stands.
+    fn dvs(&self) -> DvsPage;
+    /// Applies one edit (saved, and applied to the running DVS).
+    fn change_dvs(&self, change: DvsChange) -> Result<DvsPage, String>;
+    /// The live DVS status; cheap enough to poll.
+    fn dvs_status(&self) -> DvsStatus;
+    /// Names of the input devices; empty when there are none or on the mock device.
+    fn dvs_devices(&self) -> Vec<String>;
     /// The library's scan preferences as they stand.
     fn library_prefs(&self) -> LibraryPrefsPage;
     /// Applies one edit (saved, clamped to what the page allows); the preferences afterwards.
@@ -426,6 +492,21 @@ mod tests {
             serde_json::from_str(r#"{"field":"password","value":"hunter2"}"#).unwrap();
         assert!(!format!("{c:?}").contains("hunter2"));
         assert!(serde_json::from_str::<BroadcastChange>(r#"{"field":"bogus","value":1}"#).is_err());
+    }
+
+    #[test]
+    fn a_dvs_change_reads_its_field_and_the_status_is_camel_case() {
+        let c: DvsChange =
+            serde_json::from_str(r#"{"field":"vinylLengthSeconds","value":600}"#).unwrap();
+        assert_eq!(c, DvsChange::VinylLengthSeconds(600));
+        let c: DvsChange =
+            serde_json::from_str(r#"{"field":"inputDevice","value":"Phono"}"#).unwrap();
+        assert_eq!(c, DvsChange::InputDevice("Phono".into()));
+        assert!(serde_json::from_str::<DvsChange>(r#"{"field":"deck","value":-1}"#).is_err());
+        let json = serde_json::to_value(DvsStatus::default()).unwrap();
+        for key in ["positionSeconds", "remainingSeconds", "inputDevice"] {
+            assert!(json.get(key).is_some(), "{key}");
+        }
     }
 
     #[test]

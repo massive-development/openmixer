@@ -96,6 +96,7 @@ pub fn blank_snapshot(decks: usize) -> EngineSnapshot {
         automix: AutomixSnapshot::default(),
         record: Default::default(),
         broadcast: Default::default(),
+        dvs: Default::default(),
     }
 }
 

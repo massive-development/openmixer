@@ -779,6 +779,54 @@ export const broadcastSettings = (): Promise<BroadcastPage> => invoke<BroadcastP
 /** Applies one edit (stored, pushed to the broadcaster, saved); the page, or why it was refused. */
 export const broadcastChange = (change: BroadcastChange): Promise<BroadcastPage> => invoke<BroadcastPage>('broadcast_change', { change });
 
+/** The DVS settings page. `enabled` and `mode` are the ones in force. */
+export interface DvsPage {
+  enabled: boolean;
+  mode: string;
+  /** Deck index, 0 to 3. */
+  deck: number;
+  decks: number;
+  /** Empty is the system default input. */
+  inputDevice: string;
+  vinylLengthSeconds: number;
+  vinylMinSeconds: number;
+  vinylMaxSeconds: number;
+}
+
+/** One edit of the DVS page. */
+export type DvsChange =
+  | { field: 'enabled'; value: boolean }
+  | { field: 'mode' | 'inputDevice'; value: string }
+  | { field: 'deck' | 'vinylLengthSeconds'; value: number };
+
+export type DvsState = 'noSignal' | 'stopped' | 'unreadable' | 'acquiring' | 'locked';
+
+/** What DVS is doing now. */
+export interface DvsStatus {
+  enabled: boolean;
+  mode: string;
+  deck: number;
+  state: DvsState;
+  locked: boolean;
+  speed: number;
+  positionSeconds: number;
+  remainingSeconds: number;
+  /** The open input device; empty while none is open. */
+  inputDevice: string;
+  /** Why there is no input; empty when fine. */
+  error: string;
+  issues: { code: string; hint: string }[];
+}
+
+export const dvsSettings = (): Promise<DvsPage> => invoke<DvsPage>('dvs_settings');
+
+/** Applies one edit (stored, applied to the running DVS, saved); the page, or why it was refused. */
+export const dvsChange = (change: DvsChange): Promise<DvsPage> => invoke<DvsPage>('dvs_change', { change });
+
+export const dvsStatus = (): Promise<DvsStatus> => invoke<DvsStatus>('dvs_status');
+
+export const dvsDevices = (): Promise<string[]> => invoke<string[]>('dvs_devices');
+
 /** The Sync settings page; every label comes from Rust. */
 export interface SyncPage {
   mode: string;

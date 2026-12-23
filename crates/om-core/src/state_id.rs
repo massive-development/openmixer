@@ -12,6 +12,7 @@
 //! stem.<d>.<s>.volume | mute | filter     s: 0..3 (drums, bass, vocals, other)
 //! record.recording | elapsed | dropped | peak.l | peak.r     elapsed in seconds
 //! broadcast.live | state | elapsed | bytes | dropped    state: 0 off, 1 connecting, 2 live, 3 error
+//! dvs.enabled | locked | position | speed | remaining    position and remaining in vinyl seconds
 //! sampler.pad<n>.loaded | playing | volume | pitch | mode     mode reads 0 one-shot, 1 gate, 2 loop
 //! ```
 //! `<d>` and `<c>` are digits only; whether they name a real deck or channel is decided by the
@@ -43,6 +44,8 @@ pub enum StateId {
     Record(RecordState),
     /// Live broadcast state, `broadcast.*`.
     Broadcast(BroadcastState),
+    /// Digital vinyl system state, `dvs.*`.
+    Dvs(DvsState),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +72,20 @@ pub enum BroadcastState {
     Bytes,
     /// Frames the broadcast ring dropped.
     Dropped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DvsState {
+    /// 1 while DVS is enabled.
+    Enabled,
+    /// 1 while the timecode is being read with a confirmed position.
+    Locked,
+    /// Needle position in vinyl seconds.
+    Position,
+    /// Signed speed factor, 1.0 normal.
+    Speed,
+    /// Vinyl seconds left under the needle.
+    Remaining,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,6 +186,14 @@ impl FromStr for StateId {
                 "elapsed" => Some(Self::Broadcast(BroadcastState::Elapsed)),
                 "bytes" => Some(Self::Broadcast(BroadcastState::Bytes)),
                 "dropped" => Some(Self::Broadcast(BroadcastState::Dropped)),
+                _ => None,
+            },
+            ["dvs", p] => match *p {
+                "enabled" => Some(Self::Dvs(DvsState::Enabled)),
+                "locked" => Some(Self::Dvs(DvsState::Locked)),
+                "position" => Some(Self::Dvs(DvsState::Position)),
+                "speed" => Some(Self::Dvs(DvsState::Speed)),
+                "remaining" => Some(Self::Dvs(DvsState::Remaining)),
                 _ => None,
             },
             ["record", "peak", side] => match *side {
@@ -327,6 +352,19 @@ mod tests {
     }
 
     #[test]
+    fn parses_every_dvs_id() {
+        for (id, p) in [
+            ("dvs.enabled", DvsState::Enabled),
+            ("dvs.locked", DvsState::Locked),
+            ("dvs.position", DvsState::Position),
+            ("dvs.speed", DvsState::Speed),
+            ("dvs.remaining", DvsState::Remaining),
+        ] {
+            assert_eq!(id.parse::<StateId>(), Ok(StateId::Dvs(p)), "{id}");
+        }
+    }
+
+    #[test]
     fn rejects_malformed_and_unknown_ids() {
         for id in [
             "",
@@ -352,6 +390,9 @@ mod tests {
             "broadcast",
             "broadcast.bogus",
             "broadcast.live.x",
+            "dvs",
+            "dvs.bogus",
+            "dvs.locked.x",
         ] {
             assert!(id.parse::<StateId>().is_err(), "{id}");
         }

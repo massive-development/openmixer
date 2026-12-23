@@ -139,6 +139,7 @@ mod tests {
             automix: Default::default(),
             record: Default::default(),
             broadcast: Default::default(),
+            dvs: Default::default(),
         }
     }
 

@@ -23,8 +23,46 @@ use thiserror::Error;
 /// save. The `plugins` section gained `clapScan` and `clapWarningAccepted` without a bump: the
 /// section is old and both keys are optional. `density` and the `sync` section came without a bump
 /// too: a file without them reads with the defaults, and an older build ignores them. 6 adds
-/// `broadcast` (live broadcast).
-pub const PREFERENCES_VERSION: i64 = 6;
+/// `broadcast` (live broadcast). 7 adds `dvs` (digital vinyl system).
+pub const PREFERENCES_VERSION: i64 = 7;
+
+pub const DEFAULT_DVS_VINYL_SECONDS: u32 = 900;
+pub const MIN_DVS_VINYL_SECONDS: u32 = 30;
+pub const MAX_DVS_VINYL_SECONDS: u32 = 3_600;
+/// Decks DVS can control (the grammar's `deck.0` to `deck.3`).
+pub const DVS_DECKS: u8 = om_core::param_id::MAX_DECKS;
+
+/// Digital vinyl system settings. DVS is off until the user turns it on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DvsPrefs {
+    pub enabled: bool,
+    /// An [`om_dvs::DvsMode`] name.
+    pub mode: String,
+    /// Deck index, 0 to 3.
+    pub deck: u8,
+    /// Input device name; empty is the system default.
+    pub input_device: String,
+    pub vinyl_length_seconds: u32,
+}
+
+impl Default for DvsPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: om_dvs::DvsMode::Absolute.as_str().to_owned(),
+            deck: 0,
+            input_device: String::new(),
+            vinyl_length_seconds: DEFAULT_DVS_VINYL_SECONDS,
+        }
+    }
+}
+
+impl DvsPrefs {
+    /// The stored mode; absolute when the name is unknown.
+    pub fn mode(&self) -> om_dvs::DvsMode {
+        self.mode.parse().unwrap_or(om_dvs::DvsMode::Absolute)
+    }
+}
 
 /// Compute devices the live stems setting accepts, as stored. `gpu` stands for the platform's GPU
 /// provider; the app maps each name to its device and falls back to CPU when it is not built in.
@@ -367,6 +405,7 @@ pub struct Preferences {
     /// Sync mode and what keeps sync on. A file without the section reads beat lock, all kept.
     pub sync: SyncSettings,
     pub broadcast: BroadcastPrefs,
+    pub dvs: DvsPrefs,
 }
 
 impl Default for Preferences {
@@ -384,6 +423,7 @@ impl Default for Preferences {
             record: RecordPrefs::default(),
             sync: SyncSettings::default(),
             broadcast: BroadcastPrefs::default(),
+            dvs: DvsPrefs::default(),
         }
     }
 }
@@ -538,6 +578,7 @@ impl Preferences {
             "broadcast".into(),
             Value::Object(write_broadcast(&self.broadcast)),
         );
+        root.insert("dvs".into(), Value::Object(write_dvs(&self.dvs)));
         Value::Object(root).to_string()
     }
 
@@ -579,6 +620,7 @@ impl Preferences {
         read_record(section(root, "record"), &mut p.record);
         read_sync(section(root, "sync"), &mut p.sync);
         read_broadcast(section(root, "broadcast"), &mut p.broadcast);
+        read_dvs(section(root, "dvs"), &mut p.dvs);
         Ok(p)
     }
 
@@ -660,6 +702,33 @@ fn read_broadcast(s: &Map<String, Value>, b: &mut BroadcastPrefs) {
     b.genre = text("genre", "", |c, v| c.genre = v);
     if let Some(kbps) = s.get("bitrateKbps").and_then(Value::as_u64) {
         b.bitrate_kbps = kbps.clamp(MIN_BITRATE_KBPS.into(), MAX_BITRATE_KBPS.into()) as u32;
+    }
+}
+
+fn write_dvs(d: &DvsPrefs) -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("enabled".into(), d.enabled.into());
+    m.insert("mode".into(), d.mode.clone().into());
+    m.insert("deck".into(), d.deck.into());
+    m.insert("inputDevice".into(), d.input_device.clone().into());
+    m.insert("vinylLengthSeconds".into(), d.vinyl_length_seconds.into());
+    m
+}
+
+/// An unknown mode or deck falls back on its own; the vinyl length is clamped.
+fn read_dvs(s: &Map<String, Value>, d: &mut DvsPrefs) {
+    d.enabled = bool_or(s.get("enabled"), d.enabled);
+    if let Some(mode) = s.get("mode").and_then(Value::as_str) {
+        if let Ok(mode) = mode.parse::<om_dvs::DvsMode>() {
+            d.mode = mode.as_str().to_owned();
+        }
+    }
+    let last = i64::from(DVS_DECKS) - 1;
+    d.deck = int_or(s.get("deck"), 0, last, d.deck.into()) as u8;
+    d.input_device = string_or(s.get("inputDevice"), d.input_device.clone());
+    if let Some(seconds) = s.get("vinylLengthSeconds").and_then(Value::as_u64) {
+        d.vinyl_length_seconds =
+            seconds.clamp(MIN_DVS_VINYL_SECONDS.into(), MAX_DVS_VINYL_SECONDS.into()) as u32;
     }
 }
 
@@ -879,6 +948,13 @@ mod tests {
                 genre: "house".into(),
                 bitrate_kbps: 192,
             },
+            dvs: DvsPrefs {
+                enabled: true,
+                mode: "relative".into(),
+                deck: 1,
+                input_device: "Phono".into(),
+                vinyl_length_seconds: 600,
+            },
         }
     }
 
@@ -944,6 +1020,41 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.broadcast.server, "");
+    }
+
+    #[test]
+    fn dvs_section_is_additive_roundtrips_and_hostile_values_fall_back() {
+        let old = Preferences::from_json(r#"{"version":6}"#).unwrap();
+        assert_eq!(old.dvs, DvsPrefs::default());
+        assert!(!old.dvs.enabled);
+        assert_eq!(old.dvs.mode(), om_dvs::DvsMode::Absolute);
+        assert_eq!(old.dvs.vinyl_length_seconds, 900);
+
+        let hostile = Preferences::from_json(
+            r#"{"version":7,"dvs":{"enabled":"yes","mode":"warp","deck":4,"inputDevice":3,
+                "vinylLengthSeconds":5}}"#,
+        )
+        .unwrap();
+        let expected = DvsPrefs {
+            vinyl_length_seconds: MIN_DVS_VINYL_SECONDS,
+            ..DvsPrefs::default()
+        };
+        assert_eq!(hostile.dvs, expected);
+        let long = Preferences::from_json(r#"{"version":7,"dvs":{"vinylLengthSeconds":99999}}"#);
+        assert_eq!(long.unwrap().dvs.vinyl_length_seconds, 3_600);
+
+        let set = DvsPrefs {
+            enabled: true,
+            mode: "thru".into(),
+            deck: 3,
+            input_device: "USB Phono".into(),
+            vinyl_length_seconds: 1_200,
+        };
+        let p = Preferences {
+            dvs: set.clone(),
+            ..Preferences::default()
+        };
+        assert_eq!(Preferences::from_json(&p.to_json()).unwrap().dvs, set);
     }
 
     #[test]
@@ -1201,7 +1312,7 @@ mod tests {
             "[]",
             "{}",
             r#"{"version":0}"#,
-            r#"{"version":7}"#,
+            r#"{"version":8}"#,
             r#"{"version":"1"}"#,
         ] {
             assert!(Preferences::from_json(bad).is_err(), "{bad}");

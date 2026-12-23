@@ -3,31 +3,34 @@
 //! `apply_changes` does.
 
 use crate::gui_tauri_devices::Devices;
+use om_dvs::{CalibrationIssue, Channel, SignalState};
 use om_engine::{SyncMode, SyncSettings};
 use om_ui::preferences::RECORD_FORMATS;
 use om_ui::preferences::{
-    valid_live_tier, valid_stem_device, AutomixPrefs, LibraryPrefs, Preferences,
-    MAX_BPM_GAP_PERCENT,
+    valid_live_tier, valid_stem_device, AutomixPrefs, LibraryPrefs, Preferences, DVS_DECKS,
+    MAX_BPM_GAP_PERCENT, MAX_DVS_VINYL_SECONDS, MIN_DVS_VINYL_SECONDS,
 };
 use om_ui::settings::{
     length_label, stats_text, sync_mode_label, sync_mode_note, AppearanceSettingsPage,
-    AudioSettingsModel, AudioSettingsPage, AutomixSettingsPage, BroadcastSettingsPage, KeepEvent,
-    LibrarySettingsPage, QueueChoice, RecordSettingsPage, SettingsResult, StemsSettingsPage,
-    BITRATE_CHOICES, LENGTH_CHOICES, RECORD_FORMAT_LABELS, STYLE_LABELS, SYNC_MODE_ORDER,
+    AudioSettingsModel, AudioSettingsPage, AutomixSettingsPage, BroadcastSettingsPage,
+    DvsSettingsPage, KeepEvent, LibrarySettingsPage, QueueChoice, RecordSettingsPage,
+    SettingsResult, StemsSettingsPage, BITRATE_CHOICES, LENGTH_CHOICES, RECORD_FORMAT_LABELS,
+    STYLE_LABELS, SYNC_MODE_ORDER,
 };
 use om_ui::theme::DensityChoice;
 use om_ui_tauri::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
-    AutomixPage, BroadcastChange, BroadcastPage, DevicesHost, FormatChoice, KeepChoice,
-    LengthChoice, LibraryPrefsChange, LibraryPrefsPage, QueueSource, RecordChange, RecordPage,
-    SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage,
-    ThemeChoice,
+    AutomixPage, BroadcastChange, BroadcastPage, DevicesHost, DvsChange, DvsIssue, DvsPage,
+    DvsStatus, FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage,
+    QueueSource, RecordChange, RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage,
+    SyncChange, SyncModeChoice, SyncPage, ThemeChoice,
 };
 use openmixer::app_targets::AudioDeviceControl;
 use openmixer::audio_settings::SharedOutput;
 use openmixer::automix_settings::AppAutomixSettings;
 use openmixer::broadcast_service::AppBroadcastHost;
 use openmixer::composition::AppComposition;
+use openmixer::dvs_service::{self, AppDvsHost};
 use openmixer::record_service::{default_folder, AppRecordHost};
 use std::cell::{RefCell, RefMut};
 use std::path::PathBuf;
@@ -369,6 +372,53 @@ impl SettingsHost for TauriSettings {
         Ok(broadcast_page(&composition.prefs.broadcast))
     }
 
+    fn dvs(&self) -> DvsPage {
+        let composition = self.composition();
+        dvs_page(&composition.dvs.live_prefs(), self.decks)
+    }
+
+    fn change_dvs(&self, change: DvsChange) -> Result<DvsPage, String> {
+        let mut composition = self.composition();
+        let service = composition.dvs.clone();
+        let mut host = AppDvsHost(service.clone());
+        let changed = {
+            let mut page = DvsSettingsPage::new(&mut composition.prefs, &mut host);
+            match &change {
+                DvsChange::Enabled(v) => page.set_enabled(*v),
+                DvsChange::Mode(v) => page.set_mode(v),
+                DvsChange::Deck(v) => page.set_deck(*v),
+                DvsChange::InputDevice(v) => page.set_input_device(v),
+                DvsChange::VinylLengthSeconds(v) => page.set_vinyl_length_seconds(*v),
+            }
+            .map_err(|e| e.to_string())?
+        };
+        // The toggle and the mode show what is in force, which a controller may have switched
+        // away from the stored value, so they apply even when nothing stored changed.
+        match change {
+            DvsChange::Enabled(v) => service.set_enabled(v),
+            DvsChange::Mode(_) => service.set_mode(composition.prefs.dvs.mode()),
+            _ => {}
+        }
+        if changed {
+            self.store.save_and_apply(&mut composition);
+        }
+        Ok(dvs_page(&service.live_prefs(), self.decks))
+    }
+
+    fn dvs_status(&self) -> DvsStatus {
+        dvs_status_dto(&self.composition().dvs.status())
+    }
+
+    fn dvs_devices(&self) -> Vec<String> {
+        if self.mock {
+            return Vec::new();
+        }
+        om_audio::input_device_names().unwrap_or_else(|error| {
+            tracing::warn!(%error, "listing audio inputs");
+            Vec::new()
+        })
+    }
+
     fn library_prefs(&self) -> LibraryPrefsPage {
         library_page(&self.composition().prefs.library)
     }
@@ -510,6 +560,62 @@ fn sync_page(s: &SyncSettings) -> SyncPage {
                 on: event.is_kept(s),
             })
             .collect(),
+    }
+}
+
+fn dvs_page(d: &om_ui::preferences::DvsPrefs, decks: usize) -> DvsPage {
+    DvsPage {
+        enabled: d.enabled,
+        mode: d.mode().as_str().to_owned(),
+        deck: d.deck,
+        decks: decks.min(usize::from(DVS_DECKS)) as u8,
+        input_device: d.input_device.clone(),
+        vinyl_length_seconds: d.vinyl_length_seconds,
+        vinyl_min_seconds: MIN_DVS_VINYL_SECONDS,
+        vinyl_max_seconds: MAX_DVS_VINYL_SECONDS,
+    }
+}
+
+fn dvs_status_dto(s: &dvs_service::DvsStatus) -> DvsStatus {
+    let state = match s.state {
+        SignalState::NoSignal => "noSignal",
+        SignalState::Stopped => "stopped",
+        SignalState::Unreadable => "unreadable",
+        SignalState::Acquiring => "acquiring",
+        SignalState::Locked => "locked",
+    };
+    DvsStatus {
+        enabled: s.enabled,
+        mode: s.mode.as_str().to_owned(),
+        deck: s.deck,
+        state: state.to_owned(),
+        locked: s.locked,
+        speed: s.speed,
+        position_seconds: s.position_s,
+        remaining_seconds: s.remaining_s,
+        input_device: s.input.clone(),
+        error: s.error.clone(),
+        issues: s.issues.iter().map(|&i| dvs_issue(i)).collect(),
+    }
+}
+
+fn dvs_issue(issue: CalibrationIssue) -> DvsIssue {
+    let code = match issue {
+        CalibrationIssue::NoSignal(Channel::Left) => "noSignalLeft",
+        CalibrationIssue::NoSignal(Channel::Right) => "noSignalRight",
+        CalibrationIssue::LowSignal(Channel::Left) => "lowSignalLeft",
+        CalibrationIssue::LowSignal(Channel::Right) => "lowSignalRight",
+        CalibrationIssue::Clipping => "clipping",
+        CalibrationIssue::InsufficientHeadroom => "headroom",
+        CalibrationIssue::MonoSignal => "mono",
+        CalibrationIssue::LeftRightSwapped => "swapped",
+        CalibrationIssue::LowFrequencyInterference => "lowFrequency",
+        CalibrationIssue::ExcessiveNoise => "noise",
+        CalibrationIssue::InvalidSignal => "invalid",
+    };
+    DvsIssue {
+        code: code.to_owned(),
+        hint: issue.hint().to_owned(),
     }
 }
 
