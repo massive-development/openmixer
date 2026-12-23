@@ -298,15 +298,19 @@ fn playlists_keep_their_nesting_and_order() {
 fn entries_on_a_copied_library_use_the_original_ids() {
     let drive = Drive::new();
     drive.add_tracks(&["a.mp3", "b.mp3"]);
+    // Track 2 came from this database as track 1; an entry naming this database and track 1
+    // means track 2.
     drive.sql(&format!(
-        "UPDATE Track SET originDatabaseUuid = '{DESKTOP}', originTrackId = 3 - id;
+        "UPDATE Track SET originDatabaseUuid = '{OWN}', originTrackId = 1 WHERE id = 2;
          INSERT INTO Playlist VALUES (1, 'P', 0, 0);
          INSERT INTO PlaylistEntity VALUES (1, 1, 1, '{DESKTOP}', 2), (2, 1, 1, '{OWN}', 3),
-            (3, 1, 1, 'elsewhere', 4), (4, 1, 9, '{OWN}', 0);"
+            (3, 1, 1, '0', 4), (4, 1, 1, '', 5), (5, 1, 1, 'elsewhere', 6),
+            (6, 1, 9, '{OWN}', 0);"
     ));
     let (data, report) = drive.parse();
-    assert_eq!(outline(&data.playlists), "P(2 1)");
-    assert_eq!((report.entries_skipped, report.errors), (2, 0));
+    // "0" (left by the update from version 1) and empty name this database too.
+    assert_eq!(outline(&data.playlists), "P(2 1 1)");
+    assert_eq!((report.entries_skipped, report.errors), (3, 0));
 }
 
 #[test]

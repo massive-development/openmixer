@@ -182,11 +182,14 @@ mod tests {
         index.add(1, Some(("desktop".to_owned(), 2)));
         index.add(2, Some(("desktop".to_owned(), 1)));
         index.add(3, None);
+        index.add(5, None);
+        index.add(6, Some(("own".to_owned(), 5)));
         assert_eq!(index.find("desktop", 1), Some(2));
         assert_eq!(index.find("own", 1), Some(1));
         assert_eq!(index.find("own", 3), Some(3));
         assert_eq!(index.find("0", 3), Some(3));
         assert_eq!(index.find("other", 3), None);
+        assert_eq!(index.find("own", 5), Some(6));
         assert_eq!(index.find("own", 4), None);
     }
 }
