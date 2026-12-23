@@ -9,9 +9,17 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use om_engine::DjEngine;
+use om_library::ArtworkRecord;
 use om_ui::library::{LibraryServices, TrackLoader};
 
 use crate::error::AppError;
+
+/// Generated covers for the demo tracks (original abstract art), so the deck cards and the library
+/// show real images without a user file.
+const DEMO_COVERS: [&[u8]; 2] = [
+    include_bytes!("../../../fixtures/artwork/demo-cover-a.png"),
+    include_bytes!("../../../fixtures/artwork/demo-cover-b.png"),
+];
 
 /// Tracks written and ingested by the smoke run.
 pub const TRACKS: usize = 3;
@@ -231,7 +239,29 @@ pub fn ingest_generated_plus(
             None => write_sweep_track(&path, low, high, &tags)?,
         }
     }
-    watch_and_wait(services, &music, TRACKS + extra)
+    let count = watch_and_wait(services, &music, TRACKS + extra)?;
+    seed_demo_covers(services)?;
+    Ok(count)
+}
+
+/// Gives the generated demo tracks covers (the user's linked track keeps its own tags).
+fn seed_demo_covers(services: &mut LibraryServices) -> Result<(), AppError> {
+    let tracks = services.library().tracks().all()?;
+    let covers = [
+        ("smoke_0.wav", DEMO_COVERS[0]),
+        ("smoke_1.wav", DEMO_COVERS[1]),
+        ("smoke_2.wav", DEMO_COVERS[0]),
+    ];
+    for (name, bytes) in covers {
+        let Some(track) = tracks.iter().find(|t| t.path.ends_with(name)) else {
+            continue;
+        };
+        services
+            .library()
+            .artwork()
+            .set(track.id, &ArtworkRecord::new("image/png", bytes.to_vec()))?;
+    }
+    Ok(())
 }
 
 /// Tempos of the automix demo's click tracks: close enough that the tempo gap allows every pick.
@@ -347,6 +377,14 @@ pub fn load_nth_into_deck(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn demo_covers_are_small_readable_pngs() {
+        for bytes in DEMO_COVERS {
+            assert!(bytes.len() <= om_library::MAX_ARTWORK_BYTES);
+            assert!(om_library::image_size(bytes).is_some());
+        }
+    }
 
     #[test]
     fn generated_wav_has_a_riff_header_and_the_expected_length() {
