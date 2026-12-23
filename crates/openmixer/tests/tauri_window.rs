@@ -61,6 +61,18 @@ fn tauri_control_round_trip() {
     );
 }
 
+/// A bad `--settings` tab fails before opening a window, naming the accepted tabs.
+#[test]
+fn tauri_settings_flag_rejects_an_unknown_tab() {
+    let out = run_openmixer(&["--settings=video", "--mock-device", "--smoke"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("unknown settings tab"),
+        "stderr was: {stderr}"
+    );
+}
+
 /// A smoke run without `--mock-device` still never opens a sound card: it runs on the mock.
 #[test]
 fn tauri_smoke_runs_silent_without_the_mock_flag() {
