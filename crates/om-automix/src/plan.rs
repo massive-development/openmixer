@@ -206,7 +206,8 @@ pub struct PlanOptions<'a> {
     pub lead_beats: f64,
     /// Start at the first bar the lead allows instead of at the track's mix-out point.
     pub start_asap: bool,
-    /// The outgoing deck's playback rate now (for the tempo plan).
+    /// The outgoing deck's sounded playback rate now, including any sync correction (effective
+    /// rate, for the tempo plan and beat math). The fader rate is only for control readback.
     pub out_rate: f64,
     /// Where the two decks sit on the crossfader for this transition, decided from the snapshot.
     pub route: Route,

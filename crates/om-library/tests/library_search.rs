@@ -758,12 +758,8 @@ fn library_without_the_index_detects_no_fts5_and_searches_with_like() {
     let path = path.to_str().expect("utf-8 path");
     {
         let lib = Library::open(path, OpenMode::ReadWrite, &core_migrations()[..6]).expect("v6");
-        lib.tracks()
-            .insert(&TrackRecord {
-                path: "/v6/a.wav".into(),
-                title: "Moby Dick".into(),
-                ..Default::default()
-            })
+        lib.database()
+            .exec("INSERT INTO tracks (path, title) VALUES ('/v6/a.wav', 'Moby Dick');")
             .expect("insert");
     }
     let lib = Library::open(path, OpenMode::ReadWrite, core_migrations()).expect("upgrade");
@@ -786,9 +782,9 @@ fn library_without_the_index_detects_no_fts5_and_searches_with_like() {
         let l = Library::open(
             p.to_str().expect("path"),
             OpenMode::ReadWrite,
-            &core_migrations()[..6],
+            core_migrations(),
         )
-        .expect("v6");
+        .expect("library");
         l.tracks()
             .insert(&TrackRecord {
                 path: "/old.wav".into(),
@@ -796,6 +792,9 @@ fn library_without_the_index_detects_no_fts5_and_searches_with_like() {
                 ..Default::default()
             })
             .expect("insert");
+        l.database()
+            .exec("DROP TABLE tracks_fts;")
+            .expect("drop index");
         (d, l)
     };
     assert!(

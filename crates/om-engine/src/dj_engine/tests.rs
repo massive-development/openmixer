@@ -3,6 +3,7 @@
 
 use super::DjEngine;
 use crate::callback::AudioCallback;
+use crate::grid::FixedTempoGrid;
 use crate::mixer::ChannelInput;
 use crate::ProcessStage;
 use om_core::{ParamId, ParameterRouter, ParameterTarget};
@@ -340,6 +341,49 @@ fn snapshot_matches_the_getters_of_a_playing_engine() {
         Some(f64::from(engine.mixer().fader(1)))
     );
     assert_eq!(read("deck.9.play"), None);
+}
+
+#[test]
+fn snapshot_exposes_sync_state_and_effective_rate_without_touching_the_fader() {
+    use om_core::{StateId, SyncState};
+    let (engine, _audio) = DjEngine::new(2);
+    engine.set_grid(0, Some(Arc::new(FixedTempoGrid::new(120.0, RATE, 0))));
+    engine.set_grid(1, Some(Arc::new(FixedTempoGrid::new(100.0, RATE, 0))));
+    engine.deck(0).play();
+    engine.deck(1).play();
+    engine.sync().set_leader(Some(0));
+    engine.sync().set_enabled(1, true);
+    engine.update_control(0.03);
+
+    let snap = engine.snapshot();
+    let follower = &snap.decks[1];
+    assert_eq!(follower.rate, 1.0, "the tempo fader is unchanged");
+    assert!((follower.effective_rate - 1.2).abs() < 1e-9);
+    assert_eq!(follower.sync_state, SyncState::Locked);
+    let read = |id: &str| snap.read(&id.parse::<StateId>().expect(id));
+    assert_eq!(read("deck.1.sync.state"), Some(3.0));
+    assert_eq!(read("deck.1.rate"), Some(1.0));
+    assert_eq!(read("deck.0.sync.state"), Some(0.0));
+    assert_eq!(snap.decks[0].sync_state, SyncState::Off);
+
+    engine.sync().set_enabled(0, true);
+    engine.update_control(0.03);
+    let snap = engine.snapshot();
+    assert_eq!(
+        snap.decks[0].sync_state,
+        SyncState::Locked,
+        "a playing sync-enabled leader is the reference, not armed"
+    );
+    assert_eq!(
+        snap.read(&"deck.0.sync.state".parse::<StateId>().unwrap()),
+        Some(3.0)
+    );
+
+    engine.sync().set_enabled(1, false);
+    engine.update_control(0.03);
+    let snap = engine.snapshot();
+    assert_eq!(snap.decks[1].effective_rate, 1.0);
+    assert_eq!(snap.decks[1].sync_state, SyncState::Off);
 }
 
 /// Asking for a deck the engine lacks answers `None`; it does not panic.

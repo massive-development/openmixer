@@ -5,9 +5,12 @@
 use crate::error::ImportError;
 use crate::file_url::local_path;
 use crate::import_fields::{
-    clamp_stars, count, duration, integer, number, plausible_bpm, plausible_year, unix_ms,
+    clamp_stars, count, decimal_colour_argb, duration, integer, number, plausible_bpm,
+    plausible_grid_seconds, plausible_year, unix_ms,
 };
-use crate::import_model::{ImportReport, ImportedLibrary, ImportedTrack};
+use crate::import_model::{
+    ImportReport, ImportedBeatGrid, ImportedBeatMarker, ImportedLibrary, ImportedTrack,
+};
 use crate::import_source::ImportSource;
 use crate::library_importer::LibraryImporter;
 use crate::track_key::normalise_key;
@@ -58,6 +61,7 @@ fn read_song(song: &XmlElement, out: &mut ImportedLibrary, report: &mut ImportRe
     track.record.path = path;
     fill_record(song, &mut track.record);
     track.cues = read_pois(song, &track.record, report);
+    track.beat_grid = read_grid(song);
     out.tracks.push(track);
 }
 
@@ -96,6 +100,50 @@ fn fill_infos(infos: &XmlElement, r: &mut TrackRecord) {
     r.play_count = count(infos, "PlayCount");
     r.date_added_ms = unix_ms(infos, "FirstSeen").unwrap_or(0);
     r.last_played_ms = unix_ms(infos, "LastPlay");
+    r.colour_argb = integer(infos, "UserColor")
+        .map(decimal_colour_argb)
+        .unwrap_or(0);
+}
+
+/// Grid anchors are `Poi Type="beatgrid"` points at `Pos` seconds. A point may carry its own
+/// `Bpm`; otherwise the `Scan Bpm` (seconds per beat) applies.
+fn read_grid(song: &XmlElement) -> Option<ImportedBeatGrid> {
+    let scan_bpm = song
+        .child_by_name("Scan")
+        .and_then(bpm_of)
+        .or_else(|| song.child_by_name("Tags").and_then(bpm_of));
+    let mut markers = Vec::new();
+    for poi in song.children_named("Poi") {
+        if poi.string_attribute("Type") != "beatgrid" {
+            continue;
+        }
+        let Some(start_sec) = grid_position(poi) else {
+            continue;
+        };
+        let bpm = number(poi, "Bpm").and_then(plausible_bpm).or(scan_bpm);
+        let Some(bpm) = bpm else {
+            continue;
+        };
+        markers.push(ImportedBeatMarker {
+            start_sec,
+            bpm,
+            beat_in_bar: None,
+        });
+    }
+    markers.sort_by(|a, b| a.start_sec.total_cmp(&b.start_sec));
+    markers.first_mut()?.beat_in_bar = Some(1);
+    Some(ImportedBeatGrid {
+        beats_per_bar: 4,
+        markers,
+    })
+}
+
+/// A missing `Pos` is the start, as for cues; an unusable one drops the anchor.
+fn grid_position(poi: &XmlElement) -> Option<f64> {
+    if !poi.has_attribute("Pos") {
+        return Some(0.0);
+    }
+    number(poi, "Pos").and_then(plausible_grid_seconds)
 }
 
 /// The attribute named `Bpm` is the time in seconds between two beats.

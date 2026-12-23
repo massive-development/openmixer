@@ -8,10 +8,11 @@ use common::{write_wav, Tags, TempDir};
 use om_analysis::MusicalKey;
 use om_library::{
     core_migrations, import_cues, import_library_file, merge_track_record, normalise_key, CueKind,
-    ImportReport, ImportSource, ImportedCue, ImportedLibrary, ImportedTrack, IngestSummary,
-    Ingestor, ItunesImporter, Library, LibraryImporter, LibraryImporterRegistry,
-    MetadataReaderRegistry, OpenMode, Playlist, RekordboxImporter, SearchEngine, TrackRecord,
-    ASSUMED_SAMPLE_RATE, FIRST_MEMORY_SLOT, MAIN_CUE_SLOT,
+    ImportReport, ImportSource, ImportWriter, ImportedBeatGrid, ImportedBeatMarker, ImportedCue,
+    ImportedLibrary, ImportedTrack, IngestSummary, Ingestor, ItunesImporter, Library,
+    LibraryImporter, LibraryImporterRegistry, MetadataReaderRegistry, OpenMode, Playlist,
+    RekordboxImporter, SearchEngine, TrackRecord, ASSUMED_SAMPLE_RATE, FIRST_MEMORY_SLOT,
+    MAIN_CUE_SLOT,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -118,12 +119,23 @@ fn rekordbox_parse_track_fields_tempo_and_marks() {
     assert_eq!(t.record.rating, 3);
     assert_eq!(t.record.key, "Am");
     assert_eq!(t.record.bpm, Some(128.0));
+    assert_eq!(t.record.colour_argb, 0xffff_007f);
     assert_eq!(t.sample_rate, 48000.0);
     assert!(t.record.date_added_ms > 0);
     assert_eq!(t.cues.len(), 5); // the fade mark is dropped
     assert_eq!(t.cues[0].colour_argb, 0xff28_e214);
+    let grid = t.beat_grid.as_ref().expect("TEMPO grid");
+    assert_eq!(grid.beats_per_bar, 4);
+    assert_eq!(grid.markers.len(), 1);
+    assert!((grid.markers[0].start_sec - 0.05).abs() < 1e-9);
+    assert!((grid.markers[0].bpm - 128.0).abs() < 1e-9);
+    assert_eq!(grid.markers[0].beat_in_bar, Some(1));
     assert_eq!(data.tracks[1].record.bpm, Some(130.5)); // falls back to TEMPO
     assert_eq!(data.tracks[1].record.rating, 5);
+    assert_eq!(data.tracks[1].record.colour_argb, 0);
+    let second = data.tracks[1].beat_grid.as_ref().expect("TEMPO grid");
+    assert!((second.markers[0].start_sec).abs() < 1e-9);
+    assert!((second.markers[0].bpm - 130.5).abs() < 1e-9);
 }
 
 #[test]
@@ -171,6 +183,11 @@ fn rekordbox_cues_are_stored_in_frames_at_the_track_sample_rate() {
     assert_eq!(report.cues_imported, 5);
 
     let id = lib.tracks().find_by_path(PULSE_ONE).unwrap().unwrap().id;
+    let pulses = lib.tracks().find_by_id(id).unwrap().unwrap();
+    assert_eq!(pulses.colour_argb, 0xffff_007f);
+    let grid = pulses.beat_grid.expect("grid stored");
+    assert!((grid.markers()[0].frame - 2400.0).abs() < 1e-6);
+    assert!((grid.bpm() - 128.0).abs() < 1e-9);
     let cues = lib.cues().cues(id).unwrap();
     assert_eq!(cues.len(), 3);
     assert_eq!(cues[0].slot, 0);
@@ -212,6 +229,89 @@ fn rekordbox_unknown_sample_rate_assumes_44100() {
     import_cues(&lib.cues(), id, &t, &mut r).unwrap();
     assert_eq!(lib.cues().cues(id).unwrap()[0].position_frames, 88_200);
     assert_eq!(ASSUMED_SAMPLE_RATE, 44_100.0);
+}
+
+#[test]
+fn hostile_sample_rate_never_stores_a_nan_grid() {
+    let xml = r#"<DJ_PLAYLISTS Version="1.0.0"><COLLECTION Entries="1">
+      <TRACK TrackID="1" Name="Hostile Rate" AverageBpm="120" SampleRate="1e308"
+             Location="file://localhost/music/hostile-rate.wav">
+        <TEMPO Inizio="0.5" Bpm="128.00" Metro="4/4" Battito="1"/>
+      </TRACK></COLLECTION></DJ_PLAYLISTS>"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hostile.xml");
+    std::fs::write(&path, xml).unwrap();
+    let parsed = ImportSource::new(&path);
+    let mut data = ImportedLibrary::default();
+    let mut report = ImportReport::default();
+    RekordboxImporter
+        .parse(&parsed, &mut data, &mut report)
+        .unwrap();
+    assert_eq!(
+        data.tracks[0].sample_rate, 0.0,
+        "hostile rate treated as unknown"
+    );
+
+    let lib = memory_library();
+    let mut report = ImportReport::default();
+    import_library_file(
+        &lib,
+        &LibraryImporterRegistry::with_defaults(),
+        &path,
+        &mut report,
+    )
+    .unwrap();
+    let stored = lib
+        .tracks()
+        .find_by_path("/music/hostile-rate.wav")
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.bpm, Some(128.0));
+    let grid = stored.beat_grid.expect("grid built at the assumed rate");
+    assert_eq!(grid.sample_rate(), ASSUMED_SAMPLE_RATE);
+    assert!(grid
+        .markers()
+        .iter()
+        .all(|m| { m.frame.is_finite() && m.beat.is_finite() && m.bpm.is_finite() }));
+    assert!(stored.bpm.is_some_and(f64::is_finite));
+}
+
+#[test]
+fn writer_refuses_a_hostile_sample_rate_with_a_clean_error() {
+    let mut data = ImportedLibrary::default();
+    data.tracks.push(ImportedTrack {
+        key: "1".into(),
+        record: TrackRecord {
+            path: "/music/bad-rate.wav".into(),
+            bpm: Some(120.0),
+            ..TrackRecord::default()
+        },
+        sample_rate: 1e308,
+        beat_grid: Some(ImportedBeatGrid {
+            beats_per_bar: 4,
+            markers: vec![ImportedBeatMarker {
+                start_sec: 0.5,
+                bpm: 128.0,
+                beat_in_bar: Some(1),
+            }],
+        }),
+        ..Default::default()
+    });
+    let lib = memory_library();
+    let mut report = ImportReport::default();
+    ImportWriter::new(&lib, &mut report).write(&data).unwrap();
+    assert_eq!(report.errors, 1);
+    assert!(report
+        .messages
+        .iter()
+        .any(|message| message.starts_with("unusable beat grid in /music/bad-rate.wav")));
+    let stored = lib
+        .tracks()
+        .find_by_path("/music/bad-rate.wav")
+        .unwrap()
+        .unwrap();
+    assert!(stored.beat_grid.is_none());
+    assert_eq!(stored.bpm, Some(120.0));
 }
 
 #[test]
@@ -283,11 +383,168 @@ fn merge_fills_gaps_and_local_data_wins() {
     assert_eq!(merged.content_hash, "abc");
     assert_eq!(merged.date_added_ms, 123);
     assert_eq!(merged.bpm, Some(128.0));
+    assert_eq!(merged.colour_argb, 0xffff_007f); // gap filled
+    assert!(merged.beat_grid.is_some()); // gap filled
 
     let cues = lib.cues().cues(id).unwrap();
     assert_eq!(cues.len(), 3); // slot 0 kept, slot 1 and memory added
     assert_eq!(cues[0].label, "mine");
     assert_eq!(cues[0].position_frames, 777);
+}
+
+#[test]
+fn merge_keeps_local_colour_and_beat_grid() {
+    let lib = memory_library();
+    let local_grid = om_analysis::BeatGridModel::constant(125.0, 44_100.0, 1000.0, 4);
+    let local = TrackRecord {
+        path: PULSE_ONE.into(),
+        bpm: Some(99.0),
+        colour_argb: 0xff00_ff00,
+        beat_grid: Some(local_grid.clone()),
+        ..TrackRecord::default()
+    };
+    let id = lib.tracks().insert(&local).unwrap();
+
+    let mut report = ImportReport::default();
+    run_import(&lib, "rekordbox_small.xml", &mut report).unwrap();
+    let merged = lib.tracks().find_by_id(id).unwrap().unwrap();
+    assert_eq!(merged.colour_argb, 0xff00_ff00);
+    assert_eq!(merged.beat_grid, Some(local_grid));
+    assert_eq!(merged.bpm, Some(125.0), "the kept grid supplies BPM");
+}
+
+#[test]
+fn merge_promotes_imported_grid_bpm_over_local_bpm() {
+    let lib = memory_library();
+    let local = TrackRecord {
+        path: PULSE_ONE.into(),
+        bpm: Some(124.0),
+        ..TrackRecord::default()
+    };
+    let id = lib.tracks().insert(&local).unwrap();
+    let mut report = ImportReport::default();
+    run_import(&lib, "rekordbox_small.xml", &mut report).unwrap();
+    let merged = lib.tracks().find_by_id(id).unwrap().unwrap();
+    assert_eq!(merged.bpm, Some(128.0));
+    assert_eq!(
+        merged.beat_grid.expect("grid filled").bpm(),
+        128.0,
+        "BPM and the winning grid agree"
+    );
+}
+
+#[test]
+fn rekordbox_average_bpm_loses_to_the_tempo_grid() {
+    let xml = r#"<DJ_PLAYLISTS Version="1.0.0"><COLLECTION Entries="1">
+      <TRACK TrackID="1" Name="Split" AverageBpm="120" SampleRate="48000"
+             Location="file://localhost/music/split.wav">
+        <TEMPO Inizio="0.5" Bpm="128.00" Metro="4/4" Battito="1"/>
+      </TRACK></COLLECTION></DJ_PLAYLISTS>"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rb.xml");
+    std::fs::write(&path, xml).unwrap();
+    let source = ImportSource::new(&path);
+    let mut data = ImportedLibrary::default();
+    let mut report = ImportReport::default();
+    RekordboxImporter
+        .parse(&source, &mut data, &mut report)
+        .unwrap();
+    assert_eq!(data.tracks[0].record.bpm, Some(120.0));
+
+    let lib = memory_library();
+    let mut written = ImportReport::default();
+    om_library::ImportWriter::new(&lib, &mut written)
+        .write(&data)
+        .unwrap();
+    let stored = lib
+        .tracks()
+        .find_by_path("/music/split.wav")
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.bpm, Some(128.0));
+    assert_eq!(stored.beat_grid.expect("grid").bpm(), 128.0);
+}
+
+#[test]
+fn unusable_imported_grid_is_reported_not_silently_dropped() {
+    use om_library::{ImportedBeatGrid, ImportedBeatMarker};
+    let mut data = ImportedLibrary::default();
+    data.tracks.push(om_library::ImportedTrack {
+        key: "1".into(),
+        record: TrackRecord {
+            path: "/music/bad-grid.wav".into(),
+            bpm: Some(120.0),
+            ..TrackRecord::default()
+        },
+        beat_grid: Some(ImportedBeatGrid {
+            beats_per_bar: 4,
+            markers: vec![ImportedBeatMarker {
+                start_sec: 0.0,
+                bpm: 0.0,
+                beat_in_bar: Some(1),
+            }],
+        }),
+        ..Default::default()
+    });
+    let lib = memory_library();
+    let mut report = ImportReport::default();
+    om_library::ImportWriter::new(&lib, &mut report)
+        .write(&data)
+        .unwrap();
+    assert_eq!(report.errors, 1);
+    assert!(report
+        .messages
+        .iter()
+        .any(|m| m.starts_with("unusable beat grid in /music/bad-grid.wav")));
+    let stored = lib
+        .tracks()
+        .find_by_path("/music/bad-grid.wav")
+        .unwrap()
+        .unwrap();
+    assert!(stored.beat_grid.is_none());
+    assert_eq!(stored.bpm, Some(120.0));
+}
+
+#[test]
+fn rekordbox_tempo_changes_and_meter_become_one_grid() {
+    let xml = r#"<DJ_PLAYLISTS Version="1.0.0"><COLLECTION Entries="1">
+      <TRACK TrackID="1" Name="Changes" AverageBpm="120" SampleRate="48000"
+             Location="file://localhost/music/changes.wav">
+        <TEMPO Inizio="0.000" Bpm="120.00" Metro="3/4" Battito="1"/>
+        <TEMPO Inizio="4.000" Bpm="90.00" Metro="3/4" Battito="3"/>
+        <TEMPO Inizio="not-a-time" Bpm="130" Metro="4/4" Battito="1"/>
+      </TRACK></COLLECTION></DJ_PLAYLISTS>"#;
+    let mut report = ImportReport::default();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rb.xml");
+    std::fs::write(&path, xml).unwrap();
+    let source = ImportSource::new(&path);
+    let mut data = ImportedLibrary::default();
+    RekordboxImporter
+        .parse(&source, &mut data, &mut report)
+        .unwrap();
+    let grid = data.tracks[0].beat_grid.as_ref().expect("grid");
+    assert_eq!(grid.beats_per_bar, 3);
+    assert_eq!(grid.markers.len(), 2);
+    assert_eq!(grid.markers[1].beat_in_bar, Some(3));
+
+    let lib = memory_library();
+    let mut written = ImportReport::default();
+    om_library::ImportWriter::new(&lib, &mut written)
+        .write(&data)
+        .unwrap();
+    let stored = lib
+        .tracks()
+        .find_by_path("/music/changes.wav")
+        .unwrap()
+        .unwrap();
+    let built = stored.beat_grid.expect("stored grid");
+    assert_eq!(built.beats_per_bar(), 3);
+    assert_eq!(built.markers().len(), 2);
+    // 4 s at 120 BPM = 8 beats; Battito 3 in a 3/4 bar is phase 2, which 8 already has.
+    assert!((built.markers()[1].frame - 4.0 * 48_000.0).abs() < 1e-6);
+    assert!((built.markers()[1].beat - 8.0).abs() < 1e-6);
+    assert!((built.bpm_at_frame(4.0 * 48_000.0) - 90.0).abs() < 1e-9);
 }
 
 #[test]

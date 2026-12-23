@@ -63,7 +63,12 @@ pub struct DeckSnapshot {
     /// The deck follows the sync leader.
     pub sync: bool,
     pub sync_master: bool,
+    /// Where this deck stands in sync, from off to phase locked.
+    pub sync_state: SyncState,
+    /// The user's tempo fader rate (1.0 = the track's own tempo). Sync never writes this.
     pub rate: f64,
+    /// What the deck actually plays at: the fader rate times any temporary sync correction.
+    pub effective_rate: f64,
     pub position_frames: i64,
     pub length_frames: i64,
     pub file_sample_rate: f64,
@@ -75,6 +80,35 @@ pub struct DeckSnapshot {
     pub main_cue: Option<i64>,
     /// Live stem separation on this deck. `Off` while the deck plays a plain file or file stems.
     pub stems_live: LiveStemState,
+}
+
+/// A deck's sync status, from idle to following the leader's phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum SyncState {
+    /// Sync is off, or this deck has nothing to sync.
+    #[default]
+    Off,
+    /// Sync is on but waiting for a leader, a grid or a playing follower.
+    Armed,
+    /// Following the leader's tempo, not yet phase locked (or tempo-only).
+    TempoMatched,
+    /// Following the leader's tempo and within the phase tolerance.
+    Locked,
+}
+
+impl SyncState {
+    /// Every state, in code order.
+    pub const ALL: [Self; 4] = [Self::Off, Self::Armed, Self::TempoMatched, Self::Locked];
+
+    /// The stable code `deck.<d>.sync.state` and snapshot packets carry.
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+
+    /// The state for a code; `None` outside 0..=3.
+    pub fn from_code(code: u8) -> Option<Self> {
+        Self::ALL.get(usize::from(code)).copied()
+    }
 }
 
 /// Where a deck's live stem separation stands.
@@ -110,6 +144,7 @@ impl DeckSnapshot {
             DeckState::Cue => flag(self.loaded && !self.playing),
             DeckState::Sync => flag(self.sync),
             DeckState::SyncMaster => flag(self.sync_master),
+            DeckState::SyncState => f64::from(self.sync_state.code()),
             DeckState::Slip => flag(self.slip),
             DeckState::Quantize => flag(self.quantize),
             DeckState::Rate => self.rate,

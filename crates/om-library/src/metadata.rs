@@ -133,7 +133,7 @@ pub(crate) fn file_sample_rate(path: &Path) -> Option<f64> {
     let options = ParseOptions::new().read_tags(false).read_cover_art(false);
     let file = Probe::open(path).ok()?.options(options).read().ok()?;
     let rate = file.properties().sample_rate()?;
-    (rate > 0).then_some(f64::from(rate))
+    crate::import_fields::plausible_sample_rate(f64::from(rate))
 }
 
 fn read_tagged(tagged: &TaggedFile) -> TrackMetadata {

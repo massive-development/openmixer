@@ -130,6 +130,8 @@ pub struct RunOptions {
     pub fx_open: bool,
     /// Start deck A on its stems tab (`--demo-scene=stems`).
     pub stems_tab: bool,
+    /// Settings overlay page to open at start (`--settings[=TAB]`), a page id such as `midi`.
+    pub settings_tab: Option<String>,
     /// Registers with the OS media controls (media keys, now-playing). Off for `--smoke`, bench
     /// and drive runs.
     pub media_keys: bool,
@@ -152,6 +154,7 @@ impl Default for RunOptions {
             sampler_open: false,
             fx_open: false,
             stems_tab: false,
+            settings_tab: None,
             media_keys: true,
             notifications: false,
         }
@@ -340,6 +343,7 @@ impl Shared {
                 sampler_open: options.sampler_open,
                 fx_open: options.fx_open,
                 stems_tab: options.stems_tab,
+                settings_tab: options.settings_tab.clone(),
             },
             drive_layout: options.drive_out.as_ref().map(|d| d.layout.clone()),
             bench,

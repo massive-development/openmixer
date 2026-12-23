@@ -40,6 +40,7 @@ pub fn read_param(snap: &EngineSnapshot, id: &ParamId) -> Option<f64> {
                 DeckParam::Play => Some(flag(d.playing)),
                 DeckParam::Sync => Some(flag(d.sync)),
                 DeckParam::SyncMaster => Some(flag(d.sync_master)),
+                // Control readback is the tempo fader; the sounded rate is effective_rate.
                 DeckParam::Rate => Some(d.rate),
                 DeckParam::Keylock => Some(flag(d.keylock)),
                 DeckParam::Slip => Some(flag(d.slip)),
@@ -70,6 +71,7 @@ pub fn blank_snapshot(decks: usize) -> EngineSnapshot {
             .map(|_| DeckSnapshot {
                 loaded: true,
                 rate: 1.0,
+                effective_rate: 1.0,
                 file_sample_rate: 44_100.0,
                 length_frames: 44_100 * 600,
                 ..DeckSnapshot::default()
@@ -93,5 +95,20 @@ pub fn blank_snapshot(decks: usize) -> EngineSnapshot {
         sampler: SamplerSnapshot::default(),
         automix: AutomixSnapshot::default(),
         record: Default::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use om_core::ParamId;
+
+    #[test]
+    fn deck_rate_reads_the_fader_not_the_effective_rate() {
+        let mut snap = blank_snapshot(1);
+        snap.decks[0].rate = 0.95;
+        snap.decks[0].effective_rate = 1.24;
+        let id: ParamId = "deck.0.rate".parse().unwrap();
+        assert_eq!(read_param(&snap, &id), Some(0.95));
     }
 }

@@ -6,7 +6,7 @@ use crate::artwork_dao::ArtworkDao;
 use crate::cue_dao::CueDao;
 use crate::database::{fts5_module_available, Database, OpenMode};
 use crate::error::{LibraryError, Result};
-use crate::migrations::{migrate, Migration};
+use crate::migrations::{migrate_with, Migration};
 use crate::playlist_dao::PlaylistDao;
 use crate::prep_queue_dao::PrepQueueDao;
 use crate::track_dao::TrackDao;
@@ -44,7 +44,7 @@ impl Library {
         require_fts5_for_schema(&db, fts5_module)?;
         // A read-only connection cannot migrate; the writer already did.
         if mode == OpenMode::ReadWrite {
-            migrate(&db, migrations)?;
+            migrate_with(&db, migrations, fts5_module)?;
         }
         // Shared only by handles on the owner thread (a Database is Send but not Sync, and Rc would
         // make the Library itself non-Send).
@@ -119,7 +119,7 @@ fn require_fts5_for_schema(db: &Database, fts5_module: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::migrations::core_migrations;
+    use crate::migrations::{core_migrations, current_schema_version};
     use tempfile::TempDir;
 
     fn db_path(dir: &TempDir) -> String {
@@ -154,6 +154,66 @@ mod tests {
         let db = Database::open(&path, OpenMode::ReadWrite).expect("raw open");
         Library::finish_open(db, OpenMode::ReadWrite, core_migrations(), true)
             .expect("an FTS5 build opens the same file");
+    }
+
+    #[test]
+    fn fresh_database_without_fts5_gets_all_non_fts5_steps_and_reads_tracks() {
+        let dir = TempDir::new().expect("temp dir");
+        let path = db_path(&dir);
+        let db = Database::open(&path, OpenMode::ReadWrite).expect("raw open");
+        let lib = Library::finish_open(db, OpenMode::ReadWrite, core_migrations(), false)
+            .expect("fresh no-FTS5 upgrade");
+        let latest = core_migrations().last().expect("steps").version;
+        assert_eq!(
+            current_schema_version(lib.database()).unwrap(),
+            i64::from(latest)
+        );
+        let has_fts = lib
+            .database()
+            .query_optional(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tracks_fts';",
+                [],
+                |_| Ok(()),
+            )
+            .unwrap()
+            .is_some();
+        assert!(!has_fts, "FTS5 step is skipped");
+        let track = crate::TrackRecord {
+            path: "/music/a.wav".into(),
+            title: "No FTS".into(),
+            colour_argb: 0xffff_0000,
+            beat_grid: Some(om_analysis::BeatGridModel::constant(
+                120.0, 44_100.0, 0.0, 4,
+            )),
+            ..Default::default()
+        };
+        let id = lib.tracks().insert(&track).expect("insert without FTS5");
+        let got = lib.tracks().find_by_id(id).expect("read").expect("found");
+        assert_eq!(got.title, "No FTS");
+        assert_eq!(got.colour_argb, 0xffff_0000);
+        assert_eq!(got.bpm, Some(120.0));
+        assert!(got.beat_grid.is_some());
+
+        // A later FTS5 build applies the skipped step by version, not only steps above the max.
+        drop(lib);
+        let db = Database::open(&path, OpenMode::ReadWrite).expect("raw open again");
+        let lib = Library::finish_open(db, OpenMode::ReadWrite, core_migrations(), true)
+            .expect("FTS5 build upgrades");
+        assert_eq!(
+            current_schema_version(lib.database()).unwrap(),
+            i64::from(latest)
+        );
+        let has_fts = lib
+            .database()
+            .query_optional(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tracks_fts';",
+                [],
+                |_| Ok(()),
+            )
+            .unwrap()
+            .is_some();
+        assert!(has_fts, "the skipped FTS5 step applied later");
+        assert_eq!(lib.tracks().count().unwrap(), 1);
     }
 
     #[test]
