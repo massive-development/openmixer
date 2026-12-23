@@ -5,8 +5,9 @@ mod common;
 
 use common::Rig;
 use om_core::DeckSnapshot;
+use om_engine::grid::PhraseGrid;
 use om_ui::binding::DeckBinding;
-use om_ui::waveform::{StripPlan, View};
+use om_ui::waveform::{StripPlan, View, ZoomSource};
 use om_ui::widgets::deck::{grid_lines_for, DeckWidget, TrackHeader, TrackInfo, WaveformMeta};
 use om_ui::widgets::hotcues::{HotcuePads, Modifiers};
 use om_ui::widgets::loops::{loop_param, LoopControls, LoopFrame, SIZES};
@@ -330,6 +331,58 @@ fn zoom_is_four_discrete_steps_in_seconds_and_the_wheel_stays_in_range() {
         let seconds = view.frames_per_pixel * width / 44_100.0;
         assert!((seconds - 4.0).abs() < 1e-9, "{width}: {seconds}");
     }
+}
+
+#[test]
+fn zoom_levels_follow_the_deck_phrase_when_it_has_one() {
+    let rig = Rig::new(2);
+    let mut deck = DeckWidget::new(binding(&rig, 0));
+    rig.engine.set_grid(0, Some(Rig::grid(120.0)));
+    rig.engine.set_phrase(
+        0,
+        Some(PhraseGrid {
+            first_beat: 0.0,
+            beats: 32,
+        }),
+    );
+    deck.zoom.set_waveform(Some(WaveformMeta {
+        sample_rate: 44_100.0,
+    }));
+    let plan = deck.zoom.zoom_plan();
+    assert_eq!(plan.source, ZoomSource::Phrase);
+    assert_eq!(plan.label_at(1), "1 phrase");
+    assert_eq!(deck.zoom.zoom_seconds(), 16.0, "32 beats at 120 BPM");
+    deck.zoom.set_zoom_step(3);
+    assert_eq!(deck.zoom.zoom_seconds(), 64.0, "4 phrases");
+}
+
+#[test]
+fn each_decks_plan_clamps_its_own_step_and_labels_its_own_span() {
+    let rig = Rig::new(2);
+    let mut phrase = DeckWidget::new(binding(&rig, 0));
+    let mut plain = DeckWidget::new(binding(&rig, 1));
+    rig.engine.set_grid(0, Some(Rig::grid(120.0)));
+    rig.engine.set_phrase(
+        0,
+        Some(PhraseGrid {
+            first_beat: 0.0,
+            beats: 32,
+        }),
+    );
+    for deck in [&mut phrase, &mut plain] {
+        deck.zoom.set_waveform(Some(WaveformMeta {
+            sample_rate: 44_100.0,
+        }));
+    }
+    // Phrase has five levels (half phrase to eight phrases); no grid falls back to four seconds levels.
+    phrase.zoom.set_zoom_step(4);
+    plain.zoom.set_zoom_step(4);
+    assert_eq!(phrase.zoom.zoom_step(), 4);
+    assert_eq!(plain.zoom.zoom_step(), 3, "fallback plan clamps at 32 s");
+    assert_eq!(phrase.zoom.zoom_seconds(), 128.0, "8 phrases of 4 s each");
+    assert_eq!(plain.zoom.zoom_seconds(), 32.0);
+    assert_eq!(phrase.zoom.zoom_plan().label_at(4), "8 phrases");
+    assert_eq!(plain.zoom.zoom_plan().label_at(3), "32 s");
 }
 
 #[test]

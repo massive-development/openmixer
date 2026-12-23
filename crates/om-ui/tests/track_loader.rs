@@ -822,6 +822,12 @@ fn a_version_one_structure_serves_until_loading_the_track_renews_it() {
     assert!(!rig.services.structure_outdated(&track));
     let fresh = rig.services.structure_for(&track).expect("new structure");
     assert_ne!(fresh, old);
+    rig.loader.pump(&rig.engine, &rig.services);
+    let shown = rig
+        .loader
+        .structure(0)
+        .expect("the deck's cached structure");
+    assert_eq!(shown.sections.len(), fresh.sections.len());
 }
 
 /// A rig whose structure analyser (at `version`) finds phrases from bar `first_bar`.
