@@ -1,8 +1,8 @@
-//! What sits on top of the waveform: playhead, beat and bar lines, hot cue flags, the loop region
-//! and the overview's markers. The sizes and the geometry that decides what is shown live here,
-//! pure, so they are tested; the GPUI layer only paints what these return. Colours and strengths
-//! come from the theme through [`StripInk`] (comp 4a: playhead in signal red, cue flags and loops
-//! in the deck colour, the grid in the text colour).
+//! What sits on top of the waveform: playhead, beat and bar lines, hot cue flags, the main cue,
+//! the loop region and the overview's markers. The sizes and the geometry that decides what is
+//! shown live here, pure, so they are tested; the GPUI layer only paints what these return.
+//! Colours and strengths come from the theme through [`StripInk`] (comp 4a: playhead in signal
+//! red, cue flags and loops in the deck colour, the grid in the text colour).
 
 use super::palette::{ensure_contrast, strip_well, Palette, WaveStyle, LINE_CONTRAST};
 use super::sections::{SECTION_EDGE_ALPHA, SECTION_FILL_ALPHA};
@@ -36,13 +36,10 @@ pub const BAR_NUMBER_MIN_SPACING_PX: f32 = 48.0;
 pub const CUE_FLAG_WIDTH: f32 = 18.0;
 pub const CUE_FLAG_HEIGHT: f32 = 16.0;
 pub const CUE_NUMBER_SIZE: f32 = 12.0;
-/// The main cue point (not one of the numbered hot cues).
-pub const MAIN_CUE_COLOUR: Colour = Colour::from_argb(0xFFFF_9C78);
 /// Hot cue 1..=8 colours; further cues repeat the cycle. Each keeps its hue family and is lightened
 /// just enough that it is at least 60 degrees of hue from, or 0.25 relative luminance away from,
 /// each of the three band colours (red, green, blue; the plan's disjointness rule, asserted in the
-/// tests). The main cue follows the same rule. Hot cue 1 pink, 2 yellow, 3 green, 4 cyan, 5 violet,
-/// 6 magenta-pink, 7 lime, 8 sky blue.
+/// tests). Hot cue 1 pink, 2 yellow, 3 green, 4 cyan, 5 violet, 6 magenta-pink, 7 lime, 8 sky blue.
 pub const CUE_PALETTE: [Colour; 8] = [
     Colour::from_argb(0xFFFF_98AA),
     Colour::from_argb(0xFFFF_D23F),
@@ -106,6 +103,8 @@ pub struct StripInk {
     pub on_deck: Colour,
     /// Signal red, at least [`LINE_CONTRAST`] on the well.
     pub playhead: Colour,
+    /// The theme's main-cue colour, at least [`LINE_CONTRAST`] on the well.
+    pub main_cue: Colour,
     pub playhead_width: f32,
     /// The halo either side of the playhead (earlier styles only).
     pub halo: Option<Colour>,
@@ -142,6 +141,7 @@ impl StripInk {
             pending: if low_band { t.text_muted } else { GRID_COLOUR },
             on_deck: clearer_on(deck_colour, t.on_accent, well),
             playhead: ensure_contrast(t.playhead, well, LINE_CONTRAST),
+            main_cue: ensure_contrast(t.main_cue, well, LINE_CONTRAST),
             playhead_width: t.playhead_width,
             halo: (!low_band).then_some(well),
             played_shade: low_band.then_some(t.ground),
@@ -330,6 +330,8 @@ pub struct OverviewMarkers {
     pub playhead_x: f64,
     /// Set hot cues: x and colour.
     pub cues: Vec<(f64, Colour)>,
+    /// The main cue point: its x, or `None` when unset. Drawn in [`StripInk::main_cue`].
+    pub main_cue: Option<f64>,
     /// The loop: x of both ends, and whether it is engaged.
     pub loop_span: Option<(f64, f64, bool)>,
     /// Bar ticks, thinned to stay at least [`OVERVIEW_TICK_MIN_SPACING_PX`] apart.
@@ -418,12 +420,12 @@ mod tests {
     fn cue_palette_has_eight_distinct_opaque_colours_apart_from_the_main_cue() {
         for (i, a) in CUE_PALETTE.iter().enumerate() {
             assert_eq!(a.alpha(), 1.0);
-            assert_ne!(*a, MAIN_CUE_COLOUR);
+            assert_ne!(*a, ThemeTokens::builtin_dark().main_cue);
             for b in &CUE_PALETTE[i + 1..] {
                 assert_ne!(a, b);
             }
         }
-        assert_eq!(MAIN_CUE_COLOUR.argb(), 0xFFFF_9C78);
+        assert_eq!(ThemeTokens::builtin_dark().main_cue.argb(), 0xFFFF_9C78);
         assert_eq!(cue_colour(0), CUE_PALETTE[0]);
         assert_eq!(cue_colour(8), CUE_PALETTE[0], "cycles");
     }
@@ -477,7 +479,8 @@ mod tests {
             crate::waveform::DARK_HIGH,
         ];
         let mut close = Vec::new();
-        for (i, cue) in CUE_PALETTE.iter().chain([&MAIN_CUE_COLOUR]).enumerate() {
+        let main_cue = ThemeTokens::builtin_dark().main_cue;
+        for (i, cue) in CUE_PALETTE.iter().chain([&main_cue]).enumerate() {
             for band in bands {
                 let hue_gap = {
                     let d = (hue_of(*cue) - hue_of(band)).rem_euclid(360.0);
@@ -602,12 +605,51 @@ mod tests {
             );
             for style in WaveStyle::ALL {
                 let ink = StripInk::new(&t, style, 1);
-                for (what, c) in [("deck", ink.deck), ("playhead", ink.playhead)] {
+                for (what, c) in [
+                    ("deck", ink.deck),
+                    ("playhead", ink.playhead),
+                    ("main cue", ink.main_cue),
+                ] {
                     let r = contrast_ratio(c, ink.well);
                     assert!(r >= LINE_CONTRAST, "{name} {style:?} {what}: {r:.2}");
                 }
             }
         }
+    }
+
+    #[test]
+    fn main_cue_colour_is_themed_and_kept_contrasting() {
+        let dark = ThemeTokens::builtin_dark();
+        let ink = StripInk::new(&dark, WaveStyle::LowBand, 0);
+        assert_eq!(ink.main_cue, dark.main_cue);
+
+        let custom =
+            crate::theme::parse_theme(r##"{"id":"t.main","colours":{"mainCue":"#FF00FF00"}}"##)
+                .expect("parses")
+                .tokens;
+        assert_eq!(custom.main_cue.argb(), 0xFF00_FF00);
+        assert_eq!(
+            StripInk::new(&custom, WaveStyle::LowBand, 0).main_cue,
+            custom.main_cue
+        );
+
+        let light_json = crate::theme::BUILTIN_THEMES
+            .iter()
+            .find(|(name, _)| *name == "openmixer-daylight.json")
+            .expect("daylight theme")
+            .1;
+        let light = crate::theme::parse_theme(light_json)
+            .expect("parses")
+            .tokens;
+        let ink_light = StripInk::new(&light, WaveStyle::LowBand, 0);
+        assert!(
+            contrast_ratio(ink_light.main_cue, ink_light.well) >= LINE_CONTRAST,
+            "light main cue contrast"
+        );
+        assert_ne!(
+            ink_light.main_cue, light.main_cue,
+            "the light well moves the seed to keep contrast"
+        );
     }
 
     #[test]

@@ -137,6 +137,8 @@ pub struct DeckInfo {
     pub spectral: bool,
     pub levels: Vec<PeakLevelDto>,
     pub hotcues: Vec<Option<i64>>,
+    /// The deck's main cue point in source frames, or null when unset.
+    pub main_cue: Option<i64>,
     /// Stored colour and label per hot cue slot, aligned with `hotcues`.
     pub hotcue_meta: Vec<HotcueMetaDto>,
     /// Structure sections on the track, aligned to the deck's grid when it has one; empty when the
@@ -144,8 +146,8 @@ pub struct DeckInfo {
     pub sections: Vec<SectionHintDto>,
     /// The zoom steps for the track: phrases, bars, else fixed seconds.
     pub zoom: ZoomPlanDto,
-    /// Counts every change to the deck: track, waveform, hot cues, stored cue label/colour,
-    /// structure, grid, phrase.
+    /// Counts every change to the deck: track, waveform, hot and main cues, stored cue
+    /// label/colour, structure, grid, phrase.
     pub generation: u64,
     /// Counts waveform changes only; the peaks need fetching again only when it moves.
     pub peaks_generation: u64,
@@ -207,6 +209,7 @@ pub(crate) fn deck_info(
     let grid = engine.deck_control(deck).grid();
     let snapshot = engine.deck_snapshot(deck);
     let hotcues = snapshot.map(|s| s.hotcues.to_vec()).unwrap_or_default();
+    let main_cue = snapshot.and_then(|s| s.main_cue);
     let phrase = engine.sync().phrase(deck);
     let file_rate = snapshot.map_or(0.0, |s| s.file_sample_rate);
     let source_rate = if file_rate > 0.0 {
@@ -218,7 +221,14 @@ pub(crate) fn deck_info(
     Ok(DeckInfo {
         title_text: words.0,
         key_text: words.1,
-        ..info_of(view, grid.as_deref(), hotcues, phrase, source_rate)
+        ..info_of(
+            view,
+            grid.as_deref(),
+            hotcues,
+            main_cue,
+            phrase,
+            source_rate,
+        )
     })
 }
 
@@ -275,6 +285,7 @@ fn info_of(
     view: DeckView,
     grid: Option<&dyn BeatGrid>,
     hotcues: Vec<Option<i64>>,
+    main_cue: Option<i64>,
     phrase: Option<PhraseGrid>,
     source_rate: f64,
 ) -> DeckInfo {
@@ -311,6 +322,7 @@ fn info_of(
             .map(PeakLevelDto::from)
             .collect(),
         hotcues,
+        main_cue,
         hotcue_meta,
         sections,
         zoom,
@@ -425,7 +437,14 @@ mod tests {
     #[test]
     fn a_loaded_deck_reports_track_grid_and_levels() {
         let grid = FixedTempoGrid::new(126.0, 48_000.0, 1_000);
-        let info = info_of(view(), Some(&grid), vec![Some(5), None], None, 48_000.0);
+        let info = info_of(
+            view(),
+            Some(&grid),
+            vec![Some(5), None],
+            Some(2_500),
+            None,
+            48_000.0,
+        );
         assert_eq!((info.title.as_str(), info.artist.as_str()), ("Loop", "Gen"));
         assert_eq!(info.bpm, Some(126.0), "the grid wins");
         assert_eq!(info.key.as_deref(), Some("Am"));
@@ -441,7 +460,10 @@ mod tests {
                 len: 10
             }]
         );
-        assert_eq!((info.hotcues, info.generation), (vec![Some(5), None], 3));
+        assert_eq!(
+            (info.hotcues, info.main_cue, info.generation),
+            (vec![Some(5), None], Some(2_500), 3)
+        );
         assert_eq!(info.hotcue_meta, vec![HotcueMetaDto::default(); 2]);
         assert_eq!(info.peaks_generation, 2);
     }
@@ -456,7 +478,14 @@ mod tests {
             },
             HotcueMeta::default(),
         ]);
-        let info = info_of(view, None, vec![Some(5), Some(9), None], None, 48_000.0);
+        let info = info_of(
+            view,
+            None,
+            vec![Some(5), Some(9), None],
+            None,
+            None,
+            48_000.0,
+        );
         assert_eq!(
             info.hotcue_meta,
             vec![
@@ -483,10 +512,10 @@ mod tests {
 
     #[test]
     fn without_a_grid_the_track_bpm_is_used_and_unknowns_are_none() {
-        let info = info_of(view(), None, Vec::new(), None, 48_000.0);
+        let info = info_of(view(), None, Vec::new(), None, None, 48_000.0);
         assert_eq!(info.track_id, Some(7));
         assert_eq!((info.bpm, info.first_beat_frame), (Some(124.0), None));
-        let empty = info_of(DeckView::default(), None, Vec::new(), None, 0.0);
+        let empty = info_of(DeckView::default(), None, Vec::new(), None, None, 0.0);
         assert_eq!(
             (empty.track_id, empty.bpm, empty.key, empty.levels.len()),
             (None, None, None, 0)
@@ -498,14 +527,15 @@ mod tests {
 
     #[test]
     fn the_wire_names_are_camel_case() {
-        let json =
-            serde_json::to_string(&info_of(view(), None, vec![None], None, 48_000.0)).unwrap();
+        let json = serde_json::to_string(&info_of(view(), None, vec![None], None, None, 48_000.0))
+            .unwrap();
         for name in [
             "firstBeatFrame",
             "sampleRate",
             "numSamples",
             "samplesPerPoint",
             "hotcues",
+            "mainCue",
             "hotcueMeta",
             "colour",
             "label",
@@ -530,7 +560,7 @@ mod tests {
             attempt: 9,
             revision: 3,
         };
-        let info = info_of(view, None, Vec::new(), None, 48_000.0);
+        let info = info_of(view, None, Vec::new(), None, None, 48_000.0);
         assert_eq!(info.waveform_progress.state, WaveformStateDto::Partial);
         assert_eq!(info.waveform_progress.coverage, 0.5);
         let json = serde_json::to_string(&info.waveform_progress).unwrap();
@@ -539,7 +569,7 @@ mod tests {
         assert!(json.contains("\"version\":1"), "{json}");
         assert!(json.contains("\"attempt\":9"), "{json}");
         assert!(json.contains("\"revision\":3"), "{json}");
-        let empty = info_of(DeckView::default(), None, Vec::new(), None, 0.0);
+        let empty = info_of(DeckView::default(), None, Vec::new(), None, None, 0.0);
         assert_eq!(empty.waveform_progress.state, WaveformStateDto::None);
         assert_eq!(empty.waveform_progress.coverage, 0.0);
     }
@@ -574,7 +604,7 @@ mod tests {
             first_beat: 0.0,
             beats: 32,
         };
-        let info = info_of(view, Some(&grid), Vec::new(), Some(phrase), 44_100.0);
+        let info = info_of(view, Some(&grid), Vec::new(), None, Some(phrase), 44_100.0);
         assert_eq!(info.sections.len(), 2);
         assert_eq!(info.sections[0].label, "intro");
         assert_eq!(info.sections[0].start_frame, 0);
@@ -597,7 +627,7 @@ mod tests {
     fn without_a_grid_sections_stay_as_analysed_and_zoom_uses_bars_or_seconds() {
         let mut view = view();
         view.structure = Some(structure());
-        let gridless = info_of(view, None, Vec::new(), None, 44_100.0);
+        let gridless = info_of(view, None, Vec::new(), None, None, 44_100.0);
         assert_eq!(gridless.sections.len(), 2);
         assert_eq!(gridless.sections[0].end_frame, 92_610, "2.1 s as analysed");
         assert_eq!(gridless.zoom.source, "seconds", "no grid, no bar levels");
@@ -609,7 +639,7 @@ mod tests {
         let mut view = self::view();
         view.structure = Some(structure());
         let grid = FixedTempoGrid::new(120.0, 44_100.0, 0);
-        let bars = info_of(view, Some(&grid), Vec::new(), None, 44_100.0);
+        let bars = info_of(view, Some(&grid), Vec::new(), None, None, 44_100.0);
         assert_eq!(bars.zoom.source, "bar");
         assert_eq!(bars.zoom.levels[bars.zoom.default_step].label, "4 bars");
     }
@@ -709,6 +739,12 @@ mod tests {
         assert_eq!(
             deck_info(&decks, &engine, 0).map(|i| i.hotcues.len()),
             Ok(cues)
+        );
+        assert_eq!(deck_info(&decks, &engine, 0).map(|i| i.main_cue), Ok(None));
+        engine.deck(0).set_main_cue(12_345);
+        assert_eq!(
+            deck_info(&decks, &engine, 0).map(|i| i.main_cue),
+            Ok(Some(12_345))
         );
     }
 

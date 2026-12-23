@@ -45,6 +45,7 @@
     firstLabelledBar,
     frameToX,
     laneRect,
+    markerInLane,
     nearestZoomStep,
     pickLevel,
     sameZoomPlan,
@@ -95,6 +96,9 @@
     flags: HTMLElement[];
     flagX: Float64Array;
     flagOn: Uint8Array;
+    mainCue: HTMLElement | undefined;
+    mainCueX: number;
+    mainCueOn: boolean;
     /** Visible cue-flag rows, reserved above section labels (Tauri draws one row today). */
     flagRows: number;
     /** Structure bands, start edges and labels with their element bindings and layout cache. */
@@ -107,6 +111,13 @@
   const BAR_SLOTS = Array.from({ length: 64 }, (_, j) => j);
   // Hot cues 1..8, as `deck_info` lists them.
   const CUE_SLOTS = Array.from({ length: 8 }, (_, j) => j);
+  // Width of the main cue's top tab, read from the theme's density scale (CSS px).
+  let mainCueReach = 0;
+
+  function measureMainCueReach(): void {
+    const px = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--om-density-space-4'));
+    if (Number.isFinite(px) && px > 0) mainCueReach = px;
+  }
 
   let { snapshot, fpsCap = 60, sliders = new LaneSliders() }: Props = $props();
 
@@ -188,6 +199,9 @@
       flags: [],
       flagX: new Float64Array(CUE_SLOTS.length).fill(NaN),
       flagOn: new Uint8Array(CUE_SLOTS.length),
+      mainCue: undefined,
+      mainCueX: NaN,
+      mainCueOn: false,
       flagRows: 0,
       sectionLayer: new SectionLayer(),
       sectionLayout: {
@@ -343,6 +357,7 @@
   }
 
   async function loadInk(deck: number): Promise<void> {
+    measureMainCueReach();
     try {
       const dto = await stripInk(deck);
       const lane = lanes[deck];
@@ -427,6 +442,7 @@
     wgl.draw(paint);
     placeBars(lane, deck);
     placeFlags(lane);
+    placeMainCue(lane);
     placeSections(lane, i);
   }
 
@@ -553,7 +569,7 @@
     for (let j = 0; j < lane.flags.length; j++) {
       const cue = cues[j] ?? null;
       const x = cue === null || lane.spp <= 0 ? NaN : frameToX(cue, lane.shown, lane.spp, devWidth) / scale;
-      const on = x + width >= 0 && x <= cssWidth;
+      const on = markerInLane(x, width, cssWidth);
       show(lane.flags[j], lane.flagOn, j, on);
       if (on) {
         place(lane.flags[j], lane.flagX, j, x, null, 0);
@@ -588,6 +604,24 @@
     layout.barNumberInsetPx = dto.barNumberInset;
     layout.minLabelWidthPx = dto.sectionLabelMinWidthPx;
     lane.sectionLayer.place(layout);
+  }
+
+  // The main cue shows as a full-height line with a top tab, or not at all when unset or offscreen.
+  function placeMainCue(lane: Lane): void {
+    const el = lane.mainCue;
+    if (!el) return;
+    const cue = lane.info?.mainCue ?? null;
+    const x = cue === null || lane.spp <= 0 ? NaN : frameToX(cue, lane.shown, lane.spp, devWidth) / scale;
+    const width = mainCueReach || lane.dto?.cueFlagWidth || 0;
+    const on = markerInLane(x, width, cssWidth);
+    if (lane.mainCueOn !== on) {
+      lane.mainCueOn = on;
+      el.style.display = on ? 'block' : '';
+    }
+    if (on && lane.mainCueX !== x) {
+      lane.mainCueX = x;
+      el.style.transform = `translate3d(${x}px,0,0)`;
+    }
   }
 
   function show(el: HTMLElement | undefined, shown: Uint8Array, j: number, on: boolean): void {
@@ -644,6 +678,7 @@
   }
 
   onMount(() => {
+    measureMainCueReach();
     wgl = WaveGl.create(canvas);
     const observer = new ResizeObserver(([entry]) => {
       cssWidth = entry.contentRect.width;
@@ -698,7 +733,7 @@
     {#if i > 0}
       <div class="separator" style:top="{box.top}px" style:transform="translateY(-100%)"></div>
     {/if}
-    <!-- Bar numbers, cue flags and the deck letter repeat what the pads and headers already say. -->
+    <!-- Bar numbers, cue flags, the main cue and the deck letter repeat what the pads and headers say. -->
     <div
       class="lane"
       class:focused={sliders.focused === i}
@@ -752,6 +787,9 @@
           >
         </div>
       {/each}
+      <div class="main-cue" bind:this={lanes[i].mainCue} style:background={inks[i]?.mainCue}>
+        <div class="main-cue-cap" style:background={inks[i]?.mainCue}></div>
+      </div>
       <span class="letter"><DeckTag deck={i} /></span>
     </div>
   {/each}
@@ -857,6 +895,25 @@
     left: 0;
     width: var(--om-cue-marker-width);
     height: 100%;
+  }
+
+  .main-cue {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--om-playhead-width);
+    height: 100%;
+    display: none;
+  }
+
+  .main-cue-cap {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--om-density-space-4);
+    height: var(--om-density-space-2);
+    border-top-right-radius: var(--om-control-radius);
+    border-bottom-right-radius: var(--om-control-radius);
   }
 
   .tab {

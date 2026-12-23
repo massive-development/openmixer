@@ -1,7 +1,9 @@
 //! Track, cue/loop and playlist DAOs.
 
 use om_analysis::BeatGridModel;
-use om_library::{core_migrations, CuePoint, Library, OpenMode, Playlist, SavedLoop, TrackRecord};
+use om_library::{
+    core_migrations, CuePoint, Library, OpenMode, Playlist, SavedLoop, TrackRecord, MAIN_CUE_SLOT,
+};
 
 fn memory_library() -> Library {
     Library::open(":memory:", OpenMode::ReadWrite, core_migrations()).expect("open :memory:")
@@ -514,6 +516,27 @@ mod library_cues {
         lib.tracks().remove(id).expect("remove");
         assert!(lib.cues().cues(id).unwrap().is_empty());
         assert!(lib.cues().loops(id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn main_cue_uses_its_reserved_slot_and_reserved_slot_writes_are_refused() {
+        let lib = memory_library();
+        let id = add_track(&lib, "/m/main.wav");
+        let cues = lib.cues();
+        cues.set_main_cue(id, 1_234).unwrap();
+        let row = &cues.cues(id).unwrap()[0];
+        assert_eq!((row.slot, row.position_frames), (MAIN_CUE_SLOT, 1_234));
+        assert!(cues
+            .set_cue(&CuePoint {
+                track_id: id,
+                slot: MAIN_CUE_SLOT,
+                position_frames: 9,
+                ..Default::default()
+            })
+            .is_err());
+        assert!(cues.clear_cue(id, MAIN_CUE_SLOT).is_err());
+        cues.clear_main_cue(id).unwrap();
+        assert!(cues.cues(id).unwrap().is_empty());
     }
 }
 

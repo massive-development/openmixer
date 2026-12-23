@@ -4,7 +4,7 @@
 //! Grammar (segments split on `.`; every segment non-empty). Index segments are 1 to 3 digits.
 //! Leading zeros parse but print canonically (`hotcue01` is `hotcue1`).
 //! ```text
-//! deck.<d>.play | rate | keylock | seek | loop.exit | loop.reloop | sync | sync.master | slip | quantize
+//! deck.<d>.play | cue | rate | keylock | seek | loop.exit | loop.reloop | sync | sync.master | slip | quantize
 //! deck.<d>.hotcue<k>[.clear]          k < 8
 //! deck.<d>.loop.quantized.<beats>     beats: digits with at most one dot, > 0 (e.g. 4, 0.5)
 //! mixer.ch<c>.trim | fader | filter | pfl | xfader | eq.low | eq.mid | eq.high     c < 4
@@ -140,6 +140,9 @@ pub struct FxRackParam {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DeckParam {
     Play,
+    /// Press the deck's Cue button: set the main cue when stopped, or jump to it and pause when
+    /// playing.
+    Cue,
     Rate,
     Keylock,
     Seek,
@@ -290,6 +293,7 @@ impl fmt::Display for DeckParam {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Play => f.write_str("play"),
+            Self::Cue => f.write_str("cue"),
             Self::Rate => f.write_str("rate"),
             Self::Keylock => f.write_str("keylock"),
             Self::Seek => f.write_str("seek"),

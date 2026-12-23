@@ -6,8 +6,8 @@
 use om_ui::theme::{Colour, Density, ThemeTokens};
 use om_ui::waveform::{
     cue_colour, StripInk, WaveStyle, BAR_NUMBER_MIN_SPACING_PX, BAR_NUMBER_SIZE, CUE_FLAG_HEIGHT,
-    CUE_FLAG_WIDTH, CUE_PALETTE, LOW_BAND_HIGH_ALPHA, MAIN_CUE_COLOUR, OVERVIEW_PLAYED_SHADE_ALPHA,
-    PENDING_ALPHA, PLAYHEAD_HALO, SECTION_LABEL_MIN_WIDTH_PX,
+    CUE_FLAG_WIDTH, CUE_PALETTE, LOW_BAND_HIGH_ALPHA, OVERVIEW_PLAYED_SHADE_ALPHA, PENDING_ALPHA,
+    PLAYHEAD_HALO, SECTION_LABEL_MIN_WIDTH_PX,
 };
 use serde::Serialize;
 
@@ -103,7 +103,7 @@ fn strip_ink_dto_style(
         playhead_width: ink.playhead_width,
         cue_guide: hex(ink.cue_guide()),
         cue_guide_alpha: ink.cue_guide().alpha(),
-        main_cue: hex(MAIN_CUE_COLOUR),
+        main_cue: hex(ink.main_cue),
         cues: (0..CUE_PALETTE.len()).map(|i| hex(cue_colour(i))).collect(),
         text_primary: hex(tokens.text_primary),
         on_accent: hex(tokens.on_accent),
@@ -185,6 +185,25 @@ mod tests {
     }
 
     #[test]
+    fn main_cue_follows_the_theme_on_dark_and_light() {
+        let dark = ThemeTokens::builtin_dark();
+        assert_eq!(strip_ink_dto(&dark, 0).main_cue, hex(dark.main_cue));
+
+        let light_json = om_ui::theme::BUILTIN_THEMES
+            .iter()
+            .find(|(name, _)| *name == "openmixer-daylight.json")
+            .expect("daylight theme")
+            .1;
+        let light = om_ui::theme::parse_theme(light_json)
+            .expect("parses")
+            .tokens;
+        let ink = StripInk::new(&light, WaveStyle::LowBand, 0);
+        let dto = strip_ink_dto(&light, 0);
+        assert_eq!(dto.main_cue, hex(ink.main_cue));
+        assert_ne!(dto.main_cue, hex(light.main_cue));
+    }
+
+    #[test]
     fn the_played_part_is_shaded_in_the_ground_colour() {
         let t = ThemeTokens::builtin_dark();
         let dto = strip_ink_dto_for(&t, Density::Roomy, 0);
@@ -194,10 +213,11 @@ mod tests {
 
     #[test]
     fn cues_and_markers_come_from_the_strip_constants() {
-        let (_, dto) = dark_deck(0);
+        let (ink, dto) = dark_deck(0);
         let expected: Vec<String> = CUE_PALETTE.iter().map(|c| hex(*c)).collect();
         assert_eq!(dto.cues, expected);
-        assert_eq!(dto.main_cue, hex(MAIN_CUE_COLOUR));
+        assert_eq!(dto.main_cue, hex(ink.main_cue));
+        assert_eq!(dto.main_cue, hex(ThemeTokens::builtin_dark().main_cue));
         assert_eq!(dto.text_primary, "#ece8df");
         assert_eq!(dto.on_accent, "#121211");
         assert_eq!(dto.bar_number_size, BAR_NUMBER_SIZE);

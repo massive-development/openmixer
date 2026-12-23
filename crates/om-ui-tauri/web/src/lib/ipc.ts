@@ -32,14 +32,6 @@ export interface ControlSpec {
   snap: ControlSnap | null;
   /** How the knob's value prints under its label, by GPUI's readout; null for a control that is no knob. */
   readout: KnobReadout | null;
-  /** A composite key's writes, in order (its `id` is then empty); empty for a single control. */
-  writes: ControlWrite[];
-}
-
-/** One write of a composite key: a control key and the value it sends. */
-export interface ControlWrite {
-  key: ControlKey;
-  value: number;
 }
 
 /**
@@ -130,13 +122,15 @@ export interface DeckInfo {
   spectral: boolean;
   levels: PeakLevel[];
   hotcues: (number | null)[];
+  /** The deck's main cue point in source frames, or null when unset. */
+  mainCue: number | null;
   /** Stored colour and label per hot cue slot, aligned with `hotcues`. */
   hotcueMeta: HotcueMeta[];
   /** Structure sections on the track; empty until its structure is known. */
   sections: SectionHint[];
   /** The zoom levels for the track, from the shell. */
   zoom: ZoomPlan;
-  /** Counts every change to the deck: track, waveform, hot cues, stored cue label/colour, structure. */
+  /** Counts every change to the deck: track, waveform, hot and main cues, stored cue label/colour, structure. */
   generation: number;
   /** Counts waveform changes only; the peaks are fetched again only when it moves. */
   peaksGeneration: number;

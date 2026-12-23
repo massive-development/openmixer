@@ -4,7 +4,6 @@
   import Icon from '../icons/Icon.svelte';
   import { control, type Controls } from '../ipc';
   import type { DeckFrame } from '../packet';
-  import { cueWrites, sendInOrder } from './transport';
 
   interface Props {
     deck: number;
@@ -32,9 +31,9 @@
     control(key, on ? 0 : 1).catch((error: unknown) => console.error(`openmixer: ${key}`, error));
   }
 
-  // GPUI's Cue: each write waits for the one before, so the engine stops before it seeks.
+  // Cue is a trigger: 1 sets the main cue when stopped, or jumps to it and pauses when playing.
   function pressCue(): void {
-    sendInOrder(cueWrites(controls, deck), control).catch((error: unknown) =>
+    control(`deck${deck}.cue`, 1).catch((error: unknown) =>
       console.error(`openmixer: deck${deck}.cue`, error),
     );
   }
@@ -43,7 +42,7 @@
 <!-- Cue, Play, Sync in the source on both decks; deck B's row is mirrored by grid areas. -->
 <div class="transport" class:mirrored>
   {#if cue}
-    <!-- A press, not a toggle: it never stays lit. -->
+    <!-- A trigger: it never stays lit. -->
     <div class="slot cue">
       <Button tall tint={hue} disabled={!loaded} label={controlName(`deck${deck}.cue`, cue.label)} control="deck{deck}.cue" onpress={pressCue}>
         <span class="face">{cue.label}</span>

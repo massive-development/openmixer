@@ -99,7 +99,7 @@ use std::thread::JoinHandle;
 use stream_slot::StreamSlot;
 use tauri::{App, Emitter, Manager};
 
-/// The event the front end hears when a deck's track, waveform or hot cues change.
+/// The event the front end hears when a deck's track, waveform or cues change.
 pub const DECK_CHANGED_EVENT: &str = "deck-changed";
 /// Event the control thread emits when a load the front end asked for did not happen.
 pub const LOAD_FAILED_EVENT: &str = "load-failed";

@@ -305,6 +305,62 @@ fn hotcue_parameters_trigger_seek_and_clear() {
 }
 
 #[test]
+fn main_cue_parameter_sets_jumps_pauses_and_clears_on_unload() {
+    use crate::quantizer::Loop;
+    use om_core::ParameterTarget;
+    let fixture = TempDir::new("om_engine");
+    let (deck, mut audio, _) = deck_with_ramp(&fixture);
+    assert!(pump_until_buffered(&deck, &mut audio, 512, 0));
+    assert_eq!(deck.main_cue(), None);
+
+    // Stopped: pressing Cue stores the playhead.
+    assert!(deck.set_parameter("cue", 1.0));
+    assert_eq!(deck.main_cue(), Some(0));
+    deck.seek(3000);
+    assert!(pump_until_buffered(&deck, &mut audio, 512, 3000));
+    assert_eq!(deck.main_cue(), Some(0), "seeking keeps the main cue");
+    assert!(deck.set_parameter("cue", 1.0));
+    assert_eq!(deck.main_cue(), Some(3000), "stopped Cue re-stores it");
+
+    // Playing: Cue jumps to the main cue and pauses; a loop outside it exits.
+    deck.seek(1000);
+    assert!(pump_until_buffered(&deck, &mut audio, 512, 1000));
+    assert!(deck.set_loop(Loop {
+        start: 1000,
+        end: 2000
+    }));
+    deck.play();
+    assert!(deck.set_parameter("cue", 1.0));
+    assert!(!deck.is_playing());
+    let mut l = [0.0_f32; 64];
+    let mut r = [0.0_f32; 64];
+    assert!(wait_until(Duration::from_secs(5), DEFAULT_POLL, || {
+        audio.render_stereo(&mut l, &mut r);
+        deck.position_frames() == 3000 && deck.handshake_settled()
+    }));
+    assert!(!deck.is_looping(), "jumping outside the loop exits it");
+
+    // With no main cue, playing Cue stops and returns to the start.
+    deck.clear_main_cue();
+    deck.seek(1000);
+    assert!(pump_until_buffered(&deck, &mut audio, 512, 1000));
+    deck.play();
+    assert!(deck.set_parameter("cue", 1.0));
+    assert!(!deck.is_playing());
+    assert!(wait_until(Duration::from_secs(5), DEFAULT_POLL, || {
+        audio.render_stereo(&mut l, &mut r);
+        deck.position_frames() == 0 && deck.handshake_settled()
+    }));
+
+    // Unload clears it; an unloaded deck ignores Cue.
+    deck.set_main_cue(500);
+    deck.unload();
+    assert_eq!(deck.main_cue(), None);
+    assert!(deck.set_parameter("cue", 1.0));
+    assert_eq!(deck.main_cue(), None);
+}
+
+#[test]
 fn a_decoder_fault_silences_the_deck_and_is_reported() {
     let fixture = TempDir::new("om_engine");
     // The hook is inert until armed; once armed, the decoder panics on its next chunk.

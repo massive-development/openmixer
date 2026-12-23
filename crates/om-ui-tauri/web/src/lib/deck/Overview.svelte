@@ -60,6 +60,7 @@
   const name = $derived(controlName(seekKey, ''));
   // A tick per set hot cue, at its share of the track.
   const cues = $derived(cueTicks(info, ink));
+  const mainCue = $derived(mainCueTick(info, ink));
 
   function cueTicks(i: DeckInfo | null, k: StripInk | null): { left: string; colour: string }[] {
     if (!i || !k || !(i.numSamples > 0)) return [];
@@ -68,6 +69,11 @@
       const colour = hotcueTint(i.hotcueMeta?.[n]?.colour, k.cues[n] ?? k.mainCue) ?? k.mainCue;
       return [{ left: `${(frame / i.numSamples) * 100}%`, colour }];
     });
+  }
+
+  function mainCueTick(i: DeckInfo | null, k: StripInk | null): { left: string; colour: string } | null {
+    if (!i || !k || !(i.numSamples > 0) || i.mainCue === null) return null;
+    return { left: `${(i.mainCue / i.numSamples) * 100}%`, colour: k.mainCue };
   }
 
   // Any DeckInfo reload re-checks the peaks, so a failed fetch retries on recovery as well as a
@@ -333,6 +339,9 @@
   {#each cues as cue, n (n)}
     <div class="cue" style:left={cue.left} style:background={cue.colour}></div>
   {/each}
+  {#if mainCue}
+    <div class="cue main-cue" style:left={mainCue.left} style:background={mainCue.colour}></div>
+  {/if}
   <div
     class="playhead"
     bind:this={playhead}
@@ -386,6 +395,10 @@
     width: var(--om-cue-marker-width);
     height: 100%;
     pointer-events: none;
+  }
+
+  .main-cue {
+    width: var(--om-playhead-width);
   }
 
   .playhead {

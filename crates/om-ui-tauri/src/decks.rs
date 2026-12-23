@@ -1,10 +1,11 @@
 //! What the front end knows of each deck's track: the track loader and two generations per deck,
-//! one counting every change (track, waveform, hot cues, structure, grid, phrase) and one counting
-//! waveform changes only, so the front end fetches and uploads peaks once per waveform. The control
-//! thread ticks it; the deck commands read it from Tauri's IPC threads. The library hub (services,
-//! loader, browser) stays on the control thread (it is not `Send`), which publishes what each deck
-//! shows ([`PublishedDeck`]) after every tick; only those copies sit behind the lock. A load the
-//! front end asks for waits in a queue until the control thread, which holds the loader, runs it.
+//! one counting every change (track, waveform, hot cues, main cue, structure, grid, phrase) and one
+//! counting waveform changes only, so the front end fetches and uploads peaks once per waveform. The
+//! control thread ticks it; the deck commands read it from Tauri's IPC threads. The library hub
+//! (services, loader, browser) stays on the control thread (it is not `Send`), which publishes what
+//! each deck shows ([`PublishedDeck`]) after every tick; only those copies sit behind the lock. A
+//! load the front end asks for waits in a queue until the control thread, which holds the loader,
+//! runs it.
 
 use crate::lock;
 use om_analysis::{StructureResult, WaveformData};
@@ -229,16 +230,17 @@ pub(crate) struct DeckView {
     pub(crate) hotcue_meta: Arc<Vec<HotcueMeta>>,
 }
 
-/// What a change is measured against: the track, the waveform's address, the hot cues and their
-/// stored presentation, the structure (same address or equal content), and the grid and phrase
-/// identities (a grid or phrase correction changes the aligned sections and zoom plan even when the
-/// structure is the same).
+/// What a change is measured against: the track, the waveform's address and progress, the hot and
+/// main cues and the hot cues' stored presentation, the structure (same address or equal content),
+/// and the grid and phrase identities (a grid or phrase correction changes the aligned sections and
+/// zoom plan even when the structure is the same).
 #[derive(Debug, Clone, Default)]
 struct Seen {
     track: Option<i64>,
     waveform: usize,
     waveform_progress: WaveformProgress,
     hotcues: Cues,
+    main_cue: Option<i64>,
     hotcue_meta: Arc<Vec<HotcueMeta>>,
     structure: Option<Arc<StructureResult>>,
     grid: usize,
@@ -256,6 +258,7 @@ impl PartialEq for Seen {
             && self.waveform == other.waveform
             && self.waveform_progress == other.waveform_progress
             && self.hotcues == other.hotcues
+            && self.main_cue == other.main_cue
             && self.hotcue_meta == other.hotcue_meta
             && same_structure
             && self.grid == other.grid
@@ -412,6 +415,7 @@ fn observe(state: &mut DeckState, engine: &DjEngine, deck: usize) -> Option<Deck
 
 fn seen(state: &DeckState, engine: &DjEngine, deck: usize) -> Seen {
     let shown = state.published.get(deck);
+    let snapshot = engine.deck_snapshot(deck);
     Seen {
         track: shown.and_then(|d| d.track_id),
         // The address tells one waveform from the next; it is never dereferenced.
@@ -419,10 +423,8 @@ fn seen(state: &DeckState, engine: &DjEngine, deck: usize) -> Seen {
             .and_then(|d| d.waveform.as_ref())
             .map_or(0, |w| Arc::as_ptr(w) as usize),
         waveform_progress: shown.map(|d| d.waveform_progress).unwrap_or_default(),
-        hotcues: engine
-            .deck_snapshot(deck)
-            .map(|s| s.hotcues)
-            .unwrap_or_default(),
+        hotcues: snapshot.map(|s| s.hotcues).unwrap_or_default(),
+        main_cue: snapshot.and_then(|s| s.main_cue),
         hotcue_meta: shown.map(|d| d.hotcue_meta.clone()).unwrap_or_default(),
         structure: shown.and_then(|d| d.structure.clone()),
         // The address tells one grid from the next; it is never dereferenced.
@@ -471,6 +473,38 @@ mod tests {
         assert_eq!(decks.tick(&engine)[0].generation, 2);
         assert_eq!(decks.read(1).map(|v| v.generation), Some(2));
         assert_eq!(decks.read(0).map(|v| v.generation), Some(0));
+    }
+
+    #[test]
+    fn a_main_cue_change_bumps_that_decks_generation_once() {
+        let engine = engine();
+        let decks = Decks::new(&engine);
+        engine.deck(0).set_main_cue(12_345);
+        assert_eq!(
+            decks.tick(&engine),
+            vec![DeckChanged {
+                deck: 0,
+                generation: 1
+            }]
+        );
+        assert!(decks.tick(&engine).is_empty(), "reported once");
+        engine.deck(0).set_main_cue(23_456);
+        assert_eq!(decks.tick(&engine)[0].generation, 2);
+        let mut hotcues = Cues::default();
+        hotcues[0] = Some(1);
+        let watched = Seen {
+            track: Some(1),
+            waveform: 0x10,
+            hotcues,
+            main_cue: Some(12_345),
+            ..Seen::default()
+        };
+        let mut watch = watching(watched.clone());
+        assert!(watch.advance(Seen {
+            main_cue: Some(23_456),
+            ..watched
+        }));
+        assert_eq!((watch.generation, watch.peaks_generation), (1, 0));
     }
 
     fn seen_with(waveform: usize, cue: Option<i64>) -> Seen {

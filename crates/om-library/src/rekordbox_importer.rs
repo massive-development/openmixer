@@ -5,8 +5,10 @@
 
 use crate::error::ImportError;
 use crate::file_url::file_url_to_path;
+use crate::import_cues::valid_num;
 use crate::import_fields::{
     hex_colour_argb, integer, number, plausible_bpm, plausible_grid_seconds, plausible_sample_rate,
+    reject_cue,
 };
 use crate::import_model::{
     CueKind, ImportReport, ImportedBeatGrid, ImportedBeatMarker, ImportedCue, ImportedLibrary,
@@ -71,30 +73,38 @@ fn colour_of(mark: &XmlElement) -> u32 {
         | ((mark.int_attribute("Blue", 0) & 0xff) as u32)
 }
 
-/// False for marks that have no library home (fades, load points).
-fn read_mark(mark: &XmlElement) -> Option<ImportedCue> {
+/// `Ok(None)` for marks with no library home (fades, load points); `Err(())` for a cue or loop
+/// whose `Num` is not a valid hotcue/memory slot.
+fn read_mark(mark: &XmlElement) -> Result<Option<ImportedCue>, ()> {
     let mark_type = mark.int_attribute("Type", -1);
     if mark_type != MARK_CUE && mark_type != MARK_LOOP {
-        return None;
+        return Ok(None);
     }
-    Some(ImportedCue {
+    let raw = mark.int_attribute("Num", -1);
+    let num = i32::try_from(raw).map_err(|_| ())?;
+    if !valid_num(num) {
+        return Err(());
+    }
+    Ok(Some(ImportedCue {
         kind: if mark_type == MARK_LOOP {
             CueKind::Loop
         } else {
             CueKind::Cue
         },
-        num: mark.int_attribute("Num", -1) as i32,
+        num,
         start_sec: mark.double_attribute("Start"),
         end_sec: mark.double_attribute("End"),
         label: mark.string_attribute("Name"),
         colour_argb: colour_of(mark),
-    })
+    }))
 }
 
-fn read_marks(track: &XmlElement, out: &mut ImportedTrack) {
+fn read_marks(track: &XmlElement, out: &mut ImportedTrack, report: &mut ImportReport, path: &str) {
     for mark in track.children_named("POSITION_MARK") {
-        if let Some(cue) = read_mark(mark) {
-            out.cues.push(cue);
+        match read_mark(mark) {
+            Ok(Some(cue)) => out.cues.push(cue),
+            Ok(None) => {}
+            Err(()) => reject_cue(report, path),
         }
     }
 }
@@ -200,7 +210,8 @@ fn read_track(
         ));
         return;
     }
-    read_marks(e, &mut track);
+    let path = track.record.path.clone();
+    read_marks(e, &mut track, report, &path);
     track.beat_grid = read_grid(e);
     by_path.insert(track.record.path.clone(), track.key.clone());
     out.tracks.push(track);
