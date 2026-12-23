@@ -222,6 +222,14 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
         Ok(entries)
     }
 
+    /// The active analysis job for `track_id`, when it is running (or queued in flight). The
+    /// caller can read its live progress snapshots without waiting for the job to finish.
+    pub fn running_job(&self, track_id: i64) -> Option<Arc<AnalysisJob>> {
+        self.in_flight
+            .get(&track_id)
+            .map(|in_flight| Arc::clone(&in_flight.job))
+    }
+
     fn cancel_running(&mut self, track_id: i64) {
         if let Some(job) = self.in_flight.remove(&track_id) {
             job.job.cancel();

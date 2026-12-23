@@ -4,7 +4,10 @@
 //! pool marks the job done (progress 1.0) or cancelled when the runner returns.
 
 use crate::job::JobOutput;
-use crate::{AnalysisContext, Analyzer, AnalyzerRegistry, AudioClip, ClipSource, ResultCache};
+use crate::{
+    AnalysisContext, Analyzer, AnalyzerRegistry, AudioClip, ClipSource, PartialWaveform,
+    ResultCache,
+};
 use om_core::jobs::JobCtx;
 use std::sync::Arc;
 
@@ -39,9 +42,12 @@ impl Run<'_> {
     }
 }
 
-/// Maps a step's 0..1 progress into its slice of the job's progress.
+/// Maps a step's 0..1 progress into its slice of the job's progress and tags waveform snapshots
+/// with the job's attempt.
 struct StepContext<'a> {
     ctx: &'a JobCtx,
+    out: &'a JobOutput,
+    analyzer_id: &'a str,
     base: f32,
     span: f32,
 }
@@ -55,6 +61,27 @@ impl AnalysisContext for StepContext<'_> {
         self.ctx
             .set_progress(self.base + self.span * fraction.clamp(0.0, 1.0));
     }
+
+    fn publish_waveform(&self, mut partial: PartialWaveform) {
+        if self.analyzer_id != "waveform" {
+            return;
+        }
+        partial.attempt = self.out.attempt();
+        self.out.publish_partial(partial);
+    }
+
+    fn wants_waveform(&self) -> bool {
+        self.analyzer_id == "waveform"
+    }
+}
+
+/// Drops the job's partial waveform when the run ends, including by panic or cancellation.
+struct ClearPartial<'a>(&'a JobOutput);
+
+impl Drop for ClearPartial<'_> {
+    fn drop(&mut self) {
+        self.0.clear_partial();
+    }
 }
 
 /// Runs `analyzer_ids` against `source`, writing into `out`. Results already in `cache` are reused;
@@ -67,6 +94,7 @@ pub fn run_analysis_job(
     registry: &AnalyzerRegistry,
     cache: Option<&dyn ResultCache>,
 ) {
+    let _clear = ClearPartial(out);
     let run = Run { ctx, out };
     match resolve(analyzer_ids, registry) {
         Ok(analyzers) => process(&run, source, &analyzers, cache),
@@ -131,6 +159,8 @@ fn analyse_missing(
 ) {
     let load_step = StepContext {
         ctx: run.ctx,
+        out: run.out,
+        analyzer_id: "",
         base: HASH_END,
         span: LOAD_END - HASH_END,
     };
@@ -157,6 +187,8 @@ fn run_analyzers(
     for (index, analyzer) in analyzers.iter().enumerate() {
         let step = StepContext {
             ctx: run.ctx,
+            out: run.out,
+            analyzer_id: analyzer.id(),
             base: LOAD_END + span * index as f32,
             span,
         };

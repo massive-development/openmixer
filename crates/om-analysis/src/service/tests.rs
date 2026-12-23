@@ -4,7 +4,8 @@ use super::*;
 use crate::test_signals::{silence, TempFile, RATE};
 use crate::{
     hash_file_content, AnalysisContext, Analyzer, AudioClip, FileClipSource, JobStatus,
-    MemoryClipSource, SqliteResultCache,
+    MemoryClipSource, PartialWaveform, SqliteResultCache, WaveformData, WaveformLevel,
+    WaveformPoint, PARTIAL_WAVEFORM_VERSION,
 };
 use om_testing::wait::{wait_until, DEFAULT_POLL};
 use om_testing::wav::write_float_wav;
@@ -96,6 +97,67 @@ fn ids(names: &[&str]) -> Vec<String> {
     names.iter().map(|s| (*s).to_owned()).collect()
 }
 
+fn partial_waveform(revision: u64, points: usize) -> PartialWaveform {
+    let base = WaveformLevel {
+        samples_per_point: 128,
+        points: vec![WaveformPoint::default(); points],
+    };
+    PartialWaveform {
+        version: PARTIAL_WAVEFORM_VERSION,
+        attempt: 0,
+        revision,
+        progress: 0.5,
+        data: Arc::new(WaveformData::new(44_100.0, 128 * 8, base)),
+    }
+}
+
+/// Publishes partial waveform snapshots, then waits until released or cancelled.
+struct PausingWaveform {
+    started: AtomicBool,
+    release: AtomicBool,
+}
+
+impl Analyzer for PausingWaveform {
+    fn id(&self) -> &str {
+        "waveform"
+    }
+
+    fn version(&self) -> i32 {
+        1
+    }
+
+    fn analyze(&self, _clip: &AudioClip, context: &dyn AnalysisContext) -> Option<String> {
+        context.publish_waveform(partial_waveform(1, 2));
+        context.publish_waveform(partial_waveform(2, 4));
+        context.publish_waveform(partial_waveform(1, 8));
+        self.started.store(true, Ordering::SeqCst);
+        while !self.release.load(Ordering::SeqCst) && !context.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        if context.is_cancelled() {
+            return None;
+        }
+        Some(
+            WaveformData::new(
+                44_100.0,
+                128 * 8,
+                WaveformLevel {
+                    samples_per_point: 128,
+                    points: vec![WaveformPoint::default(); 8],
+                },
+            )
+            .to_json(),
+        )
+    }
+}
+
+fn pausing_waveform() -> Arc<PausingWaveform> {
+    Arc::new(PausingWaveform {
+        started: AtomicBool::new(false),
+        release: AtomicBool::new(false),
+    })
+}
+
 struct Fixture {
     registry: Arc<AnalyzerRegistry>,
     counting: Arc<CountingAnalyzer>,
@@ -159,7 +221,60 @@ fn runs_analysers_and_reports_results() {
 }
 
 #[test]
-fn second_job_for_same_content_is_served_from_cache() {
+fn partial_waveforms_are_live_bounded_and_never_cached_until_the_job_finishes() {
+    let f = Fixture::new();
+    let analyzer = pausing_waveform();
+    f.registry.add(analyzer.clone()).expect("waveform");
+    let service = AnalysisService::new(f.registry.clone(), Some(f.cache.clone()), 1);
+    let job = service.submit(clip_source(0.1), ids(&["waveform"]), None);
+    wait_flag(&analyzer.started);
+    let partial = job.partial_waveform().expect("live partial");
+    assert_eq!(partial.version, PARTIAL_WAVEFORM_VERSION);
+    assert_eq!(partial.attempt, job.attempt());
+    assert_eq!(
+        partial.revision, 2,
+        "a stale revision cannot replace the newer one"
+    );
+    assert_eq!(partial.coverage(), 0.5);
+    let hash = job.content_hash();
+    assert!(
+        f.cache.find(&hash, "waveform", 1).is_none(),
+        "an unfinished job never writes the cache"
+    );
+    assert_eq!(job.status(), JobStatus::Running);
+
+    analyzer.release.store(true, Ordering::SeqCst);
+    assert!(job.wait_until_finished(WAIT));
+    assert_eq!(job.status(), JobStatus::Done);
+    assert!(
+        job.partial_waveform().is_none(),
+        "finished jobs drop their partial"
+    );
+    let cached = f.cache.find(&hash, "waveform", 1).expect("cached result");
+    let data = WaveformData::from_json(&cached).expect("full payload");
+    assert_eq!(data.levels()[0].points.len(), 8);
+    assert_eq!(data.num_samples(), 128 * 8);
+}
+
+#[test]
+fn cancelling_a_job_clears_its_partial_and_leaves_the_cache_untouched() {
+    let f = Fixture::new();
+    let analyzer = pausing_waveform();
+    f.registry.add(analyzer.clone()).expect("waveform");
+    let service = AnalysisService::new(f.registry.clone(), Some(f.cache.clone()), 1);
+    let job = service.submit(clip_source(0.1), ids(&["waveform"]), None);
+    wait_flag(&analyzer.started);
+    assert!(job.partial_waveform().is_some());
+    job.cancel();
+    assert!(job.wait_until_finished(WAIT));
+    assert_eq!(job.status(), JobStatus::Cancelled);
+    assert!(job.partial_waveform().is_none());
+    let hash = job.content_hash();
+    assert!(f.cache.find(&hash, "waveform", 1).is_none());
+}
+
+#[test]
+fn a_second_job_for_same_content_is_served_from_cache() {
     let f = Fixture::new();
     let service = AnalysisService::new(f.registry.clone(), Some(f.cache.clone()), 1);
 

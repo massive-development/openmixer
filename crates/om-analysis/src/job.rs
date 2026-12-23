@@ -2,18 +2,26 @@
 //! `om_core::jobs::WorkerPool`, which owns status, progress and cancellation; this type adds the
 //! analysis results. Any thread may read it, cancel it or wait for it.
 
+use crate::partial_waveform::{PartialWaveform, PartialWaveformSlot};
 pub use om_core::jobs::JobStatus;
 
 use om_core::jobs::JobHandle;
 use om_core::sync::LockExt;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-/// What a run writes for its job: results, which of them came from the cache, and the content hash.
-#[derive(Debug, Default)]
+/// Process-wide attempt id, so a newer analysis always outranks an older one in progress snapshots.
+static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
+
+/// What a run writes for its job: results, which of them came from the cache, the content hash and
+/// the latest in-progress waveform (kept out of the cache until the job does that itself).
+#[derive(Debug)]
 pub struct JobOutput {
     state: Mutex<OutputState>,
+    attempt: u64,
+    partial: PartialWaveformSlot,
 }
 
 #[derive(Debug, Default)]
@@ -24,9 +32,23 @@ struct OutputState {
     content_hash: String,
 }
 
+impl Default for JobOutput {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(OutputState::default()),
+            attempt: NEXT_ATTEMPT.fetch_add(1, Ordering::Relaxed),
+            partial: PartialWaveformSlot::default(),
+        }
+    }
+}
+
 impl JobOutput {
     fn lock(&self) -> MutexGuard<'_, OutputState> {
         self.state.lock_unpoisoned()
+    }
+
+    pub(crate) fn attempt(&self) -> u64 {
+        self.attempt
     }
 
     pub(crate) fn set_content_hash(&self, hash: String) {
@@ -39,6 +61,18 @@ impl JobOutput {
         if from_cache {
             state.cached_ids.push(analyzer_id.to_owned());
         }
+    }
+
+    pub(crate) fn publish_partial(&self, partial: PartialWaveform) {
+        self.partial.publish(partial);
+    }
+
+    pub(crate) fn clear_partial(&self) {
+        self.partial.clear();
+    }
+
+    pub(crate) fn partial(&self) -> Option<Arc<PartialWaveform>> {
+        self.partial.get()
     }
 }
 
@@ -104,6 +138,17 @@ impl AnalysisJob {
 
     pub fn error(&self) -> String {
         self.handle.error()
+    }
+
+    /// The attempt id shared by this job's progress snapshots; higher is newer.
+    pub fn attempt(&self) -> u64 {
+        self.output.attempt()
+    }
+
+    /// The latest in-progress waveform while the job runs; `None` before the waveform analyser
+    /// publishes one and once the job ends.
+    pub fn partial_waveform(&self) -> Option<Arc<PartialWaveform>> {
+        self.output.partial()
     }
 
     /// Blocks until the job reaches a final status or `timeout` passes. True when finished.

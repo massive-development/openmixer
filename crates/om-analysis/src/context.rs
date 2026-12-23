@@ -6,6 +6,16 @@ pub trait AnalysisContext {
     fn is_cancelled(&self) -> bool;
     /// Progress 0..1 within the current step.
     fn set_progress(&self, fraction: f32);
+
+    /// Publishes an in-progress waveform prefix for the job. Ignored by contexts that do not show
+    /// live progress; never part of the cached result.
+    fn publish_waveform(&self, _partial: crate::PartialWaveform) {}
+
+    /// Whether the context displays partial waveform snapshots; `false` lets direct builds skip
+    /// cloning prefixes no one reads.
+    fn wants_waveform(&self) -> bool {
+        true
+    }
 }
 
 /// Context for direct (non-service) calls: never cancelled, progress ignored.
@@ -18,6 +28,10 @@ impl AnalysisContext for NullAnalysisContext {
     }
 
     fn set_progress(&self, _fraction: f32) {}
+
+    fn wants_waveform(&self) -> bool {
+        false
+    }
 }
 
 /// Maps a sub-step's 0..1 progress into `[start, start + length]` of a parent context.
@@ -45,5 +59,13 @@ impl AnalysisContext for SubProgressContext<'_> {
     fn set_progress(&self, fraction: f32) {
         self.parent
             .set_progress(self.base + self.span * fraction.clamp(0.0, 1.0));
+    }
+
+    fn publish_waveform(&self, partial: crate::PartialWaveform) {
+        self.parent.publish_waveform(partial);
+    }
+
+    fn wants_waveform(&self) -> bool {
+        self.parent.wants_waveform()
     }
 }
