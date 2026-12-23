@@ -6,6 +6,8 @@
   import AutomixBar from './lib/header/AutomixBar.svelte';
   import { Header } from './lib/header/header.svelte';
   import { isRecordKey, takesTyping } from './lib/header/keys';
+  import LatencyReadout from './lib/header/LatencyReadout.svelte';
+  import LoudnessMeter from './lib/header/LoudnessMeter.svelte';
   import RecordButton from './lib/header/RecordButton.svelte';
   import { DeckData } from './lib/decks.svelte';
   import { Instruments } from './lib/instruments.svelte';
@@ -257,7 +259,11 @@
       {/if}
       <!-- A frame counter for whoever tunes the window, not part of the instrument. -->
       {#if hudShown}<span class="hud num" bind:this={hud} aria-hidden="true"></span>{/if}
-      {#if header.state}<RecordButton bar={header.state.record} {header} />{/if}
+      {#if header.state}
+        <LatencyReadout bar={header.state.audio} />
+        <LoudnessMeter meter={header.state.loudness} {header} />
+        <RecordButton bar={header.state.record} {header} />
+      {/if}
       <button type="button" class="settings-button" onclick={() => (settingsOpen = true)}>Settings</button>
     </header>
     {#snippet deckRegions(deck: number)}
@@ -462,7 +468,7 @@
   }
 
   .settings-button {
-    margin-left: auto;
+    margin-left: var(--om-gap);
     padding: var(--om-density-space-1) var(--om-inner-gap);
     border: 1px solid var(--om-border);
     border-radius: var(--om-control-radius);

@@ -41,6 +41,17 @@ pub struct AudioStats {
     pub xrun_count: u64,
 }
 
+impl AudioStats {
+    /// From the engine rendering a block to the sound leaving the device: the block itself plus
+    /// what the device adds. `output_latency_ms` alone leaves the block out and can read 0.
+    pub fn output_path_ms(&self) -> f64 {
+        if self.sample_rate <= 0.0 {
+            return 0.0;
+        }
+        1000.0 * self.buffer_size as f64 / self.sample_rate + self.output_latency_ms
+    }
+}
+
 /// The readout under the audio controls. With no device
 /// open it shows the last setup error, or "No audio device running".
 pub fn stats_text(stats: &AudioStats, setup_error: &str) -> String {
@@ -293,6 +304,18 @@ mod tests {
             budget_us: 5_333.0,
             xrun_count: 2,
         }
+    }
+
+    #[test]
+    fn the_output_path_counts_the_block_and_the_device() {
+        let stats = AudioStats {
+            sample_rate: 48_000.0,
+            buffer_size: 480,
+            output_latency_ms: 2.5,
+            ..AudioStats::default()
+        };
+        assert_eq!(stats.output_path_ms(), 12.5);
+        assert_eq!(AudioStats::default().output_path_ms(), 0.0);
     }
 
     #[test]

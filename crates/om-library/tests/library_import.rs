@@ -7,9 +7,9 @@ mod common;
 use common::{write_wav, Tags, TempDir};
 use om_analysis::MusicalKey;
 use om_library::{
-    core_migrations, import_cues, import_library_file, merge_track_record, normalise_key,
-    read_xml_file, CueKind, ImportReport, ImportedCue, ImportedLibrary, ImportedTrack,
-    IngestSummary, Ingestor, ItunesImporter, Library, LibraryImporter, LibraryImporterRegistry,
+    core_migrations, import_cues, import_library_file, merge_track_record, normalise_key, CueKind,
+    ImportReport, ImportSource, ImportedCue, ImportedLibrary, ImportedTrack, IngestSummary,
+    Ingestor, ItunesImporter, Library, LibraryImporter, LibraryImporterRegistry,
     MetadataReaderRegistry, OpenMode, Playlist, RekordboxImporter, SearchEngine, TrackRecord,
     ASSUMED_SAMPLE_RATE, FIRST_MEMORY_SLOT,
 };
@@ -33,10 +33,10 @@ fn parse_with(
     name: &str,
     report: &mut ImportReport,
 ) -> ImportedLibrary {
-    let root = read_xml_file(&fixture(name)).expect("fixture parses");
-    assert!(importer.recognises(&root));
+    let source = ImportSource::new(fixture(name));
+    assert!(importer.recognises(&source));
     let mut data = ImportedLibrary::default();
-    importer.parse(&root, &mut data, report).expect("parse");
+    importer.parse(&source, &mut data, report).expect("parse");
     data
 }
 
@@ -101,8 +101,8 @@ fn itunes_parse_playlist_tree_skips_master_and_keeps_folders() {
 
 #[test]
 fn importers_recognise_only_their_own_format() {
-    let rb = read_xml_file(&fixture("rekordbox_small.xml")).unwrap();
-    let it = read_xml_file(&fixture("itunes_small.xml")).unwrap();
+    let rb = ImportSource::new(fixture("rekordbox_small.xml"));
+    let it = ImportSource::new(fixture("itunes_small.xml"));
     assert!(!ItunesImporter.recognises(&rb));
     assert!(!RekordboxImporter.recognises(&it));
 }
@@ -365,12 +365,12 @@ fn later_registration_wins_and_names_are_listed() {
         fn name(&self) -> &str {
             "fake"
         }
-        fn recognises(&self, root: &om_library::XmlElement) -> bool {
-            root.has_tag_name("DJ_PLAYLISTS")
+        fn recognises(&self, source: &ImportSource) -> bool {
+            source.xml().is_some_and(|r| r.has_tag_name("DJ_PLAYLISTS"))
         }
         fn parse(
             &self,
-            _root: &om_library::XmlElement,
+            _source: &ImportSource,
             out: &mut ImportedLibrary,
             _report: &mut ImportReport,
         ) -> Result<(), om_library::ImportError> {
@@ -381,7 +381,7 @@ fn later_registration_wins_and_names_are_listed() {
         }
     }
     let mut registry = LibraryImporterRegistry::with_defaults();
-    assert_eq!(registry.names().len(), 4);
+    assert_eq!(registry.names().len(), 5);
     registry.add(Arc::new(Fake));
     let lib = memory_library();
     let mut report = ImportReport::default();

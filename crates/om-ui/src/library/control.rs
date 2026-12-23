@@ -65,8 +65,8 @@ impl LibraryControl for LibraryServices {
         }
     }
 
-    fn import_xml(&mut self, xml: PathBuf) -> SettingsResult<String> {
-        let report = self.import_file(&xml)?;
+    fn import_library(&mut self, path: PathBuf) -> SettingsResult<String> {
+        let report = self.import_file(&path)?;
         Ok(import_summary(&report))
     }
 }

@@ -25,7 +25,7 @@ cargo build -p openmixer --features clap
 
 ## 1. Window and look (UI rewrite: #223, #229, #222 UI, CLAP panel)
 
-The window is the Tauri window with a Svelte front end; the GPUI window these checks were written for is gone, so some items below name features it had that Tauri lacks (toasts, the loudness meter). Skip those until they are ported.
+The window is the Tauri window with a Svelte front end; the GPUI window these checks were written for is gone, so some items below name features it had that Tauri lacks (toasts). Skip those until they are ported.
 
 - [ ] The window opens at the default size (1920x1080, shrunk to fit the display) and at the minimum, 1280x720 (`OPENMIXER_WINDOW=1280x720`), without clipping.
 - [ ] Capture the window (`import -silent`, ImageMagick) and compare it with `docs/screenshots/` (captured from the retired GPUI window, so layout differs). Look for: spacing, fonts, colours, dark and daylight themes, the settings tabs, the library table, dialogs.
@@ -44,7 +44,8 @@ The window is the Tauri window with a Svelte front end; the GPUI window these ch
 - [ ] Varispeed (#241, sinc 128): play a tonal track at rates 0.9, 1.0 and 1.08 and compare by ear with the old build (`git checkout` the commit before #246). Listen for pre-ringing at the start and end of a track, aliasing above rate 1 on bright material, and clicks when changing rate, seeking, looping or loading. The last ~130 source frames of a track are known not to play.
 - [ ] Loop wrap at several rates is seamless; two decks at different rates stay in sync with sync on.
 - [ ] Sampler pads and stems: samples play at the right pitch and length (the resamplers were replaced with rubato). Check a 48 kHz sample on a 44.1 kHz device and the other way round.
-- [ ] Loudness meter (#222): enable the LUFS panel on the mixer card. Play a track and check momentary, short-term and integrated LUFS, LRA and true peak look plausible against another meter. Play a hot signal and confirm the true-peak clip lamp. Reset clears the values. The dropped-frames warning must stay off in normal use.
+- [ ] Loudness meter (#222): open the LUFS panel in the top bar. Play a track and check momentary, short-term and integrated LUFS, LRA and true peak look plausible against another meter. Play a hot signal and confirm the true-peak clip lamp. Reset clears the values. The dropped-frames warning must stay off in normal use.
+- [ ] Latency readout in the top bar (#149): compare the milliseconds with a loopback measurement, and check that dropouts stay at 0 in a normal set and count up when the machine is overloaded.
 - [ ] Optional: run EBU Tech 3341 and 3342 reference files through the meter (obtain them from the EBU). Cases 6 to 8 of 3341 and 5 to 6 of 3342 are the ones not covered by the synthetic tests.
 
 ## 3. MIDI (#220, midir backend)

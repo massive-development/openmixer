@@ -45,8 +45,9 @@ pub use drive::{
 };
 pub use fx::{FxKnobDto, FxRackDto, FxUnitDto, FX_EVENT};
 pub use header::{
-    automix_dto, install_header, next_length, record_dto, AutomixAction, AutomixBarDto, HeaderHost,
-    HeaderParts, HeaderState, RecordBarDto, TickSetup, Ticker,
+    audio_dto, automix_dto, install_header, loudness_dto, next_length, record_dto, AudioBarDto,
+    AutomixAction, AutomixBarDto, HeaderHost, HeaderParts, HeaderState, LoudnessDto, RecordBarDto,
+    TickSetup, Ticker,
 };
 pub use instruments::{
     PadDto, QueuedDto, SamplerDto, StemDto, StemsDto, SAMPLER_EVENT, STEMS_EVENT,
@@ -449,6 +450,7 @@ fn build_app(
             header::automix_length,
             header::automix_press,
             header::record_toggle,
+            header::loudness_reset,
             commands::automix_settings,
             commands::automix_change,
             commands::record_settings,

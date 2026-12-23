@@ -1,27 +1,28 @@
-//! Import extension point: an importer recognises one foreign library format (by its XML root)
-//! and parses it into the neutral [`ImportedLibrary`] model. Later registrations win, so a better
+//! Import extension point: an importer recognises one foreign library format (by its XML root,
+//! or by the chosen file or folder) and parses it into the neutral [`ImportedLibrary`] model. Later registrations win, so a better
 //! importer can override a default.
 
 use crate::error::ImportError;
 use crate::import_model::{ImportReport, ImportedLibrary};
+use crate::import_source::ImportSource;
 use crate::itunes_importer::ItunesImporter;
 use crate::rekordbox_importer::RekordboxImporter;
+use crate::serato_importer::SeratoImporter;
 use crate::traktor_importer::TraktorImporter;
 use crate::virtualdj_importer::VirtualDjImporter;
-use crate::xml::XmlElement;
 use std::sync::Arc;
 
 pub trait LibraryImporter: Send + Sync {
     fn name(&self) -> &str;
 
-    /// Cheap check of the document root; several formats share the `.xml` extension.
-    fn recognises(&self, root: &XmlElement) -> bool;
+    /// Cheap check of the document root or the path; several formats share the `.xml` extension.
+    fn recognises(&self, source: &ImportSource) -> bool;
 
-    /// Pure parsing, no database access. Unusable entries are counted in `report`, not thrown.
-    /// An `Err` means the document cannot be parsed at all.
+    /// No database access and no writes; files the source refers to may be read. Unusable entries are counted in `report`, not thrown.
+    /// An `Err` means the source cannot be parsed at all.
     fn parse(
         &self,
-        root: &XmlElement,
+        source: &ImportSource,
         out: &mut ImportedLibrary,
         report: &mut ImportReport,
     ) -> Result<(), ImportError>;
@@ -37,13 +38,14 @@ impl LibraryImporterRegistry {
         Self::default()
     }
 
-    /// Registry preloaded with the iTunes/Music, Rekordbox, Traktor and VirtualDJ importers.
+    /// Registry preloaded with the iTunes/Music, Rekordbox, Traktor, VirtualDJ and Serato importers.
     pub fn with_defaults() -> Self {
         let mut registry = Self::new();
         registry.add(Arc::new(ItunesImporter));
         registry.add(Arc::new(RekordboxImporter));
         registry.add(Arc::new(TraktorImporter));
         registry.add(Arc::new(VirtualDjImporter));
+        registry.add(Arc::new(SeratoImporter));
         registry
     }
 
@@ -51,12 +53,12 @@ impl LibraryImporterRegistry {
         self.importers.push(importer);
     }
 
-    /// The newest importer that recognises `root`.
-    pub fn find(&self, root: &XmlElement) -> Option<&dyn LibraryImporter> {
+    /// The newest importer that recognises `source`.
+    pub fn find(&self, source: &ImportSource) -> Option<&dyn LibraryImporter> {
         self.importers
             .iter()
             .rev()
-            .find(|i| i.recognises(root))
+            .find(|i| i.recognises(source))
             .map(|i| i.as_ref())
     }
 

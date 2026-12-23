@@ -5,8 +5,8 @@ mod common;
 
 use common::{write_wav, Tags, TempDir, RATE};
 use om_library::{
-    core_migrations, import_library_file, parse_xml, read_xml_file, CueKind, ImportReport,
-    ImportWriter, ImportedCue, ImportedLibrary, ItunesImporter, Library, LibraryImporter,
+    core_migrations, import_library_file, CueKind, ImportReport, ImportSource, ImportWriter,
+    ImportedCue, ImportedLibrary, ItunesImporter, Library, LibraryImporter,
     LibraryImporterRegistry, OpenMode, RekordboxImporter, TrackRecord, TraktorImporter,
     VirtualDjImporter, FIRST_MEMORY_SLOT,
 };
@@ -37,9 +37,12 @@ fn memory_library() -> Library {
 }
 
 fn parse_text(importer: &dyn LibraryImporter, xml: &str) -> (ImportedLibrary, ImportReport) {
-    let root = parse_xml(xml).unwrap();
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("library.xml");
+    std::fs::write(&file, xml).unwrap();
+    let source = ImportSource::new(file);
     let (mut data, mut report) = Default::default();
-    importer.parse(&root, &mut data, &mut report).unwrap();
+    importer.parse(&source, &mut data, &mut report).unwrap();
     (data, report)
 }
 
@@ -141,12 +144,15 @@ fn each_document_is_claimed_by_exactly_one_importer() {
         VIRTUALDJ,
     ];
     for (d, document) in documents.iter().enumerate() {
-        let root = read_xml_file(&fixture(document)).unwrap();
+        let source = ImportSource::new(fixture(document));
         for (i, importer) in importers.iter().enumerate() {
-            assert_eq!(importer.recognises(&root), i == d, "{document}, {i}");
+            assert_eq!(importer.recognises(&source), i == d, "{document}, {i}");
         }
     }
-    let other = parse_xml("<nml/>").unwrap();
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("other.xml");
+    std::fs::write(&file, "<nml/>").unwrap();
+    let other = ImportSource::new(file);
     assert!(importers.iter().all(|i| !i.recognises(&other)));
 }
 
