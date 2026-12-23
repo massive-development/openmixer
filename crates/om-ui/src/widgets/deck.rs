@@ -265,22 +265,35 @@ impl ZoomWaveform {
         self.zoom_step
     }
 
+    /// The zoom levels for this deck: the track's phrase or bars, or fixed seconds without a grid.
+    pub fn zoom_plan(&self) -> waveform::ZoomPlan {
+        let deck = self.binding.state();
+        let rate = if deck.file_sample_rate > 0.0 {
+            deck.file_sample_rate
+        } else {
+            self.waveform.map_or(0.0, |w| w.sample_rate)
+        };
+        let phrase = self.binding.sync().phrase(self.binding.index);
+        waveform::ZoomPlan::for_track(self.binding.control().grid().as_deref(), phrase, rate)
+    }
+
     /// Seconds of track across the strip at the current step.
     pub fn zoom_seconds(&self) -> f64 {
-        waveform::seconds_at(self.zoom_step)
+        self.zoom_plan().seconds_at(self.zoom_step)
     }
 
     /// Sets the zoom step (clamped). The caller applies the same step to every deck so they share
     /// one time scale.
     pub fn set_zoom_step(&mut self, step: usize) {
-        self.zoom_step = waveform::clamp_step(step);
+        self.zoom_step = self.zoom_plan().clamp_step(step);
         self.cache = None;
     }
 
     /// Mouse wheel: scrolling down zooms in, up zooms out, one step per notch. Returns the new
     /// step.
     pub fn wheel(&mut self, delta_y: f32) -> usize {
-        self.set_zoom_step(waveform::step_after_wheel(self.zoom_step, delta_y));
+        let plan = self.zoom_plan();
+        self.set_zoom_step(plan.step_after_wheel(self.zoom_step, delta_y));
         self.zoom_step
     }
 
