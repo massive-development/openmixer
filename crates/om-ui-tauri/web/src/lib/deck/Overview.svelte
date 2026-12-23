@@ -5,12 +5,20 @@
   import { PeakSync } from '../peaks';
   import { Held } from '../controls/drag';
   import { sliderKey } from '../controls/keys';
+  import { placeholderGeometry, placeholderSegments } from '../waveform/placeholder';
+  import {
+    coveredFraction,
+    effectiveProgress,
+    keepsPeaksWhileFetching,
+    showsPendingRemainder,
+  } from '../waveform/progress';
   import { setStyle } from '../dom';
-  import { control, deckPeaks, waveformStyle, type DeckInfo, type StripInk } from '../ipc';
+  import { control, deckPeaks, waveformStyle, type DeckInfo, type PeakLevel, type StripInk } from '../ipc';
   import type { Snapshot } from '../packet';
   import { ticker } from '../ticker';
   import { seekValue } from '../waveform/view';
-  import { levelOffset, overviewColumns, overviewLevel } from './overview';
+  import { hotcueTint } from './pads';
+  import { levelOffset, overviewColumns, overviewLevel, packedCoverage } from './overview';
 
   interface Props {
     deck: number;
@@ -28,10 +36,17 @@
   let width = $state(0);
   let height = $state(0);
   let peaks: Uint8Array | null = $state.raw(null);
+  let peaksLayout: PeakLevel[] = $state.raw([]);
+  let peaksNumSamples = $state(0);
+  let peaksCoverage = $state(0);
   let fill = 1;
   let minHalfPx = 0;
   // Without a played shade the style dims the played part to this brightness instead.
   let playedBrightness = $state(1);
+  let sourceKey = '';
+  let sourceAttempt = -1;
+  let lastState = 'none';
+  const peakMeta = new Map<number, { levels: PeakLevel[]; numSamples: number }>();
   const held = new Held();
   let shownFrac = -1;
   // The position reaches assistive technology once a second, never per frame.
@@ -49,9 +64,11 @@
 
   function cueTicks(i: DeckInfo | null, k: StripInk | null): { left: string; colour: string }[] {
     if (!i || !k || !(i.numSamples > 0)) return [];
-    return i.hotcues.flatMap((frame, n) =>
-      frame === null ? [] : [{ left: `${(frame / i.numSamples) * 100}%`, colour: k.cues[n] ?? k.mainCue }],
-    );
+    return i.hotcues.flatMap((frame, n) => {
+      if (frame === null) return [];
+      const colour = hotcueTint(i.hotcueMeta?.[n]?.colour, k.cues[n] ?? k.mainCue) ?? k.mainCue;
+      return [{ left: `${(frame / i.numSamples) * 100}%`, colour }];
+    });
   }
 
   function mainCueTick(i: DeckInfo | null, k: StripInk | null): { left: string; colour: string } | null {
@@ -59,36 +76,81 @@
     return { left: `${(i.mainCue / i.numSamples) * 100}%`, colour: k.mainCue };
   }
 
-  // Cue and title changes reload the info but keep its peaks generation, so only a new
-  // waveform refetches and redraws; the cue ticks follow the info on their own.
+  // Any DeckInfo reload re-checks the peaks, so a failed fetch retries on recovery as well as a
+  // new waveform; PeakSync only asks when the generation actually needs fetching.
   const peaksGeneration = $derived(info ? info.peaksGeneration : null);
   const sync = new PeakSync();
 
   $effect(() => {
+    const current = info;
     const generation = peaksGeneration;
-    if (generation === null) return;
-    untrack(() => follow(generation, (info?.levels.length ?? 0) > 0));
+    if (generation === null || current === null) return;
+    untrack(() => follow(generation, current.levels.length > 0));
   });
 
   function follow(generation: number, hasPeaks: boolean): void {
+    const progress = effectiveProgress(info?.waveformProgress);
+    const key = info ? (info.trackId !== null ? `id:${info.trackId}` : `title:${info.title}`) : '';
+    const attempt = progress?.attempt ?? 0;
+    const sameTrack = sourceKey === key;
+    const sameSource = sameTrack && sourceAttempt === attempt;
+    const state = progress?.state ?? 'none';
+    const growing = keepsPeaksWhileFetching(sameTrack, sameSource, lastState, state, hasPeaks);
+    sourceKey = key;
+    sourceAttempt = attempt;
+    lastState = state;
+    if (info) {
+      peakMeta.set(generation, { levels: info.levels, numSamples: info.numSamples });
+      if (peakMeta.size > 32) {
+        const oldest = peakMeta.keys().next().value;
+        if (oldest !== undefined) peakMeta.delete(oldest);
+      }
+    }
     const fetch = sync.onInfo(generation, hasPeaks);
-    // The old track's peaks are not drawn under a new waveform, nor for a deck without one.
-    if (sync.showsOlder() || !hasPeaks) peaks = null;
-    if (!fetch) return;
-    deckPeaks(deck)
-      .then((answer) => {
-        if (sync.onPeaks(generation, answer.generation)) peaks = answer.bytes;
-      })
-      .catch((error: unknown) => {
-        sync.onFailed(generation);
-        console.error(`openmixer: deck ${deck} overview`, error);
-      });
+    // The old track's peaks are not drawn under a new waveform, nor for a deck without one; a
+    // filling prefix (including one kept while its full completion fetches, or a legacy silhouette
+    // filling in) stays until replaced.
+    if ((sync.showsOlder() && !growing) || !hasPeaks) {
+      peaks = null;
+      peaksLayout = [];
+      peaksNumSamples = 0;
+      peaksCoverage = 0;
+    }
+    if (fetch) void loadPeaks(generation);
   }
 
-  // Drawn once per track and size; the info is read as it is when the peaks arrive.
+  async function loadPeaks(generation: number): Promise<void> {
+    let next: number | null = null;
+    try {
+      const answer = await deckPeaks(deck);
+      if (sync.onPeaks(generation, answer.generation)) {
+        const meta = peakMeta.get(answer.generation) ?? {
+          levels: info?.levels ?? [],
+          numSamples: info?.numSamples ?? 0,
+        };
+        peaks = answer.bytes;
+        peaksLayout = meta.levels;
+        peaksNumSamples = meta.numSamples;
+        peaksCoverage = packedCoverage(meta.levels, answer.bytes.byteLength, meta.numSamples);
+      }
+    } catch (error) {
+      sync.onFailed(generation);
+      console.error(`openmixer: deck ${deck} overview`, error);
+    } finally {
+      next = sync.takeNext();
+    }
+    if (next !== null) void loadPeaks(next);
+  }
+
+  // Drawn once per track, progress update and size; the info is read as it is when the peaks arrive.
+  const progressKey = $derived.by(() => {
+    const p = effectiveProgress(info?.waveformProgress);
+    return p ? `${p.state}:${p.coverage}` : 'none:0';
+  });
   $effect(() => {
-    const [bytes, k, w, h] = [peaks, ink, width, height];
-    untrack(() => draw(info, k, bytes, w, h));
+    const [bytes, layout, k, w, h, key] = [peaks, peaksLayout, ink, width, height, progressKey];
+    void key;
+    untrack(() => draw(info, layout, k, bytes, w, h));
   });
 
   $effect(() => {
@@ -97,19 +159,53 @@
     ticker.wake(step);
   });
 
-  // Drawn once per track and size: the Low-Band look, body then highs over it.
-  function draw(i: DeckInfo | null, k: StripInk | null, bytes: Uint8Array | null, w: number, h: number): void {
+  // Drawn once per track and size: the Low-Band look, body then highs over it. A waveform still
+  // being analysed keeps available peaks on the left and a dim striped placeholder on the right.
+  // Kept older peaks keep their own layout/numSamples so slices stay aligned while completion loads.
+  function draw(
+    i: DeckInfo | null,
+    layout: PeakLevel[],
+    k: StripInk | null,
+    bytes: Uint8Array | null,
+    w: number,
+    h: number,
+  ): void {
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
     const g = canvas.getContext('2d');
-    if (!g || !i || !k || !bytes) return;
-    const level = overviewLevel(i.levels, i.numSamples, canvas.width);
-    if (level < 0) return;
-    const l = i.levels[level];
-    const cols = overviewColumns(bytes, levelOffset(i.levels, level), l.len, l.samplesPerPoint, i.numSamples, canvas.width);
-    band(g, cols.body, k.body, 1);
-    band(g, cols.high, k.highs, k.highsAlpha);
+    if (!g || !i || !k) return;
+    if (bytes && layout.length > 0 && peaksNumSamples > 0) {
+      const level = overviewLevel(layout, peaksNumSamples, canvas.width);
+      if (level >= 0) {
+        const l = layout[level];
+        const cols = overviewColumns(bytes, levelOffset(layout, level), l.len, l.samplesPerPoint, peaksNumSamples, canvas.width);
+        band(g, cols.body, k.body, 1);
+        band(g, cols.high, k.highs, k.highsAlpha);
+      }
+    }
+    const progress = effectiveProgress(i.waveformProgress);
+    const hasPeaks = bytes !== null && bytes.byteLength > 0 && layout.length > 0;
+    const coverage = hasPeaks
+      ? Math.min(coveredFraction(progress), peaksCoverage)
+      : 0;
+    if (coverage < 1 && showsPendingRemainder(progress, coverage, hasPeaks)) {
+      placeholder(g, k, coverage);
+    }
+  }
+
+  function placeholder(g: CanvasRenderingContext2D, k: StripInk, fromFrac: number): void {
+    const w = canvas.width;
+    const h = canvas.height;
+    const dpr = window.devicePixelRatio || 1;
+    const geo = placeholderGeometry(h, dpr, fill, minHalfPx);
+    const start = Math.min(Math.max(fromFrac * w, 0), w);
+    g.fillStyle = k.pending;
+    for (const seg of placeholderSegments(start, w, geo.period, geo.stripe)) {
+      g.globalAlpha = k.pendingAlpha * seg.factor;
+      g.fillRect(seg.x, h / 2 - geo.half, seg.width, 2 * geo.half);
+    }
+    g.globalAlpha = 1;
   }
 
   function band(g: CanvasRenderingContext2D, heights: Float32Array, colour: string, alpha: number): void {
@@ -205,7 +301,7 @@
         fill = style.fill;
         minHalfPx = style.minHalfPx;
         playedBrightness = style.playedBrightness;
-        draw(info, ink, peaks, width, height);
+        draw(info, peaksLayout, ink, peaks, width, height);
       })
       .catch((error: unknown) => console.error('openmixer: waveform style', error));
     return () => observer.disconnect();

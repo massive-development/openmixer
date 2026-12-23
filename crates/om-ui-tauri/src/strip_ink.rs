@@ -6,8 +6,8 @@
 use om_ui::theme::{Colour, Density, ThemeTokens};
 use om_ui::waveform::{
     cue_colour, StripInk, WaveStyle, BAR_NUMBER_MIN_SPACING_PX, BAR_NUMBER_SIZE, CUE_FLAG_HEIGHT,
-    CUE_FLAG_WIDTH, CUE_PALETTE, LOW_BAND_HIGH_ALPHA, OVERVIEW_PLAYED_SHADE_ALPHA, PLAYHEAD_HALO,
-    SECTION_LABEL_MIN_WIDTH_PX,
+    CUE_FLAG_WIDTH, CUE_PALETTE, LOW_BAND_HIGH_ALPHA, OVERVIEW_PLAYED_SHADE_ALPHA, PENDING_ALPHA,
+    PLAYHEAD_HALO, SECTION_LABEL_MIN_WIDTH_PX,
 };
 use serde::Serialize;
 
@@ -18,6 +18,9 @@ pub struct StripInkDto {
     pub well: String,
     pub body: String,
     pub highs: String,
+    /// Dim placeholder colour and opacity for missing waveform audio.
+    pub pending: String,
+    pub pending_alpha: f32,
     /// Opacity of the high band over the body, as GPUI's `low_band_layers` draws it.
     pub highs_alpha: f32,
     /// Covers the overview's played part (the zoomed lanes are not shaded); `None` when the style
@@ -37,6 +40,9 @@ pub struct StripInkDto {
     pub cue_guide_alpha: f32,
     pub main_cue: String,
     pub cues: Vec<String>,
+    /// Theme tokens a cue flag can pick its text from, for contrast against a stored colour.
+    pub text_primary: String,
+    pub on_accent: String,
     /// Structure section wash and edge, from the strip ink.
     pub section_fill: String,
     pub section_fill_alpha: f32,
@@ -82,6 +88,8 @@ fn strip_ink_dto_style(
         well: hex(ink.well),
         body: hex(palette.low),
         highs: hex(palette.high),
+        pending: hex(ink.pending),
+        pending_alpha: PENDING_ALPHA,
         highs_alpha: LOW_BAND_HIGH_ALPHA,
         played_shade: ink.played_shade.map(hex),
         played_shade_alpha: ink.played_shade.map(|_| OVERVIEW_PLAYED_SHADE_ALPHA),
@@ -97,6 +105,8 @@ fn strip_ink_dto_style(
         cue_guide_alpha: ink.cue_guide().alpha(),
         main_cue: hex(ink.main_cue),
         cues: (0..CUE_PALETTE.len()).map(|i| hex(cue_colour(i))).collect(),
+        text_primary: hex(tokens.text_primary),
+        on_accent: hex(tokens.on_accent),
         section_fill: hex(ink.section_fill()),
         section_fill_alpha: ink.section_fill().alpha(),
         section_edge: hex(ink.section_edge()),
@@ -148,6 +158,13 @@ mod tests {
         assert_eq!(dto.highs, hex(ink.palette().high));
         assert_eq!(dto.highs_alpha, LOW_BAND_HIGH_ALPHA);
         assert_eq!(dto.well, hex(ink.well));
+        assert_eq!(dto.pending, hex(ink.pending));
+        assert_eq!(dto.pending_alpha, PENDING_ALPHA);
+        assert_eq!(
+            dto.pending,
+            hex(ThemeTokens::builtin_dark().text_muted),
+            "dim placeholder uses the theme token"
+        );
     }
 
     #[test]
@@ -201,6 +218,8 @@ mod tests {
         assert_eq!(dto.cues, expected);
         assert_eq!(dto.main_cue, hex(ink.main_cue));
         assert_eq!(dto.main_cue, hex(ThemeTokens::builtin_dark().main_cue));
+        assert_eq!(dto.text_primary, "#ece8df");
+        assert_eq!(dto.on_accent, "#121211");
         assert_eq!(dto.bar_number_size, BAR_NUMBER_SIZE);
         assert_eq!(dto.bar_number_min_spacing_px, BAR_NUMBER_MIN_SPACING_PX);
         assert_eq!(

@@ -58,6 +58,8 @@ pub enum LibraryEvent {
 #[derive(Clone, Default)]
 pub struct TrackAnalysis {
     pub waveform: Option<Arc<WaveformData>>,
+    /// The cache holds a current-version waveform entry (even an empty one).
+    pub waveform_cached: bool,
     /// `None` when no pulse was found.
     pub grid: Option<Arc<dyn BeatGrid>>,
     pub analysed: bool,
@@ -153,6 +155,9 @@ pub struct LibraryServices {
     watch_paused_for_import: bool,
     /// Tracks to analyse (and whether first) once an import stops writing.
     held_analysis: Vec<(i64, bool)>,
+    /// Counts library-change notifications, so cached cue presentation also refreshes after a
+    /// worker connection (import, scan) wrote the database.
+    revision: u64,
     analyzers: Arc<AnalyzerRegistry>,
     cache: Option<Arc<dyn ResultCache>>,
     library: Arc<Library>,
@@ -274,6 +279,7 @@ impl LibraryServices {
             import_status: ImportStatus::Idle,
             watch_paused_for_import: false,
             held_analysis: Vec::new(),
+            revision: 0,
             analyzers,
             cache,
             library,
@@ -296,7 +302,13 @@ impl LibraryServices {
 
     /// Tells subscribers that tracks or playlists changed.
     pub fn notify_library_changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
         self.broadcast(&LibraryEvent::LibraryChanged);
+    }
+
+    /// Counts library-change notifications; caches of library presentation refresh when it moves.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn library(&self) -> &Library {
@@ -370,14 +382,16 @@ impl LibraryServices {
         let stored = stored_grid(track);
         let cached_bpm = bpm.as_deref().and_then(BpmResult::from_json);
         let current = wave.and_then(|json| WaveformData::from_json(&json));
-        let shown = current.or_else(|| self.legacy_silhouette(&hash));
-        let wave_present = shown.as_ref().is_some_and(WaveformData::is_valid);
+        // Only a current-format waveform counts: a legacy silhouette is shown while it rebuilds.
+        let wave_present = current.as_ref().is_some_and(WaveformData::is_valid);
         let mut out = TrackAnalysis {
             // A stored grid already answers the tempo question; waveform still has to exist,
             // so a missing waveform still queues analysis.
             analysed: wave_present && (stored.is_some() || cached_bpm.is_some()),
+            waveform_cached: current.is_some(),
             ..TrackAnalysis::default()
         };
+        let shown = current.or_else(|| self.legacy_silhouette(&hash));
         out.waveform = shown.filter(WaveformData::is_valid).map(Arc::new);
         if let Some(grid) = stored {
             out.grid = make_engine_grid(&grid);
@@ -689,6 +703,18 @@ mod tests {
         assert!(
             empty.ends_with("OpenMixer/library.db") || empty.ends_with("OpenMixer\\library.db")
         );
+    }
+
+    #[test]
+    fn library_change_notifications_move_the_revision() {
+        let mut options = Options::for_path(MEMORY_PATH);
+        options.analysis_workers = 1;
+        let mut services = LibraryServices::create(options).expect("services");
+        let before = services.revision();
+        services.notify_library_changed();
+        assert_eq!(services.revision(), before + 1);
+        services.notify_library_changed();
+        assert_eq!(services.revision(), before + 2);
     }
 
     #[test]

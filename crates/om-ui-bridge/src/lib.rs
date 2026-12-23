@@ -20,8 +20,8 @@ pub use control_spec::{slice_controls, ControlKind, ControlSpec};
 pub use fx::{fx_controls, fx_racks, FxKnobView, FxRackView, FxUnitView};
 pub use knob_text::{caption_text, readout_name};
 pub use peaks::{
-    pack_peaks, peak_levels, PeakBlob, PeakLevel, BYTES_PER_POINT, FILL, MIN_HALF_PX,
-    PLAYED_BRIGHTNESS,
+    pack_partial_peaks, pack_peaks, peak_levels, PeakBlob, PeakLevel, BYTES_PER_POINT, FILL,
+    MIN_HALF_PX, PLAYED_BRIGHTNESS,
 };
 pub use snapshot_packet::{pack_snapshot, packet_len, PACKET_MAGIC, PACKET_VERSION};
 pub use theme_css::theme_css;

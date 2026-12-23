@@ -63,6 +63,12 @@ export interface PeakLevel {
   len: number;
 }
 
+/** One hot cue's stored colour and label; `colour` is `#rrggbb`, or null when it has none. */
+export interface HotcueMeta {
+  colour: string | null;
+  label: string;
+}
+
 /** One analysed structure section on the track, in source frames. */
 export interface SectionHint {
   /** "intro", "build", "drop", "main", "breakdown" or "outro". */
@@ -84,6 +90,22 @@ export interface ZoomPlan {
   source: 'phrase' | 'bar' | 'seconds';
 }
 
+/** Where a deck's waveform display stands while analysis runs. */
+export type WaveformState = 'none' | 'pending' | 'partial' | 'complete' | 'failed';
+
+/** Live waveform progress from the shell: covered share and snapshot order. */
+export interface WaveformProgress {
+  state: WaveformState;
+  /** Share of the track shown by the waveform, 0..1. */
+  coverage: number;
+  /** Snapshot contract version; 0 when no progress is known. */
+  version: number;
+  /** Analysis attempt that produced the shown waveform; higher is newer. */
+  attempt: number;
+  /** Snapshot revision within the attempt; higher is newer. */
+  revision: number;
+}
+
 /** A deck's track as the shell reports it; `null` where the track has no value. */
 export interface DeckInfo {
   title: string;
@@ -102,14 +124,18 @@ export interface DeckInfo {
   hotcues: (number | null)[];
   /** The deck's main cue point in source frames, or null when unset. */
   mainCue: number | null;
+  /** Stored colour and label per hot cue slot, aligned with `hotcues`. */
+  hotcueMeta: HotcueMeta[];
   /** Structure sections on the track; empty until its structure is known. */
   sections: SectionHint[];
   /** The zoom levels for the track, from the shell. */
   zoom: ZoomPlan;
-  /** Counts every change to the deck: track, waveform, hot and main cues, structure. */
+  /** Counts every change to the deck: track, waveform, hot and main cues, stored cue label/colour, structure. */
   generation: number;
   /** Counts waveform changes only; the peaks are fetched again only when it moves. */
   peaksGeneration: number;
+  /** Whether the waveform is complete, filling in, pending, failed or absent. */
+  waveformProgress: WaveformProgress;
   /** The title as GPUI's deck header prints it: the track's, or its words for an empty deck. */
   titleText: string;
   /** The key as GPUI's deck header prints it, or `--`. */
@@ -140,6 +166,9 @@ export interface StripInk {
   well: string;
   body: string;
   highs: string;
+  /** Dim placeholder colour and opacity for missing waveform audio. */
+  pending: string;
+  pendingAlpha: number;
   /** Opacity of the high band over the body (`LOW_BAND_HIGH_ALPHA`). */
   highsAlpha: number;
   /**
@@ -161,6 +190,9 @@ export interface StripInk {
   mainCue: string;
   /** Hot cue 1..8 colours. */
   cues: string[];
+  /** Theme tokens a cue flag picks readable text from against a stored cue colour. */
+  textPrimary: string;
+  onAccent: string;
   /** Structure section wash and edge. */
   sectionFill: string;
   sectionFillAlpha: number;

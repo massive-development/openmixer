@@ -1,4 +1,5 @@
 import { deckInfo, onDeckChanged, stripInk, type DeckInfo, type StripInk } from './ipc';
+import { acceptedProgress } from './waveform/progress';
 
 /**
  * What the deck headers and panels show of each deck's track, and each deck's lane ink. Track info
@@ -33,7 +34,12 @@ export class DeckData {
     const request = ++this.requests[deck];
     try {
       const info = await deckInfo(deck);
-      if (request === this.requests[deck]) this.infos = replaced(this.infos, deck, info);
+      // Another snapshot contract is treated as neutral until this build understands it.
+      const accepted: DeckInfo = {
+        ...info,
+        waveformProgress: acceptedProgress(info.waveformProgress),
+      };
+      if (request === this.requests[deck]) this.infos = replaced(this.infos, deck, accepted);
     } catch (error) {
       console.error(`openmixer: deck ${deck} info`, error);
     }

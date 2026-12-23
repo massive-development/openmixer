@@ -70,6 +70,11 @@ impl Library {
         CueDao::new(&self.db)
     }
 
+    /// Counts cue writes on this library's connection; cached cue presentation refreshes when it moves.
+    pub fn cue_revision(&self) -> u64 {
+        self.db.cue_revision()
+    }
+
     pub fn artwork(&self) -> ArtworkDao<'_> {
         ArtworkDao::new(&self.db)
     }

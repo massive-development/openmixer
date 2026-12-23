@@ -1,15 +1,16 @@
 //! The deck data the front end asks for: a deck's track info and its packed waveform peaks. Built
 //! on Tauri's IPC threads from the shared deck state and the engine's control side.
 
-use crate::decks::{DeckView, Decks};
+use crate::decks::{DeckView, Decks, HotcueMeta};
 use om_analysis::{arrange, StructureResult};
 use om_core::ParameterTarget;
 use om_engine::grid::{BeatGrid, PhraseGrid};
 use om_engine::DjEngine;
 use om_ui::binding::DeckBinding;
+use om_ui::library::{WaveformProgress, WaveformState};
 use om_ui::waveform::{ZoomPlan, ZoomSource};
 use om_ui::widgets::deck::TrackHeader;
-use om_ui_bridge::{pack_peaks, peak_levels, PeakLevel};
+use om_ui_bridge::{pack_partial_peaks, pack_peaks, peak_levels, PeakLevel};
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -68,6 +69,52 @@ pub fn fallback_zoom_plan() -> ZoomPlanDto {
     ZoomPlanDto::from(&ZoomPlan::fallback())
 }
 
+/// Where a deck's waveform display stands on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum WaveformStateDto {
+    #[default]
+    None,
+    Pending,
+    Partial,
+    Complete,
+    Failed,
+}
+
+/// The waveform progress the deck reports: state, covered share and snapshot order.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WaveformProgressDto {
+    pub state: WaveformStateDto,
+    /// Share of the track shown by the waveform, 0..1.
+    pub coverage: f64,
+    /// Snapshot contract version; 0 when no progress is known.
+    pub version: u32,
+    /// Analysis attempt that produced the shown waveform; higher is newer.
+    pub attempt: u64,
+    /// Snapshot revision within the attempt; higher is newer.
+    pub revision: u64,
+}
+
+impl From<WaveformProgress> for WaveformProgressDto {
+    fn from(progress: WaveformProgress) -> Self {
+        let state = match progress.state {
+            WaveformState::None => WaveformStateDto::None,
+            WaveformState::Pending => WaveformStateDto::Pending,
+            WaveformState::Partial => WaveformStateDto::Partial,
+            WaveformState::Complete => WaveformStateDto::Complete,
+            WaveformState::Failed => WaveformStateDto::Failed,
+        };
+        Self {
+            state,
+            coverage: progress.coverage,
+            version: progress.version,
+            attempt: progress.attempt,
+            revision: progress.revision,
+        }
+    }
+}
+
 /// A deck's track as the front end shows it; camelCase on the wire.
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -92,15 +139,44 @@ pub struct DeckInfo {
     pub hotcues: Vec<Option<i64>>,
     /// The deck's main cue point in source frames, or null when unset.
     pub main_cue: Option<i64>,
+    /// Stored colour and label per hot cue slot, aligned with `hotcues`.
+    pub hotcue_meta: Vec<HotcueMetaDto>,
     /// Structure sections on the track, aligned to the deck's grid when it has one; empty when the
     /// track has no structure or no known sample rate.
     pub sections: Vec<SectionHintDto>,
     /// The zoom steps for the track: phrases, bars, else fixed seconds.
     pub zoom: ZoomPlanDto,
-    /// Counts every change to the deck: track, waveform, hot and main cues, structure, grid, phrase.
+    /// Counts every change to the deck: track, waveform, hot and main cues, stored cue
+    /// label/colour, structure, grid, phrase.
     pub generation: u64,
     /// Counts waveform changes only; the peaks need fetching again only when it moves.
     pub peaks_generation: u64,
+    /// Whether the waveform is complete, filling in, pending, failed or absent.
+    pub waveform_progress: WaveformProgressDto,
+}
+
+/// A hot cue's stored presentation; camelCase on the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotcueMetaDto {
+    /// The stored colour as `#rrggbb`; `None` keeps the pad on its palette slot.
+    pub colour: Option<String>,
+    /// The stored label; empty when the cue has none.
+    pub label: String,
+}
+
+impl From<&HotcueMeta> for HotcueMetaDto {
+    fn from(meta: &HotcueMeta) -> Self {
+        Self {
+            colour: stored_colour(meta.colour_argb),
+            label: meta.label.clone(),
+        }
+    }
+}
+
+/// `#rrggbb` for an ARGB colour; `None` when the cue has no visible stored colour (no alpha).
+fn stored_colour(argb: u32) -> Option<String> {
+    (argb & 0xFF00_0000 != 0).then(|| format!("#{:06x}", argb & 0x00FF_FFFF))
 }
 
 /// Bytes before the peaks in a `deck_peaks` answer: the peaks generation, u64 little-endian.
@@ -178,7 +254,14 @@ impl ParameterTarget for NoWrites {
 /// recognised); no peak bytes while it has no waveform.
 pub(crate) fn deck_peaks(decks: &Decks, engine: &DjEngine, deck: usize) -> Result<Vec<u8>, String> {
     let view = read(decks, engine, deck)?;
-    let bytes = view.waveform.map(|w| pack_peaks(&w).bytes);
+    let partial = view.waveform_progress.state == WaveformState::Partial;
+    let bytes = view.waveform.map(|w| {
+        if partial {
+            pack_partial_peaks(&w).bytes
+        } else {
+            pack_peaks(&w).bytes
+        }
+    });
     Ok(tagged(view.peaks_generation, &bytes.unwrap_or_default()))
 }
 
@@ -210,6 +293,14 @@ fn info_of(
     let zoom = ZoomPlanDto::from(&ZoomPlan::for_track(grid, phrase, source_rate));
     let track = view.track;
     let waveform = view.waveform.as_deref();
+    let hotcue_meta = (0..hotcues.len())
+        .map(|slot| {
+            view.hotcue_meta
+                .get(slot)
+                .map(HotcueMetaDto::from)
+                .unwrap_or_default()
+        })
+        .collect();
     DeckInfo {
         bpm: grid
             .map(BeatGrid::bpm)
@@ -232,10 +323,12 @@ fn info_of(
             .collect(),
         hotcues,
         main_cue,
+        hotcue_meta,
         sections,
         zoom,
         generation: view.generation,
         peaks_generation: view.peaks_generation,
+        waveform_progress: view.waveform_progress.into(),
     }
 }
 
@@ -279,7 +372,7 @@ fn frame_at_seconds(seconds: f64, rate: f64) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decks::PublishedDeck;
+    use crate::decks::{HotcueMeta, PublishedDeck};
     use om_analysis::{WaveformData, WaveformLevel, WaveformPoint};
     use om_engine::grid::FixedTempoGrid;
     use om_ui::widgets::deck::TrackInfo;
@@ -298,8 +391,10 @@ mod tests {
         let loaded = PublishedDeck {
             track_id: Some(7),
             waveform: Some(waveform),
+            waveform_progress: WaveformProgress::default(),
             structure: None,
             track: TrackInfo::default(),
+            hotcue_meta: Arc::new(Vec::new()),
         };
         vec![loaded, PublishedDeck::default()]
     }
@@ -333,7 +428,9 @@ mod tests {
                 bpm: 124.0,
             },
             waveform: Some(waveform()),
+            waveform_progress: WaveformProgress::default(),
             structure: None,
+            hotcue_meta: Arc::new(Vec::new()),
         }
     }
 
@@ -367,7 +464,50 @@ mod tests {
             (info.hotcues, info.main_cue, info.generation),
             (vec![Some(5), None], Some(2_500), 3)
         );
+        assert_eq!(info.hotcue_meta, vec![HotcueMetaDto::default(); 2]);
         assert_eq!(info.peaks_generation, 2);
+    }
+
+    #[test]
+    fn a_deck_reports_stored_cue_colours_and_labels_with_palette_fallback() {
+        let mut view = view();
+        view.hotcue_meta = Arc::new(vec![
+            HotcueMeta {
+                colour_argb: 0xFF28_E214,
+                label: "Drop".into(),
+            },
+            HotcueMeta::default(),
+        ]);
+        let info = info_of(
+            view,
+            None,
+            vec![Some(5), Some(9), None],
+            None,
+            None,
+            48_000.0,
+        );
+        assert_eq!(
+            info.hotcue_meta,
+            vec![
+                HotcueMetaDto {
+                    colour: Some("#28e214".into()),
+                    label: "Drop".into(),
+                },
+                HotcueMetaDto::default(),
+                HotcueMetaDto::default(),
+            ]
+        );
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["hotcueMeta"][0]["colour"], "#28e214");
+        assert_eq!(json["hotcueMeta"][0]["label"], "Drop");
+        assert_eq!(json["hotcueMeta"][1]["colour"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn stored_black_is_a_colour_while_transparent_or_zero_is_none() {
+        assert_eq!(stored_colour(0xFF00_0000).as_deref(), Some("#000000"));
+        assert_eq!(stored_colour(0x00FF_0000), None, "alpha 0 is invisible");
+        assert_eq!(stored_colour(0), None);
     }
 
     #[test]
@@ -396,14 +536,42 @@ mod tests {
             "samplesPerPoint",
             "hotcues",
             "mainCue",
+            "hotcueMeta",
+            "colour",
+            "label",
             "sections",
             "zoom",
             "defaultStep",
             "peaksGeneration",
             "trackId",
+            "waveformProgress",
         ] {
             assert!(json.contains(name), "{name} missing from {json}");
         }
+    }
+
+    #[test]
+    fn waveform_progress_reports_state_and_camel_case_fields() {
+        let mut view = view();
+        view.waveform_progress = WaveformProgress {
+            state: WaveformState::Partial,
+            coverage: 0.5,
+            version: 1,
+            attempt: 9,
+            revision: 3,
+        };
+        let info = info_of(view, None, Vec::new(), None, None, 48_000.0);
+        assert_eq!(info.waveform_progress.state, WaveformStateDto::Partial);
+        assert_eq!(info.waveform_progress.coverage, 0.5);
+        let json = serde_json::to_string(&info.waveform_progress).unwrap();
+        assert!(json.contains("\"state\":\"partial\""), "{json}");
+        assert!(json.contains("\"coverage\":0.5"), "{json}");
+        assert!(json.contains("\"version\":1"), "{json}");
+        assert!(json.contains("\"attempt\":9"), "{json}");
+        assert!(json.contains("\"revision\":3"), "{json}");
+        let empty = info_of(DeckView::default(), None, Vec::new(), None, None, 0.0);
+        assert_eq!(empty.waveform_progress.state, WaveformStateDto::None);
+        assert_eq!(empty.waveform_progress.coverage, 0.0);
     }
 
     fn structure() -> Arc<StructureResult> {
@@ -528,8 +696,10 @@ mod tests {
         let loaded = PublishedDeck {
             track_id: Some(7),
             waveform: Some(waveform()),
+            waveform_progress: WaveformProgress::default(),
             structure: Some(structure()),
             track: TrackInfo::default(),
+            hotcue_meta: Arc::new(Vec::new()),
         };
         decks.publish(&engine, vec![loaded, PublishedDeck::default()]);
         let grid = Arc::new(FixedTempoGrid::new(120.0, 44_100.0, 0));

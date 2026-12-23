@@ -41,7 +41,8 @@ pub use commands::RunConfig;
 pub use control_loop::CONTROL_THREAD;
 pub use controls::{control_dtos, ControlDto};
 pub use deck_info::{
-    DeckInfo, PeakLevelDto, SectionHintDto, ZoomLevelDto, ZoomPlanDto, PEAKS_HEADER_LEN,
+    DeckInfo, HotcueMetaDto, PeakLevelDto, SectionHintDto, WaveformProgressDto, WaveformStateDto,
+    ZoomLevelDto, ZoomPlanDto, PEAKS_HEADER_LEN,
 };
 pub use decks::{DeckChanged, DeckLibrary, LibrarySetup, LoadFailed};
 pub use devices::{
@@ -386,6 +387,7 @@ impl Shared {
             notifier,
             artwork: Arc::clone(&self.artwork),
             artwork_runtime: None,
+            cue_meta: crate::decks::CueMetaCache::default(),
         };
         let handle = app.handle().clone();
         let emit = move |change: DeckChanged| {

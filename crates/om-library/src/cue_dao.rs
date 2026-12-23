@@ -96,6 +96,7 @@ impl<'a> CueDao<'a> {
                 cue.label,
             ],
         )?;
+        self.db.cue_written();
         Ok(())
     }
 
@@ -104,6 +105,7 @@ impl<'a> CueDao<'a> {
             "DELETE FROM cues WHERE track_id=?1 AND slot=?2;",
             params![track_id, slot],
         )?;
+        self.db.cue_written();
         Ok(())
     }
 
