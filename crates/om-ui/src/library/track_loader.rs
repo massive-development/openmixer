@@ -123,6 +123,9 @@ pub struct TrackLoader {
     slots: Vec<Slot>,
     events: Receiver<LibraryEvent>,
     plays: Vec<PlayTracker>,
+    /// Plays that crossed the threshold while the library could not be written to (an import
+    /// merge), as `(track_id, deck, played_ms)`; written on a later pump once writes are free.
+    pending_plays: Vec<(i64, Option<u8>, i64)>,
     cues: CueSaver,
     /// When the previous pump ran; the playing time credited to the decks is measured from here.
     last_pump: Option<Instant>,
@@ -143,6 +146,7 @@ impl TrackLoader {
             slots: (0..num_decks).map(|_| Slot::default()).collect(),
             events: services.subscribe(),
             plays: vec![PlayTracker::default(); num_decks],
+            pending_plays: Vec::new(),
             cues: CueSaver::new(num_decks),
             last_pump: None,
             stem_source: None,
@@ -569,14 +573,48 @@ impl TrackLoader {
             .last_pump
             .map_or(Duration::ZERO, |last| now.duration_since(last));
         self.last_pump = Some(now);
-        // Cue edits stay on the deck until the import is done; the saver then finds them.
+        // While an import writes, no database write may happen, but playing time still counts:
+        // plays that cross the threshold are kept back, and cue edits stay on the deck (the
+        // saver's baseline is untouched, so it finds them once writes are free again).
         if services.writes_held() {
+            self.count_plays(engine, elapsed);
             return;
         }
         if let Err(error) = self.cues.save_parked(services.library()) {
             eprintln!("library: could not save hotcues: {error}");
         }
+        self.flush_plays(services.library());
         self.observe_playback(engine, services.library(), elapsed);
+    }
+
+    /// Credits playing time for one tick without writing: a play that crosses the threshold is
+    /// remembered in [`Self::pending_plays`] for the first pump that may write again.
+    fn count_plays(&mut self, engine: &DjEngine, elapsed: Duration) {
+        for deck in 0..self.slots.len() {
+            let Some(snapshot) = engine.deck_snapshot(deck) else {
+                continue;
+            };
+            if let Some(track_id) = self.plays[deck].observe(&snapshot, elapsed) {
+                self.pending_plays
+                    .push((track_id, u8::try_from(deck).ok(), now_ms()));
+            }
+        }
+    }
+
+    /// Writes the plays kept back while the library was busy. A busy library keeps them for the
+    /// next pump; any other failure is reported and the play dropped, as with parked cues.
+    fn flush_plays(&mut self, library: &Library) {
+        let mut kept = Vec::new();
+        for (track_id, deck, played_ms) in std::mem::take(&mut self.pending_plays) {
+            match library.tracks().record_play(track_id, deck, played_ms) {
+                Ok(()) => {}
+                Err(LibraryError::Busy) => kept.push((track_id, deck, played_ms)),
+                Err(error) => {
+                    eprintln!("library: could not record a play of track {track_id}: {error}")
+                }
+            }
+        }
+        self.pending_plays = kept;
     }
 
     /// One control tick of playback bookkeeping. `elapsed` is the wall time since the previous
@@ -589,13 +627,19 @@ impl TrackLoader {
                 continue;
             };
             if let Some(track_id) = self.plays[deck].observe(&snapshot, elapsed) {
-                let played_ms = now_ms();
                 let deck_number = u8::try_from(deck).ok();
-                if let Err(error) = library
+                match library
                     .tracks()
-                    .record_play(track_id, deck_number, played_ms)
+                    .record_play(track_id, deck_number, now_ms())
                 {
-                    eprintln!("library: could not record a play of track {track_id}: {error}");
+                    Ok(()) => {}
+                    // The tracker has fired, so keep the play for the next pump or it is lost.
+                    Err(LibraryError::Busy) => {
+                        self.pending_plays.push((track_id, deck_number, now_ms()));
+                    }
+                    Err(error) => {
+                        eprintln!("library: could not record a play of track {track_id}: {error}");
+                    }
                 }
             }
             if let Err(error) = self.cues.save_changes(deck, snapshot.hotcues, library) {

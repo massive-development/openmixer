@@ -94,6 +94,16 @@ impl LibraryControl for LibraryServices {
     }
 
     fn start_import(&mut self, path: PathBuf) -> SettingsResult<()> {
+        // An in-memory library has no second connection for a background merge, and importing
+        // here would run the whole merge on the caller's (control) thread; refuse it instead.
+        // The settings page already refuses unavailable libraries; this guards the commands
+        // that call the trait directly.
+        if self.watch_folders().is_none() {
+            return Err(LibraryError::Rejected(
+                "importing needs a library stored in a file; this library is in memory only",
+            )
+            .into());
+        }
         Ok(LibraryServices::start_import(self, path)?)
     }
 

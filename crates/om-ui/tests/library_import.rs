@@ -205,6 +205,60 @@ fn a_cue_set_during_the_merge_is_saved_after_it() {
     assert_eq!(rig.cues(id), [(2, 4_410)]);
 }
 
+/// Playing time that crosses the 30 s play threshold while an import holds the writes is not
+/// lost: no play is recorded during the merge, and the crossing is written once it is over.
+#[test]
+fn a_play_crossed_during_the_merge_is_recorded_after_it() {
+    let mut rig = Rig::new();
+    let id = rig.add_track("own.wav", 220.0);
+    rig.load(0, id).unwrap();
+    rig.engine.deck(0).set_playing(true);
+    // 29.9 s of playing, just short of the threshold (each observation credits at most 1 s).
+    for _ in 0..29 {
+        rig.loader
+            .observe_playback(&rig.engine, rig.services.library(), Duration::from_secs(1));
+    }
+    rig.loader.observe_playback(
+        &rig.engine,
+        rig.services.library(),
+        Duration::from_millis(900),
+    );
+    rig.loader.pump(&rig.engine, &rig.services);
+
+    let lock = rig.import_stuck_in_its_merge();
+    // Wall time passes while the merge is writing; pump credits it in slices under the cap.
+    for _ in 0..4 {
+        std::thread::sleep(Duration::from_millis(100));
+        rig.loader.pump(&rig.engine, &rig.services);
+    }
+    assert!(
+        rig.services
+            .library()
+            .tracks()
+            .plays_for(id)
+            .unwrap()
+            .is_empty(),
+        "nothing is written during the merge"
+    );
+
+    rig.finish(lock);
+    rig.loader.pump(&rig.engine, &rig.services);
+    let plays = rig.services.library().tracks().plays_for(id).unwrap();
+    assert_eq!(
+        plays.len(),
+        1,
+        "the crossed play was written after the merge"
+    );
+    let track = rig
+        .services
+        .library()
+        .tracks()
+        .find_by_id(id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(track.play_count, 1);
+}
+
 #[test]
 fn a_cue_of_a_track_that_left_its_deck_during_the_merge_is_saved_after_it() {
     let mut rig = Rig::new();
@@ -247,6 +301,14 @@ fn what_cannot_wait_for_the_merge_is_refused_at_once() {
     let music = rig.dir.path().join("music");
     std::fs::create_dir_all(&music).unwrap();
     let new_file = write_wav(&rig.dir.path().join("new.wav"), 1.0, 440.0);
+    let mut prefs = Preferences::default();
+    LibrarySettingsPage::new(&mut prefs, &mut rig.services)
+        .add_watch_folder(music.clone())
+        .expect("the folder is added before the import");
+    let folders_before = LibrarySettingsPage::new(&mut prefs, &mut rig.services)
+        .folders()
+        .expect("the folder list reads");
+    assert_eq!(folders_before.len(), 1);
     let lock = rig.import_stuck_in_its_merge();
 
     let start = Instant::now();
@@ -267,15 +329,22 @@ fn what_cannot_wait_for_the_merge_is_refused_at_once() {
     rig.loader
         .load_path(&rig.engine, &mut rig.services, 0, &new_file, false)
         .expect("a plain load");
-    let mut prefs = Preferences::default();
     let mut page = LibrarySettingsPage::new(&mut prefs, &mut rig.services);
     let watched = page.add_watch_folder(music.clone());
     assert!(watched.unwrap_err().to_string().contains("busy"));
+    let removed = page.remove_watch_folder(music.clone());
+    assert!(removed.unwrap_err().to_string().contains("busy"));
+    assert_eq!(
+        page.folders().expect("the folder list reads"),
+        folders_before,
+        "the refused removal changed nothing"
+    );
     assert!(start.elapsed() < AT_ONCE);
 
     rig.finish(lock);
     let mut page = LibrarySettingsPage::new(&mut prefs, &mut rig.services);
-    page.add_watch_folder(music).expect("free again");
+    page.remove_watch_folder(music.clone()).expect("free again");
+    assert!(page.folders().expect("the folder list reads").is_empty());
 }
 
 /// A stem host whose clear removes its cache file, so a test can see that nothing was removed.
@@ -416,42 +485,42 @@ fn after_the_import_writes_wait_for_the_lock_again() {
     holder.join().unwrap();
 }
 
-/// A scan queued behind an import neither runs during the merge nor is lost: it runs once the
-/// import finishes and the watcher it paused is resumed.
+/// A scan queued behind an import neither runs during the merge nor is lost: the import itself
+/// pauses the watcher while it writes, and resuming it afterwards lets the queued scan run.
 #[test]
 fn a_scan_queued_during_an_import_runs_after_it() {
     let mut rig = Rig::new();
     let music = rig.dir.path().join("music");
     write_wav(&music.join("new.wav"), 1.0, 440.0);
-    rig.services
+    let watch = rig
+        .services
         .watch_folders()
-        .expect("a file library watches folders")
-        .pause();
-    rig.services
-        .watch_folders()
-        .unwrap()
-        .add(&music)
-        .expect("the folder is added while paused");
-    assert_eq!(rig.services.watch_folders().unwrap().scan_count(), 0);
+        .expect("a file library watches folders");
+    watch.add(&music).expect("the folder is added");
+    // Drain the pass the add triggered, so the scan queued below is the import's doing alone.
+    assert!(watch.wait_for_scans(1, Duration::from_secs(8)));
+    assert_eq!(rig.services.library().tracks().count().unwrap(), 1);
 
+    write_wav(&music.join("another.wav"), 1.0, 330.0);
     let lock = rig.import_stuck_in_its_merge();
     rig.services.watch_folders().unwrap().trigger_scan();
     rig.services.pump();
     assert_eq!(*rig.services.import_status(), ImportStatus::Writing);
     assert!(!rig.services.watch_folders().unwrap().is_scan_running());
-    assert_eq!(rig.services.watch_folders().unwrap().scan_count(), 0);
+    assert_eq!(rig.services.watch_folders().unwrap().scan_count(), 1);
 
     rig.finish(lock);
     assert!(rig
         .services
         .watch_folders()
         .unwrap()
-        .wait_for_scans(1, Duration::from_secs(8)));
+        .wait_for_scans(2, Duration::from_secs(8)));
     assert_eq!(
         rig.services.last_scan().expect("the queued scan ran").added,
         1
     );
-    assert_eq!(rig.services.library().tracks().count().unwrap(), 2);
+    // The first scan's track, the imported track, and the queued scan's new file.
+    assert_eq!(rig.services.library().tracks().count().unwrap(), 3);
 }
 
 /// An import that becomes ready while a scan pass is already running waits for that pass: it
@@ -519,6 +588,23 @@ fn an_import_waits_for_a_scan_that_is_already_running() {
         5_000,
         "the normal wait is restored"
     );
+}
+
+/// The settings path refuses an import into an in-memory library at once instead of running
+/// the whole merge synchronously on the control thread.
+#[test]
+fn an_in_memory_library_refuses_an_import_from_the_settings_path() {
+    use om_ui::settings::LibraryControl;
+
+    let mut services = make_services(memory_options());
+    let refused = <LibraryServices as LibraryControl>::start_import(
+        &mut services,
+        PathBuf::from("collection.xml"),
+    );
+    let why = refused.unwrap_err().to_string();
+    assert!(why.contains("in memory"), "{why}");
+    assert_eq!(*services.import_status(), ImportStatus::Idle);
+    assert_eq!(services.library().tracks().count().unwrap(), 0);
 }
 
 #[test]

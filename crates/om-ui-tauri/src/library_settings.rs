@@ -5,6 +5,7 @@
 
 use crate::commands::ShellState;
 use crate::devices::{Notice, View};
+use crate::library::LibraryQueue;
 use crate::settings::{with_host, LibraryPrefsChange, LibraryPrefsPage};
 use om_ui::library::hub::LibraryPanel;
 use om_ui::library::{import_summary, scan_summary, ImportStatus, LibraryServices};
@@ -125,22 +126,31 @@ pub fn library_prefs() -> Result<LibraryPrefsPage, String> {
     with_host(|host| host.library_prefs())
 }
 
-/// One edit of the scan preferences: saved, and a new interval pushed to the running library.
-#[tauri::command]
-pub fn library_prefs_change(
-    change: LibraryPrefsChange,
-    state: State<'_, ShellState>,
-) -> Result<LibraryPrefsPage, String> {
-    let prefs = with_host(|host| host.change_library_prefs(change))?;
-    let minutes = prefs.scan_interval_minutes;
-    // Without a library the preference is stored for the next start.
-    let _ = state.library.call(move |panel| {
+/// Pushes a saved scan interval to the running library, on the control thread (through the
+/// queue). Fails when the library never got it, so the page cannot report it as applied.
+fn push_interval(library: &LibraryQueue, minutes: i32) -> Result<(), String> {
+    library.call(move |panel| {
         panel
             .hub()
             .borrow_mut()
             .services
             .set_scan_interval_minutes(minutes);
-    });
+    })?;
+    Ok(())
+}
+
+/// One edit of the scan preferences: saved, and a new interval pushed to the running library.
+/// Async like the source commands beside it, so the wait for the control thread never holds
+/// the main thread. The preference stays saved even when the push fails; the error says so.
+#[tauri::command(async)]
+pub fn library_prefs_change(
+    change: LibraryPrefsChange,
+    state: State<'_, ShellState>,
+) -> Result<LibraryPrefsPage, String> {
+    let prefs = with_host(|host| host.change_library_prefs(change))?;
+    push_interval(&state.library, prefs.scan_interval_minutes).map_err(|error| {
+        format!("saved, but the running library did not get the new scan interval: {error}")
+    })?;
     Ok(prefs)
 }
 
@@ -181,6 +191,20 @@ mod tests {
             import_dto(&ImportStatus::Failed("bad XML".into())).line,
             "Import failed: bad XML"
         );
+    }
+
+    #[test]
+    fn a_scan_interval_that_never_reaches_the_library_is_a_failure_not_a_success() {
+        // No control thread services the queue, so the pushed job is dropped unapplied and
+        // the caller must hear that it failed instead of reporting the interval applied.
+        let queue = std::sync::Arc::new(LibraryQueue::default());
+        let waiting = std::sync::Arc::clone(&queue);
+        let call = std::thread::spawn(move || push_interval(&waiting, 7));
+        while !call.is_finished() {
+            queue.discard();
+            std::thread::yield_now();
+        }
+        assert_eq!(call.join().unwrap(), Err("no library is open".to_owned()));
     }
 
     #[test]
