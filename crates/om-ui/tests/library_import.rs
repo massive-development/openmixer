@@ -114,6 +114,17 @@ fn db_path(dir: &Path) -> PathBuf {
     dir.join("db/library.db")
 }
 
+/// The owner's connection busy timeout in milliseconds. The import sets it to zero only once it
+/// may write, so a waiting import must leave it at the normal wait.
+fn busy_timeout_ms(services: &LibraryServices) -> i64 {
+    services
+        .library()
+        .database()
+        .query_optional("PRAGMA busy_timeout;", [], |row| row.get(0))
+        .expect("busy_timeout pragma")
+        .expect("busy_timeout row")
+}
+
 /// The library's write lock, held by a connection of its own until dropped.
 struct WriteLock(Library);
 
@@ -325,6 +336,73 @@ fn a_scan_queued_during_an_import_runs_after_it() {
         1
     );
     assert_eq!(rig.services.library().tracks().count().unwrap(), 2);
+}
+
+/// An import that becomes ready while a scan pass is already running waits for that pass: it
+/// does not take the write lock, and the owner's writes keep their normal wait until the scan
+/// has finished. A lock of our own parks the pass in its first write transaction, so the
+/// running state is held deterministically, well inside the scan's 5 s busy wait.
+#[test]
+fn an_import_waits_for_a_scan_that_is_already_running() {
+    let mut rig = Rig::new();
+    let music = rig.dir.path().join("music");
+    write_wav(&music.join("new.wav"), 1.0, 440.0);
+    rig.services
+        .watch_folders()
+        .expect("a file library watches folders")
+        .pause();
+    rig.services
+        .watch_folders()
+        .unwrap()
+        .add(&music)
+        .expect("the folder is added while paused");
+    assert_eq!(rig.services.watch_folders().unwrap().scan_count(), 0);
+
+    let lock = WriteLock::take(&db_path(rig.dir.path()));
+    rig.services.watch_folders().unwrap().resume();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !rig.services.watch_folders().unwrap().is_scan_running() {
+        assert!(Instant::now() < deadline, "the scan never started");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    rig.services.start_import(rig.collection()).unwrap();
+    assert!(
+        pump_until(&mut rig.services, |s| matches!(
+            s.import_status(),
+            ImportStatus::WaitingForScan
+        )),
+        "the import waits for the running scan"
+    );
+    assert!(!rig.services.writes_held(), "nothing is held while waiting");
+    assert_eq!(
+        busy_timeout_ms(&rig.services),
+        5_000,
+        "owner writes still wait normally"
+    );
+    assert!(
+        rig.services.watch_folders().unwrap().is_scan_running(),
+        "the pause did not stop the running pass"
+    );
+    assert_eq!(rig.services.watch_folders().unwrap().scan_count(), 0);
+
+    drop(lock);
+    assert!(pump_until(&mut rig.services, |s| matches!(
+        s.import_status(),
+        ImportStatus::Done(r) if r.tracks_added == 1
+    )));
+    assert!(rig
+        .services
+        .watch_folders()
+        .unwrap()
+        .wait_for_scans(1, Duration::from_secs(8)));
+    assert_eq!(rig.services.last_scan().expect("the scan ran").added, 1);
+    assert_eq!(rig.services.library().tracks().count().unwrap(), 2);
+    assert_eq!(
+        busy_timeout_ms(&rig.services),
+        5_000,
+        "the normal wait is restored"
+    );
 }
 
 #[test]
