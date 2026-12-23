@@ -5,6 +5,7 @@
 //! composition (engine, router, theme, demo library) comes from the `openmixer` binary.
 //! [`run`] runs on the main thread; see each module for the thread its code runs on.
 
+mod artwork;
 mod bench;
 mod commands;
 mod control_loop;
@@ -30,6 +31,10 @@ mod stream;
 mod stream_slot;
 mod strip_ink;
 
+pub use artwork::{
+    encode_artwork, ArtworkChanged, ArtworkStore, ARTWORK_CHANGED_EVENT, ARTWORK_HEADER_LEN,
+    QUEUED_ARTWORK, STORED_ARTWORK,
+};
 pub use bench::{parse_report, write_report, BenchError, BenchReport, Summary};
 pub use commands::RunConfig;
 pub use control_loop::CONTROL_THREAD;
@@ -255,6 +260,7 @@ struct Shared {
     decks: Arc<Decks>,
     instruments: Arc<Instruments>,
     library: Arc<LibraryQueue>,
+    artwork: Arc<ArtworkStore>,
     stop: Arc<AtomicBool>,
 }
 
@@ -282,6 +288,7 @@ impl Shared {
             streams: Arc::new(StreamSlot::default()),
             decks: Arc::new(Decks::new(engine)),
             library: Arc::default(),
+            artwork: Arc::default(),
             stop: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -316,6 +323,7 @@ impl Shared {
             decks: Arc::clone(&self.decks),
             instruments: Arc::clone(&self.instruments),
             library: Arc::clone(&self.library),
+            artwork: Arc::clone(&self.artwork),
         };
         (state, ready_wait)
     }
@@ -339,6 +347,8 @@ impl Shared {
             drive_state,
             instruments: Arc::clone(&self.instruments),
             notifier,
+            artwork: Arc::clone(&self.artwork),
+            artwork_runtime: None,
         };
         let handle = app.handle().clone();
         let emit = move |change: DeckChanged| {
@@ -364,8 +374,14 @@ impl Shared {
                 tracing::debug!(%error, "instrument state not delivered");
             }
         };
+        let handle = app.handle().clone();
+        let artwork_changed = move |change: ArtworkChanged| {
+            if let Err(error) = handle.emit(ARTWORK_CHANGED_EVENT, change) {
+                tracing::debug!(%error, "artwork-changed not delivered");
+            }
+        };
         control
-            .spawn(emit, failed, instrument)
+            .spawn(emit, failed, instrument, artwork_changed)
             .map_err(ShellError::Control)
     }
 
@@ -403,6 +419,7 @@ fn build_app(
             commands::start_stream,
             commands::deck_peaks,
             commands::deck_info,
+            commands::artwork,
             commands::load_file,
             commands::ui_layout,
             commands::sampler_state,

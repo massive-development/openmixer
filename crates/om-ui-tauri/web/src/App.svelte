@@ -10,6 +10,7 @@
   import LoudnessMeter from './lib/header/LoudnessMeter.svelte';
   import RecordButton from './lib/header/RecordButton.svelte';
   import { DeckData } from './lib/decks.svelte';
+  import { artworks } from './lib/artworkCache.svelte';
   import { Instruments } from './lib/instruments.svelte';
   import FxStrip from './lib/fx/FxStrip.svelte';
   import { unitsOn } from './lib/fx/fx';
@@ -204,6 +205,10 @@
 
   onMount(() => {
     const stop = decks.start(DECKS.length);
+    const stopArtwork = artworks.start().catch((error: unknown) => {
+      console.error('openmixer: artwork', error);
+      return () => {};
+    });
     const stopLoading = loading.start(DECKS.length).catch((error: unknown) => {
       console.error('openmixer: file loading', error);
       return () => {};
@@ -216,6 +221,7 @@
     const stopHeader = header.start();
     return () => {
       void stopInstruments.then((unlisten) => unlisten());
+      void stopArtwork.then((unlisten) => unlisten());
       stopHeader();
       void stop.then((unlisten) => unlisten());
       void stopLoading.then((unlisten) => unlisten());
