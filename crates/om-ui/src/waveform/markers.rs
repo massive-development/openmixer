@@ -5,6 +5,7 @@
 //! in the deck colour, the grid in the text colour).
 
 use super::palette::{ensure_contrast, strip_well, Palette, WaveStyle, LINE_CONTRAST};
+use super::sections::{SECTION_EDGE_ALPHA, SECTION_FILL_ALPHA};
 use super::{frame_to_x, View};
 use crate::style::contrast_ratio;
 use crate::theme::{Colour, ThemeTokens};
@@ -185,6 +186,21 @@ impl StripInk {
             LOOP_IDLE_EDGE_ALPHA
         };
         self.deck.with_alpha(alpha)
+    }
+
+    /// A structure section's wash over the well, behind the waveform markers.
+    pub fn section_fill(&self) -> Colour {
+        self.ink.with_alpha(SECTION_FILL_ALPHA)
+    }
+
+    /// The line where a structure section starts.
+    pub fn section_edge(&self) -> Colour {
+        self.ink.with_alpha(SECTION_EDGE_ALPHA)
+    }
+
+    /// A section's label text, on the well behind it.
+    pub fn section_label(&self) -> Colour {
+        self.ink
     }
 }
 
@@ -510,6 +526,26 @@ mod tests {
     fn loop_beats_come_from_the_grid() {
         let g = grid(120.0); // 22050 frames per beat
         assert!((loop_beats(&g, 22_050, 22_050 * 5) - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn section_ink_comes_from_the_strip_ink() {
+        for (name, json) in crate::theme::BUILTIN_THEMES {
+            let t = crate::theme::parse_theme(json).expect("parses").tokens;
+            for style in WaveStyle::ALL {
+                for deck in 0..4 {
+                    let ink = StripInk::new(&t, style, deck);
+                    assert_eq!(ink.section_fill(), ink.ink.with_alpha(SECTION_FILL_ALPHA));
+                    assert_eq!(ink.section_edge(), ink.ink.with_alpha(SECTION_EDGE_ALPHA));
+                    assert_eq!(ink.section_label(), ink.ink);
+                    let contrast = contrast_ratio(ink.section_label(), ink.well);
+                    assert!(
+                        contrast >= 4.5,
+                        "{name} {style:?} deck {deck}: section labels read on the well ({contrast:.2})"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
