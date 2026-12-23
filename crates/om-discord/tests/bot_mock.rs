@@ -1,0 +1,216 @@
+//! The whole bot against local mocks of Discord: no network, no credentials.
+
+mod support;
+
+use om_discord::rtp::{decrypt_rtp_frame, RtpFrame};
+use om_discord::{BotPhase, BotStatus, DiscordError};
+use support::*;
+
+fn rtp(discord: &mut Discord) -> RtpFrame {
+    let packet = discord.expect("an RTP packet", |seen| match seen {
+        Seen::Rtp(packet) => Some(packet.clone()),
+        _ => None,
+    });
+    assert_eq!(packet[..2], [0x80, 0x78]);
+    decrypt_rtp_frame(&KEY, &packet).expect("the packet decrypts with the session key")
+}
+
+fn join(discord: &mut Discord) -> Option<String> {
+    discord.expect("a voice state update", |seen| match seen {
+        Seen::Join(channel) => Some(channel.clone()),
+        _ => None,
+    })
+}
+
+fn phases(statuses: &[BotStatus]) -> Vec<BotPhase> {
+    statuses.iter().map(|s| s.phase).collect()
+}
+
+#[test]
+fn joins_the_channel_and_streams_encrypted_opus() {
+    let mut discord = Discord::start(discord_api, Voice::Normal);
+    let mut endpoints = discord.endpoints.clone();
+    endpoints.voice_ws_override = Some(discord.voice_url.clone());
+    let bot = Bot::start(endpoints);
+    let sent: Vec<Vec<u8>> = vec![b"one".to_vec(), b"two two".to_vec(), vec![9; 300]];
+    for packet in &sent {
+        bot.packets.send(packet.clone()).unwrap();
+    }
+
+    let identify = discord.expect("identify", |s| match s {
+        Seen::Identify(d) => Some(d.clone()),
+        _ => None,
+    });
+    assert_eq!(identify["token"], TOKEN);
+    assert_eq!(identify["intents"], 1);
+    assert_eq!(join(&mut discord).as_deref(), Some(CHANNEL));
+    let voice = discord.expect("voice identify", |s| match s {
+        Seen::VoiceIdentify(d) => Some(d.clone()),
+        _ => None,
+    });
+    assert_eq!(voice["server_id"], GUILD);
+    assert_eq!(voice["channel_id"], CHANNEL);
+    assert_eq!(voice["user_id"], BOT_USER);
+    assert_eq!(voice["session_id"], "voice-session");
+    assert_eq!(voice["token"], "voice-token");
+    assert_eq!(voice["max_dave_protocol_version"], 0);
+    let protocol = discord.expect("select protocol", |s| match s {
+        Seen::SelectProtocol(d) => Some(d.clone()),
+        _ => None,
+    });
+    assert_eq!(protocol["protocol"], "udp");
+    assert_eq!(protocol["data"]["address"], "127.0.0.1");
+    assert!(protocol["data"]["port"].as_u64().unwrap() > 0);
+    assert_eq!(protocol["data"]["mode"], "aead_xchacha20_poly1305_rtpsize");
+    let speaking = discord.expect("speaking", |s| match s {
+        Seen::Speaking(d) => Some(d.clone()),
+        _ => None,
+    });
+    assert_eq!(speaking["speaking"], 1);
+    assert_eq!(speaking["ssrc"], SSRC);
+
+    let frames: Vec<RtpFrame> = sent.iter().map(|_| rtp(&mut discord)).collect();
+    for (index, (frame, payload)) in frames.iter().zip(&sent).enumerate() {
+        let step = index as u32;
+        assert_eq!(&frame.payload, payload);
+        assert_eq!(frame.ssrc, SSRC);
+        assert_eq!(frame.seq, frames[0].seq.wrapping_add(step as u16));
+        assert_eq!(frame.counter, frames[0].counter.wrapping_add(step));
+        assert_eq!(
+            frame.timestamp,
+            frames[0].timestamp.wrapping_add(960 * step)
+        );
+    }
+    discord.expect("a gateway heartbeat", |s| {
+        matches!(s, Seen::Heartbeat).then_some(())
+    });
+    let beat = discord.expect("a voice heartbeat", |s| match s {
+        Seen::VoiceHeartbeat(d) => Some(d.clone()),
+        _ => None,
+    });
+    assert!(beat["t"].as_u64().is_some() && beat["seq_ack"].as_i64().is_some());
+    let lookup = discord.expect("the channel lookup", |s| match s {
+        Seen::Http(request) => Some(request.clone()),
+        _ => None,
+    });
+    assert_eq!(lookup.authorization, format!("Bot {TOKEN}"));
+
+    let (result, statuses) = bot.stop();
+    assert!(result.is_ok(), "{result:?}");
+    use BotPhase::*;
+    assert_eq!(
+        phases(&statuses),
+        [Connecting, JoiningVoice, Streaming, Stopped]
+    );
+    assert_eq!(join(&mut discord), None, "leaves the channel on stop");
+}
+
+#[test]
+fn ends_once_the_source_is_gone_and_played_out() {
+    let mut discord = Discord::start(discord_api, Voice::Normal);
+    let bot = Bot::start(discord.endpoints.clone());
+    bot.packets.send(b"last".to_vec()).unwrap();
+    let (result, statuses) = bot.end_source();
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(phases(&statuses).last(), Some(&BotPhase::Stopped));
+    assert_eq!(rtp(&mut discord).payload, b"last");
+    assert_eq!(join(&mut discord).as_deref(), Some(CHANNEL));
+    assert_eq!(join(&mut discord), None, "leaves the channel when done");
+}
+
+#[test]
+fn reconnects_and_resumes_after_the_gateway_drops() {
+    let mut discord = Discord::start(discord_api, Voice::Normal);
+    let bot = Bot::start(discord.endpoints.clone());
+    bot.packets.send(b"before".to_vec()).unwrap();
+    assert_eq!(rtp(&mut discord).payload, b"before");
+    assert_eq!(join(&mut discord).as_deref(), Some(CHANNEL));
+
+    discord
+        .drop_gateway
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let resume = discord.expect("resume", |s| match s {
+        Seen::Resume(d) => Some(d.clone()),
+        _ => None,
+    });
+    assert_eq!(resume["session_id"], "session-1");
+    assert!(resume["seq"].as_u64().unwrap() >= 3);
+    assert_eq!(join(&mut discord), None, "leaves before joining again");
+    assert_eq!(join(&mut discord).as_deref(), Some(CHANNEL));
+    // Sent once the second voice connection is up, so the backoff cannot discard it.
+    for _ in 0..2 {
+        discord.expect("speaking", |s| matches!(s, Seen::Speaking(_)).then_some(()));
+    }
+    bot.packets.send(b"after".to_vec()).unwrap();
+    assert_eq!(rtp(&mut discord).payload, b"after");
+
+    let (result, statuses) = bot.stop();
+    assert!(result.is_ok(), "{result:?}");
+    use BotPhase::*;
+    assert_eq!(
+        phases(&statuses),
+        [
+            Connecting,
+            JoiningVoice,
+            Streaming,
+            Reconnecting,
+            Connecting,
+            JoiningVoice,
+            Streaming,
+            Stopped
+        ]
+    );
+}
+
+#[test]
+fn a_rejected_token_stops_the_bot() {
+    fn refuse(_: &str) -> (&'static str, String) {
+        (
+            "401 Unauthorized",
+            r#"{"message":"401: Unauthorized"}"#.into(),
+        )
+    }
+    let discord = Discord::start(refuse, Voice::Normal);
+    let (result, statuses) = Bot::start(discord.endpoints.clone()).join();
+    assert!(
+        matches!(result, Err(DiscordError::Unauthorized)),
+        "{result:?}"
+    );
+    assert_eq!(phases(&statuses), [BotPhase::Connecting, BotPhase::Stopped]);
+    assert!(statuses[1].message.contains("token"));
+    assert!(!statuses.iter().any(|s| s.message.contains(TOKEN)));
+}
+
+#[test]
+fn a_channel_that_demands_end_to_end_encryption_stops_the_bot() {
+    let mut discord = Discord::start(discord_api, Voice::RequiresE2ee);
+    let (result, statuses) = Bot::start(discord.endpoints.clone()).join();
+    assert!(
+        matches!(result, Err(DiscordError::E2eeRequired)),
+        "{result:?}"
+    );
+    assert!(!phases(&statuses).contains(&BotPhase::Reconnecting));
+    assert!(statuses.last().unwrap().message.contains("DAVE"));
+    assert_eq!(join(&mut discord).as_deref(), Some(CHANNEL));
+    assert_eq!(join(&mut discord), None, "does not linger in the channel");
+}
+
+#[test]
+fn stop_is_honoured_while_waiting_to_reconnect() {
+    let discord = Discord::start(discord_api, Voice::Normal);
+    let mut endpoints = discord.endpoints.clone();
+    // Nothing listens on port 9.
+    endpoints.gateway_url = "ws://127.0.0.1:9".into();
+    let bot = Bot::start(endpoints);
+    loop {
+        let status = bot
+            .statuses
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap();
+        if status.phase == BotPhase::Reconnecting {
+            break;
+        }
+    }
+    let (result, _) = bot.stop();
+    assert!(result.is_ok(), "{result:?}");
+}
