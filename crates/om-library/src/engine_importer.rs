@@ -43,7 +43,8 @@ impl LibraryImporter for EngineImporter {
 }
 
 fn note_unread(database: &EngineDatabase, report: &mut ImportReport) {
-    // Older databases keep these columns in `Track`.
+    // Older databases keep these columns in `Track`. Only their lengths are checked; the blobs
+    // themselves are never copied or decompressed.
     let cues = |table| database.count_filled(table, &["quickCues", "loops"]);
     let cues = cues("PerformanceData").max(cues("Track"));
     if cues > 0 {

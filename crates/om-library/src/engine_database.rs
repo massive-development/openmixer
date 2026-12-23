@@ -13,7 +13,7 @@ use std::path::Path;
 const NEWEST_MAJOR: i64 = 3;
 /// SQLite refuses to build a longer value or row.
 const MAX_VALUE_BYTES: i32 = 16 << 20;
-const MAX_TEXT_BYTES: usize = 64 << 10;
+pub const MAX_TEXT_BYTES: usize = 64 << 10;
 
 pub struct Table {
     pub name: &'static str,
@@ -64,7 +64,7 @@ impl EngineDatabase {
         .into_result()?;
         let (major, minor, uuid) = found.ok_or_else(|| unsupported("no version number"))?;
         match (major, minor) {
-            (Some(1..=NEWEST_MAJOR), _) => Ok(uuid.ok().flatten().unwrap_or_default()),
+            (Some(2..=NEWEST_MAJOR), _) => Ok(uuid.ok().flatten().unwrap_or_default()),
             (Some(major), minor) => Err(unsupported(&format!(
                 "Engine DJ database {major}.{}",
                 minor.unwrap_or_default()

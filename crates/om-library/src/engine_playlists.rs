@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Siblings are compared by name when they are written.
 const MAX_PLAYLISTS: usize = 20_000;
-const MAX_ENTRIES: usize = 5_000_000;
+/// Enough for a large library with every track in many playlists, and bounded in memory.
+const MAX_ENTRIES: usize = 2_000_000;
 const ROOT: i64 = 0;
 
 const PLAYLIST: Table = Table {
@@ -43,11 +44,19 @@ pub fn read_playlists(
     tracks: &TrackIndex,
     report: &mut ImportReport,
 ) -> Result<Vec<ImportedPlaylist>, ImportError> {
+    let (titles, known) = read_titles(database, report)?;
     let mut rows = Rows {
-        titles: read_titles(database, report)?,
-        entries: read_entries(database, tracks, report)?,
+        titles,
+        entries: read_entries(database, tracks, &known, report)?,
     };
-    let playlists = children_of(ROOT, 0, &mut rows, report);
+    let mut too_deep = 0;
+    let playlists = children_of(ROOT, 0, &mut rows, report, &mut too_deep);
+    if too_deep > 0 {
+        report.errors += too_deep;
+        report.note(format!(
+            "{too_deep} playlists are nested deeper than {MAX_LEVELS} levels and were skipped"
+        ));
+    }
     let lost: usize = rows.titles.values().map(Vec::len).sum();
     if lost > 0 {
         report.errors += lost;
@@ -60,8 +69,9 @@ pub fn read_playlists(
 fn read_titles(
     database: &EngineDatabase,
     report: &mut ImportReport,
-) -> Result<ByOwner<String>, ImportError> {
+) -> Result<(ByOwner<String>, HashSet<i64>), ImportError> {
     let mut titles: ByOwner<String> = BTreeMap::new();
+    let mut ids = HashSet::new();
     let end = database.read(&PLAYLIST, PLAYLIST.required, MAX_PLAYLISTS, |row| {
         let title = text(row, 1).ok().flatten().filter(|t| !t.trim().is_empty());
         let (Some(id), Some(value), Some(parent)) = (integer(row, 0), title, integer(row, 2))
@@ -71,18 +81,20 @@ fn read_titles(
             return;
         };
         let next = integer(row, 3).unwrap_or(0);
+        ids.insert(id);
         titles
             .entry(parent)
             .or_default()
             .push(Link { id, next, value });
     })?;
     end.note(PLAYLIST.name, report);
-    Ok(titles)
+    Ok((titles, ids))
 }
 
 fn read_entries(
     database: &EngineDatabase,
     tracks: &TrackIndex,
+    known_lists: &HashSet<i64>,
     report: &mut ImportReport,
 ) -> Result<ByOwner<Option<i64>>, ImportError> {
     let mut entries: ByOwner<Option<i64>> = BTreeMap::new();
@@ -92,6 +104,12 @@ fn read_entries(
             report.entries_skipped += 1;
             return;
         };
+        // Entries in other programs' lists (or in a damaged one) cannot be placed. Dropping them
+        // here keeps memory bounded by the playlist count rather than by the row count.
+        if !known_lists.contains(&list) {
+            report.entries_skipped += 1;
+            return;
+        }
         let uuid = text(row, 4).map(Option::unwrap_or_default);
         let track = uuid.ok().zip(integer(row, 2));
         entries.entry(list).or_default().push(Link {
@@ -110,8 +128,10 @@ fn children_of(
     level: usize,
     rows: &mut Rows,
     report: &mut ImportReport,
+    too_deep: &mut usize,
 ) -> Vec<ImportedPlaylist> {
     if level == MAX_LEVELS {
+        skip_below(parent, rows, report, too_deep);
         return Vec::new();
     }
     let siblings = rows.titles.remove(&parent).unwrap_or_default();
@@ -119,10 +139,28 @@ fn children_of(
     let mut out = Vec::with_capacity(ordered.len());
     for (id, title) in ordered {
         let track_keys = entries_of(id, &title, rows, report);
-        let children = children_of(id, level + 1, rows, report);
+        let children = children_of(id, level + 1, rows, report, too_deep);
         out.push(playlist_or_folder(title, track_keys, children));
     }
     out
+}
+
+/// Takes the playlists below `parent` and their entries out of the tree, counting them.
+fn skip_below(parent: i64, rows: &mut Rows, report: &mut ImportReport, too_deep: &mut usize) {
+    let mut stack: Vec<i64> = children_ids(rows.titles.remove(&parent));
+    while let Some(id) = stack.pop() {
+        *too_deep += 1;
+        stack.extend(children_ids(rows.titles.remove(&id)));
+        report.entries_skipped += rows.entries.remove(&id).map_or(0, |e| e.len());
+    }
+}
+
+fn children_ids(links: Option<Vec<Link<String>>>) -> Vec<i64> {
+    links
+        .unwrap_or_default()
+        .into_iter()
+        .map(|l| l.id)
+        .collect()
 }
 
 fn entries_of(id: i64, title: &str, rows: &mut Rows, report: &mut ImportReport) -> Vec<String> {
@@ -157,14 +195,23 @@ fn follow_links<T>(links: Vec<Link<T>>) -> (Vec<(i64, T)>, bool) {
     let total = links.len();
     let mut left: Vec<Option<Link<T>>> = links.into_iter().map(Some).collect();
     let mut out = Vec::with_capacity(total);
+    let mut damaged = false;
     for &start in &starts {
         let mut at = Some(start);
         while let Some(link) = at.and_then(|i| left[i].take()) {
-            at = places.get(&link.next).copied();
+            // 0 ends a list; it is never a row id.
+            let next = (link.next != 0)
+                .then(|| places.get(&link.next).copied())
+                .flatten();
+            // A link that names no row, or a row already passed, ends a damaged chain.
+            if link.next != 0 && (next.is_none() || next.is_some_and(|i| left[i].is_none())) {
+                damaged = true;
+            }
+            at = next;
             out.push((link.id, link.value));
         }
     }
-    let is_whole = out.len() == total && starts.len() <= 1;
+    let is_whole = out.len() == total && starts.len() <= 1 && !damaged;
     out.extend(left.into_iter().flatten().map(|l| (l.id, l.value)));
     (out, is_whole)
 }
@@ -196,5 +243,9 @@ mod tests {
         assert_eq!(order(&[(1, 2), (2, 1), (3, 0)]), (vec![3, 1, 2], false));
         assert_eq!(order(&[(1, 1)]), (vec![1], false));
         assert_eq!(order(&[(1, 0), (1, 0)]).0.len(), 2);
+        // Every row is reached from the start, but the chain loops back: not a whole order.
+        assert_eq!(order(&[(1, 2), (2, 3), (3, 2)]), (vec![1, 2, 3], false));
+        // The last link names no row.
+        assert_eq!(order(&[(1, 2), (2, 99)]), (vec![1, 2], false));
     }
 }

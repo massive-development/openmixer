@@ -228,7 +228,8 @@ fn unusable_tracks_are_counted_and_the_rest_imported() {
     let drive = Drive::new();
     drive.add_track(1, "a.mp3");
     let climbing = format!("{}etc/passwd", "../".repeat(60));
-    for (id, path) in (2..).zip(["", "/etc/passwd", "C:/a.mp3", "a\\..\\..\\b", &climbing]) {
+    let back_climbing = format!("{}b", "..\\".repeat(60));
+    for (id, path) in (2..).zip(["", "/etc/passwd", "C:/a.mp3", &climbing, &back_climbing]) {
         drive.add_path(id, path, "bad");
     }
     drive.sql(
@@ -242,6 +243,26 @@ fn unusable_tracks_are_counted_and_the_rest_imported() {
         "{report:?}"
     );
     assert_eq!(data.tracks[0].record.title, "a.mp3");
+}
+
+#[test]
+fn malformed_streaming_flags_are_not_imported_as_local() {
+    let drive = Drive::new();
+    drive.add_tracks(&["a.mp3", "b.mp3", "c.mp3", "d.mp3", "e.mp3"]);
+    drive.sql(
+        "UPDATE Track SET streamingSource = 'Service' WHERE id = 1;
+         UPDATE Track SET streamingSource = x'00' WHERE id = 2;
+         UPDATE Track SET streamingSource = CAST(x'ff' AS TEXT) WHERE id = 3;
+         UPDATE Track SET streamingSource = printf('%.*c', 70000, 'x') WHERE id = 4;",
+    );
+    let (data, report) = drive.parse();
+    assert_eq!(
+        (data.tracks.len(), report.tracks_skipped, report.errors),
+        (1, 4, 3),
+        "{report:?}"
+    );
+    assert_eq!(data.tracks[0].record.title, "e.mp3");
+    assert!(noted(&report, "unusable streamingSource of track 2"));
 }
 
 #[test]
@@ -337,6 +358,21 @@ fn damaged_playlist_trees_end_and_are_counted() {
 }
 
 #[test]
+fn a_loop_reachable_from_the_start_is_a_damaged_order() {
+    let drive = Drive::new();
+    drive.add_tracks(&["a.mp3", "b.mp3", "c.mp3"]);
+    drive.sql(&format!(
+        "INSERT INTO Playlist VALUES (1, 'P', 0, 0);
+         INSERT INTO PlaylistEntity VALUES (1, 1, 1, '{OWN}', 2), (2, 1, 2, '{OWN}', 3),
+            (3, 1, 3, '{OWN}', 2);"
+    ));
+    let (data, report) = drive.parse();
+    assert_eq!(outline(&data.playlists), "P(1 2 3)");
+    assert_eq!(report.errors, 1, "{report:?}");
+    assert!(noted(&report, "the order of P is damaged"));
+}
+
+#[test]
 fn very_deep_playlists_are_cut_off() {
     let drive = Drive::new();
     let rows = (1..=5000).map(|i| format!("({i}, 'L{i}', {}, 0)", i - 1));
@@ -344,6 +380,8 @@ fn very_deep_playlists_are_cut_off() {
     drive.sql(&format!("INSERT INTO Playlist VALUES {rows}"));
     let (data, report) = drive.parse();
     assert_eq!((data.playlists.len(), report.errors), (1, 5000 - 32));
+    assert!(noted(&report, "nested deeper than 32 levels"));
+    assert!(!noted(&report, "no usable parent"), "{report:?}");
 }
 
 // ---- What is left out ----
@@ -392,6 +430,7 @@ fn the_described_and_older_versions_are_read() {
 fn unknown_versions_are_refused() {
     for (value, message) in [
         ("4", "4.0"),
+        ("1", "1.0"),
         ("0", "0.0"),
         ("NULL", "no version"),
         ("'x'", "no version"),
@@ -484,10 +523,18 @@ fn views_and_computed_columns_are_not_read() {
 fn the_folder_the_database_folder_or_the_file_can_be_chosen() {
     let drive = Drive::new();
     drive.add_tracks(&["a.mp3"]);
-    for chosen in ["", "Database2", "Database2/m.db"] {
+    fs::create_dir_all(drive.dir.path().join("sub")).unwrap();
+    let base = drive.dir.path();
+    for chosen in [
+        base.join("Engine Library"),
+        base.join("Engine Library/Database2"),
+        base.join("Engine Library/Database2/m.db"),
+        base.join("sub/../Engine Library"),
+        base.join("Engine Library/Database2/.."),
+    ] {
         let lib = memory_library();
-        let report = import(&lib, &drive.folder().join(chosen)).unwrap();
-        assert_eq!(report.tracks_added, 1, "{chosen}");
+        let report = import(&lib, &chosen).unwrap();
+        assert_eq!(report.tracks_added, 1, "{}", chosen.display());
         stored(&lib, &drive.music("a.mp3"));
     }
 }

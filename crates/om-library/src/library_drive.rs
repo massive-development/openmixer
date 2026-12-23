@@ -28,6 +28,13 @@ pub fn forward_slashes(folder: &str) -> String {
     }
 }
 
+/// True for a path component that means the same thing on Windows as on Unix. Windows drops
+/// trailing spaces and dots from a component, so `.. `, `.. .` and `...` name a parent, and
+/// `a. ` names `a`. Empty components are separators and are left to the caller.
+pub fn safe_component(part: &str) -> bool {
+    !part.contains([':', '\0']) && (part.is_empty() || !part.ends_with([' ', '.']))
+}
+
 /// Spread over the whole list, because one album may be gone while the rest is there.
 pub fn sample_of<'a>(paths: &[&'a str]) -> Vec<&'a str> {
     let step = paths.len().div_ceil(SAMPLE_FILES).max(1);
@@ -49,6 +56,16 @@ mod tests {
         assert_eq!(known_drive("/media/dj/USB/Library"), None);
         assert_eq!(known_drive("/Library"), None);
         assert_eq!(known_drive("/Users/dj/Music/Library").unwrap(), "");
+    }
+
+    #[test]
+    fn components_windows_would_rewrite_are_unsafe() {
+        for bad in [".. ", ".. .", "...", "a. ", "a...", "dir ", ". "] {
+            assert!(!safe_component(bad), "{bad:?}");
+        }
+        for good in ["", "a", "a.b", "..a", ".hidden", "Music"] {
+            assert!(safe_component(good), "{good:?}");
+        }
     }
 
     #[test]

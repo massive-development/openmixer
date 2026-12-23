@@ -1,16 +1,19 @@
 //! The `Track` table: one row per file on the database's drive.
 
-use crate::engine_database::{integer, number, text, BadText, EngineDatabase, Table};
+use crate::engine_database::{
+    integer, number, text, BadText, EngineDatabase, Table, MAX_TEXT_BYTES,
+};
 use crate::engine_paths::PathBase;
 use crate::error::ImportError;
 use crate::import_fields::{clamp_stars, plausible_bpm, plausible_seconds, plausible_year};
 use crate::import_model::{ImportReport, ImportedTrack};
 use crate::track_record::TrackRecord;
+use rusqlite::types::ValueRef;
 use rusqlite::Row;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-/// Ten times the library size Engine DJ recommends as a maximum.
+/// A cap far above real libraries; keeps a bad file from exhausting memory.
 const MAX_TRACKS: usize = 500_000;
 /// Ratings run from 0 to 100, and every 20 points are a star.
 const POINTS_PER_STAR: i64 = 20;
@@ -121,15 +124,35 @@ fn read_rows(
     wanted.push(STREAMING_COLUMN);
     let mut rows = Vec::new();
     let end = database.read(&TRACK, &wanted, MAX_TRACKS, |row| {
-        let service = text(row, COLUMNS.len()).ok().flatten();
-        let is_streaming = service.is_some_and(|s| !s.is_empty());
+        let id = integer(row, 0);
+        let streaming = id.is_some_and(|id| is_streaming(row, id, report));
         match track_row(row, report) {
-            Some(track) if !is_streaming => rows.push(track),
+            Some(track) if !streaming => rows.push(track),
             _ => report.tracks_skipped += 1,
         }
     })?;
     end.note(TRACK.name, report);
     Ok(rows)
+}
+
+/// A non-empty, readable `streamingSource` names a track with no local file. A value that cannot
+/// be read could be one too, so it is skipped and counted instead of imported.
+fn is_streaming(row: &Row<'_>, id: i64, report: &mut ImportReport) -> bool {
+    let usable = match row.get_ref(COLUMNS.len()) {
+        Ok(ValueRef::Null) => return false,
+        Ok(ValueRef::Text(bytes)) => {
+            if bytes.is_empty() {
+                return false;
+            }
+            bytes.len() <= MAX_TEXT_BYTES && std::str::from_utf8(bytes).is_ok()
+        }
+        _ => false,
+    };
+    if !usable {
+        report.errors += 1;
+        report.note(format!("unusable streamingSource of track {id}"));
+    }
+    true
 }
 
 /// `None` without a usable id or path.

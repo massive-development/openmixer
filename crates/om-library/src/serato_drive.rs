@@ -4,7 +4,7 @@
 //! Music folders and disks mounted at unusual places.
 
 use crate::file_url::local_path;
-use crate::library_drive::{forward_slashes, known_drive, sample_of};
+use crate::library_drive::{forward_slashes, known_drive, safe_component, sample_of};
 use std::path::Path;
 
 /// A drive root without its final separator (`""` for `/`).
@@ -56,8 +56,10 @@ impl DriveRoot {
 pub fn relative_path(stored: &str) -> Option<String> {
     let path = stored.trim_start_matches('/');
     let is_drive_path = path.as_bytes().get(1) == Some(&b':');
-    let climbs = path.split(['/', '\\']).any(|part| part == "..");
-    let usable = !path.is_empty() && !is_drive_path && !climbs && !path.contains('\0');
+    let unsafe_part = path
+        .split(['/', '\\'])
+        .any(|part| part == ".." || !safe_component(part));
+    let usable = !path.is_empty() && !is_drive_path && !unsafe_part && !path.contains('\0');
     usable.then(|| path.to_owned())
 }
 
@@ -138,7 +140,10 @@ mod tests {
     fn stored_paths_stay_below_the_drive() {
         assert_eq!(relative_path("/Music/a.mp3").unwrap(), "Music/a.mp3");
         assert_eq!(relative_path("Music/..a.mp3").unwrap(), "Music/..a.mp3");
-        for bad in ["", "/", "../a", "a/../b", "a\\..\\b", "C:/a", "a\0b"] {
+        for bad in [
+            "", "/", "../a", "a/../b", "a\\..\\b", "C:/a", "a\0b", ".. ", "a/.. /b", "a/foo. ",
+            "a/foo ", "a/.../b",
+        ] {
             assert_eq!(relative_path(bad), None, "{bad:?}");
         }
     }

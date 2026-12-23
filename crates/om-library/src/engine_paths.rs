@@ -4,7 +4,7 @@
 
 use crate::engine_folder::database_folder;
 use crate::file_url::local_path;
-use crate::library_drive::{forward_slashes, known_drive, sample_of};
+use crate::library_drive::{forward_slashes, known_drive, safe_component, sample_of};
 use std::path::Path;
 
 /// The folder the stored paths start at.
@@ -57,12 +57,12 @@ impl PathBase {
             return None;
         }
         let mut parts: Vec<&str> = self.folders.iter().map(String::as_str).collect();
-        for part in stored.split('/') {
+        for part in stored.split(['/', '\\']) {
             match part {
                 "" | "." => {}
                 ".." => drop(parts.pop()?),
-                // On Windows this would be a second way to climb.
-                _ if part.split('\\').any(|p| p == "..") => return None,
+                // Windows also reads backslashes as separators and drops trailing spaces and dots.
+                _ if !safe_component(part) => return None,
                 _ => parts.push(part),
             }
         }
@@ -176,11 +176,22 @@ mod tests {
             "/etc/passwd",
             "C:/a",
             "\\\\nas\\a",
-            "a\\..\\..\\b",
+            "a\\..\\..\\..\\b",
+            "a/.. /b",
+            "a/.. ./b",
+            "a/.../b",
+            "a/foo. /b",
+            "a/foo ",
+            "a\\.. \\b",
             "a\0b",
         ] {
             assert_eq!(resolve("/Volumes/USB/Engine Library", bad), None, "{bad:?}");
         }
-        assert!(resolve("/Volumes/USB/Engine Library", "../..a.mp3").is_some());
+        for good in ["../..a.mp3", "Music/a.b.mp3", ".hidden/a"] {
+            assert!(
+                resolve("/Volumes/USB/Engine Library", good).is_some(),
+                "{good:?}"
+            );
+        }
     }
 }
