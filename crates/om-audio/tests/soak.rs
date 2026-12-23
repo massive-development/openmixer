@@ -11,7 +11,7 @@
 //!
 //! The device is `MockAudioDevice`: nothing is rendered to a sound card, and the tracks are only
 //! ever read by the engine. Run the short soaks with `cargo test -p om-audio --test soak`, the
-//! 10-minute four-deck live-stem soak with
+//! weekly four-deck live-stem soaks (30 s and 10 minutes) with
 //! `cargo test -p om-audio --test soak -- --ignored --nocapture`.
 
 #[path = "soak/checker.rs"]
@@ -62,6 +62,9 @@ struct SoakSpec {
     stems: Stems,
     stem_decks: usize,
     record: bool,
+    /// Short soaks retry once over the xrun budget; the 10-minute gate does not, to stay inside
+    /// the weekly job timeout.
+    xrun_retry: bool,
 }
 
 impl SoakSpec {
@@ -72,6 +75,7 @@ impl SoakSpec {
             stems,
             stem_decks: usize::from(stems != Stems::Off),
             record,
+            xrun_retry: true,
         }
     }
 
@@ -82,7 +86,13 @@ impl SoakSpec {
             stems,
             stem_decks: usize::from(stems != Stems::Off) * 4,
             record,
+            xrun_retry: true,
         }
+    }
+
+    fn without_xrun_retry(mut self) -> Self {
+        self.xrun_retry = false;
+        self
     }
 }
 
@@ -176,6 +186,24 @@ impl Outcome {
                         live.stats
                     ));
                 }
+                if report.hard_switches > 0 {
+                    failed.push(format!(
+                        "live deck {deck} had {} hard switches: {report:?}, {:?}",
+                        report.hard_switches, live.stats
+                    ));
+                }
+            }
+            if live.stats.failed_runs > 0 || live.stats.abandoned > 0 {
+                failed.push(format!(
+                    "live worker failed {} runs and abandoned {}: {:?}",
+                    live.stats.failed_runs, live.stats.abandoned, live.stats
+                ));
+            }
+            if live.stats.dropped > 0 {
+                failed.push(format!(
+                    "live worker dropped {} stale runs instead of stopping them: {:?}",
+                    live.stats.dropped, live.stats
+                ));
             }
             if live.stats.decks != live.reports.len() {
                 failed.push(format!(
@@ -264,6 +292,7 @@ fn run_soak(spec: SoakSpec) -> Outcome {
         stems,
         stem_decks,
         record,
+        ..
     } = spec;
     assert!(decks > 0 && decks <= om_core::param_id::MAX_DECKS as usize);
     assert!(stem_decks <= decks);
@@ -372,8 +401,9 @@ fn run_soak(spec: SoakSpec) -> Outcome {
     }
 }
 
-/// The soaks are paced in real time, so two running side by side would starve each other and
-/// spend the xrun budget on the test runner, not on the engine. They take turns.
+/// The soaks that pace callbacks in real time would starve each other and spend the xrun budget
+/// on the test runner, not the engine; they take turns. The deterministic live-stem test renders
+/// blocks directly and does not take this lock.
 static ONE_SOAK_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Whether a soak passes its xrun budget, given the xrun count of the first run and, when the first
@@ -384,8 +414,9 @@ fn xruns_pass(first: u64, retry: Option<u64>) -> bool {
 }
 
 /// Runs the soak. Non-finite samples, overflow and steady-state underruns fail on the first run
-/// (zero tolerance). Over the xrun budget, the soak runs once more and fails only if that run is
-/// over the budget too. Each run prints its own xruns and worst callback time.
+/// (zero tolerance). Short soaks over the xrun budget run once more and fail only if that run is
+/// over the budget too; the long gate does not retry, so the weekly job stays inside its timeout.
+/// Each run prints its own xruns and worst callback time.
 fn check(spec: SoakSpec) {
     let _turn = ONE_SOAK_AT_A_TIME
         .lock()
@@ -408,16 +439,20 @@ fn check(spec: SoakSpec) {
     );
     first.print("soak run 1");
     let mut failed = first.failures();
-    if first.xrun_failure().is_some() {
-        println!("soak: over the xrun budget on run 1; running once more");
-        let second = run_soak(spec);
-        second.print("soak run 2");
-        failed.extend(second.failures());
-        if !xruns_pass(first.latency.xrun_count, Some(second.latency.xrun_count)) {
-            failed.push(format!(
-                "xruns over budget in both runs: {} and {} (budget {MAX_XRUNS})",
-                first.latency.xrun_count, second.latency.xrun_count
-            ));
+    if let Some(over) = first.xrun_failure() {
+        if spec.xrun_retry {
+            println!("soak: over the xrun budget on run 1; running once more");
+            let second = run_soak(spec);
+            second.print("soak run 2");
+            failed.extend(second.failures());
+            if !xruns_pass(first.latency.xrun_count, Some(second.latency.xrun_count)) {
+                failed.push(format!(
+                    "xruns over budget in both runs: {} and {} (budget {MAX_XRUNS})",
+                    first.latency.xrun_count, second.latency.xrun_count
+                ));
+            }
+        } else {
+            failed.push(over);
         }
     }
     assert!(failed.is_empty(), "soak failed:\n  {}", failed.join("\n  "));
@@ -430,6 +465,18 @@ fn an_over_budget_first_run_passes_only_if_the_retry_is_within_budget() {
     assert!(!xruns_pass(MAX_XRUNS + 1, None), "no retry means a fail");
     assert!(xruns_pass(MAX_XRUNS + 1, Some(0)), "a clean retry passes");
     assert!(!xruns_pass(MAX_XRUNS + 1, Some(MAX_XRUNS + 1)));
+}
+
+#[test]
+fn only_short_soaks_retry_over_the_xrun_budget() {
+    assert!(SoakSpec::two_decks(30, Stems::Off, false).xrun_retry);
+    assert!(SoakSpec::four_decks(30, Stems::Files, false).xrun_retry);
+    assert!(SoakSpec::four_decks(30, Stems::Live, false).xrun_retry);
+    assert!(
+        !SoakSpec::four_decks(600, Stems::Live, false)
+            .without_xrun_retry()
+            .xrun_retry
+    );
 }
 
 /// 30 s of paced simulated mix. Roughly 30 s of wall time.
@@ -447,8 +494,10 @@ fn soak_short_four_decks_with_stems() {
 
 /// The 30 s four-deck live-stem soak (metric M6 of the real-time stems design): one live worker
 /// on a stand-in network follows the scripted seeks, loops and hotcues across all four decks.
-/// Same xrun and underrun budgets; every deck must have played separated audio.
+/// Runs in the weekly soak job with the 10-minute gate, because its paced scheduling is the
+/// heavier CI case; the fast deterministic live-stem test covers jobs and cancellation every PR.
 #[test]
+#[ignore = "live-stem soak: cargo test -p om-audio --test soak -- --ignored --nocapture"]
 fn soak_short_four_decks_with_live_stems() {
     check(SoakSpec::four_decks(30, Stems::Live, false));
 }
@@ -463,12 +512,10 @@ fn soak_short_with_recording_cycle() {
 /// Fast deterministic four-deck reliability test: all four decks play through the mixer with live
 /// stems from one shared worker on a gated stand-in network. A seek cancels the stale job, the
 /// released worker separates audio for every deck, and unregistering/reloading closes every
-/// window and shuts the worker down cleanly.
+/// window and shuts the worker down cleanly. It renders blocks itself and takes no paced-soak
+/// lock, so it cannot wait behind the 30 s wall-clock soaks.
 #[test]
 fn four_decks_with_live_stems_cancel_and_release_cleanly() {
-    let _turn = ONE_SOAK_AT_A_TIME
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = TempDir::new("openmixer_four_deck_stems");
     let (inference, control) = ControlledInference::new(Latency::Gate);
     let contract = ModelContract {
@@ -586,9 +633,10 @@ fn four_decks_with_live_stems_cancel_and_release_cleanly() {
 
 /// The 10-minute four-deck live-stem soak gate. Four decks play through the mixer with live
 /// stems from one worker while the scripted DJ seeks, loops, hotcues, changes stems, FX, pads
-/// and restarts finished decks. Takes 10 minutes of wall time.
+/// and restarts finished decks. Takes 10 minutes of wall time and does not retry the full run,
+/// keeping the weekly job safely inside its 40-minute timeout. Runs with the ignored soak job.
 #[test]
 #[ignore = "10-minute soak: cargo test -p om-audio --test soak -- --ignored --nocapture"]
 fn soak_10min_four_decks_with_stems() {
-    check(SoakSpec::four_decks(600, Stems::Live, false));
+    check(SoakSpec::four_decks(600, Stems::Live, false).without_xrun_retry());
 }

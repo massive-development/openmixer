@@ -27,7 +27,8 @@ cargo build --release --workspace
 # Run tests
 cargo test --workspace
 
-# Engine soak: 30 s paced mix (in cargo test --workspace); 10-minute gate: --ignored, 10 min wall time
+# Engine soak: 30 s paced mix and four-deck file-stem soaks (in cargo test --workspace);
+# live-stem soaks (30 s + 10-minute four-deck gate): --ignored, 10 min wall time
 cargo test -p om-audio --test soak
 cargo test -p om-audio --test soak -- --ignored --nocapture
 
