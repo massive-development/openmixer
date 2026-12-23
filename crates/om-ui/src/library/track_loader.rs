@@ -6,8 +6,8 @@
 //! [`Self::track_info`]); the beat grid is set on the engine, which owns the clock. The loader holds
 //! a subscription to the services and must be pumped ([`Self::pump`]) after the services are.
 //!
-//! A load also restores the track's saved hotcues into the deck, and each pump writes the hotcue
-//! edits back ([`CueSaver`]) and counts playing time for the play history ([`PlayTracker`]).
+//! A load also restores the track's saved cues (hotcues and main cue) into the deck, and each pump
+//! writes cue edits back ([`CueSaver`]) and counts playing time for the play history ([`PlayTracker`]).
 //!
 //! Stems on load (ADR 0010): the track's cached stem set when there is one (and `stems.autoLoad`
 //! is on), else live stems when the live provider is ready (the track is registered for live
@@ -31,7 +31,7 @@ use om_library::{
     Ingestor, Library, LibraryError, MetadataReaderRegistry, PrepEntry, PrepStatus, TrackRecord,
 };
 
-use super::cue_saver::{CueSaver, Cues};
+use super::cue_saver::{CueSaver, DeckCues, MAIN_CUE_SLOT};
 use super::play_tracker::PlayTracker;
 use super::services::{LibraryEvent, LibraryServices, TrackAnalysis};
 use crate::stems::{LiveRegistration, LiveStemProvider, LiveStemsState};
@@ -469,7 +469,7 @@ impl TrackLoader {
     /// Loads the audio file at `path` into `deck`. A file the library already holds (matched by
     /// its path) loads as that track, with its analysis, cues and play history. Any other file
     /// loads plainly: the deck plays it, with no metadata, grid, waveform or cues, and the old
-    /// track's hotcue edits are still saved first. `force` and the failure cases are as in
+    /// track's cue edits are still saved first. `force` and the failure cases are as in
     /// [`Self::load_track`].
     pub fn load_path(
         &mut self,
@@ -556,7 +556,7 @@ impl TrackLoader {
     }
 
     /// Applies analysis completions delivered since the last call, then does the control-side
-    /// bookkeeping for playback: plays, and hotcue edits to write back.
+    /// bookkeeping for playback: plays, and cue edits to write back.
     pub fn pump(&mut self, engine: &DjEngine, services: &LibraryServices) {
         loop {
             match self.events.try_recv() {
@@ -581,7 +581,7 @@ impl TrackLoader {
             return;
         }
         if let Err(error) = self.cues.save_parked(services.library()) {
-            eprintln!("library: could not save hotcues: {error}");
+            eprintln!("library: could not save cues: {error}");
         }
         self.flush_plays(services.library());
         self.observe_playback(engine, services.library(), elapsed);
@@ -619,7 +619,7 @@ impl TrackLoader {
 
     /// One control tick of playback bookkeeping. `elapsed` is the wall time since the previous
     /// tick. Each deck that has played its loaded track for 30 s gets one play recorded, and each
-    /// deck's hotcue edits are written to its track. [`Self::pump`] calls this; it is public so a
+    /// deck's cue edits are written to its track. [`Self::pump`] calls this; it is public so a
     /// host with its own clock, and the tests, can drive it.
     pub fn observe_playback(&mut self, engine: &DjEngine, library: &Library, elapsed: Duration) {
         for deck in 0..self.slots.len() {
@@ -642,19 +642,22 @@ impl TrackLoader {
                     }
                 }
             }
-            if let Err(error) = self.cues.save_changes(deck, snapshot.hotcues, library) {
-                eprintln!("library: could not save hotcues: {error}");
+            if let Err(error) =
+                self.cues
+                    .save_changes(deck, DeckCues::from_snapshot(&snapshot), library)
+            {
+                eprintln!("library: could not save cues: {error}");
             }
         }
     }
 
-    /// Writes the deck's hotcue edits to the track it holds (before the deck's bank changes).
+    /// Writes the deck's cue edits to the track it holds (before the deck's cues change).
     fn save_cue_edits(&mut self, engine: &DjEngine, library: &Library, deck: usize) {
-        let cues = hotcues_of(engine, deck);
+        let cues = deck_cues_of(engine, deck);
         match self.cues.save_changes(deck, cues, library) {
             Ok(_) => {}
             Err(LibraryError::Busy) => self.cues.park(deck, cues),
-            Err(error) => eprintln!("library: could not save hotcues: {error}"),
+            Err(error) => eprintln!("library: could not save cues: {error}"),
         }
     }
 
@@ -808,21 +811,27 @@ fn apply(
     slot.track = Some(track.clone());
 }
 
-/// The deck's hotcue bank as the engine reports it; empty when the deck is unknown.
-fn hotcues_of(engine: &DjEngine, deck: usize) -> Cues {
+/// The deck's cues as the engine reports them; empty when the deck is unknown.
+fn deck_cues_of(engine: &DjEngine, deck: usize) -> DeckCues {
     engine
         .deck_snapshot(deck)
-        .map_or([None; HOTCUES_PER_DECK as usize], |s| s.hotcues)
+        .map_or(DeckCues::default(), |s| DeckCues::from_snapshot(&s))
 }
 
-/// Puts the track's saved hotcues into the deck's bank and returns the bank that results. Slots
-/// outside the bank are skipped. An unreadable cue table loads the track without cues.
-fn restore_cues(engine: &DjEngine, library: &Library, deck: usize, track_id: i64) -> Cues {
+/// Puts the track's saved cues into the deck and returns what results. Hotcue slots outside the
+/// bank are skipped. An unreadable cue table loads the track without cues.
+fn restore_cues(engine: &DjEngine, library: &Library, deck: usize, track_id: i64) -> DeckCues {
     let saved = library.cues().cues(track_id).unwrap_or_else(|error| {
-        eprintln!("library: could not read the saved hotcues: {error}");
+        eprintln!("library: could not read the saved cues: {error}");
         Vec::new()
     });
     for cue in saved {
+        if cue.slot == MAIN_CUE_SLOT {
+            if cue.position_frames >= 0 {
+                engine.deck(deck).set_main_cue(cue.position_frames);
+            }
+            continue;
+        }
         let Ok(index) = usize::try_from(cue.slot) else {
             continue;
         };
@@ -830,7 +839,7 @@ fn restore_cues(engine: &DjEngine, library: &Library, deck: usize, track_id: i64
             engine.deck(deck).set_hotcue(index, cue.position_frames);
         }
     }
-    hotcues_of(engine, deck)
+    deck_cues_of(engine, deck)
 }
 
 /// Wall-clock time as Unix milliseconds, for the play history.

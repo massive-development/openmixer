@@ -282,6 +282,30 @@ fn a_hotcue_set_on_the_deck_is_saved_and_a_clear_deletes_it() {
 }
 
 #[test]
+fn a_main_cue_is_saved_restored_and_cleared() {
+    let mut rig = LoaderRig::new();
+    let id = rig.add_file("main.wav", "8A", true);
+    assert!(rig.load(0, id).is_ok());
+    assert_eq!(rig.engine.deck(0).main_cue(), None);
+
+    rig.engine.deck(0).set_main_cue(44_100);
+    rig.loader.pump(&rig.engine, &rig.services);
+    assert_eq!(
+        saved_cues(&rig, id),
+        vec![(om_ui::library::MAIN_CUE_SLOT, 44_100)]
+    );
+
+    assert!(rig.load(0, id).is_ok());
+    assert_eq!(rig.engine.deck(0).main_cue(), Some(44_100));
+    rig.loader.pump(&rig.engine, &rig.services);
+    assert_eq!(saved_cues(&rig, id).len(), 1, "restored, not rewritten");
+
+    rig.engine.deck(0).clear_main_cue();
+    rig.loader.pump(&rig.engine, &rig.services);
+    assert!(saved_cues(&rig, id).is_empty(), "clear deletes the row");
+}
+
+#[test]
 fn saved_cues_are_applied_on_load_and_the_outgoing_track_keeps_its_edits() {
     let mut rig = LoaderRig::new();
     let a = rig.add_file("a.wav", "8A", true);
