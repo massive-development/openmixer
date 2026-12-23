@@ -836,6 +836,41 @@ export const connectorChange = (change: ConnectorChange): Promise<ConnectorPage>
 
 export const connectorStatus = (): Promise<ConnectorStatus> => invoke<ConnectorStatus>('connector_status');
 
+/** What the Discord bot is doing; polled while its page is open. */
+export interface DiscordStatus {
+  enabled: boolean;
+  running: boolean;
+  /** A start, stop or keychain call is in progress. */
+  busy: boolean;
+  phase: 'off' | 'starting' | 'connecting' | 'joining' | 'streaming' | 'reconnecting' | 'error' | 'stopped';
+  message: string;
+  lastError: string;
+}
+
+/** The Discord bot settings page. The token itself is never sent back. */
+export interface DiscordPage {
+  enabled: boolean;
+  consent: boolean;
+  voiceChannelId: string;
+  announceChannelId: string;
+  tokenPresent: boolean;
+  /** Adds the bot to a server; `null` until a token is saved. */
+  inviteUrl: string | null;
+  status: DiscordStatus;
+}
+
+export type DiscordChange =
+  | { field: 'enable' | 'consent'; value: boolean }
+  | { field: 'voiceChannel' | 'announceChannel' | 'saveToken'; value: string }
+  | { field: 'clearToken' };
+
+export const discordSettings = (): Promise<DiscordPage> => invoke<DiscordPage>('discord_settings');
+
+/** Applies one edit (a running bot follows it); the page, or why it was refused. */
+export const discordChange = (change: DiscordChange): Promise<DiscordPage> => invoke<DiscordPage>('discord_change', { change });
+
+export const discordStatus = (): Promise<DiscordStatus> => invoke<DiscordStatus>('discord_status');
+
 /** The DVS settings page. `enabled` and `mode` are the ones in force. */
 export interface DvsPage {
   enabled: boolean;
