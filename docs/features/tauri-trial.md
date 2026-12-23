@@ -65,7 +65,7 @@ Packet layout (version 3, little-endian; `packet_len(2, 2)` is 232 bytes). Offse
 | Channel (32 each, after the decks) | 0 | 4 × 8 | f32 | peak left, peak right, fader, trim, filter, EQ low, EQ mid, EQ high |
 | Master (16, last) | 0 | 4 × 4 | f32 | peak left, peak right, master gain, crossfader |
 
-A wrong magic, a wrong version or a buffer shorter than the counts say is refused. The golden packet `fixtures/ui-bridge/snapshot-v3.bin` is asserted by the Rust tests and decoded by the TypeScript tests; `cargo test -p om-ui-bridge write_golden -- --ignored` rewrites it. Bump `PACKET_VERSION` (both sides) whenever the layout changes.
+A wrong magic, a wrong version or a buffer shorter than the counts say is refused. The golden packet `fixtures/ui-bridge/snapshot-v3.bin` is asserted by the Rust tests and decoded by the TypeScript tests; `cargo test -p om-ui-bridge write_golden -- --ignored` rewrites it. Version 3 replaces version 2 with no backward compatibility: version 2 is refused, the shell and web front end ship together, and any layout change bumps `PACKET_VERSION` on both sides and regenerates the golden fixture.
 
 ### Controls (in)
 

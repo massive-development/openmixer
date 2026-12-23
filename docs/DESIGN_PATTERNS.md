@@ -102,7 +102,7 @@ pub trait AudioCallback: Send {
 - **Where:** `om-engine` (`sync/leader.rs`, `sync/tempo.rs`, `sync/phase.rs`, `sync/handling.rs` decide; `sync/state.rs` keeps the books and plans a rate or a one-step alignment; `sync.rs` turns that into `Deck::set_rate_correction` and `Deck::resume_at`, never the tempo fader). User moves arrive as counters (`deck/touches.rs`).
 - **Why:** each rule is a small function of plain values, tested without decks or a clock. Counters catch a pause, play, jump or tempo move between two control steps, which watching a flag misses.
 - **Reuse when:** a control-side feature mixes several rules with memory between ticks.
-- **Notes:** change how a rate is reached or when a phrase alignment happens in `State::plan`, not in the decision. Sync state (`SyncState`) is derived from the same books and exposed on `DeckSnapshot` and `deck.<d>.sync.state`.
+- **Notes:** change how a rate is reached or when a phrase alignment happens in `State::plan`, not in the decision. Sync state (`SyncState`) is derived from the same books and exposed on `DeckSnapshot` and `deck.<d>.sync.state`. One-step realignments use `Deck::realign_at` (never exits a loop) and wait for `Deck::reposition_pending` to clear.
 
 ### Checking decorator for headless runs (OutputChecker)
 - **Where:** `crates/om-audio/tests/soak/checker.rs` (`OutputChecker<C: AudioCallback>`)

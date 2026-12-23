@@ -6,7 +6,7 @@ Matches a follower deck to a leader and keeps it aligned while it plays. Runs on
 
 The user's tempo fader is `Deck::rate` (`deck.<d>.rate`). Sync never writes it. A follower gets a temporary multiplier (`Deck::set_rate_correction`) on top of the fader; the audio side plays at `Deck::effective_rate` = fader × correction. Turning a deck's sync off releases the correction, so the deck returns to the fader the user left it at. A deck that holds a leader's role with sync still on keeps its last correction (automix hands the lead over this way); a stop or a touch does not clear it either.
 
-`DeckSnapshot` carries both `rate` (the fader) and `effective_rate` (what sounds). The snapshot packet carries both too, and BPM and remaining-time estimates follow `effective_rate`.
+`DeckSnapshot` carries both `rate` (the fader) and `effective_rate` (what sounds). The snapshot packet carries both too, and BPM and remaining-time estimates follow `effective_rate`. Automix uses `effective_rate` for its planner and beat-progress/seek math while `deck.<d>.rate` readback stays the fader rate.
 
 ## Per-deck sync state
 
@@ -15,9 +15,9 @@ The user's tempo fader is `Deck::rate` (`deck.<d>.rate`). Sync never writes it. 
 | Code | State | Meaning |
 |---|---|---|
 | 0 | `Off` | Sync is off on this deck. |
-| 1 | `Armed` | Sync is on but there is no decision yet: waiting for a grid, a leader, or a playing leader. |
-| 2 | `TempoMatched` | Following the leader's tempo; phase is not locked (tempo-only mode, stopped deck, handling hold, or still converging). |
-| 3 | `Locked` | Following, playing, not held, and phase error is within `LOCK_TOLERANCE` (0.02 beats). |
+| 1 | `Armed` | Sync is on but there is nothing to align yet: a grid, a leader, or a playing leader is missing. A synced leader with no grid is also `Armed`. |
+| 2 | `TempoMatched` | Following the leader's tempo (or leading it) without phase locked: tempo-only mode, stopped deck, handling hold, a stopped synced leader or one moving its playhead, or still converging. |
+| 3 | `Locked` | Following, playing, not held, and phase error is within `LOCK_TOLERANCE` (0.02 beats). A synced leader playing with a grid is `Locked` to its own beat. |
 
 ## Phase lock
 
@@ -30,7 +30,9 @@ effective_rate = base_rate * (1 + nudge)
 
 `MAX_NUDGE` is 0.20 and `PHASE_GAIN` is 1.0; errors below `DEADBAND` (0.002 beats) get no nudge. This closes beat and bar errors in seconds instead of the old five-percent cap's tens of seconds to minutes. `LOCK_TOLERANCE` is 0.02 beats, well above the deadband so a converged deck settles as `Locked`.
 
-**Phrase mode moves to the phrase in one step.** `PhaseLock::error` reports the distance to the phrase and `PhaseLock::steerable` reports the part inside the bar. When the distance has a whole-bar component (for example the follower is one bar or more off the phrase), the control step asks for a one-step playhead alignment to the frame of the phrase-aligned beat (`Deck::resume_at`, which is not a user jump and does not count as handling). Rate steering then closes only the part inside the bar. A deck that is looping is not moved out of its loop; phrase lock then behaves as a bar lock and stays `TempoMatched` until the loop ends. Alignments have a short cooldown (`REALIGN_COOLDOWN`, 0.15 s) so a pending seek handshake is not reissued every tick.
+**Phrase mode moves to the phrase in one step.** `PhaseLock::error` reports the distance to the phrase and `PhaseLock::steerable` reports the part inside the bar. When the distance has a whole-bar component (for example the follower is one bar or more off the phrase), the control step asks for a one-step playhead alignment to the frame of the phrase-aligned beat (`Deck::realign_at`, which is not a user jump and does not count as handling). The target must be inside the track (`0 <= frame < length_frames` when the length is known); an out-of-range target is skipped and the deck keeps bar steering, so a start case can become valid once playback reaches the target while an end case never jumps off the end. Rate steering then closes only the part inside the bar. A deck that is looping is not moved out of its loop; phrase lock then behaves as a bar lock and stays `TempoMatched` until the loop ends, and `realign_at` refuses a target outside an active loop so a loop change racing the plan cannot exit the loop. Alignments wait while a reposition handshake is pending (`reposition_pending`) and have a short cooldown (`REALIGN_COOLDOWN`, 0.15 s), so a pending seek is not reissued every tick.
+
+`Sync::step` returns only rates and drops one-step phrase jumps; production runs `Sync::apply`, which carries them out. Both consume the same one-shot triggers and cooldowns.
 
 ## Modes
 
@@ -58,7 +60,7 @@ The deck's Sync switch arms sync. Two events then engage or re-align it without 
 - **Beat grid ready on load**: `Sync::set_grid(Some(grid))` marks the grid ready; if sync is on and a leader is playing, the deck matches tempo and aligns as soon as the grid is there. With `sync.keep.load` off, loading the track already turned sync off, so the grid does not bring it back.
 - **Play pressed**: a stopped deck starting to play triggers a quick alignment (`DeckTouches::plays`), even inside the handling hold left by the load or cue. With `sync.keep.pause` off, pausing turned sync off, so play does not bring it back.
 
-Turning sync on (`deck.<d>.sync`) also requests the same immediate alignment. These triggers only speed up or permit alignment of a deck whose sync is on; they never turn sync on for a deck that did not ask for it.
+Turning sync on (`deck.<d>.sync`) also requests the same immediate alignment. A trigger is one-shot and short-lived: it is consumed when the alignment is issued or reached, is cleared when the deck becomes the leader, is disabled, or gets a new handling move (seek, hot cue, load or tempo change), and expires with the one-second handling hold. These triggers only speed up or permit alignment of a deck whose sync is on; they never turn sync on for a deck that did not ask for it, and a grid arriving on a disabled deck does not arm an alignment.
 
 ## Half and double tempo
 

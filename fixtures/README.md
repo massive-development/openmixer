@@ -13,7 +13,7 @@ Repo-root `fixtures/` holds the small test inputs that Rust tests (and, for `ui-
 - `controllers/generic_mixer_trace.json`, `controllers/generic_pads_trace.json` - MIDI traces replayed against the generic maps in `resources/controllers/` (`om-midi/tests/controller_maps.rs`)
 - `artwork/demo-cover-a.png`, `artwork/demo-cover-b.png` - original abstract demo covers (CC0), embedded by the demo library so the Tauri window shows cover art without a user file
 - `controllers/record_map.json`, `controllers/sampler_map.json`, `controllers/stem_map.json` - example maps for the recorder, sampler and stem targets
-- `ui-bridge/snapshot-v3.bin` - the golden snapshot packet (version 3): `om-ui-bridge` asserts its packer writes it, and `crates/om-ui-tauri/web/src/lib/packet.test.ts` and `clock.test.ts` decode it. Rewrite with `cargo test -p om-ui-bridge write_golden -- --ignored` after a layout change
+- `ui-bridge/snapshot-v3.bin` - the golden snapshot packet (version 3, no v2 compatibility): `om-ui-bridge` asserts its packer writes it, and `crates/om-ui-tauri/web/src/lib/packet.test.ts`, `clock.test.ts` and `deck/deckHeader.test.ts` decode it. Rewrite with `cargo test -p om-ui-bridge write_golden -- --ignored` after a layout change
 - `ui-bridge/meter-table.txt` - meter level to bar fraction and zone, checked against `om_ui::meter::MeterScale` (`crates/om-ui-bridge/tests/meter_table.rs`) and by the web front end (`src/lib/meter.test.ts`)
 - `crates/om-stems/tests/fixtures/htdemucs_reference.json` (outside this folder) - what Demucs produces for a deterministic segment, written by `tools/htdemucs_reference.py`
 
