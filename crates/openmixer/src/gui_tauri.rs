@@ -156,6 +156,11 @@ fn hud_of(args: &[String], frames: Frames) -> bool {
     frames.bench_seconds.is_some() || args.iter().any(|a| a == "--debug-panel")
 }
 
+/// Media controls attach only to a plain interactive run, never to smoke, bench or drive runs.
+fn media_keys_enabled(smoke: bool, bench_seconds: Option<u32>, drive: bool) -> bool {
+    !smoke && bench_seconds.is_none() && !drive
+}
+
 /// System notifications attach only to a plain interactive run, never to smoke, bench, drive or
 /// demo runs.
 fn notifications_enabled(smoke: bool, bench_seconds: Option<u32>, drive: bool, demo: bool) -> bool {
@@ -278,6 +283,11 @@ fn run_window(
         None if window.user_library => Some(user_library(prefs, Arc::clone(&engine), stems)),
         None => None,
     };
+    let media_keys = media_keys_enabled(
+        window.smoke,
+        window.frames.bench_seconds,
+        window.drive.is_some(),
+    );
     let notifications = notifications_enabled(
         window.smoke,
         window.frames.bench_seconds,
@@ -295,6 +305,7 @@ fn run_window(
         sampler_open: scene == Some(DemoScene::Sampler),
         fx_open: scene == Some(DemoScene::Fx),
         stems_tab: scene == Some(DemoScene::Stems),
+        media_keys,
         notifications,
     };
     let router = Arc::clone(&composition.router);
@@ -722,6 +733,14 @@ mod tests {
                 fps_cap: 60
             }
         );
+    }
+
+    #[test]
+    fn media_keys_are_off_for_smoke_bench_and_drive_runs() {
+        assert!(media_keys_enabled(false, None, false));
+        assert!(!media_keys_enabled(true, None, false));
+        assert!(!media_keys_enabled(false, Some(5), false));
+        assert!(!media_keys_enabled(false, None, true));
     }
 
     #[test]

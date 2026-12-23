@@ -21,6 +21,7 @@ mod library;
 mod library_commands;
 mod library_settings;
 mod live_dto;
+mod media_keys;
 mod notifications;
 mod pacer;
 mod plugin_window;
@@ -80,6 +81,7 @@ use control_loop::ControlLoop;
 use decks::Decks;
 use instruments::{InstrumentEvent, Instruments};
 use library::LibraryQueue;
+use media_keys::{MediaSession, MediaWorker};
 use om_core::ParameterRouter;
 use om_engine::DjEngine;
 use om_ui::binding::MixerBinding;
@@ -92,7 +94,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use stream_slot::StreamSlot;
-use tauri::{App, Emitter};
+use tauri::{App, Emitter, Manager};
 
 /// The event the front end hears when a deck's track, waveform or hot cues change.
 pub const DECK_CHANGED_EVENT: &str = "deck-changed";
@@ -128,6 +130,9 @@ pub struct RunOptions {
     pub fx_open: bool,
     /// Start deck A on its stems tab (`--demo-scene=stems`).
     pub stems_tab: bool,
+    /// Registers with the OS media controls (media keys, now-playing). Off for `--smoke`, bench
+    /// and drive runs.
+    pub media_keys: bool,
     /// Send a desktop notification when a recording stops and when the stem queue empties. The
     /// binary turns it off for `--smoke`, `--ui-bench`, `--ui-drive-out` and demo runs; tests leave
     /// it off.
@@ -147,6 +152,7 @@ impl Default for RunOptions {
             sampler_open: false,
             fx_open: false,
             stems_tab: false,
+            media_keys: true,
             notifications: false,
         }
     }
@@ -199,6 +205,12 @@ pub fn run(
     let shared = Shared::new(&engine, &router, samples);
     // A smoke run with a library proves a control round trip on the deck it loads.
     let smoke_play = options.smoke && library.is_some();
+    let (media, media_worker) = if options.media_keys {
+        let (session, worker) = MediaSession::split();
+        (Some(session), Some(worker))
+    } else {
+        (None, None)
+    };
     let (bench, bench_wait) = bench_run(&options);
     let (state, ready_wait) = shared.shell_state(theme, &options, smoke_play, bench.clone());
     settings::install(settings);
@@ -207,7 +219,7 @@ pub fn run(
         Some(parts) => (Some(parts.host), parts.tick),
         None => (None, None),
     };
-    let app = build_app(Arc::clone(&engine), router, state, host)?;
+    let app = build_app(Arc::clone(&engine), router, state, host, media_worker)?;
     if options.smoke {
         smoke::spawn_watchdog(app.handle().clone(), ready_wait, SMOKE_TIMEOUT)?;
     }
@@ -220,7 +232,14 @@ pub fn run(
     } else {
         notifications::Notifier::disabled()
     };
-    let control = shared.spawn_control(&app, engine, library, tick, drive_state, notifier)?;
+    let control = shared.spawn_control(
+        &app,
+        engine,
+        library,
+        tick,
+        drive_state,
+        DesktopHooks { media, notifier },
+    )?;
     let code = app.run_return(|_, _| {});
     settings::uninstall();
     shared.shut_down(control);
@@ -253,6 +272,12 @@ fn bench_outcome(bench: Option<&BenchRun>) -> Result<(), ShellError> {
     }
 }
 
+/// Desktop integrations passed to the control thread.
+struct DesktopHooks {
+    media: Option<MediaSession>,
+    notifier: notifications::Notifier,
+}
+
 /// State the window's threads share with `run`, which stops them after the window closes.
 struct Shared {
     ready: Arc<AtomicBool>,
@@ -262,6 +287,7 @@ struct Shared {
     library: Arc<LibraryQueue>,
     artwork: Arc<ArtworkStore>,
     stop: Arc<AtomicBool>,
+    router: Arc<ParameterRouter>,
 }
 
 impl Shared {
@@ -290,6 +316,7 @@ impl Shared {
             library: Arc::default(),
             artwork: Arc::default(),
             stop: Arc::new(AtomicBool::new(false)),
+            router: Arc::clone(router),
         }
     }
 
@@ -335,10 +362,12 @@ impl Shared {
         setup: Option<LibrarySetup>,
         tick: Option<TickSetup>,
         drive_state: Option<PathBuf>,
-        notifier: notifications::Notifier,
+        desktop: DesktopHooks,
     ) -> Result<JoinHandle<()>, ShellError> {
+        let DesktopHooks { media, notifier } = desktop;
         let control = ControlLoop {
             engine,
+            router: Arc::clone(&self.router),
             decks: Arc::clone(&self.decks),
             library: Arc::clone(&self.library),
             setup,
@@ -346,6 +375,8 @@ impl Shared {
             stop: Arc::clone(&self.stop),
             drive_state,
             instruments: Arc::clone(&self.instruments),
+            media,
+            media_lead: None,
             notifier,
             artwork: Arc::clone(&self.artwork),
             artwork_runtime: None,
@@ -399,9 +430,22 @@ fn build_app(
     router: Arc<ParameterRouter>,
     state: ShellState,
     header: Option<Arc<dyn HeaderHost>>,
+    media_worker: Option<MediaWorker>,
 ) -> Result<App, ShellError> {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            if let Some(worker) = media_worker {
+                let hwnd = app
+                    .get_webview_window("main")
+                    .as_ref()
+                    .and_then(media_keys::window_handle_address);
+                if let Err(error) = worker.spawn(hwnd) {
+                    tracing::warn!(%error, "media keys are off");
+                }
+            }
+            Ok(())
+        })
         .manage(engine)
         .manage(router)
         .manage(state)
