@@ -80,6 +80,13 @@ impl ArtworkCache {
         self.entries.push_back((track_id, view.clone()));
         view
     }
+
+    /// Drops `track_id` so the next lookup reads it from the library again.
+    pub fn invalidate(&mut self, track_id: i64) {
+        if let Some(at) = self.entries.iter().position(|(id, _)| *id == track_id) {
+            self.entries.remove(at);
+        }
+    }
 }
 
 fn load(lib: &impl ArtworkSource, track_id: i64) -> ArtworkView {
@@ -116,11 +123,26 @@ pub fn artwork_for(lib: &impl ArtworkSource, track_id: i64) -> ArtworkView {
     CACHE.with(|cache| cache.borrow_mut().artwork_for(lib, track_id))
 }
 
+/// A worker answer: the track, the request tag it answers, and the view read.
+#[derive(Debug, Clone)]
+pub struct ArtworkLoaded {
+    pub track_id: i64,
+    pub tag: u64,
+    pub view: ArtworkView,
+}
+
+enum LoadRequest {
+    Load { track_id: i64, tag: u64 },
+    ClearCache,
+}
+
 /// Reads covers on a worker thread. The source is built on the worker (a library connection is
-/// not `Sync`), requests go in by track id and views come back through [`Self::poll`].
+/// not `Sync`), requests go in by track id and views come back through [`Self::poll`]. A tag
+/// passed to [`Self::request_tagged`] returns unchanged with the answer, so a caller can ignore
+/// an answer overtaken by an invalidation.
 pub struct ArtworkLoader {
-    requests: Sender<i64>,
-    results: Receiver<(i64, ArtworkView)>,
+    requests: Sender<LoadRequest>,
+    results: Receiver<ArtworkLoaded>,
 }
 
 impl ArtworkLoader {
@@ -131,18 +153,30 @@ impl ArtworkLoader {
         S: ArtworkSource,
         F: FnOnce() -> Option<S> + Send + 'static,
     {
-        let (requests, wanted) = channel::<i64>();
+        let (requests, wanted) = channel::<LoadRequest>();
         let (done, results) = channel();
         let worker = move || {
             let source = open();
             let mut cache = ArtworkCache::new();
-            for track_id in wanted {
-                let view = match &source {
-                    Some(source) => cache.artwork_for(source, track_id),
-                    None => ArtworkView::None,
-                };
-                if done.send((track_id, view)).is_err() {
-                    break;
+            for request in wanted {
+                match request {
+                    LoadRequest::ClearCache => cache = ArtworkCache::new(),
+                    LoadRequest::Load { track_id, tag } => {
+                        let view = match &source {
+                            Some(source) => cache.artwork_for(source, track_id),
+                            None => ArtworkView::None,
+                        };
+                        if done
+                            .send(ArtworkLoaded {
+                                track_id,
+                                tag,
+                                view,
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
                 }
             }
         };
@@ -170,13 +204,32 @@ impl ArtworkLoader {
 
     /// Asks for the cover of `track_id`. Never blocks.
     pub fn request(&self, track_id: i64) {
+        self.request_tagged(track_id, 0);
+    }
+
+    /// Asks for the cover of `track_id`, carrying `tag` back in the answer. Never blocks.
+    pub fn request_tagged(&self, track_id: i64, tag: u64) {
         // A dead worker just leaves the deck on its placeholder.
-        let _ = self.requests.send(track_id);
+        let _ = self.requests.send(LoadRequest::Load { track_id, tag });
+    }
+
+    /// Drops every view cached on the worker; the next request reads the library again. Already
+    /// queued requests still run first, so callers that need ordering tag requests and answers.
+    pub fn clear_cache(&self) {
+        let _ = self.requests.send(LoadRequest::ClearCache);
+    }
+
+    /// Tagged covers finished since the last call.
+    pub fn poll_loaded(&self) -> Vec<ArtworkLoaded> {
+        self.results.try_iter().collect()
     }
 
     /// Covers finished since the last call.
     pub fn poll(&self) -> Vec<(i64, ArtworkView)> {
-        self.results.try_iter().collect()
+        self.poll_loaded()
+            .into_iter()
+            .map(|loaded| (loaded.track_id, loaded.view))
+            .collect()
     }
 }
 

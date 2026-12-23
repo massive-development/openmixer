@@ -792,6 +792,7 @@ fn file_library_scans_watch_folders_and_notifies_the_owner() {
     write_wav(&dir.path().join("music/a.wav"), 1.0, 220.0);
     let mut options = Options::for_path(dir.path().join("db/library.db").to_string_lossy());
     options.analyzers = Some(fake_analyzers());
+    options.watch_events = false;
     options.scan_on_start = false;
     let mut services = make_services(options);
     assert!(services.watch_folders().is_some());
@@ -821,6 +822,7 @@ fn tracks_found_by_a_scan_are_queued_and_analysed_without_a_click() {
     write_wav(&dir.path().join("music/a.wav"), 1.0, 220.0);
     let mut options = Options::for_path(dir.path().join("db/library.db").to_string_lossy());
     options.analyzers = Some(fake_analyzers());
+    options.watch_events = false;
     options.scan_on_start = false;
     let mut services = make_services(options);
     services
@@ -869,6 +871,7 @@ fn scan_thread_errors_are_delivered_on_the_owner_thread() {
     let sink = Rc::clone(&errors);
     let mut options = Options::for_path(dir.path().join("library.db").to_string_lossy());
     options.analyzers = Some(fake_analyzers());
+    options.watch_events = false;
     options.scan_on_start = false;
     options.on_error = Some(Box::new(move |m| {
         sink.borrow_mut()

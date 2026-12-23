@@ -99,7 +99,11 @@ impl ControlLoop {
             failures.into_iter().for_each(&failed);
             changes.into_iter().for_each(&emit);
             self.report_finished(panel.as_ref(), &mut watcher);
-            self.pump_artwork().into_iter().for_each(&artwork_changed);
+            let notices = self.invalidate_artwork(panel.as_ref());
+            notices
+                .into_iter()
+                .chain(self.pump_artwork())
+                .for_each(&artwork_changed);
             let events = self.instruments.tick(panel.as_mut(), &mut reported);
             events.into_iter().for_each(&instrument);
             self.step_media(panel.as_ref());
@@ -215,6 +219,21 @@ impl ControlLoop {
         self.artwork_runtime
             .as_ref()
             .map(ArtworkRuntime::pump)
+            .unwrap_or_default()
+    }
+
+    // Tells the artwork store about covers changed by a scan before worker results are published,
+    // so an old answer still in flight cannot settle over the new cover.
+    fn invalidate_artwork(&self, panel: Option<&LibraryPanel>) -> Vec<ArtworkChanged> {
+        let changed = panel
+            .map(LibraryPanel::take_artwork_invalidations)
+            .unwrap_or_default();
+        if changed.is_empty() {
+            return Vec::new();
+        }
+        self.artwork_runtime
+            .as_ref()
+            .map(|runtime| runtime.invalidate(changed))
             .unwrap_or_default()
     }
 
