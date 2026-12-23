@@ -101,7 +101,7 @@ fn css_colour(c: Colour) -> String {
 }
 
 // A new colour token must be added here; `every_numeric_and_colour_field_is_emitted` checks it.
-fn colour_fields(t: &ThemeTokens) -> [(&'static str, Colour); 29] {
+fn colour_fields(t: &ThemeTokens) -> [(&'static str, Colour); 30] {
     [
         ("ground", t.ground),
         ("surface", t.surface),
@@ -123,6 +123,7 @@ fn colour_fields(t: &ThemeTokens) -> [(&'static str, Colour); 29] {
         ("playhead", t.playhead),
         ("cue", t.cue),
         ("main_cue", t.main_cue),
+        ("vocal_region", t.vocal_region),
         ("loop_mark", t.loop_mark),
         ("sync_on", t.sync_on),
         ("warning", t.warning),

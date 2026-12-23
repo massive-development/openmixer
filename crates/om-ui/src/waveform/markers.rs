@@ -84,6 +84,11 @@ pub fn cue_colour(index: usize) -> Colour {
     CUE_PALETTE[index % CUE_PALETTE.len()]
 }
 
+/// Opacity of the vocal overlay's fill; stronger than a section wash so vocal spans read.
+pub const VOCAL_REGION_FILL_ALPHA: f32 = 0.26;
+/// Opacity of the line where a vocal region starts.
+pub const VOCAL_REGION_EDGE_ALPHA: f32 = 0.7;
+
 /// Every colour and strength one deck's strips are drawn with, resolved from the theme. Cheap and
 /// allocation-free, so it is built each frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -105,6 +110,8 @@ pub struct StripInk {
     pub playhead: Colour,
     /// The theme's main-cue colour, at least [`LINE_CONTRAST`] on the well.
     pub main_cue: Colour,
+    /// The theme's vocal-activity overlay colour, at least [`LINE_CONTRAST`] on the well.
+    pub vocal_region: Colour,
     pub playhead_width: f32,
     /// The halo either side of the playhead (earlier styles only).
     pub halo: Option<Colour>,
@@ -142,6 +149,7 @@ impl StripInk {
             on_deck: clearer_on(deck_colour, t.on_accent, well),
             playhead: ensure_contrast(t.playhead, well, LINE_CONTRAST),
             main_cue: ensure_contrast(t.main_cue, well, LINE_CONTRAST),
+            vocal_region: ensure_contrast(t.vocal_region, well, LINE_CONTRAST),
             playhead_width: t.playhead_width,
             halo: (!low_band).then_some(well),
             played_shade: low_band.then_some(t.ground),
@@ -206,6 +214,16 @@ impl StripInk {
     /// A section's label text, on the well behind it.
     pub fn section_label(&self) -> Colour {
         self.ink
+    }
+
+    /// A vocal region's wash over the well, behind the markers and sections.
+    pub fn vocal_region_fill(&self) -> Colour {
+        self.vocal_region.with_alpha(VOCAL_REGION_FILL_ALPHA)
+    }
+
+    /// The line where a vocal region starts.
+    pub fn vocal_region_edge(&self) -> Colour {
+        self.vocal_region.with_alpha(VOCAL_REGION_EDGE_ALPHA)
     }
 }
 
@@ -551,6 +569,32 @@ mod tests {
                         contrast >= 4.5,
                         "{name} {style:?} deck {deck}: section labels read on the well ({contrast:.2})"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn vocal_region_overlay_uses_the_theme_token_with_line_contrast() {
+        for (name, json) in crate::theme::BUILTIN_THEMES {
+            let t = crate::theme::parse_theme(json).expect("parses").tokens;
+            for style in WaveStyle::ALL {
+                for deck in 0..4 {
+                    let ink = StripInk::new(&t, style, deck);
+                    assert_eq!(
+                        ink.vocal_region_fill(),
+                        ink.vocal_region.with_alpha(VOCAL_REGION_FILL_ALPHA)
+                    );
+                    assert_eq!(
+                        ink.vocal_region_edge(),
+                        ink.vocal_region.with_alpha(VOCAL_REGION_EDGE_ALPHA)
+                    );
+                    let contrast = contrast_ratio(ink.vocal_region, ink.well);
+                    assert!(
+                        contrast >= LINE_CONTRAST,
+                        "{name} {style:?} deck {deck}: vocal regions read on the well ({contrast:.2})"
+                    );
+                    assert!(ink.vocal_region_edge().alpha() > ink.vocal_region_fill().alpha());
                 }
             }
         }

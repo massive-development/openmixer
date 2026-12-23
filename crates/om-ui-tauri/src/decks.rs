@@ -8,7 +8,7 @@
 //! runs it.
 
 use crate::lock;
-use om_analysis::{StructureResult, WaveformData};
+use om_analysis::{StructureResult, VocalActivityResult, WaveformData};
 use om_core::param_id::HOTCUES_PER_DECK;
 use om_engine::grid::PhraseGrid;
 use om_engine::DjEngine;
@@ -52,6 +52,8 @@ pub struct PublishedDeck {
     pub waveform_progress: WaveformProgress,
     /// The cached structure (sections unaligned to the grid), when the track has one.
     pub structure: Option<Arc<StructureResult>>,
+    /// The cached vocal-activity result, when the track has one.
+    pub vocal_activity: Option<Arc<VocalActivityResult>>,
     pub track: TrackInfo,
     /// Saved cue presentation by slot, shared with the cache; empty without a loaded track.
     pub hotcue_meta: Arc<Vec<HotcueMeta>>,
@@ -65,6 +67,7 @@ impl PublishedDeck {
             waveform: loader.waveform(deck).cloned(),
             waveform_progress: loader.waveform_progress(deck),
             structure: loader.structure(deck).cloned(),
+            vocal_activity: loader.vocal_activity(deck).cloned(),
             track: loader.track_info(deck),
             hotcue_meta,
         }
@@ -227,6 +230,7 @@ pub(crate) struct DeckView {
     pub(crate) waveform: Option<Arc<WaveformData>>,
     pub(crate) waveform_progress: WaveformProgress,
     pub(crate) structure: Option<Arc<StructureResult>>,
+    pub(crate) vocal_activity: Option<Arc<VocalActivityResult>>,
     pub(crate) hotcue_meta: Arc<Vec<HotcueMeta>>,
 }
 
@@ -243,6 +247,7 @@ struct Seen {
     main_cue: Option<i64>,
     hotcue_meta: Arc<Vec<HotcueMeta>>,
     structure: Option<Arc<StructureResult>>,
+    vocal_activity: Option<Arc<VocalActivityResult>>,
     grid: usize,
     phrase: Option<PhraseGrid>,
 }
@@ -254,6 +259,11 @@ impl PartialEq for Seen {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.as_ref() == b.as_ref(),
             _ => false,
         };
+        let same_vocal = match (&self.vocal_activity, &other.vocal_activity) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.as_ref() == b.as_ref(),
+            _ => false,
+        };
         self.track == other.track
             && self.waveform == other.waveform
             && self.waveform_progress == other.waveform_progress
@@ -261,6 +271,7 @@ impl PartialEq for Seen {
             && self.main_cue == other.main_cue
             && self.hotcue_meta == other.hotcue_meta
             && same_structure
+            && same_vocal
             && self.grid == other.grid
             && self.phrase == other.phrase
     }
@@ -377,6 +388,7 @@ impl Decks {
             waveform: shown.and_then(|d| d.waveform.clone()),
             waveform_progress: shown.map(|d| d.waveform_progress).unwrap_or_default(),
             structure: shown.and_then(|d| d.structure.clone()),
+            vocal_activity: shown.and_then(|d| d.vocal_activity.clone()),
             hotcue_meta: shown.map(|d| d.hotcue_meta.clone()).unwrap_or_default(),
         })
     }
@@ -427,6 +439,7 @@ fn seen(state: &DeckState, engine: &DjEngine, deck: usize) -> Seen {
         main_cue: snapshot.and_then(|s| s.main_cue),
         hotcue_meta: shown.map(|d| d.hotcue_meta.clone()).unwrap_or_default(),
         structure: shown.and_then(|d| d.structure.clone()),
+        vocal_activity: shown.and_then(|d| d.vocal_activity.clone()),
         // The address tells one grid from the next; it is never dereferenced.
         grid: engine
             .deck_control(deck)
@@ -1021,6 +1034,56 @@ mod tests {
         assert_eq!((watch.generation, watch.peaks_generation), (1, 1));
         assert!(watch.advance(seen_with(0x30, None)));
         assert_eq!((watch.generation, watch.peaks_generation), (2, 2));
+    }
+
+    #[test]
+    fn a_vocal_activity_refresh_bumps_generation_without_bumping_peaks() {
+        let engine = engine();
+        let decks = Decks::new(&engine);
+        let activity = |end: f64| {
+            Arc::new(VocalActivityResult {
+                source: om_analysis::VocalActivitySource::SeparatedVocals,
+                regions: vec![om_analysis::VocalRegion {
+                    start_seconds: 1.0,
+                    end_seconds: end,
+                    confidence: 0.8,
+                }],
+                stem_id: None,
+            })
+        };
+        let loaded = PublishedDeck {
+            track_id: Some(1),
+            vocal_activity: Some(activity(2.0)),
+            ..PublishedDeck::default()
+        };
+        assert_eq!(
+            decks
+                .publish(&engine, vec![loaded.clone(), PublishedDeck::default()])
+                .len(),
+            1
+        );
+        let view = decks.read(0).unwrap();
+        assert_eq!((view.generation, view.peaks_generation), (1, 0));
+        assert_eq!(view.vocal_activity.as_ref().unwrap().regions.len(), 1);
+        assert!(
+            decks
+                .publish(&engine, vec![loaded, PublishedDeck::default()])
+                .is_empty(),
+            "same content does not bump the generation"
+        );
+        let updated = PublishedDeck {
+            track_id: Some(1),
+            vocal_activity: Some(activity(3.0)),
+            ..PublishedDeck::default()
+        };
+        assert_eq!(
+            decks
+                .publish(&engine, vec![updated, PublishedDeck::default()])
+                .len(),
+            1
+        );
+        let view = decks.read(0).unwrap();
+        assert_eq!((view.generation, view.peaks_generation), (2, 0));
     }
 
     #[test]
