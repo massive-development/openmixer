@@ -1,6 +1,6 @@
 # Crate responsibilities
 
-Dependencies point toward `om-core` (see "Crates" in `AGENTS.md`). The directory tree is in [project-structure.md](project-structure.md) and the README's Architecture section; this is what each crate owns.
+Dependencies point toward `om-core` (see "Crates" in `AGENTS.md`). The directory tree is in [project-structure.md](project-structure.md) and the README's Project layout section; this is what each crate owns.
 
 - **`om-core`** (no I/O): `ParamId` (control ids, parsed once, canonical `Display`), `Command` and `CommandSink`, `ParameterRouter` (typed dispatch plus the string façade), `StateId` and `EngineSnapshot` (pulled engine state), `WorkerPool` (job queue), `LockExt`, and the `ParamTarget` trait. Typed error enums: `ParamError`, `CommandError`.
 - **`om-engine`** (audio thread): decks, mixer, FX racks, sync, loops, sampler, recorder and the EBU R128 loudness meter. Decks resample through `rubato` (`deck/playback/varispeed.rs`, sinc 128 by default, linear for rate 0, steps outside 0.25..=2.0, exact unity and key-lock). The gate, flanger and phaser cycles start on the beat grid of the deck their rack follows (`fx/beat_link.rs`, `fx/cycle.rs`). Implements `ParamTarget` for each typed target; `DjEngine::snapshot()` builds the snapshot on the control thread. `sync/` decides whom a deck follows, at what tempo and phase, and sets a temporary rate correction or one-step phrase alignment apart from the user's tempo fader ([sync](features/sync.md)).
