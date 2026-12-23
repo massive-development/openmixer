@@ -36,7 +36,7 @@ export interface SectionLayout {
   heightPx: number;
   centreFrame: number;
   samplesPerPixel: number;
-  /** Cue flag rows in use; 0 when no flag is visible. */
+  /** Cue flag rows in use; 0 when no flag is visible. Tauri draws one row until flags stack. */
   flagRows: number;
   cueFlagHeightPx: number;
   labelSizePx: number;

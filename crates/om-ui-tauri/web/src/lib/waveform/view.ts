@@ -67,6 +67,19 @@ export function firstLabelledBar(leftFrame: number, firstBeatFrame: number, fram
   return Math.max(0, bar);
 }
 
+/** The fixed-seconds plan used when the shell's `waveformStyle()` call fails. */
+export function fallbackZoomPlan(): ZoomPlan {
+  return { levels: [4, 8, 16, 32].map((seconds) => ({ seconds, label: `${seconds} s` })), defaultStep: 1, source: 'seconds' };
+}
+
+/** A local failure fallback plan: drawing and lane keys stay usable before or without the shell's style answer. */
+export const EMERGENCY_ZOOM_PLAN: ZoomPlan = fallbackZoomPlan();
+
+/** The shell's style plan, or the local fixed-seconds fallback if it is missing or empty. */
+export function zoomPlanFromStyle(plan: ZoomPlan | null | undefined): ZoomPlan {
+  return plan && plan.levels.length > 0 ? plan : fallbackZoomPlan();
+}
+
 /** Clamps `step` into `plan`'s levels. */
 export function clampZoomStep(step: number, plan: ZoomPlan): number {
   const last = Math.max(plan.levels.length - 1, 0);
@@ -105,7 +118,12 @@ export function nearestZoomStep(plan: ZoomPlan, seconds: number): number {
   return best;
 }
 
-/** The shared zoom plan: the most specific loaded track (phrase over bars over seconds), else the shell's fallback. */
+/**
+ * The one shared zoom plan for all lanes: the highest-ranked loaded plan (phrase over bars over
+ * fixed seconds), with ties won by the earlier deck in lane order. Both lanes use this plan's
+ * spans and labels together, so one time scale and one label describe the shared view; a plan
+ * never mixes one deck's span with another deck's label.
+ */
 export function chooseZoomPlan(plans: readonly (ZoomPlan | null | undefined)[], fallback: ZoomPlan): ZoomPlan {
   const rank = (plan: ZoomPlan): number => (plan.source === 'phrase' ? 2 : plan.source === 'bar' ? 1 : 0);
   let best: ZoomPlan | null = null;
@@ -116,7 +134,7 @@ export function chooseZoomPlan(plans: readonly (ZoomPlan | null | undefined)[], 
   return best ?? fallback;
 }
 
-/** Whether two plans have the same steps and default. */
+/** Whether two plans have the same source, default step and every level's span and label. */
 export function sameZoomPlan(a: ZoomPlan, b: ZoomPlan): boolean {
   return (
     a.source === b.source &&

@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { ZoomPlan } from '../ipc';
 import { laneKey, type LaneKeyState } from './lanekeys';
-import { zoomStepAfterWheel } from './view';
+import { EMERGENCY_ZOOM_PLAN, zoomStepAfterWheel } from './view';
 
 const RATE = 48_000;
 // 120 BPM: a beat is half a second.
@@ -68,6 +68,17 @@ test('plus and minus zoom one level and stop at the ends; 0 resets to the plan d
   });
   // Zoom needs no track.
   expect(laneKey('-', false, { ...plain, length: 0 })).toEqual({ kind: 'zoom', step: 2 });
+});
+
+test('a failed style fallback plan keeps seeking and zooming usable', () => {
+  const state: LaneKeyState = { ...plain, zoom: EMERGENCY_ZOOM_PLAN, zoomStep: 1 };
+  expect(laneKey('ArrowLeft', false, state)).toEqual({ kind: 'seek', frame: state.frame - 0.5 * RATE });
+  expect(laneKey('ArrowRight', true, state)).toEqual({ kind: 'seek', frame: state.frame + 2 * RATE });
+  expect(laneKey('Home', false, state)).toEqual({ kind: 'seek', frame: 0 });
+  expect(laneKey('End', false, state)).toEqual({ kind: 'seek', frame: state.length - 1 });
+  expect(laneKey('+', false, state)).toEqual({ kind: 'zoom', step: 0 });
+  expect(laneKey('-', false, state)).toEqual({ kind: 'zoom', step: 2 });
+  expect(laneKey('0', false, { ...state, zoomStep: 3 })).toEqual({ kind: 'zoom', step: 1 });
 });
 
 test('every other key is left alone, so Tab moves on', () => {

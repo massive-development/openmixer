@@ -17,17 +17,18 @@
     type StripInk,
     type ZoomPlan,
   } from '../ipc';
-  import { setStyle } from '../dom';
   import { PeakSync } from '../peaks';
   import type { DeckFrame, Snapshot } from '../packet';
   import { WaveGl, laneInk, type LaneInk, type LanePaint, type PeakTexture } from './gl';
   import { ticker } from '../ticker';
   import { laneKey } from './lanekeys';
   import { Scrub } from './scrub';
+  import { SectionLayer } from './sectionLayer';
   import { LaneSliders } from './sliders.svelte';
-  import { sectionBands, sectionPlacements } from './sections';
+  import type { SectionLayout } from './sections';
   import {
     BEATS_PER_BAR,
+    EMERGENCY_ZOOM_PLAN,
     MIN_BEAT_SPACING_PX,
     barStep,
     chooseZoomPlan,
@@ -42,6 +43,7 @@
     shouldDraw,
     viewScale,
     zoomLabel,
+    zoomPlanFromStyle,
     zoomSeconds,
     zoomStepAfterWheel,
     type LaneRect,
@@ -79,10 +81,12 @@
     flags: HTMLElement[];
     flagX: Float64Array;
     flagOn: Uint8Array;
-    /** Structure bands, their start edge lines and labels, one per `info.sections` entry. */
-    sections: HTMLElement[];
-    sectionEdges: HTMLElement[];
-    sectionLabels: HTMLElement[];
+    /** Visible cue-flag rows, reserved above section labels (Tauri draws one row today). */
+    flagRows: number;
+    /** Structure bands, start edges and labels with their element bindings and layout cache. */
+    sectionLayer: SectionLayer;
+    /** Reused input for SectionLayer.place, so a moving frame does not allocate a layout. */
+    sectionLayout: SectionLayout;
   }
 
   // Enough bar numbers for a 3000 px lane at the 48 px minimum spacing.
@@ -97,14 +101,15 @@
   // Mutated in place (never reassigned) so the template binds into the same objects.
   const lanes: Lane[] = [];
   let boxes: LaneRect[] = $state.raw([]);
-  // Each lane's sections, replaced when the lane's info changes so the template renders them.
+  // Each lane's sections, replaced when the lane's info changes so the template renders them;
+  // the bound elements live on each lane's SectionLayer and are never cleared by a refresh.
   let sectionLists: SectionHint[][] = $state.raw([]);
-  let fallbackZoom: ZoomPlan | null = null;
-  let zoomPlan: ZoomPlan | null = $state.raw(null);
-  let zoomStep = $state(0);
+  let fallbackZoom: ZoomPlan = $state.raw(EMERGENCY_ZOOM_PLAN);
+  let zoomPlan: ZoomPlan = $state.raw(EMERGENCY_ZOOM_PLAN);
+  let zoomStep = $state(EMERGENCY_ZOOM_PLAN.defaultStep);
   // The picture's words: the lanes are drawn pixels, and each deck's position slider reads the time.
   const summary = $derived(
-    boxes.length === 0 || !zoomPlan
+    boxes.length === 0
       ? 'Waveforms'
       : `Scrolling waveforms of ${boxes.map((_, i) => deckName(i)).join(' and ')}, top to bottom, zoom ${zoomLabel(zoomPlan, zoomStep)}`,
   );
@@ -128,6 +133,12 @@
   $effect(() => {
     const snap = snapshot;
     if (snap) untrack(() => receive(snap));
+  });
+
+  // Section elements bind after the template renders a changed sectionLists; the next frame styles them.
+  $effect(() => {
+    sectionLists;
+    dirty = true;
   });
 
   function receive(snap: Snapshot): void {
@@ -159,9 +170,21 @@
       flags: [],
       flagX: new Float64Array(CUE_SLOTS.length).fill(NaN),
       flagOn: new Uint8Array(CUE_SLOTS.length),
-      sections: [],
-      sectionEdges: [],
-      sectionLabels: [],
+      flagRows: 0,
+      sectionLayer: new SectionLayer(),
+      sectionLayout: {
+        widthPx: 0,
+        heightPx: 0,
+        centreFrame: 0,
+        samplesPerPixel: 0,
+        flagRows: 0,
+        cueFlagHeightPx: 0,
+        labelSizePx: 0,
+        gapPx: 0,
+        barNumberSizePx: 0,
+        barNumberInsetPx: 0,
+        minLabelWidthPx: 0,
+      },
     };
   }
 
@@ -181,7 +204,8 @@
     resizeLanes();
   }
 
-  // Every deck-changed refreshes the info (cues, grid, title); peaks follow only a new waveform.
+  // Every deck-changed refreshes the info (cues, grid, phrase, structure, title); peaks follow only
+  // a new waveform.
   async function loadInfo(deck: number): Promise<void> {
     const lane = lanes[deck];
     const request = ++lane.request;
@@ -189,9 +213,9 @@
       const info = await deckInfo(deck);
       if (request !== lane.request || lanes[deck] !== lane) return;
       lane.info = info;
-      lane.sections = [];
-      lane.sectionEdges = [];
-      lane.sectionLabels = [];
+      // Never clear the section element arrays: Svelte reuses index-keyed DOM nodes on a count-
+      // preserving refresh and bind:this does not run again, which would leave the arrays empty.
+      lane.sectionLayer.setSections(info.sections);
       sectionLists = lanes.map((l) => l.info?.sections ?? []);
       refreshZoomPlan();
       dirty = true;
@@ -233,24 +257,22 @@
     lanes.forEach((_, deck) => void loadInk(deck));
   });
 
-  // The shared zoom plan follows the most specific loaded track; the shell's fallback fills in.
+  // One shared zoom plan for both lanes (see chooseZoomPlan): phrase over bars over fixed seconds,
+  // first lane on ties, so the visible span and its label always describe the same plan.
   function refreshZoomPlan(): void {
-    const fallback = fallbackZoom ?? zoomPlan;
-    if (!fallback) return;
     const plans = lanes.map((lane) => lane.info?.zoom ?? null);
-    applyZoomPlan(chooseZoomPlan(plans, fallback));
+    applyZoomPlan(chooseZoomPlan(plans, fallbackZoom));
   }
 
   function applyZoomPlan(plan: ZoomPlan): void {
     const previous = zoomPlan;
-    if (previous && sameZoomPlan(previous, plan)) return;
+    if (sameZoomPlan(previous, plan)) return;
     zoomPlan = plan;
-    zoomStep = zoomTouched && previous ? nearestZoomStep(plan, zoomSeconds(previous, zoomStep)) : clampZoomStep(plan.defaultStep, plan);
+    zoomStep = zoomTouched ? nearestZoomStep(plan, zoomSeconds(previous, zoomStep)) : clampZoomStep(plan.defaultStep, plan);
     dirty = true;
   }
 
   function setZoomStep(step: number): void {
-    if (!zoomPlan) return;
     const next = clampZoomStep(step, zoomPlan);
     zoomTouched = next !== zoomPlan.defaultStep;
     zoomStep = next;
@@ -258,7 +280,7 @@
   }
 
   function visibleSeconds(): number {
-    return zoomPlan ? zoomSeconds(zoomPlan, zoomStep) : 0;
+    return zoomSeconds(zoomPlan, zoomStep);
   }
 
   async function loadInk(deck: number): Promise<void> {
@@ -327,7 +349,7 @@
   // Runs on the window's shared frame loop; it draws only when a lane moved.
   function frame(now: number): boolean {
     const snap = latest;
-    if (!snap || !wgl || !zoomPlan || !shouldDraw(now, lastDrawn, fpsCap) || !measure()) return true;
+    if (!snap || !wgl || !shouldDraw(now, lastDrawn, fpsCap) || !measure()) return true;
     if (snap.decks.length !== lanes.length || !moved(snap, performance.now())) return true;
     dirty = false;
     lastDrawn = now;
@@ -373,15 +395,13 @@
     const deck = latest?.decks[i];
     if (!lane || !deck) return false;
     const frame = lane.scrub.held ?? (Number.isNaN(lane.shown) ? 0 : lane.shown);
-    const zoom = zoomPlan;
-    if (!zoom) return false;
     const action = laneKey(key, shift, {
       frame,
       length: deck.loaded ? deck.length : 0,
       sampleRate: sampleRateOf(lane, deck),
       bpm: lane.info?.bpm ?? null,
       firstBeatFrame: lane.info?.firstBeatFrame ?? null,
-      zoom,
+      zoom: zoomPlan,
       zoomStep,
     });
     if (action === null) return false;
@@ -466,70 +486,45 @@
   function placeFlags(lane: Lane): void {
     const cues = lane.info?.hotcues ?? [];
     const width = lane.dto?.cueFlagWidth ?? 0;
+    let rows = 0;
     for (let j = 0; j < lane.flags.length; j++) {
       const cue = cues[j] ?? null;
       const x = cue === null || lane.spp <= 0 ? NaN : frameToX(cue, lane.shown, lane.spp, devWidth) / scale;
       const on = x + width >= 0 && x <= cssWidth;
       show(lane.flags[j], lane.flagOn, j, on);
-      if (on) place(lane.flags[j], lane.flagX, j, x, null, 0);
+      if (on) {
+        place(lane.flags[j], lane.flagX, j, x, null, 0);
+        // Tauri flags draw in one row; if stacking lands, reserve max(row + 1) here.
+        rows = 1;
+      }
     }
+    lane.flagRows = rows;
   }
 
   // Structure bands and labels: painted behind the markers; labels stay in a clear band and
-  // inside their own region, so they never cover cue flags, bar numbers or each other.
+  // inside their own region, so they never cover cue flags, bar numbers or each other. Geometry
+  // is cached on the lane's SectionLayer and only recomputed when it actually changes.
   function placeSections(lane: Lane, index: number): void {
-    const sections = lane.info?.sections ?? [];
     const dto = lane.dto;
+    const sections = lane.info?.sections ?? [];
+    if (!dto || sections.length === 0 || lane.spp <= 0 || cssWidth <= 0) {
+      lane.sectionLayer.hide();
+      return;
+    }
     const height = boxes[index]?.height ?? 0;
-    const bands =
-      dto && lane.spp > 0 && cssWidth > 0
-        ? sectionBands(sections, lane.shown, lane.spp * scale, cssWidth)
-        : [];
-    let hasFlags = false;
-    for (let j = 0; j < lane.flagOn.length; j++) {
-      if (lane.flagOn[j] === 1) {
-        hasFlags = true;
-        break;
-      }
-    }
-    const placements = dto
-      ? sectionPlacements(bands, {
-          widthPx: cssWidth,
-          heightPx: height,
-          centreFrame: lane.shown,
-          samplesPerPixel: lane.spp * scale,
-          flagRows: hasFlags ? 1 : 0,
-          cueFlagHeightPx: dto.cueFlagHeight,
-          labelSizePx: dto.sectionLabelSize,
-          gapPx: dto.sectionLabelGap,
-          barNumberSizePx: dto.barNumberSize,
-          barNumberInsetPx: dto.barNumberInset,
-          minLabelWidthPx: dto.sectionLabelMinWidthPx,
-        })
-      : [];
-    const visible = new Uint8Array(sections.length);
-    for (const placement of placements) {
-      const j = placement.band.index;
-      visible[j] = 1;
-      setStyle(lane.sections[j], 'display', 'block');
-      setStyle(lane.sections[j], 'width', `${placement.band.x1 - placement.band.x0}px`);
-      setStyle(lane.sections[j], 'transform', `translate3d(${placement.band.x0}px,0,0)`);
-      const edgeOn = placement.band.startX >= 0 && placement.band.startX <= cssWidth;
-      setStyle(lane.sectionEdges[j], 'display', edgeOn ? 'block' : 'none');
-      if (edgeOn) setStyle(lane.sectionEdges[j], 'transform', `translate3d(${placement.band.startX}px,0,0)`);
-      const label = placement.label;
-      setStyle(lane.sectionLabels[j], 'display', label ? 'block' : 'none');
-      if (label) {
-        setStyle(lane.sectionLabels[j], 'transform', `translate3d(${label.x}px,${label.top}px,0)`);
-        setStyle(lane.sectionLabels[j], 'max-width', `${label.maxWidth}px`);
-      }
-    }
-    for (let j = 0; j < sections.length; j++) {
-      if (visible[j]) continue;
-      setStyle(lane.sections[j], 'display', 'none');
-      setStyle(lane.sectionEdges[j], 'display', 'none');
-      setStyle(lane.sectionLabels[j], 'display', 'none');
-    }
+    const layout = lane.sectionLayout;
+    layout.widthPx = cssWidth;
+    layout.heightPx = height;
+    layout.centreFrame = lane.shown;
+    layout.samplesPerPixel = lane.spp * scale;
+    layout.flagRows = lane.flagRows;
+    layout.cueFlagHeightPx = dto.cueFlagHeight;
+    layout.labelSizePx = dto.sectionLabelSize;
+    layout.gapPx = dto.sectionLabelGap;
+    layout.barNumberSizePx = dto.barNumberSize;
+    layout.barNumberInsetPx = dto.barNumberInset;
+    layout.minLabelWidthPx = dto.sectionLabelMinWidthPx;
+    lane.sectionLayer.place(layout);
   }
 
   function show(el: HTMLElement | undefined, shown: Uint8Array, j: number, on: boolean): void {
@@ -556,7 +551,7 @@
 
   function onWheel(event: WheelEvent): void {
     event.preventDefault();
-    if (zoomPlan) setZoomStep(zoomStepAfterWheel(zoomStep, zoomPlan, event.deltaY));
+    setZoomStep(zoomStepAfterWheel(zoomStep, zoomPlan, event.deltaY));
   }
 
   function laneAt(y: number): number {
@@ -598,11 +593,18 @@
       .then((style) => {
         fill = style.fill;
         minHalfPx = style.minHalfPx;
-        fallbackZoom = style.zoom;
+        fallbackZoom = zoomPlanFromStyle(style.zoom);
         refreshZoomPlan();
         dirty = true;
       })
-      .catch((error: unknown) => console.error('openmixer: waveform style', error));
+      .catch((error: unknown) => {
+        console.error('openmixer: waveform style', error);
+        // A rejected style must not stop the lanes drawing or seeking: fall back locally to fixed
+        // seconds (the lane keys' zoom also stays on this plan).
+        fallbackZoom = zoomPlanFromStyle(null);
+        refreshZoomPlan();
+        dirty = true;
+      });
     root.addEventListener('wheel', onWheel, { passive: false });
     const stopFrames = ticker.add(frame);
     sliders.onKey = onLaneKey;
@@ -625,7 +627,7 @@
   onpointerup={onPointerUp}
   onpointercancel={onPointerUp}
   role="presentation"
-  title={zoomPlan ? `Zoom: ${zoomLabel(zoomPlan, zoomStep)}` : undefined}
+  title={`Zoom: ${zoomLabel(zoomPlan, zoomStep)}`}
 >
   <canvas bind:this={canvas}>{summary}</canvas>
   {#each boxes as box, i (i)}
@@ -645,22 +647,23 @@
       {#each sectionLists[i] ?? [] as section, j (j)}
         <div
           class="section-band"
-          bind:this={lanes[i].sections[j]}
+          bind:this={lanes[i].sectionLayer.bands[j]}
           style:background={inks[i]?.sectionFill}
           style:opacity={inks[i]?.sectionFillAlpha}
         ></div>
         <div
           class="section-edge"
-          bind:this={lanes[i].sectionEdges[j]}
+          bind:this={lanes[i].sectionLayer.edges[j]}
           style:background={inks[i]?.sectionEdge}
           style:opacity={inks[i]?.sectionEdgeAlpha}
         ></div>
         <span
           class="section-label"
-          bind:this={lanes[i].sectionLabels[j]}
+          bind:this={lanes[i].sectionLayer.labels[j]}
           style:color={inks[i]?.sectionLabel}
           style:background={inks[i]?.sectionLabelBg}
-          style:font-size={inks[i] ? `${inks[i]?.sectionLabelSize}px` : null}>{section.label}</span
+          style:font-size={inks[i] ? `${inks[i]?.sectionLabelSize}px` : null}
+          style:padding={inks[i] ? `0 ${inks[i]?.sectionLabelGap}px` : null}>{section.label}</span
         >
       {/each}
       {#each BAR_SLOTS as j (j)}
@@ -668,6 +671,7 @@
           class="bar num"
           bind:this={lanes[i].bars[j]}
           style:font-size={inks[i] ? `${inks[i]?.barNumberSize}px` : null}
+          style:bottom={inks[i] ? `${inks[i]?.barNumberInset}px` : null}
         ></span>
       {/each}
       {#each CUE_SLOTS as j (j)}
@@ -756,7 +760,6 @@
   .section-label {
     height: 1em;
     line-height: 1;
-    padding: 0 var(--om-density-space-1);
     box-sizing: border-box;
     font-family: var(--om-font-body);
     text-transform: uppercase;
@@ -768,7 +771,7 @@
   .bar {
     position: absolute;
     left: 0;
-    bottom: var(--om-density-space-2);
+    line-height: 1;
     display: none;
     color: var(--om-text-secondary);
   }

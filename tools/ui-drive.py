@@ -37,8 +37,6 @@ KNOB_TRAVEL_PX = 160
 FINE_DIVISOR = 10
 # An arrow moves a slider 1% of its travel, Shift or a page key 10% (controls/keys.ts).
 STEP, BIG_STEP = 0.01, 0.1
-# The lanes show this many seconds at start; one wheel notch zooms by ZOOM_STEP (waveform/view.ts).
-DEFAULT_VISIBLE_SECONDS, ZOOM_STEP = 8.0, 1.15
 # A lane's long arrow step in beats (waveform/lanekeys.ts).
 LONG_STEP_BEATS = 4
 # The state file is rewritten at 10 Hz; a read after this long sees the engine after an action.
@@ -809,19 +807,22 @@ def scrub(dr, d, px=200):
     return before, dr.deck(d, s)["position_frames"]
 
 
-def lane_seconds_per_px(dr, d):
-    lane = dr.app.rect(f"deck{d}.lane")
-    return DEFAULT_VISIBLE_SECONDS / lane["width"]
+def scrub_px(dr, d, px):
+    """Seeks to the middle of deck `d`, drags `px` CSS px left, and returns the frames moved."""
+    seek_overview(dr, d, 0.5)
+    before, after = scrub(dr, d, px)
+    return after - before
 
 
 def lanes(dr, d):
     key = f"deck{d}.lane"
+    short = scrub_px(dr, d, 100)
+    long = scrub_px(dr, d, 200)
+    ok = short > 0 and near(long, 2 * short, 0.05 * long)
+    dr.check(f"{key} drag 200 px moves twice the time of 100 px", ok,
+             f"+{2 * short:+d} (+-5%)", f"+{long:+d}")
     seek_overview(dr, d, 0.5)
-    rate = dr.deck(d)["file_sample_rate"]
-    expected = 200 * lane_seconds_per_px(dr, d) * rate
-    before, after = scrub(dr, d)
-    dr.check(f"{key} drag 200 px left moves 200 px of time forward", near(after - before, expected, 0.05 * expected),
-             f"+{expected:.0f} frames (+-5%)", f"{after - before:+d}")
+    before, after = scrub(dr, d, 200)
     samples = []
     for _ in range(5):
         time.sleep(0.2)
@@ -834,17 +835,25 @@ def wheel_zoom(dr, d=0):
     key = f"deck{d}.lane"
     lane = dr.app.rect(key)
     centre = (lane["x"] + lane["width"] / 2, lane["y"] + lane["height"] / 2)
+    # Reset to the plan's default level so the check starts from a known step.
+    focus_lane(dr, d)
+    dr.tap("0")
     seek_overview(dr, d, 0.5)
-    b0, a0 = scrub(dr, d)
-    base = a0 - b0
+    b, a = scrub(dr, d, 200)
+    base = a - b
     dr.wheel(3, *centre)
-    b1, a1 = scrub(dr, d)
+    seek_overview(dr, d, 0.5)
+    b1, a1 = scrub(dr, d, 200)
     zoomed = a1 - b1
-    expected = base / ZOOM_STEP ** 3
-    dr.check(f"{key} wheel up 3 notches zooms in 1.15^3", near(zoomed, expected, 0.05 * expected),
-             f"+{expected:.0f} frames per 200 px (+-5%)", f"{zoomed:+d}")
+    # Three notches up reach the narrowest levels: at least half the default span on phrase/seconds
+    # plans (half a phrase) and a quarter on four-bar plans (one bar).
+    dr.check(f"{key} wheel up 3 notches zooms in to a narrower level",
+             zoomed > 0 and zoomed <= base / 2 * 1.05,
+             f">0 and <= {base / 2:.0f} frames per 200 px",
+             f"{zoomed:+d} frames per 200 px")
     dr.wheel(-3, *centre)
-    b2, a2 = scrub(dr, d)
+    seek_overview(dr, d, 0.5)
+    b2, a2 = scrub(dr, d, 200)
     dr.check(f"{key} wheel down 3 notches restores the zoom", near(a2 - b2, base, 0.05 * base),
              f"+{base} frames per 200 px (+-5%)", f"{a2 - b2:+d}")
 
@@ -915,20 +924,31 @@ def keys_lane(dr, d=0):
 
 def keys_zoom(dr, d):
     key = f"deck{d}.lane"
+    focus_lane(dr, d)
+    dr.tap("0")
     seek_overview(dr, d, 0.5)
     b, a = scrub(dr, d)
     base = a - b
-    for taps, factor, label in ((["KP_Add"], 1 / ZOOM_STEP, "+ zooms in one notch"),
-                                (["minus"], ZOOM_STEP, "- zooms out one notch"),
-                                (["KP_Add", "KP_Add", "0"], 1.0, "0 resets the zoom")):
-        focus_lane(dr, d)
-        for name in taps:
-            dr.tap(name)
-        b, a = scrub(dr, d)
-        # `-` after `+` brings the view back to 8 s; each row starts from the zoom the last left.
-        expected = base * (factor if label.startswith("+") else 1.0)
-        dr.check(f"{key} key {label}", near(a - b, expected, 0.05 * expected), f"+{expected:.0f} frames per 200 px",
-                 f"{a - b:+d}")
+    focus_lane(dr, d)
+    dr.tap("KP_Add")
+    seek_overview(dr, d, 0.5)
+    b, a = scrub(dr, d)
+    zoomed = a - b
+    dr.check(f"{key} key + zooms in one level", 0 < zoomed <= base / 2 * 1.05,
+             f"<= {base / 2:.0f} frames per 200 px", f"{zoomed:+d}")
+    focus_lane(dr, d)
+    dr.tap("minus")
+    seek_overview(dr, d, 0.5)
+    b, a = scrub(dr, d)
+    dr.check(f"{key} key - zooms out one level", near(a - b, base, 0.05 * base),
+             f"+{base} frames per 200 px (+-5%)", f"{a - b:+d}")
+    focus_lane(dr, d)
+    for name in ("KP_Add", "KP_Add", "0"):
+        dr.tap(name)
+    seek_overview(dr, d, 0.5)
+    b, a = scrub(dr, d)
+    dr.check(f"{key} key 0 resets the zoom", near(a - b, base, 0.05 * base),
+             f"+{base} frames per 200 px (+-5%)", f"{a - b:+d}")
 
 
 def keys_space(dr, d=0):

@@ -1,8 +1,10 @@
 import { expect, test } from 'vitest';
 import {
+  EMERGENCY_ZOOM_PLAN,
   barStep,
   chooseZoomPlan,
   clampZoomStep,
+  fallbackZoomPlan,
   firstLabelledBar,
   frameToX,
   laneRect,
@@ -14,6 +16,7 @@ import {
   shouldDraw,
   viewScale,
   zoomLabel,
+  zoomPlanFromStyle,
   zoomSeconds,
   zoomStepAfterWheel,
 } from './view';
@@ -114,14 +117,52 @@ test('zoom steps follow the plan: wheel mutates one level, clamps at both ends',
     defaultStep: 1,
     source: 'phrase' as const,
   };
-  // Phrase levels beat bars beat fixed seconds, in deck order within the same rank.
+  // Phrase levels beat bars beat fixed seconds; same-rank ties keep the earlier deck's plan.
   expect(chooseZoomPlan([fallback, phrase], fallback)).toBe(phrase);
-  const bar = { ...phrase, source: 'bar' as const };
+  expect(chooseZoomPlan([fallback], fallback)).toBe(fallback);
+  const bar = {
+    levels: [
+      { seconds: 1.875, label: '1 bar' },
+      { seconds: 3.75, label: '2 bars' },
+      { seconds: 7.5, label: '4 bars' },
+      { seconds: 15, label: '8 bars' },
+      { seconds: 30, label: '16 bars' },
+    ],
+    defaultStep: 2,
+    source: 'bar' as const,
+  };
+  expect(chooseZoomPlan([bar, phrase], fallback)).toBe(phrase);
   expect(chooseZoomPlan([fallback, bar], fallback)).toBe(bar);
-  expect(chooseZoomPlan([null, fallback], fallback)).toBe(fallback);
+  expect(chooseZoomPlan([bar, fallback], fallback)).toBe(bar);
+  const secondPhrase = { ...phrase, levels: phrase.levels.map((l) => ({ ...l, seconds: l.seconds * 2 })) };
+  expect(chooseZoomPlan([phrase, secondPhrase], fallback)).toBe(phrase);
+  expect(chooseZoomPlan([null, secondPhrase, phrase], fallback)).toBe(secondPhrase);
+  // The chosen plan's span and label always come from the same plan.
+  expect(zoomLabel(bar, 2)).toBe('4 bars');
+  expect(zoomSeconds(bar, 2)).toBe(7.5);
+  expect(zoomLabel(fallback, 1)).toBe('8 s');
   expect(nearestZoomStep(phrase, 31)).toBe(2);
   expect(sameZoomPlan(phrase, { ...phrase, levels: [...phrase.levels] })).toBe(true);
   expect(sameZoomPlan(phrase, bar)).toBe(false);
+  expect(sameZoomPlan(phrase, { ...phrase, defaultStep: 2 })).toBe(false);
+  expect(
+    sameZoomPlan(phrase, {
+      ...phrase,
+      levels: phrase.levels.map((l, i) => (i === 1 ? { ...l, label: 'one phrase' } : l)),
+    }),
+  ).toBe(false);
+});
+
+test('a failed waveform style still supplies a local fixed-seconds zoom plan', () => {
+  const plan = zoomPlanFromStyle(null);
+  expect(plan).toEqual(fallbackZoomPlan());
+  expect(plan.source).toBe('seconds');
+  expect(plan.defaultStep).toBe(1);
+  expect(zoomSeconds(plan, 1)).toBe(8);
+  expect(zoomLabel(plan, 0)).toBe('4 s');
+  expect(zoomSeconds(EMERGENCY_ZOOM_PLAN, 3)).toBe(32);
+  expect(zoomPlanFromStyle({ ...plan, levels: [] })).toEqual(plan);
+  expect(zoomPlanFromStyle(plan)).toBe(plan);
 });
 
 test('shouldDraw caps the frame rate, with 2 ms of slack', () => {

@@ -69,3 +69,18 @@ test('labels sit inside their band and narrow bands keep only their region', () 
   expect(label.x + label.maxWidth).toBeLessThanOrEqual(placed[1].band.x1);
   expect(placed[0].band.x1).toBeLessThanOrEqual(label.x);
 });
+
+test('right-edge labels account for CSS padding and roomy/compact metrics', () => {
+  for (const [gap, inset] of [
+    [3, 5],
+    [2, 3],
+  ]) {
+    const placed = sectionPlacements([{ index: 0, label: 'outro', x0: 700, x1: 800, startX: 700 }], layout({ gapPx: gap, barNumberInsetPx: inset }));
+    const label = placed[0].label!;
+    expect(label.x).toBe(700 + gap);
+    expect(label.maxWidth).toBe(800 - 700 - gap * 2);
+    expect(label.x + label.maxWidth).toBeLessThanOrEqual(800 - gap);
+    expect(label.maxWidth).toBeGreaterThanOrEqual(64);
+    expect(label.top + 11).toBeLessThanOrEqual(120 - 12 - inset - gap);
+  }
+});
