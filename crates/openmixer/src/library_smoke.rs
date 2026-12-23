@@ -244,7 +244,11 @@ pub fn ingest_generated_plus(
     Ok(count)
 }
 
-/// Gives the generated demo tracks covers (the user's linked track keeps its own tags).
+/// Demo tracks' track colours (opaque ARGB), one per generated track.
+const DEMO_COLOURS: [u32; 3] = [0xffff_6b35, 0xff2ec4b6, 0xffffc857];
+
+/// Gives the generated demo tracks covers and colours (the user's linked track keeps its own
+/// tags). The colours exercise the library table's swatch in demos and screenshots.
 fn seed_demo_covers(services: &mut LibraryServices) -> Result<(), AppError> {
     let tracks = services.library().tracks().all()?;
     let covers = [
@@ -252,7 +256,7 @@ fn seed_demo_covers(services: &mut LibraryServices) -> Result<(), AppError> {
         ("smoke_1.wav", DEMO_COVERS[1]),
         ("smoke_2.wav", DEMO_COVERS[0]),
     ];
-    for (name, bytes) in covers {
+    for ((name, bytes), colour) in covers.into_iter().zip(DEMO_COLOURS) {
         let Some(track) = tracks.iter().find(|t| t.path.ends_with(name)) else {
             continue;
         };
@@ -260,6 +264,11 @@ fn seed_demo_covers(services: &mut LibraryServices) -> Result<(), AppError> {
             .library()
             .artwork()
             .set(track.id, &ArtworkRecord::new("image/png", bytes.to_vec()))?;
+        services.library().tracks().set_colour_and_grid(
+            track.id,
+            colour,
+            track.beat_grid.as_ref(),
+        )?;
     }
     Ok(())
 }

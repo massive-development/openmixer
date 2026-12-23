@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Column } from './ipc';
-import { clock, columnWidths, filledStars, OVERSCAN, prepSummary, rowWindow, shownColumns, sortGlyph } from './rows';
+import { clock, columnWidths, filledStars, OVERSCAN, prepSummary, rowWindow, shownColumns, sortGlyph, trackColour } from './rows';
 
 const column = (id: number, width: number, minWindowW = 0): Column => ({
   id,
@@ -61,4 +61,12 @@ test('a clock reads minutes and seconds, and hours from an hour', () => {
   expect(clock(0)).toBe('--:--');
   expect(clock(215)).toBe('3:35');
   expect(clock(3725)).toBe('1:02:05');
+});
+
+test('a track colour becomes rgb(), and absent stays null', () => {
+  expect(trackColour(0xffff0000)).toBe('rgb(255 0 0)');
+  expect(trackColour(0xff00ff7f)).toBe('rgb(0 255 127)');
+  expect(trackColour(0x80ff8000)).toBe('rgb(255 128 0)');
+  expect(trackColour(0)).toBeNull();
+  expect(trackColour(null)).toBeNull();
 });

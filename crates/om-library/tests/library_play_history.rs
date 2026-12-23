@@ -98,7 +98,13 @@ fn schema_four_copy_upgrades_to_latest_and_keeps_its_data() {
         // A database as the previous build left it: migrations 1 to 4 only.
         let lib =
             Library::open(&v4_path, OpenMode::ReadWrite, &core_migrations()[..4]).expect("open v4");
-        let id = add_track(&lib, "/m/kept.wav");
+        lib.database()
+            .exec(
+                "INSERT INTO tracks (path, content_hash, title, play_count, date_added_ms) \
+                 VALUES ('/m/kept.wav', 'hash-/m/kept.wav', '/m/kept.wav', 2, 1000);",
+            )
+            .unwrap();
+        let id = lib.database().last_insert_rowid();
         lib.tracks().set_rating(id, 5).unwrap();
         lib.cues()
             .set_cue(&CuePoint {

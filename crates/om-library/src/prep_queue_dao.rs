@@ -89,9 +89,10 @@ impl<'a> PrepQueueDao<'a> {
         Ok(())
     }
 
-    /// Appends every track that has no BPM and no queue row yet, in track order, and returns how
-    /// many it added. A track that was queued before (done, failed or cancelled) is left alone, so
-    /// a failing file is not retried on every scan.
+    /// Appends every track that needs analysis (no BPM, or a stored beat grid whose waveform may
+    /// still be missing) and has no queue row yet, in track order, and returns how many it added.
+    /// A track that was queued before (done, failed or cancelled) is left alone, so a failing file
+    /// is not retried on every scan.
     pub fn enqueue_unanalysed(&self) -> Result<usize> {
         let added = self.db.connection().execute(
             "INSERT INTO prep_queue (track_id, position, priority, status) \
@@ -99,7 +100,8 @@ impl<'a> PrepQueueDao<'a> {
                     (SELECT COALESCE(MAX(position), -1) FROM prep_queue) + ROW_NUMBER() OVER (ORDER BY t.id), \
                     0, 'queued' \
              FROM tracks t \
-             WHERE t.bpm IS NULL AND NOT EXISTS (SELECT 1 FROM prep_queue q WHERE q.track_id = t.id) \
+             WHERE (t.bpm IS NULL OR (t.beat_grid IS NOT NULL AND t.beat_grid != '')) \
+               AND NOT EXISTS (SELECT 1 FROM prep_queue q WHERE q.track_id = t.id) \
              ORDER BY t.id;",
             [],
         )?;

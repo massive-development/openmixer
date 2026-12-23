@@ -101,7 +101,10 @@ fn schema_seven_copy_upgrades_to_eight_and_keeps_its_data() {
     {
         let lib =
             Library::open(&v7_path, OpenMode::ReadWrite, &core_migrations()[..7]).expect("open v7");
-        let id = add_track(&lib, "/m/kept.wav");
+        lib.database()
+            .exec("INSERT INTO tracks (path) VALUES ('/m/kept.wav');")
+            .unwrap();
+        let id = lib.database().last_insert_rowid();
         lib.tracks().set_rating(id, 4).unwrap();
         assert_eq!(current_schema_version(lib.database()).unwrap(), 7);
     }
@@ -111,7 +114,8 @@ fn schema_seven_copy_upgrades_to_eight_and_keeps_its_data() {
     let copy_path = copy.to_str().expect("utf-8").to_owned();
     let lib = Library::open(&copy_path, OpenMode::ReadWrite, core_migrations()).expect("upgrade");
 
-    assert_eq!(current_schema_version(lib.database()).unwrap(), 8);
+    let latest = i64::from(core_migrations().last().unwrap().version);
+    assert_eq!(current_schema_version(lib.database()).unwrap(), latest);
     let kept = lib.tracks().all().unwrap();
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].path, "/m/kept.wav");

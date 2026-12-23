@@ -1,13 +1,16 @@
-//! Serato library folder (`_Serato_`): tracks from `database V2`, crates from `Subcrates`, cues and
-//! saved loops from the tags inside the audio files. Written from public prose descriptions only
-//! (ADR 0001); docs/features/serato-import.md names the source of every field. Beat grids and track
-//! colours are not read, because the library has nowhere to keep them yet.
+//! Serato library folder (`_Serato_`): tracks from `database V2`, crates from `Subcrates`, cues,
+//! saved loops, track colour and beat grid from the tags inside the audio files. Written from
+//! public prose descriptions only (ADR 0001); docs/features/serato-import.md names the source of
+//! every field.
 
 use crate::error::ImportError;
 use crate::import_fields::reject_cue;
-use crate::import_model::{ImportReport, ImportedCue, ImportedLibrary, ImportedTrack};
+use crate::import_model::{
+    ImportReport, ImportedBeatGrid, ImportedCue, ImportedLibrary, ImportedTrack,
+};
 use crate::import_source::ImportSource;
 use crate::library_importer::LibraryImporter;
+use crate::serato_beatgrid::read_beatgrid;
 use crate::serato_crates::read_crates;
 use crate::serato_database::{read_database, DatabaseTrack};
 use crate::serato_drive::DriveRoot;
@@ -82,12 +85,17 @@ fn read_tracks(
             report.tracks_skipped += 1;
             continue;
         };
+        let (cues, colour, beat_grid) = read_file_tags(&path, &mut unread, report);
         let mut track = ImportedTrack {
-            cues: read_cues(&path, &mut unread, report),
+            cues,
+            beat_grid,
             key: relative,
             record,
             ..ImportedTrack::default()
         };
+        if colour != 0 {
+            track.record.colour_argb = colour;
+        }
         track.record.path = path;
         out.push(track);
     }
@@ -95,12 +103,24 @@ fn read_tracks(
     out
 }
 
-fn read_cues(path: &str, unread: &mut Unread, report: &mut ImportReport) -> Vec<ImportedCue> {
+fn read_file_tags(
+    path: &str,
+    unread: &mut Unread,
+    report: &mut ImportReport,
+) -> (Vec<ImportedCue>, u32, Option<ImportedBeatGrid>) {
     match read_marker_tags(Path::new(path)) {
         FileMarkers::Tags(tags) => {
-            let (cues, bad) = read_markers(&tags);
+            let (cues, colour, bad) = read_markers(&tags);
             (0..bad).for_each(|_| reject_cue(report, path));
-            return cues;
+            let beat_grid = match tags.beat_grid.as_deref() {
+                Some(data) => read_beatgrid(data),
+                None => None,
+            };
+            if tags.beat_grid.is_some() && beat_grid.is_none() {
+                report.errors += 1;
+                report.note(format!("unusable beat grid in {path}"));
+            }
+            return (cues, colour, beat_grid);
         }
         FileMarkers::Missing => unread.missing += 1,
         FileMarkers::Undocumented => unread.undocumented += 1,
@@ -109,7 +129,7 @@ fn read_cues(path: &str, unread: &mut Unread, report: &mut ImportReport) -> Vec<
             report.note(format!("cannot read the tags of {path}"));
         }
     }
-    Vec::new()
+    (Vec::new(), 0, None)
 }
 
 impl Unread {

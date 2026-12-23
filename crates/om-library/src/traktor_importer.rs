@@ -14,6 +14,7 @@ use crate::library_importer::LibraryImporter;
 use crate::track_key::normalise_key;
 use crate::track_record::TrackRecord;
 use crate::traktor_cues::read_cues;
+use crate::traktor_grid::read_grid;
 use crate::traktor_playlists::read_playlists;
 use crate::xml::XmlElement;
 
@@ -62,6 +63,7 @@ fn read_track(entry: &XmlElement, out: &mut ImportedLibrary, report: &mut Import
     let mut track = ImportedTrack {
         key: location.map(location_key).unwrap_or_default(),
         cues: read_cues(entry, &path, report),
+        beat_grid: read_grid(entry),
         ..ImportedTrack::default()
     };
     track.record.path = path;
