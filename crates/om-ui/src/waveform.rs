@@ -7,6 +7,7 @@ mod bands;
 mod clock;
 mod markers;
 mod palette;
+mod sections;
 mod strip;
 mod zoom;
 
@@ -14,6 +15,7 @@ pub use bands::*;
 pub use clock::PlayheadClock;
 pub use markers::*;
 pub use palette::*;
+pub use sections::*;
 pub use strip::*;
 pub use zoom::*;
 

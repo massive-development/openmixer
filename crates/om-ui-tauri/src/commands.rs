@@ -4,7 +4,7 @@
 use crate::artwork::ArtworkStore;
 use crate::bench::BenchRun;
 use crate::controls::{control_dtos, ControlDto};
-use crate::deck_info::{self, DeckInfo};
+use crate::deck_info::{self, DeckInfo, ZoomPlanDto};
 use crate::decks::Decks;
 use crate::devices::{
     DevicesHost, MappingChange, MappingPage, MidiChange, MidiPage, PluginsChange, PluginsPage, View,
@@ -59,7 +59,7 @@ pub(crate) struct ShellState {
 }
 
 /// The waveform constants the shader shares with the GPUI strip.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WaveformStyle {
     /// Share of the half-height a full-scale column reaches.
@@ -68,6 +68,8 @@ pub struct WaveformStyle {
     pub played_brightness: f32,
     /// A column with any height reaches at least this far from the centre line, in px.
     pub min_half_px: f32,
+    /// The fixed-seconds zoom steps a lane uses before a track's grid or phrase is known.
+    pub zoom: ZoomPlanDto,
 }
 
 /// The active theme as one `:root` block of `--om-*` variables.
@@ -98,6 +100,8 @@ pub struct RunConfig {
     pub fx_open: bool,
     /// Start deck A on its stems tab.
     pub stems_tab: bool,
+    /// Open the settings overlay on this page at start (`--settings[=TAB]`); null keeps it closed.
+    pub settings_tab: Option<String>,
 }
 
 /// The run's smoke, bench and frame-cap settings.
@@ -152,6 +156,7 @@ pub fn waveform_style() -> WaveformStyle {
         fill: FILL,
         played_brightness: PLAYED_BRIGHTNESS,
         min_half_px: MIN_HALF_PX,
+        zoom: deck_info::fallback_zoom_plan(),
     }
 }
 
@@ -568,8 +573,8 @@ impl PacketSink for ChannelSink {
 mod tests {
     use super::*;
 
-    fn config(banner: Option<&str>) -> String {
-        let config = RunConfig {
+    fn config_for(settings_tab: Option<&str>, banner: Option<&str>) -> RunConfig {
+        RunConfig {
             smoke: false,
             bench_seconds: None,
             fps_cap: 60,
@@ -579,8 +584,12 @@ mod tests {
             sampler_open: false,
             fx_open: false,
             stems_tab: false,
-        };
-        serde_json::to_string(&config).unwrap()
+            settings_tab: settings_tab.map(str::to_owned),
+        }
+    }
+
+    fn config(banner: Option<&str>) -> String {
+        serde_json::to_string(&config_for(None, banner)).unwrap()
     }
 
     #[test]
@@ -589,5 +598,34 @@ mod tests {
         assert!(config(None).contains("\"banner\":null"));
         assert!(config(None).contains("\"hud\":true"));
         assert!(config(None).contains("\"drive\":false"));
+        assert!(config(None).contains("\"settingsTab\":null"));
+    }
+
+    #[test]
+    fn the_run_config_passes_the_settings_tab_to_the_front_end() {
+        let json = serde_json::to_string(&config_for(Some("midi"), None)).unwrap();
+        assert!(json.contains("\"settingsTab\":\"midi\""), "{json}");
+    }
+
+    #[test]
+    fn waveform_style_carries_the_fallback_zoom_plan() {
+        let style = waveform_style();
+        assert_eq!(style.fill, FILL);
+        assert_eq!(style.zoom.source, "seconds");
+        assert_eq!(
+            style.zoom.levels[style.zoom.default_step].seconds, 8.0,
+            "no track yet: the fixed 8 s default"
+        );
+        assert_eq!(style.zoom.levels[0].label, "4 s");
+    }
+
+    #[test]
+    fn the_fallback_zoom_plan_matches_the_shared_fixture() {
+        let expected: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/ui-bridge/waveform-fallback.json"
+        ))
+        .unwrap();
+        let actual = serde_json::to_value(deck_info::fallback_zoom_plan()).unwrap();
+        assert_eq!(actual, expected);
     }
 }

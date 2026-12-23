@@ -77,6 +77,27 @@ export interface HotcueMeta {
   label: string;
 }
 
+/** One analysed structure section on the track, in source frames. */
+export interface SectionHint {
+  /** "intro", "build", "drop", "main", "breakdown" or "outro". */
+  label: string;
+  startFrame: number;
+  endFrame: number;
+}
+
+/** One zoom step: its span and the words that name it. */
+export interface ZoomLevel {
+  seconds: number;
+  label: string;
+}
+
+/** A track's zoom steps: its phrases or bars, else fixed seconds. */
+export interface ZoomPlan {
+  levels: ZoomLevel[];
+  defaultStep: number;
+  source: 'phrase' | 'bar' | 'seconds';
+}
+
 /** A deck's track as the shell reports it; `null` where the track has no value. */
 export interface DeckInfo {
   title: string;
@@ -95,6 +116,10 @@ export interface DeckInfo {
   hotcues: (number | null)[];
   /** Stored colour and label per hot cue slot, aligned with `hotcues`. */
   hotcueMeta: HotcueMeta[];
+  /** Structure sections on the track; empty until its structure is known. */
+  sections: SectionHint[];
+  /** The zoom levels for the track, from the shell. */
+  zoom: ZoomPlan;
   /** Counts every change to the deck: track, waveform, hot cues, stored cue label/colour, structure. */
   generation: number;
   /** Counts waveform changes only; the peaks are fetched again only when it moves. */
@@ -117,6 +142,8 @@ export interface WaveformStyle {
   playedBrightness: number;
   /** A column with any height reaches at least this far from the centre line, in CSS px. */
   minHalfPx: number;
+  /** Fixed-seconds zoom levels, used until a deck has a grid or phrase. */
+  zoom: ZoomPlan;
 }
 
 /**
@@ -151,7 +178,19 @@ export interface StripInk {
   /** Theme tokens a cue flag picks readable text from against a stored cue colour. */
   textPrimary: string;
   onAccent: string;
+  /** Structure section wash and edge. */
+  sectionFill: string;
+  sectionFillAlpha: number;
+  sectionEdge: string;
+  sectionEdgeAlpha: number;
+  /** A section label's text and the well chip behind it. */
+  sectionLabel: string;
+  sectionLabelBg: string;
+  sectionLabelSize: number;
+  sectionLabelGap: number;
+  sectionLabelMinWidthPx: number;
   barNumberSize: number;
+  barNumberInset: number;
   barNumberMinSpacingPx: number;
   cueFlagWidth: number;
   cueFlagHeight: number;
@@ -186,6 +225,8 @@ export interface RunConfig {
   fxOpen: boolean;
   /** Start deck A on its stems tab (`--demo-scene=stems`). */
   stemsTab: boolean;
+  /** Settings overlay page to open at start (`--settings[=TAB]`), or null to keep it closed. */
+  settingsTab: string | null;
 }
 
 /** The shell's run options. */

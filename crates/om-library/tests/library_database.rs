@@ -140,6 +140,33 @@ mod library_database {
     }
 
     #[test]
+    fn schema_eight_upgrades_to_nine_without_touching_tracks() {
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        let path = path_str(&dir, "v8.db");
+        {
+            let db = Database::open(&path, OpenMode::ReadWrite).expect("open");
+            migrate(&db, &core_migrations()[..8]).expect("v8");
+            assert_eq!(current_schema_version(&db).unwrap(), 8);
+            db.exec(
+                "INSERT INTO tracks (path, title, rating, bpm) \
+                 VALUES ('/old.wav', 'Old Track', 4, 128.0);",
+            )
+            .expect("populate v8");
+        }
+
+        let lib = Library::open(&path, OpenMode::ReadWrite, core_migrations()).expect("upgrade");
+        let latest = i64::from(core_migrations().last().unwrap().version);
+        assert_eq!(current_schema_version(lib.database()).unwrap(), latest);
+        let old = lib.tracks().all().unwrap();
+        assert_eq!(old.len(), 1);
+        assert_eq!(old[0].title, "Old Track");
+        assert_eq!(old[0].rating, 4);
+        assert_eq!(old[0].bpm, Some(128.0));
+        assert_eq!(old[0].colour_argb, 0);
+        assert!(old[0].beat_grid.is_none());
+    }
+
+    #[test]
     fn bad_sql_yields_invalid_statement_and_error() {
         let db = memory_db();
         assert!(db.prepare("SELEKT 1").is_err());

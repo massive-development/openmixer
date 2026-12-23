@@ -24,9 +24,14 @@ fn sync_follows_the_leader_without_a_ui_or_rendering() {
     // Nothing calls update_control here: the control thread must bring the follower to 120 bpm.
     om_testing::assert_eventually!(
         Duration::from_secs(5),
-        || (c.engine.deck(1).rate() - 1.2).abs() <= 1e-9,
-        "the follower never synced; rate {}",
-        c.engine.deck(1).rate()
+        || (c.engine.deck(1).effective_rate() - 1.2).abs() <= 1e-9,
+        "the follower never synced; effective rate {}",
+        c.engine.deck(1).effective_rate()
+    );
+    assert_eq!(
+        c.engine.deck(1).rate(),
+        1.0,
+        "sync leaves the user's tempo fader alone"
     );
     assert_eq!(c.engine.deck(0).rate(), 1.0);
 }

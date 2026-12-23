@@ -5,6 +5,7 @@
 
 use crate::error::Result;
 use crate::import_cues::import_cues;
+use crate::import_grid::build_beat_grid;
 use crate::import_merge::merge_track_record;
 use crate::import_model::{ImportReport, ImportedLibrary, ImportedPlaylist, ImportedTrack};
 use crate::library::Library;
@@ -53,16 +54,31 @@ impl<'a> ImportWriter<'a> {
     }
 
     fn write_track(&mut self, track: &ImportedTrack) -> Result<()> {
+        let mut record = track.record.clone();
+        if let Some(imported) = track.beat_grid.as_ref() {
+            match build_beat_grid(imported, track.sample_rate) {
+                Some(grid) => {
+                    // Why: a stored grid wins for playback, so its tempo is the row's BPM too.
+                    record.bpm = Some(grid.bpm());
+                    record.beat_grid = Some(grid);
+                }
+                None => {
+                    self.report.errors += 1;
+                    self.report
+                        .note(format!("unusable beat grid in {}", track.record.path));
+                }
+            }
+        }
         let tracks = self.library.tracks();
         // A failed lookup propagates; it must not be read as "new".
-        let id = match tracks.find_by_path(&track.record.path)? {
+        let id = match tracks.find_by_path(&record.path)? {
             Some(mut existing) => {
-                self.update_existing(&mut existing, &track.record)?;
+                self.update_existing(&mut existing, &record)?;
                 self.report.tracks_merged += 1;
                 existing.id
             }
             None => {
-                let id = tracks.insert(&track.record)?;
+                let id = tracks.insert(&record)?;
                 self.report.tracks_added += 1;
                 id
             }
@@ -76,8 +92,9 @@ impl<'a> ImportWriter<'a> {
             return Ok(());
         }
         let dao = self.library.tracks();
-        // update() leaves user data alone, so the rating and play stats are written separately.
+        // update() leaves user data alone, so colour/grid and the rating/play stats go separately.
         dao.update(local)?;
+        dao.set_colour_and_grid(local.id, local.colour_argb, local.beat_grid.as_ref())?;
         dao.set_rating(local.id, local.rating)?;
         dao.set_play_stats(local.id, local.play_count, local.last_played_ms)
     }

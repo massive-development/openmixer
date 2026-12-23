@@ -6,10 +6,10 @@ use om_core::{ChannelSnapshot, DeckSnapshot, EngineSnapshot, MixerSnapshot};
 /// `OMS1`: lets the front end reject a packet from another protocol.
 pub const PACKET_MAGIC: u32 = 0x4F4D_5331;
 /// Bumped whenever the layout changes.
-pub const PACKET_VERSION: u16 = 2;
+pub const PACKET_VERSION: u16 = 3;
 
 const HEADER_LEN: usize = 24;
-const DECK_LEN: usize = 56;
+const DECK_LEN: usize = 64;
 const CHANNEL_LEN: usize = 32;
 const MASTER_LEN: usize = 16;
 const DECK_PAD: [u8; 7] = [0; 7];
@@ -59,10 +59,11 @@ fn put_deck(deck: &DeckSnapshot, out: &mut Vec<u8>) {
     // The front end wraps its interpolated position inside the loop between packets.
     out.extend_from_slice(&deck.loop_start.to_le_bytes());
     out.extend_from_slice(&deck.loop_end.to_le_bytes());
+    out.extend_from_slice(&deck.effective_rate.to_le_bytes());
 }
 
 fn deck_flags(deck: &DeckSnapshot) -> u8 {
-    [
+    let flags = [
         deck.loaded,
         deck.playing,
         deck.looping,
@@ -71,7 +72,8 @@ fn deck_flags(deck: &DeckSnapshot) -> u8 {
     ]
     .iter()
     .enumerate()
-    .fold(0, |acc, (bit, &on)| acc | (u8::from(on) << bit))
+    .fold(0, |acc, (bit, &on)| acc | (u8::from(on) << bit));
+    flags | ((deck.sync_state.code() & 0b11) << 5)
 }
 
 fn put_channel(ch: &ChannelSnapshot, out: &mut Vec<u8>) {
@@ -96,6 +98,7 @@ fn put_f32s<'a>(values: impl Iterator<Item = &'a f32>, out: &mut Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use om_core::SyncState;
 
     fn fixture() -> EngineSnapshot {
         let deck0 = DeckSnapshot {
@@ -104,8 +107,11 @@ mod tests {
             position_frames: 441_000,
             length_frames: 11_025_000,
             rate: 1.02,
+            effective_rate: 1.12,
             file_sample_rate: 44_100.0,
             looping: true,
+            sync: true,
+            sync_state: SyncState::Locked,
             loop_start: 440_000,
             loop_end: 450_000,
             ..DeckSnapshot::default()
@@ -137,19 +143,19 @@ mod tests {
 
     #[test]
     fn packet_len_two_decks_two_channels() {
-        assert_eq!(packet_len(2, 2), 216);
+        assert_eq!(packet_len(2, 2), 232);
     }
 
     #[test]
     fn header_fields() {
         let mut out = Vec::new();
         pack_snapshot(&fixture(), 2.5, &mut out);
-        assert_eq!(out.len(), 216);
+        assert_eq!(out.len(), 232);
         assert_eq!(
             u32::from_le_bytes(out[0..4].try_into().unwrap()),
             PACKET_MAGIC
         );
-        assert_eq!(u16::from_le_bytes(out[4..6].try_into().unwrap()), 2);
+        assert_eq!(u16::from_le_bytes(out[4..6].try_into().unwrap()), 3);
         assert_eq!((out[6], out[7]), (2, 2));
         assert_eq!(f32::from_le_bytes(out[16..20].try_into().unwrap()), 2.5);
     }
@@ -164,10 +170,12 @@ mod tests {
             11_025_000
         );
         assert_eq!(f64::from_le_bytes(out[40..48].try_into().unwrap()), 1.02);
-        assert_eq!(out[56], 0b0000_0111); // loaded, playing and looping
+        // loaded, playing, looping and sync; sync state locked (3) in bits 5-6.
+        assert_eq!(out[56], 0b0110_1111);
         assert_eq!(i64::from_le_bytes(out[64..72].try_into().unwrap()), 440_000);
         assert_eq!(i64::from_le_bytes(out[72..80].try_into().unwrap()), 450_000);
-        assert_eq!(i64::from_le_bytes(out[120..128].try_into().unwrap()), 0); // deck 1
+        assert_eq!(f64::from_le_bytes(out[80..88].try_into().unwrap()), 1.12);
+        assert_eq!(i64::from_le_bytes(out[88..96].try_into().unwrap()), 0); // deck 1
     }
 
     #[test]
@@ -175,15 +183,15 @@ mod tests {
         let mut out = Vec::new();
         pack_snapshot(&fixture(), 0.0, &mut out);
         let f = |o: usize| f32::from_le_bytes(out[o..o + 4].try_into().unwrap());
-        assert_eq!((f(136), f(140), f(144)), (0.5, 0.25, 0.85)); // channel 0: peaks, fader
-        assert_eq!((f(200), f(204), f(212)), (0.75, 0.6, 0.5)); // master peaks, crossfader
+        assert_eq!((f(152), f(156), f(160)), (0.5, 0.25, 0.85)); // channel 0: peaks, fader
+        assert_eq!((f(216), f(220), f(224), f(228)), (0.75, 0.6, 0.0, 0.5));
     }
 
     #[test]
     fn reuses_the_buffer() {
         let mut out = vec![9u8; 500];
         pack_snapshot(&fixture(), 0.0, &mut out);
-        assert_eq!(out.len(), 216);
+        assert_eq!(out.len(), 232);
     }
 
     #[test]
@@ -202,7 +210,7 @@ mod tests {
         pack_snapshot(&fixture(), 2.5, &mut out);
         assert_eq!(
             out,
-            include_bytes!("../../../fixtures/ui-bridge/snapshot-v2.bin")
+            include_bytes!("../../../fixtures/ui-bridge/snapshot-v3.bin")
         );
     }
 
@@ -213,7 +221,7 @@ mod tests {
         pack_snapshot(&fixture(), 2.5, &mut out);
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/ui-bridge/snapshot-v2.bin"
+            "/../../fixtures/ui-bridge/snapshot-v3.bin"
         );
         std::fs::write(path, out).unwrap();
     }

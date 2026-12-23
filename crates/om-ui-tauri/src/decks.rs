@@ -1,14 +1,15 @@
 //! What the front end knows of each deck's track: the track loader and two generations per deck,
-//! one counting every change (track, waveform, hot cues) and one counting waveform changes only, so
-//! the front end fetches and uploads peaks once per waveform. The control thread ticks it; the deck commands read
-//! it from Tauri's IPC threads. The library hub (services, loader, browser) stays on the control
-//! thread (it is not `Send`), which publishes what each deck shows ([`PublishedDeck`]) after every
-//! tick; only those copies sit behind the lock. A load the front end asks for waits in a queue until
-//! the control thread, which holds the loader, runs it.
+//! one counting every change (track, waveform, hot cues, structure, grid, phrase) and one counting
+//! waveform changes only, so the front end fetches and uploads peaks once per waveform. The control
+//! thread ticks it; the deck commands read it from Tauri's IPC threads. The library hub (services,
+//! loader, browser) stays on the control thread (it is not `Send`), which publishes what each deck
+//! shows ([`PublishedDeck`]) after every tick; only those copies sit behind the lock. A load the
+//! front end asks for waits in a queue until the control thread, which holds the loader, runs it.
 
 use crate::lock;
-use om_analysis::WaveformData;
+use om_analysis::{StructureResult, WaveformData};
 use om_core::param_id::HOTCUES_PER_DECK;
+use om_engine::grid::PhraseGrid;
 use om_engine::DjEngine;
 use om_library::{Library, LibraryError};
 use om_ui::library::{Cues, LibraryServices, TrackLoader};
@@ -46,6 +47,8 @@ pub(crate) const MAX_LABEL_CHARS: usize = 64;
 pub struct PublishedDeck {
     pub track_id: Option<i64>,
     pub waveform: Option<Arc<WaveformData>>,
+    /// The cached structure (sections unaligned to the grid), when the track has one.
+    pub structure: Option<Arc<StructureResult>>,
     pub track: TrackInfo,
     /// Saved cue presentation by slot, shared with the cache; empty without a loaded track.
     pub hotcue_meta: Arc<Vec<HotcueMeta>>,
@@ -57,6 +60,7 @@ impl PublishedDeck {
         Self {
             track_id: loader.loaded_track(deck).map(|t| t.id),
             waveform: loader.waveform(deck).cloned(),
+            structure: loader.structure(deck).cloned(),
             track: loader.track_info(deck),
             hotcue_meta,
         }
@@ -217,16 +221,40 @@ pub(crate) struct DeckView {
     pub(crate) track_id: Option<i64>,
     pub(crate) track: TrackInfo,
     pub(crate) waveform: Option<Arc<WaveformData>>,
+    pub(crate) structure: Option<Arc<StructureResult>>,
     pub(crate) hotcue_meta: Arc<Vec<HotcueMeta>>,
 }
 
-/// What a change is measured against: the track, the waveform's address, the hot cues.
-#[derive(Debug, Clone, PartialEq, Default)]
+/// What a change is measured against: the track, the waveform's address, the hot cues and their
+/// stored presentation, the structure (same address or equal content), and the grid and phrase
+/// identities (a grid or phrase correction changes the aligned sections and zoom plan even when the
+/// structure is the same).
+#[derive(Debug, Clone, Default)]
 struct Seen {
     track: Option<i64>,
     waveform: usize,
     hotcues: Cues,
     hotcue_meta: Arc<Vec<HotcueMeta>>,
+    structure: Option<Arc<StructureResult>>,
+    grid: usize,
+    phrase: Option<PhraseGrid>,
+}
+
+impl PartialEq for Seen {
+    fn eq(&self, other: &Self) -> bool {
+        let same_structure = match (&self.structure, &other.structure) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.as_ref() == b.as_ref(),
+            _ => false,
+        };
+        self.track == other.track
+            && self.waveform == other.waveform
+            && self.hotcues == other.hotcues
+            && self.hotcue_meta == other.hotcue_meta
+            && same_structure
+            && self.grid == other.grid
+            && self.phrase == other.phrase
+    }
 }
 
 #[derive(Debug, Default)]
@@ -338,6 +366,7 @@ impl Decks {
             track_id: shown.and_then(|d| d.track_id),
             track: shown.map(|d| d.track.clone()).unwrap_or_default(),
             waveform: shown.and_then(|d| d.waveform.clone()),
+            structure: shown.and_then(|d| d.structure.clone()),
             hotcue_meta: shown.map(|d| d.hotcue_meta.clone()).unwrap_or_default(),
         })
     }
@@ -387,6 +416,14 @@ fn seen(state: &DeckState, engine: &DjEngine, deck: usize) -> Seen {
             .map(|s| s.hotcues)
             .unwrap_or_default(),
         hotcue_meta: shown.map(|d| d.hotcue_meta.clone()).unwrap_or_default(),
+        structure: shown.and_then(|d| d.structure.clone()),
+        // The address tells one grid from the next; it is never dereferenced.
+        grid: engine
+            .deck_control(deck)
+            .grid()
+            .as_ref()
+            .map_or(0, |g| Arc::as_ptr(g) as *const () as usize),
+        phrase: engine.sync().phrase(deck),
     }
 }
 
@@ -813,6 +850,93 @@ mod tests {
         assert_eq!((watch.generation, watch.peaks_generation), (1, 0));
         assert!(!watch.advance(seen_with(0x10, Some(44_100))), "no change");
         assert_eq!((watch.generation, watch.peaks_generation), (1, 0));
+    }
+
+    #[test]
+    fn a_new_structure_bumps_the_generation_but_not_the_peaks() {
+        let mut watch = watching(seen_with(0x10, None));
+        let mut structured = seen_with(0x10, None);
+        structured.structure = Some(Arc::new(StructureResult {
+            mix_in_seconds: 1.0,
+            ..StructureResult::default()
+        }));
+        assert!(watch.advance(structured.clone()));
+        assert_eq!((watch.generation, watch.peaks_generation), (1, 0));
+        assert!(!watch.advance(structured), "no change");
+        // A fresh Arc with equal content is not a change either.
+        let mut same = seen_with(0x10, None);
+        same.structure = Some(Arc::new(StructureResult {
+            mix_in_seconds: 1.0,
+            ..StructureResult::default()
+        }));
+        assert!(!watch.advance(same), "equal content does not bump");
+    }
+
+    #[test]
+    fn grid_and_phrase_changes_bump_the_generation_once() {
+        let engine = engine();
+        let decks = Decks::new(&engine);
+        let grid = Arc::new(om_engine::grid::FixedTempoGrid::new(120.0, 44_100.0, 0));
+        engine.set_grid(0, Some(grid));
+        assert_eq!(
+            decks.tick(&engine),
+            vec![DeckChanged {
+                deck: 0,
+                generation: 1
+            }]
+        );
+        assert!(decks.tick(&engine).is_empty(), "reported once");
+        engine.set_phrase(
+            0,
+            Some(PhraseGrid {
+                first_beat: 0.0,
+                beats: 32,
+            }),
+        );
+        assert_eq!(decks.tick(&engine)[0].generation, 2);
+        assert!(decks.tick(&engine).is_empty(), "phrase reported once");
+        engine.set_phrase(
+            0,
+            Some(PhraseGrid {
+                first_beat: 0.0,
+                beats: 16,
+            }),
+        );
+        assert_eq!(decks.tick(&engine)[0].generation, 3);
+        assert!(decks.tick(&engine).is_empty());
+        // A new grid drops the old phrase and moves both identities in one change.
+        engine.set_grid(
+            0,
+            Some(Arc::new(om_engine::grid::FixedTempoGrid::new(
+                124.0, 44_100.0, 0,
+            ))),
+        );
+        assert_eq!(decks.tick(&engine)[0].generation, 4);
+        assert!(decks.tick(&engine).is_empty());
+    }
+
+    #[test]
+    fn publishing_the_same_structure_again_reports_nothing() {
+        let engine = engine();
+        let decks = Decks::new(&engine);
+        let structure = Arc::new(StructureResult::default());
+        let loaded = PublishedDeck {
+            track_id: Some(1),
+            structure: Some(structure),
+            ..PublishedDeck::default()
+        };
+        assert_eq!(
+            decks
+                .publish(&engine, vec![loaded.clone(), PublishedDeck::default()])
+                .len(),
+            1
+        );
+        assert!(
+            decks
+                .publish(&engine, vec![loaded, PublishedDeck::default()])
+                .is_empty(),
+            "unchanged PublishedDeck does not bump the generation"
+        );
     }
 
     #[test]

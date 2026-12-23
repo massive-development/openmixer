@@ -3,11 +3,11 @@
 
 mod common;
 
-use common::{stored, touch, write_wav, Tags, TempDir};
-use om_analysis::hash_file_content;
+use common::{stored, touch, write_flac, write_mp3, write_wav, Tags, TempDir};
+use om_analysis::{hash_file_content, BeatGridModel};
 use om_library::{
     core_migrations, current_schema_version, migrate, Database, IngestSummary, Ingestor, Library,
-    MetadataReaderRegistry, OpenMode, TrackDao, TrackRecord, WatchFolderDao,
+    MetadataReaderRegistry, OpenMode, TrackRecord, WatchFolderDao,
 };
 use std::path::{Path, PathBuf};
 
@@ -317,6 +317,50 @@ fn content_hash_is_stable_across_renames() {
 }
 
 #[test]
+fn changed_imported_tracks_keep_stored_grid_bpm_and_colour() {
+    let f = Fixture::new();
+    let grid = BeatGridModel::constant(120.0, 8000.0, 100.0, 4);
+    let files = [
+        write_wav(&f.dir().join("a.wav"), 1.0, &Tags::default(), 440.0),
+        write_mp3(&f.dir().join("b.mp3"), 20, &Tags::default()),
+        write_flac(&f.dir().join("c.flac"), 5, &Tags::default()),
+    ];
+    for file in &files {
+        f.lib
+            .tracks()
+            .insert(&TrackRecord {
+                path: stored(file),
+                title: "Imported".into(),
+                bpm: Some(120.0),
+                colour_argb: 0xff11_2233,
+                beat_grid: Some(grid.clone()),
+                ..TrackRecord::default()
+            })
+            .unwrap();
+    }
+    assert_eq!(f.scan(&f.dir()).updated, 3);
+
+    write_wav(&files[0], 2.0, &Tags::default(), 660.0);
+    write_mp3(&files[1], 25, &Tags::default());
+    write_flac(&files[2], 7, &Tags::default());
+    for file in &files {
+        touch(file, 1_700_000_000_000);
+    }
+    assert_eq!(f.scan(&f.dir()).updated, 3);
+    for file in &files {
+        let row = f
+            .lib
+            .tracks()
+            .find_by_path(&stored(file))
+            .unwrap()
+            .expect("track exists");
+        assert_eq!(row.bpm, Some(120.0), "{} lost its grid BPM", file.display());
+        assert_eq!(row.colour_argb, 0xff11_2233, "{}", file.display());
+        assert_eq!(row.beat_grid, Some(grid.clone()), "{}", file.display());
+    }
+}
+
+#[test]
 fn ingest_summary_adds_componentwise() {
     let mut total = IngestSummary::default();
     total += IngestSummary {
@@ -341,11 +385,8 @@ fn migration_v2_upgrades_a_v1_database_without_touching_tracks() {
     let db = Database::open(":memory:", OpenMode::ReadWrite).unwrap();
     let v1_only = &core_migrations()[..1];
     migrate(&db, v1_only).unwrap();
-    let track = TrackRecord {
-        path: "/x.wav".into(),
-        ..TrackRecord::default()
-    };
-    TrackDao::new(&db).insert(&track).unwrap();
+    db.exec("INSERT INTO tracks (path) VALUES ('/x.wav');")
+        .unwrap();
 
     let latest = core_migrations().last().unwrap().version;
     migrate(&db, core_migrations()).unwrap();

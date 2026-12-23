@@ -103,16 +103,17 @@ impl TrackHeader {
         self.info = info;
     }
 
-    /// Grid BPM (or metadata BPM) scaled by the playback rate.
+    /// Grid BPM (or metadata BPM) scaled by the rate the deck is sounding at.
     pub fn effective_bpm(&self) -> f64 {
         let base = match self.binding.control().grid() {
             Some(grid) => grid.bpm(),
             None => self.info.bpm,
         };
-        base * self.binding.state().rate
+        base * self.binding.state().effective_rate
     }
 
-    /// Labels for the current state. Elapsed and remaining come from the file's sample rate.
+    /// Labels for the current state. Elapsed comes from the file's sample rate; remaining is
+    /// counted at the rate the deck sounds at (`effective_rate`, including sync correction).
     pub fn text(&self) -> HeaderText {
         let deck = self.binding.state();
         let file_rate = deck.file_sample_rate;
@@ -124,6 +125,12 @@ impl TrackHeader {
         } else {
             (0.0, 0.0)
         };
+        let speed = if deck.effective_rate.is_finite() && deck.effective_rate > 0.0 {
+            deck.effective_rate
+        } else {
+            1.0
+        };
+        let remaining = (length - position) / speed;
         let loop_frame = LoopFrame::from_state(&deck, self.binding.control().grid().as_deref());
         let loop_label = (deck.looping && loop_frame.length_beats > 0.0)
             .then(|| deck_header::loop_label(loop_frame.length_beats));
@@ -139,11 +146,11 @@ impl TrackHeader {
             bpm: format_bpm(self.effective_bpm()),
             elapsed: format_time(position, false),
             remaining: if length > 0.0 {
-                format_time(length - position, true)
+                format_time(remaining, true)
             } else {
                 "--".to_owned()
             },
-            remaining_warn: deck_header::remaining_warning(length - position, length),
+            remaining_warn: deck_header::remaining_warning(remaining, length),
             sync: deck.sync,
             master: deck.sync_master,
             loop_label,
@@ -260,27 +267,42 @@ impl ZoomWaveform {
         }
     }
 
-    /// Index into [`waveform::ZOOM_SECONDS`].
+    /// Current step index in this deck's [`ZoomPlan`](waveform::ZoomPlan).
     pub fn zoom_step(&self) -> usize {
         self.zoom_step
     }
 
-    /// Seconds of track across the strip at the current step.
-    pub fn zoom_seconds(&self) -> f64 {
-        waveform::seconds_at(self.zoom_step)
+    /// This deck's zoom levels: its phrase, else its bars, else fixed seconds. The levels belong
+    /// to the deck (one plan per track) and are labelled for that track; a window showing several
+    /// lanes at one time scale chooses a single shared plan instead of mixing deck labels.
+    pub fn zoom_plan(&self) -> waveform::ZoomPlan {
+        let deck = self.binding.state();
+        let rate = if deck.file_sample_rate > 0.0 {
+            deck.file_sample_rate
+        } else {
+            self.waveform.map_or(0.0, |w| w.sample_rate)
+        };
+        let phrase = self.binding.sync().phrase(self.binding.index);
+        waveform::ZoomPlan::for_track(self.binding.control().grid().as_deref(), phrase, rate)
     }
 
-    /// Sets the zoom step (clamped). The caller applies the same step to every deck so they share
-    /// one time scale.
+    /// Seconds of track across the strip at the current step.
+    pub fn zoom_seconds(&self) -> f64 {
+        self.zoom_plan().seconds_at(self.zoom_step)
+    }
+
+    /// Sets the step for this deck, clamped to its own plan's levels (a deck with cleaner bars may
+    /// have a different step range than another).
     pub fn set_zoom_step(&mut self, step: usize) {
-        self.zoom_step = waveform::clamp_step(step);
+        self.zoom_step = self.zoom_plan().clamp_step(step);
         self.cache = None;
     }
 
     /// Mouse wheel: scrolling down zooms in, up zooms out, one step per notch. Returns the new
     /// step.
     pub fn wheel(&mut self, delta_y: f32) -> usize {
-        self.set_zoom_step(waveform::step_after_wheel(self.zoom_step, delta_y));
+        let plan = self.zoom_plan();
+        self.set_zoom_step(plan.step_after_wheel(self.zoom_step, delta_y));
         self.zoom_step
     }
 
@@ -294,7 +316,7 @@ impl ZoomWaveform {
     /// before the view is built.
     pub fn advance_playhead(&mut self, now: f64) {
         let deck = self.binding.state();
-        let fps = deck.rate * deck.file_sample_rate;
+        let fps = deck.effective_rate * deck.file_sample_rate;
         self.clock
             .advance(deck.position_frames, now, deck.playing, fps);
     }

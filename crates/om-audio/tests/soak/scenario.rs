@@ -1,5 +1,5 @@
 //! Scripted DJ for the soak: moves mixer controls and deck rates, and drives loops, hotcues,
-//! key-lock, FX and seeks. Control thread only.
+//! key-lock, FX and seeks across every deck. Control thread only.
 //!
 //! Gapless actions (loop wraps and exits, key-lock on) are not excused from the underrun budget.
 //! Every parameter goes through the router, and a rejected id
@@ -87,8 +87,8 @@ pub struct Scenario<'a> {
     rng: Rng,
     underruns: UnderrunTracker,
     counts: ActionCounts,
-    /// Deck 0 plays from stems: toggle its stem mutes, gains and filters.
-    stems: bool,
+    /// Leading decks that play from stems: toggle their stem mutes, gains and filters.
+    stem_decks: usize,
     /// Per pad: when a held gate releases, if one is held.
     gate_until: [Option<u64>; PADS],
     replaced: bool,
@@ -108,9 +108,10 @@ fn pad_sample(pad: usize, rate: f64) -> Arc<Sample> {
 }
 
 impl<'a> Scenario<'a> {
-    pub fn new(engine: &'a DjEngine, router: &'a ParameterRouter, stems: bool) -> Self {
+    pub fn new(engine: &'a DjEngine, router: &'a ParameterRouter, stem_decks: usize) -> Self {
+        assert!(stem_decks <= engine.num_decks());
         Self {
-            stems,
+            stem_decks,
             engine,
             router,
             rng: Rng::new(SEED),
@@ -164,7 +165,7 @@ impl<'a> Scenario<'a> {
 
     fn wiggle_controls(&mut self, t: f64) {
         self.set("mixer.crossfader", 0.5 + 0.5 * (t * 0.7).sin());
-        for ch in 0..2 {
+        for ch in 0..self.engine.num_decks() {
             let prefix = format!("mixer.ch{ch}");
             let low = -12.0 + 18.0 * self.rng.next_unit();
             let high = -12.0 + 18.0 * self.rng.next_unit();
@@ -299,20 +300,27 @@ impl<'a> Scenario<'a> {
         }
     }
 
-    /// Stem mode only: every tick nudges stem volumes and filters; now and then a mute flips.
+    /// Stem decks only: every tick nudges their stem volumes and filters; now and then a mute
+    /// flips on one of them.
     fn maybe_change_stems(&mut self, t: f64) {
-        if !self.stems {
-            return;
+        for deck in 0..self.stem_decks {
+            for stem in 0..4 {
+                let phase = t * (0.4 + 0.1 * stem as f64) + (deck * 4 + stem) as f64;
+                self.set(
+                    &format!("stem.{deck}.{stem}.volume"),
+                    0.8 + 0.5 * phase.sin(),
+                );
+                self.set(
+                    &format!("stem.{deck}.{stem}.filter"),
+                    0.8 * (phase * 0.6).cos(),
+                );
+            }
         }
-        for stem in 0..4 {
-            let phase = t * (0.4 + 0.1 * stem as f64) + stem as f64;
-            self.set(&format!("stem.0.{stem}.volume"), 0.8 + 0.5 * phase.sin());
-            self.set(&format!("stem.0.{stem}.filter"), 0.8 * (phase * 0.6).cos());
-        }
-        if self.rng.below(6) == 0 {
+        if self.stem_decks > 0 && self.rng.below(6) == 0 {
+            let deck = self.rng.below(self.stem_decks);
             let stem = self.rng.below(4);
             let mute = if self.rng.coin() { 1.0 } else { 0.0 };
-            self.set(&format!("stem.0.{stem}.mute"), mute);
+            self.set(&format!("stem.{deck}.{stem}.mute"), mute);
             self.counts.stem_changes += 1;
         }
     }

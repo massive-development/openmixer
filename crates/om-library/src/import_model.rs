@@ -36,6 +36,23 @@ impl Default for ImportedCue {
     }
 }
 
+/// One tempo segment of an imported beat grid. Times are seconds, converted to frames by the
+/// writer once the track's sample rate is known.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportedBeatMarker {
+    pub start_sec: f64,
+    pub bpm: f64,
+    /// 1-based beat number within the bar when the source says it (`Battito`), else `None`.
+    pub beat_in_bar: Option<i32>,
+}
+
+/// Importer-neutral beat grid: one or more tempo markers, the first anchoring the beat grid.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportedBeatGrid {
+    pub beats_per_bar: i32,
+    pub markers: Vec<ImportedBeatMarker>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ImportedTrack {
     /// Id the source's playlists use to refer to this track.
@@ -46,6 +63,8 @@ pub struct ImportedTrack {
     /// the writer assumes 44100 when that fails too.
     pub sample_rate: f64,
     pub cues: Vec<ImportedCue>,
+    /// Imported beat grid; `None` when the source carries none.
+    pub beat_grid: Option<ImportedBeatGrid>,
 }
 
 #[derive(Debug, Clone, Default)]

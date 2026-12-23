@@ -1,0 +1,259 @@
+# OpenMixer user guide
+
+OpenMixer DJ is a pre-release, open-source DJ application. Linux is the main development and test platform; the packaging workflow also builds Windows and macOS installers, but those platforms have only been exercised in CI, not checked by hand on real hardware. Features marked unverified below have been built and tested headlessly or on the silent mock device, not heard through a sound card or tried on a real controller.
+
+For build, test and architecture details see [docs/guidelines/build.md](guidelines/build.md) and [docs/features/tauri-trial.md](features/tauri-trial.md). Packaging internals and the release audit are in [docs/packaging.md](packaging.md). The hardware verification list is [docs/testing/hardware-checklist.md](testing/hardware-checklist.md), and common build problems are in [docs/troubleshooting.md](troubleshooting.md).
+
+## Getting OpenMixer
+
+### Run from source
+
+Install Rust with [rustup](https://rustup.rs/) (the toolchain is pinned in `rust-toolchain.toml`) and Node 22.12 or newer (22.12+, 24, or 26+; 23 and 25 are refused by the front-end tools). On Ubuntu or Debian install the build libraries:
+
+```bash
+sudo apt-get install pkg-config libasound2-dev libclang-dev libdbus-1-dev libwebkit2gtk-4.1-dev
+```
+
+Build the Svelte front end first: it is embedded in the executable at compile time, so a cargo build without it opens a blank window. Then run the window:
+
+```bash
+cd crates/om-ui-tauri/web
+npm ci
+npm run build
+cd -
+cargo run -p openmixer -- --mock-device
+```
+
+Drop `--mock-device` to open your audio output device. A headless start-up check that opens no window or sound card is:
+
+```bash
+cargo run -p openmixer -- --headless --smoke
+```
+
+On WSL, run the window with `WAYLAND_DISPLAY=` (empty) to force X11, keep Node on a Linux path, and use `--mock-device` so the sound card is never opened. See [docs/troubleshooting.md](troubleshooting.md) if `npm` or WebKitGTK misbehaves.
+
+Optional build features are **off** in the default build and in packages made by `tools/package.sh`:
+
+- real stem separation: `--features onnx` (downloads ONNX Runtime at build time; also needs the stem model)
+- CLAP plugin hosting: `--features clap`
+- ffmpeg decode fallback: `--features ffmpeg` (needs the `ffmpeg` executable)
+
+### Packages built by the project
+
+At the time of writing the only published GitHub release is the source-only `v0.1.0-alpha.1`; no packaged release has been published yet. `v0.1.0-alpha.2` release notes exist on `main`, but there is no alpha.2 tag or release yet. Check the repository's **Releases** and **Actions** pages for current artifacts rather than assuming an installer is available.
+
+Builders produce installers with `tools/package.sh` on the target OS (Linux `.deb`, `.rpm`, `.AppImage`; Windows `.msi` and setup `.exe` from Git Bash; macOS `.app.zip` and `.dmg`). The package workflow runs the same script on Ubuntu 22.04, Windows 2022 and Apple-silicon macOS:
+
+```bash
+tools/package.sh                    # this OS, every bundle type
+tools/package.sh --bundles deb,rpm  # some bundle types
+tools/package.sh --docker           # Linux packages in a Debian 12 container
+```
+
+Packages land in `target/packages/<os>/` with `SHA256SUMS-<os>.txt`. MacOS packages cannot be built on Linux or Windows; Linux packages from the workflow target glibc 2.35 and newer, while `--docker` targets glibc 2.36 and newer.
+
+### Signing and first launch
+
+Unless signing keys or CI secrets are configured, installers are **unsigned**:
+
+- **Linux:** packages and the AppImage run without a signature; verify the checksum, and the `.asc` signature if one is attached.
+- **macOS:** the `.app` is ad-hoc signed and not notarised without Apple credentials. On first launch macOS blocks it: open it once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**.
+- **Windows:** without SignPath configuration SmartScreen says "Windows protected your PC": choose **More info**, then **Run anyway**. When SignPath is configured, only the `.msi` and setup `.exe` are signed; the app inside the installer is not.
+- **Checksums and provenance:** verify with `sha256sum -c SHA256SUMS-linux.txt` (macOS: `shasum -a 256 -c SHA256SUMS-macos.txt`), `gpg --verify SHA256SUMS-<os>.txt.asc SHA256SUMS-<os>.txt` when the `.asc` file is present, and `gh attestation verify <file> --repo massive-development/openmixer` for workflow artifacts built outside pull requests.
+
+See [docs/packaging.md](packaging.md) for the full signing matrix and release process.
+
+## First run and the mock device
+
+A plain run opens the stored audio output (or the system default). If no device can be opened, the window still starts on the silent mock device and shows **"No audio device: running silent."** in the top bar; open **Settings → Audio** to pick an output.
+
+`--mock-device` always uses the silent mock device and shows **"Demo mode: no audio output. Choose an output in Settings."** The Audio settings page notes that choices do not reach a sound card in a mock run; changes are saved for the next normal run. Nothing in the mock path plays audio.
+
+`--demo-library` and `--demo-scene=NAME` use a scratch library, samples, stems and preferences under the temp directory (`openmixer-smoke-<pid>`), run on the silent mock device and never touch your library or preferences; that scratch folder is removed when the window closes unless it holds a bench report. Any `--demo-*` flag redirects preference saves to a scratch path and suppresses the mock-device notice.
+
+- `--demo-library`: loads two generated tracks into decks A and B and eight generated samples into the sampler, on the silent mock device.
+- `--demo-scene=NAME`: stages a scene on deck A and implies the demo library. Names: `sampler`, `cues`, `meters`, `stems`, `platter`, `fx`, and `track`. `track` plays a real file named by `OPENMIXER_DEMO_TRACK`; `stems` uses the mock stem separator.
+- `--demo-map`: attaches a mock MIDI controller and loads the demo controller map into the scratch map folder. It does not by itself select the silent mock audio device or a scratch library; combine with `--mock-device` for silent audio, and use `OPENMIXER_LIBRARY_DB` and `OPENMIXER_PREFS` if you want a scratch library and preferences.
+- `--mock-stems`: uses the mock stem separator (no model, no ONNX Runtime), as does a non-empty `OPENMIXER_MOCK_STEMS`.
+- `--demo-automix` and `--demo-record`: present in the flag list but stage nothing in the Tauri window.
+
+## Command-line flags
+
+The window is the default build; `--ui=tauri` is accepted and ignored. The binary has no `--help`; use `tools/package.sh --help` for the packaging script.
+
+| Flag | Effect |
+|---|---|
+| `--mock-device` | Silent mock audio device; shows the demo-mode notice. |
+| `--demo-library` | Generated tracks and samples in a scratch library; silent mock. |
+| `--demo-scene=NAME` | Stage deck A as `sampler`, `cues`, `meters`, `stems`, `platter`, `fx`, or `track` (needs `OPENMIXER_DEMO_TRACK`); implies `--demo-library`. |
+| `--demo-map` | Mock MIDI controller plus the demo map in the scratch folder. |
+| `--mock-stems` | Mock stem separator; also `OPENMIXER_MOCK_STEMS`. |
+| `--smoke` | Window smoke check: exits 0 after the front end has painted and received a snapshot; with a demo library it also checks the deck A play round trip. Needs a built `web/dist`. |
+| `--headless` | With `--smoke`, runs the start-up check with no window (also the default when built with `--no-default-features`); `--headless --smoke --mock-stems` also checks mock live stems. |
+| `--version` | Prints `openmixer <version>` and exits. |
+| `--ui-fps-cap=N` | Cap waveform-lane drawing at 0–1000 fps (0 uncapped, default 60). |
+| `--debug-panel` | Show the frame-time counter in the top bar. |
+| `--ui-bench=SECONDS`, `--ui-drive-out=PATH` | Tooling flags for `tools/ui-bench.sh` and `tools/ui-drive.py`; see [docs/features/tauri-trial.md](features/tauri-trial.md). |
+
+## Main window and core controls
+
+The window has two decks (A and B), a mixer, waveform lanes, an optional sampler drawer, an FX strip, an optional library band and the Settings overlay. Layout is keyboard- and screen-reader-labelled; Tab follows deck A, mixer, deck B.
+
+### Top bar
+
+- **Sampler** toggles the pad drawer; **FX** toggles the effects strip and shows how many units are running.
+- **AUTOMIX** has Off/On, a transition-length chip, the next track/state, a progress bar, and Start/Skip/Cancel when available.
+- **Library** toggles the library band so the stage can take its height.
+- The notice area shows the mock-device or no-device message when there is one.
+- **Latency** shows output latency and dropouts (for example `11 ms 0 dropouts`); it turns to the warning colour after a dropout or when no audio device is open.
+- **LUFS** opens the master loudness panel: momentary and short-term loudness, integrated loudness, loudness range, true peak, an **OVER** lamp above -1 dBTP, dropped-frame warning and Reset.
+- **Record** starts and stops mix recording; `R` does the same when you are not typing in a text field. While recording it shows elapsed time; a failure shows "Recording stopped" with the reason.
+- **Settings** opens the settings overlay.
+
+### Decks
+
+- **Load** opens the system file dialog; files can also be dropped from the desktop onto a deck (its header, panel or waveform lane decides the deck; elsewhere the half of the window decides it). A file from a library is added and analysed first; a playing deck refuses a load, and the reason a load failed shows in the deck header for a few seconds.
+- The header shows cover art, title, artist, key, BPM and remaining time.
+- The overview bar seeks by click or drag. The waveform lane scrubs by drag and zooms with the mouse wheel between 1 and 64 seconds (default 8 seconds); clicking or dragging the overview also seeks. Focused lanes accept Left/Right (one beat, Shift four beats) or 0.5 s without a grid, Home/End, `+`/`=` and `-` to zoom, and `0` to reset zoom.
+- The tempo fader spans 0.92 to 1.08 (default 1.0) and does not reset on double-click. Read-outs show BPM, Pitch and Elapsed.
+- **Cues** tab: eight hot-cue pads. Click an empty pad to set it at the playhead or a set pad to jump to it; Shift-click, Alt-click, Ctrl-click or Delete/Backspace on a focused pad clears it. Loop sizes run from 1/4, 1/2, 1, 2, 4, 8, 16 to 32 beats (on narrow deck columns they wrap into two rows); clicking a lit size ends its loop.
+- **Stems** tab: see [Stems](#stems).
+- Transport: **Cue** (stops the deck and returns to the start; there is no main-cue point in the engine yet), **Play/Pause**, and **Sync**. Double-clicking knobs and most faders restores their default; Shift drags knobs finely.
+
+### Mixer
+
+Each channel strip has **GAIN** (trim), **HIGH**, **MID**, **LOW** EQ, **FILTER**, a channel fader and a stereo level meter. The centre has master gain and meter plus the A/B crossfader. Headphone cue output can be routed to a second output pair on the Audio settings page; per-channel cue controls are not yet in the Tauri window.
+
+### Library browser
+
+The Library button shows the band under the decks: a sidebar (All tracks, Playlists, Watch folders, Prep queue), search box, toolbar, status/analysis line and track table. The table is virtualised and drag targets are pointer-based.
+
+- Double-click or Enter loads the selected row into the suggested deck; dragging a row onto a deck loads it there; dragging tracks onto a playlist or row adds/reorders them; dragging a playlist onto a folder moves it.
+- Toolbar: **Copy** (copies selected tracks as text), **Analyse**, **Split stems** and **Cancel stems** when a stems host is attached, **New**, **Rename**, **New folder**, **Delete playlist**, **Remove from playlist**.
+- With the library focused and no text field active: Up/Down select, Enter loads, `p` prepares stems, `/` focuses search, Escape clears search, Ctrl/Cmd+C copies.
+- The status line shows analysis progress, the selected track's BPM/key/duration, and whether it is analysed, queued, analysing or failed.
+- Supported audio file types offered by the Load dialog: MP3, WAV, FLAC, AIFF/AIF, M4A, AAC, OGG and Opus. The built-in metadata reader covers WAV, AIFF/AIF, FLAC, OGG/OGA, MP3, M4A/M4B/MP4 and AAC; Opus is not decoded by the current engine build, so an Opus file will not ingest unless a future decoder/ffmpeg build supports it.
+
+### Sampler
+
+The top-bar **Sampler** button opens a drawer with a 4×2 pad grid. Keys `1`–`8` press pads while the drawer is open and no text field has focus; Space/Enter press a focused pad. Pad modes are one-shot, gate (plays while held) and loop; the mode button cycles the selected pad's mode. **Stop** silences all pads, **Load…** assigns an audio file to the selected pad, **Clear** empties it, and Gain and Pitch sliders adjust the selected pad. The sample bank lives in `<user config>/OpenMixer/samples` (`sampler.json` beside the sample files).
+
+### FX strip
+
+The top-bar **FX** button opens racks for **Channel A**, **Master** and **Channel B** (more channels scroll sideways). Each rack offers the built-in effects: echo, reverb, flanger, phaser, crush, gate, roll and tapestop, with a lamp per unit and a count on the FX button for running units. Selecting a unit shows its On/Off switch, wet/dry mix and parameter knobs; the unit's tempo line is shown beside them. **--demo-scene=fx** starts with channel A's echo running.
+
+### Automix and recording in the top bar
+
+Automix is described under [Automix](#automix). The Record button writes a streaming WAV of the master output; long recordings split before the 4 GiB WAV limit into `-partN` files without dropping a frame. A desktop notification reports the saved path (or part count and folder) when a recording stops, or the failure reason. Recording, Automix, stems, live stems and notifications are unverified by ear or on real desktops.
+
+## Settings
+
+Open **Settings** in the top bar. The overlay has ten pages in this order: Audio, Appearance, Library, Sync, Automix, Recording, MIDI, Mapping, Plugins, Stems. Close with Escape, the Close button or a click on the scrim. Changes are saved to the preferences file and pushed to the running app where the subsystem allows it. The old `--settings=TAB` flag is not wired to this window; use the button.
+
+### Audio
+
+- **Audio system** (host), **Output device**, **Sample rate**, **Buffer size**, **Master output** pair (`Outputs 1-2`, `Outputs 3-4`, …), **Headphone cue output** (`None` or an output pair).
+- The stats line shows latency, round trip, sample rate/buffer, CPU load, peak callback time against budget, and dropouts. With no device open it shows the setup error or "No audio device running".
+- In a `--mock-device` run a note says choices do not reach a sound card; they are saved for the next real run.
+
+### Appearance
+
+- **Theme:** Midnight (default), Daylight and Harbour (theme ids `openmixer.dark`, `openmixer.daylight`, `openmixer.harbour`).
+- **Density:** Automatic, Roomy or Compact. Automatic resolves from the window's design size (1600 × 780), not the live window. Theme and density switch immediately and are saved.
+
+### Library
+
+- **Watch folders:** add a folder (music in it is added and analysed), remove a folder (keeps its tracks and deletes no files), **Scan now** with scanning status. Removing a watch folder does not delete audio files.
+- **Scan when OpenMixer starts** applies at the next start. **Scan again every** 1 to 1440 minutes (default 5) applies to the running library when changed.
+- **Import from another program** reads the other program's files without writing them and keeps what is already in OpenMixer. Supported sources: **iTunes / Music Library.xml**, **Rekordbox XML**, **Traktor collection.nml**, **VirtualDJ database.xml**, **Serato library folder**, and **Engine DJ library folder**. Choose a file or folder, then follow the progress line; skipped or invalid entries are under **What did not come over**. The page also lists which importers are registered.
+- An in-memory library (no file) cannot use watch folders, scanning or import.
+
+### Sync
+
+- **Lock to the leader** mode: **Tempo only**, **Tempo and beat** (default), **Tempo and bar**, **Tempo and phrase**. Each mode shows a note describing it. Phrase mode keeps bars together but does not yet move a playing deck to the phrase, so start the deck on one; today it sounds like bar mode.
+- **Keep sync on:** **When the deck is paused**, **After a hot cue or a jump in the track**, **When a new track is loaded** (all on by default).
+- Sync matches a follower deck to a leader, including half/double tempo choices; a MIDI map can also edit these settings. See [docs/features/sync.md](features/sync.md) for leader selection and details.
+
+### Automix
+
+Off by default; nothing is mixed automatically until you turn it on.
+
+- **Automix on**, **Style** (Auto, Crossfade, Bass swap, Echo out, Cut, Stem bridge), **Transition length** (Auto, 8, 16 or 32 beats; stored default 16).
+- **Queue** source: **Whole library** (shuffled), **Current search** (the library search, live), or a playlist/folder in its order wrapping at the end.
+- **Smart pick** prefers matching key and tempo; **Largest tempo gap** is 0–20% (default 6%); **Start the next track by itself when the playing one nears its end**.
+- The top-bar strip has Off/On, the length chip, next-track/state text, progress/remaining, Start, Skip and Cancel. Moving a control or pausing/loading/seeked the deck cancels a running plan; underruns also turn Automix off. Three consecutive load failures turn it off. Unverified by ear.
+
+### Recording
+
+- **Folder** (typed or Browse; empty means the default `<music folder or home>/OpenMixer Recordings`), **Format** (16-bit, 24-bit default, 32-bit float), **Stop a recording that runs the disk below 200 MB** (on by default).
+- Changes apply to the next recording, not one in progress. Recordings are WAV files, split into `-partN.wav` parts before the 4 GiB WAV limit; stopping sends a desktop notification with the path/parts or error.
+
+### MIDI
+
+- **Input devices:** **All inputs** is on by default; turn it off to choose devices individually. The list is polled so a controller plugged in while the page is open appears within about a second. If the MIDI backend failed to start, the page says MIDI is unavailable and points at the terminal.
+- **Controller map:** shows the map file in use; **Load map file…** (JSON), **Load the current map**, **Use the default map**. Default map: `<user config>/OpenMixer/controller_map.json`; learned bindings go to `<user config>/OpenMixer/midi-user-map.json` when no map file is set.
+- **MIDI learn:** pick a target, press **Learn**, then move a control on the controller; a finished learn saves the live map and reports where or why no control arrived. **Cancel learn** stops waiting. Learnable targets cover deck transport/tempo, mixer channel controls, sync, sampler pads and stem controls.
+
+### Mapping
+
+- The binding table with a text/group/channel filter, add, duplicate, delete, undo/redo, and an edit form that shows parse errors as you type and refuses **Apply** while invalid.
+- Learn selected or **Learn new binding**, **Save** (writes a `.bak`), **Import**/**Export** JSON controller maps, **Reset** (asks first), conflict resolution (**Keep first**/**Keep second**), and a MIDI monitor polled twice a second (newest first). Edits reach the running mapper at once; undo history lasts for the window session.
+
+### Plugins
+
+- **Folder:** default `<user config>/OpenMixer/plugins`; **Reload the plugin folder** loads shared-library (C ABI) plugins (`.so`, `.dll`, `.dylib` exporting `openmixer_plugin_entry`) and lists failures with reasons.
+- **Built-in plugins:** the example **Gain** plugin can be loaded and unloaded from the page.
+- **Loaded plugins:** each row shows reported latency (for example `Latency 128 fr / 2.9 ms`), and has **Window** when the plugin has its own window, **Parameters** for the generic slider panel with per-parameter **Reset**, and **Unload**. Latency is display-only: the engine does no delay compensation. A plugin's own window embeds on X11, floats on Wayland or falls back to the parameter panel; this path is unverified on a real display, as under the old window.
+- **CLAP plugins** appear only in builds with the `clap` feature (not the default or the packaged build). When present, the page asks consent before scanning standard CLAP folders, shows found `.clap` files, and requires accepting the in-process warning before loading. Plugin themes are counted on the page; a newly loaded plugin's theme appears in Appearance after the next start.
+
+### Stems
+
+Stems split a track into drums, bass, vocals and other. Two paths exist:
+
+- **Prepared (offline) stems** are the high-quality path, cached under `<library folder>/stems` beside the library database. Real separation needs an `onnx` build and the htdemucs model; the default build and packages have the `onnx` feature off, so the page reports separation unavailable until you build with it. The model manifest and weights are not bundled in the repository.
+- **Live stems** (ADR 0010) separate while a track plays; the preference is on by default, live stems start when a track loads without cached stems, and the first seconds after a load or seek use the full mix. They need an `onnx` build and the model; without them the deck shows why live stems cannot run (for example `This build can't split stems while playing.`). **--mock-stems** and `--demo-scene=stems` use the mock separator.
+
+The **Stems** settings page:
+
+- **Live stems:** status line, **Split stems while playing** switch, **Processor** (Automatic/CPU; graphics options are listed but disabled in the current build because no GPU provider is built in), **Quality** (Automatic/Full; shorter tiers are not hosted yet and are disabled), memory in use (whole app, Linux only), **Test speed again**.
+- **Stem model:** state line; when a model manifest is installed beside the library, it shows the licence text and **Accept licence and download** (nothing is fetched before you accept) or **Cancel download** while downloading. Model weights are not bundled.
+- **Cache:** used and cap, **Cache size (GB)** 1–1000 (default 20), **Prepare stems for newly analysed tracks** (off by default; only newly analysed tracks after the library opened), **Load a track's stems with it (from the next start)** (on by default), **Clear stem cache…** with an inline confirmation that removes every prepared set.
+- On a deck's **Stems** tab: status, **Load stems**/**Stems off** (only while the deck is stopped), **Prepare**, **All on**, and per-stem mute, solo, volume and filter controls (filter reads Off, Low-pass or High-pass with depth). A Live chip shows whether live stems are active. While live separation is pending, stem changes are queued and shown as queued.
+- Stems and live stems have been tested headlessly and on synthetic audio only; they have not been listened to by ear.
+
+## Preferences, data and environment variables
+
+Default locations use the OS user config folder (`dirs::config_dir()`: on Linux usually `~/.config`, on Windows `%APPDATA%`, on macOS `~/Library/Application Support`):
+
+| What | Default location |
+|---|---|
+| Preferences | `<config>/OpenMixer/preferences.json` |
+| Library database | `<config>/OpenMixer/library.db` (legacy `<data>/OpenMixer/library.db` is used when the new file does not exist yet) |
+| Plugin folder | `<config>/OpenMixer/plugins` |
+| Controller maps | `<config>/OpenMixer/controller_map.json`; learned `midi-user-map.json` |
+| Sampler bank | `<config>/OpenMixer/samples` (`sampler.json` and samples) |
+| Recordings | `<music folder or home>/OpenMixer Recordings` |
+| Prepared stem cache | `<library folder>/stems` |
+
+Environment variables read by the current app:
+
+- `OPENMIXER_PREFS`: preferences file path (demo runs redirect preference saves to a scratch path instead).
+- `OPENMIXER_LIBRARY_DB`: library database path.
+- `OPENMIXER_THEME`: session theme override (`openmixer.dark`, `openmixer.daylight`, `openmixer.harbour`).
+- `OPENMIXER_LOG`: stderr log level (`error`, `warn`, `info` default, `debug`, `trace`).
+- `OPENMIXER_MOCK_STEMS`: non-empty uses the mock stem separator.
+- `OPENMIXER_DEMO_TRACK`: the audio file for `--demo-scene=track`.
+- `OPENMIXER_BENCH_OUT`: bench report path for `--ui-bench` (default `ui-bench.json` in the scratch folder).
+- `OPENMIXER_STEMS_DEVICE`: compute device override for stems (`auto`, `cpu`, `gpu`, `cuda`, `rocm`, `coreml`, `directml`; GPU names fall back to CPU because no GPU provider is built in).
+- `OPENMIXER_STEMS_ORT`: ONNX Runtime session option overrides for debugging in `onnx` builds.
+- `OPENMIXER_FFMPEG`: `ffmpeg` executable path in builds with the `ffmpeg` feature.
+
+The waveform palette names (`low-band`, `colour`, `three-band`, `mono`, `colour-blind`) exist in `om-ui`, but the current Tauri window's strip ink is fixed to Low-Band; `OPENMIXER_WAVE_STYLE` is not read by the app (it is only used by the `om-ui` example).
+
+## Known limits and where to check hardware
+
+- **Pre-release and unverified on hardware.** The code is tested headlessly on Linux on a host with no display, GPU, MIDI device or real audio session. Audio quality, latency under load, MIDI controllers, record/play behaviour, loudness meter accuracy beyond partial EBU conformance vectors, desktops notifications and media keys all need a real machine check. The checklist is [docs/testing/hardware-checklist.md](testing/hardware-checklist.md); known gaps are tracked in [issue #283](https://github.com/massive-development/openmixer/issues/283).
+- **Platforms.** Linux is first. Windows and macOS packages are built in CI; only a first start has been observed in CI, not hand-verified on those systems. WSL needs `WAYLAND_DISPLAY=`.
+- **Packaging.** No stable release is published yet; packaged artifacts are unsigned unless keys/secrets are configured, macOS is not notarised without credentials, and the app inside the Windows installer is not signed even when the installer is. See [docs/packaging.md](packaging.md).
+- **Unheard features.** Stems and live stems, Automix, recording, sampler playback and varispeed/key-lock have not been judged by ear. Media keys may show next/previous/seek buttons the app ignores. System notifications require a desktop notification service. Plugin own-window support is unverified on a display.
+- **Core gaps.** Headphone cue routing is configurable on the Audio page, but per-channel cue controls are not in the Tauri window. Phrase sync does not phrase-align a playing deck yet. Plugin latency is not compensated. Real stem separation requires `--features onnx` and a downloaded model; CLAP requires `--features clap`; both are off in packages built by `tools/package.sh`. Stem GPU providers are not built in. The `--settings` parser is not wired to the window. The old GPUI-only flags `--demo-automix` and `--demo-record` stage nothing here.

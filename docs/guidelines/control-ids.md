@@ -14,6 +14,7 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 - `sync.mode`: 0 beat, 1 bar, 2 phrase, 3 tempo only. Saved maps use 0 and 1, so a new mode is only ever appended.
 - `sync.keep.pause | jump | load`: on from 0.5, on by default. Sync stays on when its deck is paused, jumps (seek or hot cue) or gets a new track.
 - `sync.leader` (deck index, negative for none) and `deck.<d>.sync.master` pick the leader explicitly. Without a pick, sync chooses one; see [sync](../features/sync.md).
+- `deck.<d>.rate` is the user's tempo fader; `DeckSnapshot::effective_rate` is what the deck plays at (fader × temporary sync correction). Read-only `deck.<d>.sync.state` is 0 off, 1 armed, 2 tempo-matched, 3 locked; a playing sync-enabled leader is 3 (locked to its own beat). `EngineSnapshot` and the snapshot packet carry the same state.
 - A MIDI change of `sync.mode` or `sync.keep.*` lasts for the session; only the Sync settings page stores it.
 
 ## Plugin control targets
