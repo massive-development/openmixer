@@ -79,6 +79,9 @@ impl PrefsStore {
 
     /// Saves the composition's preferences and pushes the changed sections into the subsystems.
     fn save_and_apply(&self, composition: &mut AppComposition) {
+        // The connector may have generated its token since these preferences were loaded.
+        let connector = &composition.connector;
+        connector.keep_token(&mut composition.prefs.connector);
         if !composition.prefs_replaceable {
             eprintln!(
                 "openmixer: not saving preferences: {} could not be read, so it is left as it is",

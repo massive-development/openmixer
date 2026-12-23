@@ -7,11 +7,14 @@
 //! subsystems.
 
 use om_broadcast::{BroadcastConfig, DEFAULT_BITRATE_KBPS, MAX_BITRATE_KBPS, MIN_BITRATE_KBPS};
+use om_connector::ConnectorConfig;
+use om_core::sync::LockExt;
 use om_engine::{SyncMode, SyncSettings};
 use serde_json::{Map, Value};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use thiserror::Error;
 
 /// Schema version written to disk. Files with a higher version are refused.
@@ -24,8 +27,8 @@ use thiserror::Error;
 /// section is old and both keys are optional. `density` and the `sync` section came without a bump
 /// too: a file without them reads with the defaults, and an older build ignores them. 6 adds
 /// `broadcast` (live broadcast). 7 adds `dvs` (digital vinyl system). 8 adds `video` (video
-/// mixing).
-pub const PREFERENCES_VERSION: i64 = 8;
+/// mixing). 9 adds `connector` (the local connector service).
+pub const PREFERENCES_VERSION: i64 = 9;
 
 /// Longest clip offset, in seconds of deck position.
 pub const MAX_VIDEO_OFFSET_SECONDS: f64 = 86_400.0;
@@ -66,6 +69,68 @@ impl Default for VideoPrefs {
             fps: 30,
         }
     }
+}
+
+/// Most clients the connector setting accepts.
+pub const MAX_CONNECTOR_CLIENTS: u32 = 64;
+
+/// Local connector settings. It is off, and nothing listens, until the user turns it on. `Debug`
+/// redacts the token; the preferences file holds it in plain text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ConnectorPrefs {
+    pub enabled: bool,
+    pub host: String,
+    pub port: u16,
+    /// Empty until the connector first starts, which generates one.
+    pub token: String,
+    pub max_clients: u32,
+}
+
+impl Default for ConnectorPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host: om_connector::DEFAULT_HOST.into(),
+            port: om_connector::DEFAULT_PORT,
+            token: String::new(),
+            max_clients: om_connector::DEFAULT_MAX_CLIENTS as u32,
+        }
+    }
+}
+
+impl std::fmt::Debug for ConnectorPrefs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let token = if self.token.is_empty() {
+            ""
+        } else {
+            "<redacted>"
+        };
+        f.debug_struct("ConnectorPrefs")
+            .field("enabled", &self.enabled)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("token", &token)
+            .field("max_clients", &self.max_clients)
+            .finish()
+    }
+}
+
+impl ConnectorPrefs {
+    /// The server settings these describe; an empty token does not validate.
+    pub fn config(&self) -> ConnectorConfig {
+        let mut config = ConnectorConfig::new(self.token.clone());
+        config.host = self.host.clone();
+        config.port = self.port;
+        config.max_clients = self.max_clients as usize;
+        config
+    }
+}
+
+/// Checks one stored field against the connector's rules; the other fields are known good.
+fn check_connector_field(edit: impl FnOnce(&mut ConnectorConfig)) -> bool {
+    let mut config = ConnectorConfig::new("0123456789abcdef");
+    edit(&mut config);
+    config.validate().is_ok()
 }
 
 pub const DEFAULT_DVS_VINYL_SECONDS: u32 = 900;
@@ -449,6 +514,7 @@ pub struct Preferences {
     pub broadcast: BroadcastPrefs,
     pub dvs: DvsPrefs,
     pub video: VideoPrefs,
+    pub connector: ConnectorPrefs,
 }
 
 impl Default for Preferences {
@@ -468,6 +534,7 @@ impl Default for Preferences {
             broadcast: BroadcastPrefs::default(),
             dvs: DvsPrefs::default(),
             video: VideoPrefs::default(),
+            connector: ConnectorPrefs::default(),
         }
     }
 }
@@ -624,6 +691,10 @@ impl Preferences {
         );
         root.insert("dvs".into(), Value::Object(write_dvs(&self.dvs)));
         root.insert("video".into(), Value::Object(write_video(&self.video)));
+        root.insert(
+            "connector".into(),
+            Value::Object(write_connector(&self.connector)),
+        );
         Value::Object(root).to_string()
     }
 
@@ -667,6 +738,7 @@ impl Preferences {
         read_broadcast(section(root, "broadcast"), &mut p.broadcast);
         read_dvs(section(root, "dvs"), &mut p.dvs);
         read_video(section(root, "video"), &mut p.video);
+        read_connector(section(root, "connector"), &mut p.connector);
         Ok(p)
     }
 
@@ -691,6 +763,20 @@ impl Preferences {
 
     /// Writes the file, creating its folder. Written to a sibling temp file and renamed into place.
     pub fn save(&self, path: &Path) -> Result<(), PreferencesError> {
+        let _saving = SAVING.lock_unpoisoned();
+        self.write(path)
+    }
+
+    /// Loads the file, applies `edit` and writes it back, with no other save in between. A file
+    /// that cannot be read is left as it is.
+    pub fn update_file(path: &Path, edit: impl FnOnce(&mut Self)) -> Result<(), PreferencesError> {
+        let _saving = SAVING.lock_unpoisoned();
+        let mut prefs = Self::load(path)?;
+        edit(&mut prefs);
+        prefs.write(path)
+    }
+
+    fn write(&self, path: &Path) -> Result<(), PreferencesError> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
@@ -703,7 +789,11 @@ impl Preferences {
     }
 }
 
-/// Writes a file only the user can read: the preferences can hold a broadcast password.
+/// Saves share one temp file, and some come from helper threads.
+static SAVING: Mutex<()> = Mutex::new(());
+
+/// Writes a file only the user can read: the preferences can hold a broadcast password and the
+/// connector token.
 fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -749,6 +839,32 @@ fn read_broadcast(s: &Map<String, Value>, b: &mut BroadcastPrefs) {
     if let Some(kbps) = s.get("bitrateKbps").and_then(Value::as_u64) {
         b.bitrate_kbps = kbps.clamp(MIN_BITRATE_KBPS.into(), MAX_BITRATE_KBPS.into()) as u32;
     }
+}
+
+fn write_connector(c: &ConnectorPrefs) -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("enabled".into(), c.enabled.into());
+    m.insert("host".into(), c.host.clone().into());
+    m.insert("port".into(), c.port.into());
+    m.insert("token".into(), c.token.clone().into());
+    m.insert("maxClients".into(), c.max_clients.into());
+    m
+}
+
+/// A value the connector would refuse keeps the default.
+fn read_connector(s: &Map<String, Value>, c: &mut ConnectorPrefs) {
+    c.enabled = bool_or(s.get("enabled"), c.enabled);
+    let text = |key: &str| s.get(key).and_then(Value::as_str);
+    if let Some(host) = text("host").filter(|v| check_connector_field(|c| c.host = (*v).into())) {
+        c.host = host.to_owned();
+    }
+    if let Some(token) = text("token").filter(|v| check_connector_field(|c| c.token = (*v).into()))
+    {
+        c.token = token.to_owned();
+    }
+    c.port = int_or(s.get("port"), 1, u16::MAX.into(), c.port.into()) as u16;
+    let max = MAX_CONNECTOR_CLIENTS.into();
+    c.max_clients = int_or(s.get("maxClients"), 1, max, c.max_clients.into()) as u32;
 }
 
 fn write_video(v: &VideoPrefs) -> Map<String, Value> {
@@ -1054,6 +1170,13 @@ mod tests {
                 deck_a_offset_seconds: 2.5,
                 ..VideoPrefs::default()
             },
+            connector: ConnectorPrefs {
+                enabled: true,
+                host: "0.0.0.0".into(),
+                port: 9000,
+                token: "stored-token-0123456789".into(),
+                max_clients: 2,
+            },
         }
     }
 
@@ -1154,6 +1277,42 @@ mod tests {
             ..Preferences::default()
         };
         assert_eq!(Preferences::from_json(&p.to_json()).unwrap().dvs, set);
+    }
+
+    #[test]
+    fn connector_section_is_additive_roundtrips_and_hostile_values_fall_back() {
+        let old = Preferences::from_json(r#"{"version":8}"#).unwrap();
+        assert_eq!(old.connector, ConnectorPrefs::default());
+        assert!(!old.connector.enabled);
+        assert_eq!(
+            (old.connector.host.as_str(), old.connector.port),
+            ("127.0.0.1", 8788)
+        );
+        assert_eq!(
+            (old.connector.token.as_str(), old.connector.max_clients),
+            ("", 4)
+        );
+
+        let hostile = Preferences::from_json(
+            r#"{"version":9,"connector":{"enabled":"yes","host":"not a host","port":70000,
+                "token":"short","maxClients":0}}"#,
+        )
+        .unwrap();
+        assert_eq!(hostile.connector, ConnectorPrefs::default());
+
+        let set = ConnectorPrefs {
+            enabled: true,
+            host: "::1".into(),
+            port: 1,
+            token: "stored-token-0123456789".into(),
+            max_clients: MAX_CONNECTOR_CLIENTS,
+        };
+        let p = Preferences {
+            connector: set.clone(),
+            ..Preferences::default()
+        };
+        assert_eq!(Preferences::from_json(&p.to_json()).unwrap().connector, set);
+        assert!(!format!("{set:?}").contains("stored-token"));
     }
 
     #[test]
@@ -1455,7 +1614,7 @@ mod tests {
             "[]",
             "{}",
             r#"{"version":0}"#,
-            r#"{"version":9}"#,
+            r#"{"version":10}"#,
             r#"{"version":"1"}"#,
         ] {
             assert!(Preferences::from_json(bad).is_err(), "{bad}");

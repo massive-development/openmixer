@@ -16,6 +16,7 @@ om-audio.workspace = true
 om-midi.workspace = true
 om-plugins.workspace = true
 om-library.workspace = true
+om-connector.workspace = true
 om-analysis.workspace = true
 om-stems.workspace = true
 om-automix.workspace = true

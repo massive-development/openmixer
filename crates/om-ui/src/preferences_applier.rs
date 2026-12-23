@@ -101,6 +101,7 @@ mod tests {
             broadcast: Default::default(),
             dvs: Default::default(),
             video: Default::default(),
+            connector: Default::default(),
             sync: Default::default(),
         }
     }

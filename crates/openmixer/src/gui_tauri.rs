@@ -34,6 +34,7 @@ use om_ui_tauri::{
 use openmixer::audio_settings::SharedOutput;
 use openmixer::automix_settings::apply_automix_prefs;
 use openmixer::composition::{library_options, prefs_save_target, AppComposition};
+use openmixer::connector_service::{file_token_saver, ConnectorService};
 use openmixer::dvs_service;
 use openmixer::flags::DemoScene;
 use openmixer::startup::{
@@ -333,6 +334,9 @@ fn run_window(
         None if window.user_library => Some(user_library(prefs, Arc::clone(&engine), stems)),
         None => None,
     };
+    // Checks and demos never open a port on their own.
+    let unattended =
+        demo_run || window.smoke || window.frames.bench_seconds.is_some() || window.drive.is_some();
     let media_keys = media_keys_enabled(
         window.smoke,
         window.frames.bench_seconds,
@@ -365,7 +369,7 @@ fn run_window(
     }
     install_header(HeaderParts {
         host: Arc::new(header_host(&composition, &router, &output)),
-        tick: Some(automix_tick(&composition)),
+        tick: Some(control_tick(&composition)),
     });
     let theme = shell_theme(&composition, engine.num_decks());
     let prefs_file = prefs_save_target(
@@ -373,6 +377,7 @@ fn run_window(
         om_ui::preferences::default_file(),
         &library_smoke::scratch_dir(),
     );
+    let connector = start_connector(&composition, &prefs_file, unattended);
     let store = Rc::new(PrefsStore::new(
         Rc::new(RefCell::new(composition)),
         output.clone(),
@@ -398,6 +403,7 @@ fn run_window(
         // Finishes the WAV headers of the demo recording.
         record_service.stop();
     }
+    connector.shutdown();
     output.lock().stop();
     if result.is_ok() && window.frames.bench_seconds.is_some() {
         println!("openmixer tauri bench written to {}", window.out.display());
@@ -509,6 +515,36 @@ fn automix_tick(composition: &AppComposition) -> TickSetup {
         let mut runner =
             wiring::automix_runner_over(automix, sink, &engine, Some(hub), &prefs, automix_seed());
         Box::new(move |engine: &DjEngine, now| runner.step(engine, now))
+    })
+}
+
+/// Starts the local connector when its setting is on; a token it generates goes to `prefs_file`.
+fn start_connector(
+    composition: &AppComposition,
+    prefs_file: &Path,
+    unattended: bool,
+) -> Arc<ConnectorService> {
+    let connector = Arc::clone(&composition.connector);
+    if composition.prefs_replaceable {
+        connector.set_token_saver(file_token_saver(prefs_file.to_owned()));
+    }
+    if !unattended {
+        connector.start_if_enabled();
+    }
+    connector
+}
+
+/// The control thread's step: automix, then the track text the connector serves.
+fn control_tick(composition: &AppComposition) -> TickSetup {
+    let automix = automix_tick(composition);
+    let tracks = Arc::clone(&composition.deck_tracks);
+    Box::new(move |hub| {
+        let mut automix = automix(hub);
+        let hub = hub.clone();
+        Box::new(move |engine: &DjEngine, now| {
+            automix(engine, now);
+            tracks.refresh(&hub.borrow().loader, engine.num_decks());
+        })
     })
 }
 

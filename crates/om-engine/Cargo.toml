@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 om-broadcast.workspace = true
+om-connector.workspace = true
 om-core.workspace = true
 om-dsp.workspace = true
 om-stretch.workspace = true

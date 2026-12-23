@@ -22,6 +22,7 @@ use crate::stem_control::{snapshot_stems, EngineCommands, StemBank, StemSetRegis
 use crate::sync::{Sync, SyncDeckState};
 use crate::video::VideoLink;
 use om_broadcast::{BroadcastControl, BroadcastState, BroadcastTap, Broadcaster};
+use om_connector::{AudioFeed, ConnectorTap};
 use om_core::param_id::Namespace;
 use om_core::sync::LockExt;
 use om_core::{
@@ -52,6 +53,8 @@ pub struct DjEngine {
     recorder: Arc<RecorderControl>,
     loudness: Arc<LoudnessControl>,
     broadcast: Arc<BroadcastControl>,
+    /// The reading end of the connector tap, for the app's local connector service.
+    connector_audio: AudioFeed,
     /// DVS status and the thru switch.
     dvs: Arc<DvsLink>,
     /// The one thru producer, until the DVS service takes it.
@@ -77,6 +80,8 @@ pub struct DjEngineAudio {
     loudness: LoudnessTap,
     /// Taps the same final master output for the live broadcast (idle until started).
     broadcast: BroadcastTap,
+    /// Taps it again for local connector clients (idle until one listens).
+    connector: ConnectorTap,
     /// Mixes the DVS input into master while thru is on.
     dvs: DvsThruAudio,
     max_block: usize,
@@ -130,6 +135,7 @@ impl DjEngine {
         let (recorder_tap, recorder) = Recorder::create();
         let (loudness_tap, loudness) = Loudness::create();
         let (broadcast_tap, broadcast) = Broadcaster::create();
+        let (connector_tap, connector_audio) = ConnectorTap::channel();
         let (dvs_tap, dvs_audio, dvs) = crate::dvs::create();
         let engine = Self {
             decks,
@@ -143,6 +149,7 @@ impl DjEngine {
             recorder: Arc::new(recorder),
             loudness: Arc::new(loudness),
             broadcast: Arc::new(broadcast),
+            connector_audio,
             dvs,
             dvs_tap: Mutex::new(Some(dvs_tap)),
             video: Arc::default(),
@@ -158,6 +165,7 @@ impl DjEngine {
             recorder: recorder_tap,
             loudness: loudness_tap,
             broadcast: broadcast_tap,
+            connector: connector_tap,
             dvs: dvs_audio,
             max_block: 0,
         };
@@ -256,6 +264,11 @@ impl DjEngine {
     /// Shared handle to the broadcaster, for the app's `broadcast.*` target.
     pub fn broadcast_handle(&self) -> Arc<BroadcastControl> {
         Arc::clone(&self.broadcast)
+    }
+
+    /// The master output for the local connector; only one server at a time may read it.
+    pub fn connector_audio(&self) -> AudioFeed {
+        self.connector_audio.clone()
     }
 
     /// The sampler's control side.
@@ -499,6 +512,8 @@ impl DjEngineAudio {
             .process(&self.master.left[..n], &self.master.right[..n]);
         self.broadcast
             .process(&self.master.left[..n], &self.master.right[..n]);
+        self.connector
+            .process(&self.master.left[..n], &self.master.right[..n]);
 
         let channels = outputs.len();
         for (c, out) in outputs.iter_mut().enumerate() {
@@ -538,6 +553,7 @@ impl AudioCallback for DjEngineAudio {
         self.recorder.prepare(sample_rate);
         self.loudness.prepare(sample_rate);
         self.broadcast.prepare(sample_rate);
+        self.connector.prepare(sample_rate);
         self.dvs.prepare(sample_rate);
         for buf in &mut self.deck_buffers {
             buf.resize(self.max_block);
