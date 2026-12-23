@@ -232,15 +232,8 @@ pub fn run(
     } else {
         notifications::Notifier::disabled()
     };
-    let control = shared.spawn_control(
-        &app,
-        engine,
-        library,
-        tick,
-        drive_state,
-        media,
-        notifier,
-    )?;
+    let control =
+        shared.spawn_control(&app, engine, library, tick, drive_state, media, notifier)?;
     let code = app.run_return(|_, _| {});
     settings::uninstall();
     shared.shut_down(control);
