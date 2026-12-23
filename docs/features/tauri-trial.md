@@ -204,7 +204,7 @@ All under `crates/om-ui-tauri/web/src/`.
 | `lib/fx/` | `FxStrip` (the racks around the master), `FxPanel` (one rack: unit picker, On, mix, parameters, tempo), `fx.ts` (rack order, names, which units are on) |
 | `lib/settings/StemsPage.svelte` | The Stems settings page: model state, licence and Accept and download, cache cap, auto-prepare, auto-load (from the next start), Clear stem cache |
 | `lib/settings/LibraryPage.svelte` | The Library settings page: scan preferences, watch-folder list, rescan, file/folder import, progress and bounded problems |
-| `lib/deck/StemsPanel.svelte` | The deck's Stems tab: Load stems or Stems off, Prepare, All on, and per stem mute, solo, volume and filter |
+| `lib/deck/StemsPanel.svelte` | The deck's Stems tab: Load stems or Stems off, Prepare, All on, and per stem mute, solo, volume and filter. In a deck column of 400 px or less (windows up to about 1500 px wide) the deck's tabs take a row of their own and the Stems tab covers the loop row, which stays on Cues |
 | `lib/waveform/` | `Waveforms.svelte` (lanes and overlays), `LaneSlider.svelte` and `sliders.svelte.ts` (each lane's keyboard slider and what it shares with the lanes), `gl.ts`, `shader.ts`, `view.ts` (zoom, level choice, grid, frame cap), `scrub.ts`, `lanekeys.ts` (`laneKey`: what a key does to a lane) |
 | `lib/icons/` | `icons.ts`, `Icon.svelte`, `LICENSE-LUCIDE` |
 | `lib/library/` | The library browser: `Library.svelte` (toolbar, search box, status and analysis line, keys), `Sidebar.svelte`, `TrackTable.svelte` (virtualised rows), `browser.svelte.ts` (the view and its row window), `ipc.ts`, `rows.ts` (row window, column widths, sort glyph) and `drag.ts` (pointer drags of tracks and playlists) |

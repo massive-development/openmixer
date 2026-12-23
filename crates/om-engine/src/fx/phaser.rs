@@ -1,5 +1,6 @@
 //! Phaser: six swept first-order allpass stages with feedback; sweep period in beats.
 
+use super::cycle::{BeatCycle, Relock};
 use super::effect::{Effect, FxContext, ParamSet, ParamSpec};
 use super::math::flush_denormal;
 
@@ -20,7 +21,7 @@ pub struct PhaserFx {
     params: ParamSet,
     state: [[f32; STAGES]; 2],
     last: [f32; 2],
-    phase: f64,
+    cycle: BeatCycle,
     /// All-pass coefficient at `sweep = i / TABLE_CELLS`; the tan/powf per sample become a lerp.
     table: [f32; TABLE_CELLS + 1],
     table_rate: f64,
@@ -36,7 +37,7 @@ impl Default for PhaserFx {
             ]),
             state: [[0.0; STAGES]; 2],
             last: [0.0; 2],
-            phase: 0.0,
+            cycle: BeatCycle::new(Relock::Glide),
             table: [0.0; TABLE_CELLS + 1],
             table_rate: 0.0,
         }
@@ -99,23 +100,21 @@ impl Effect for PhaserFx {
             ch.fill(0.0);
         }
         self.last.fill(0.0);
-        self.phase = 0.0;
+        self.cycle.reset();
     }
 
     fn render(&mut self, left: &mut [f32], right: &mut [f32], ctx: &FxContext) {
+        let beats = f64::from(self.params.latched(TIME));
+        self.cycle.begin(ctx, beats, left.len());
         if self.table_rate != ctx.sample_rate {
             self.build_table(ctx.sample_rate);
         }
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             self.params.tick();
-            self.phase += 1.0 / (f64::from(self.params.value(TIME)) * ctx.samples_per_beat);
-            if self.phase >= 1.0 {
-                self.phase -= self.phase.floor();
-            }
             let fb = self.params.value(FEEDBACK);
             let in_gain = 1.0 - fb;
             // The right channel runs a quarter cycle ahead: cos(x + pi/2) = -sin(x).
-            let (sin, cos) = (2.0 * PI * self.phase).sin_cos();
+            let (sin, cos) = (2.0 * PI * self.cycle.next_phase()).sin_cos();
             let depth = f64::from(self.params.value(DEPTH));
             let sweeps = [(0.5 - 0.5 * cos) * depth, (0.5 + 0.5 * sin) * depth];
             for (c, out) in [l, r].into_iter().enumerate() {

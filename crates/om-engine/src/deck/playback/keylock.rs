@@ -20,6 +20,8 @@ const RING_FRAMES: usize = 16_384;
 const MIN_KEYLOCK_RATE: f64 = 0.05;
 /// Extra frames pulled per block while priming, which bounds the CPU cost.
 const PRIME_CHUNK: usize = 512;
+/// Input the stretcher takes per analysis step near unity: how much of its start pad is not latency.
+const ANALYSIS_HOP: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -224,9 +226,25 @@ impl Playback {
         if done < total {
             self.note_starved(sh);
             clear_tail(left, right, done);
+        } else {
+            self.heard = self.stretched_frame();
         }
         let position = (self.keylock.last_fed_idx - self.stretch_latency_frames()).max(0);
         sh.position_frames.store(position, Relaxed);
+    }
+
+    /// Source frame of the last stretcher output played.
+    fn stretched_frame(&self) -> Option<f64> {
+        let k = &self.keylock;
+        let stretch = k.stretch.as_ref()?;
+        // Input and output frames inside the stretcher. `position_frames` leaves out the input side.
+        let input = stretch.start_pad().saturating_sub(ANALYSIS_HOP) as f64;
+        let output = (stretch.start_delay() + stretch.available() + 1) as f64;
+        // Looked up in the history, because across a loop wrap or a seek the frames still inside
+        // the stretcher do not count back from the newest.
+        let age = (input + output / k.stretch_ratio - 1.0).max(0.0);
+        let index = k.history.index_by_age(age.ceil() as usize)?;
+        Some(index as f64 + age.ceil() - age)
     }
 
     /// Switches off the key-lock path. Frames the stretcher took in but has not played go back into

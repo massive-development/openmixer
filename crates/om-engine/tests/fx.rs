@@ -327,6 +327,7 @@ fn effect_stale_buffer_reads_as_zero_while_wipe_pending() {
         let ctx = FxContext {
             sample_rate: SR,
             samples_per_beat: SR * 0.5,
+            beat: None,
         };
         let mut loud = noise(SR as usize, 0.8);
         for off in (0..loud.len()).step_by(64) {

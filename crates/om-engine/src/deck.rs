@@ -15,6 +15,7 @@
 //! second reader on the track and a [`StemWindow`] that a separation worker fills, so the audio
 //! thread cannot tell the two stem modes apart.
 
+mod clock;
 mod decoder;
 mod hotcues;
 mod live_stems;
@@ -42,6 +43,7 @@ use std::sync::atomic::Ordering::{Relaxed, Release};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+pub(crate) use clock::{DeckClock, Heard};
 pub use hotcues::NUM_CUES;
 pub use live_stems::{LiveStemReader, LiveStemStats, MixSource, ReadSummary, CROSSFADE_FRAMES};
 use om_dsp::{StemMixerControl, STEM_FRAME_FLOATS};
@@ -477,6 +479,11 @@ impl Deck {
 
     pub fn position_frames(&self) -> i64 {
         self.shared.position_frames.load(Relaxed)
+    }
+
+    /// What the audio thread is sounding, for the FX racks on that thread.
+    pub(crate) fn clock(&self) -> Arc<DeckClock> {
+        Arc::clone(&self.shared.clock)
     }
 
     pub fn underrun_count(&self) -> u32 {

@@ -271,3 +271,26 @@ fn analysed_grid_drives_sync_and_quantize_through_the_engine() {
     let snapped = snap_to_nearest(Some(grid.as_ref()), 10 * beat_frames + 300, 1.0);
     assert!((snapped - 10 * beat_frames).abs() as f64 <= RATE * 0.01);
 }
+
+#[test]
+fn grid_segments_agree_with_the_grid_and_meet_at_the_tempo_changes() {
+    let mut grid = BeatGridModel::constant(120.0, 44_100.0, 1_000.0, 4);
+    grid.insert_tempo_change(100_000.0, 90.0);
+    grid.insert_tempo_change(300_000.0, 140.0);
+    for frame in [
+        -5_000.0, 1_000.0, 99_999.0, 100_000.0, 299_999.0, 300_000.0, 900_000.0,
+    ] {
+        let segment = grid.segment_at_frame(frame);
+        assert!(segment.contains(frame), "{frame}");
+        assert!(
+            (segment.beat_at(frame) - grid.beat_at_frame(frame)).abs() < 1e-9,
+            "{frame}"
+        );
+    }
+    let middle = grid.segment_at_frame(200_000.0);
+    assert_eq!(
+        (middle.start_frame, middle.end_frame),
+        (100_000.0, 300_000.0)
+    );
+    assert!(!BeatGridModel::default().segment_at_frame(0.0).contains(0.0));
+}
