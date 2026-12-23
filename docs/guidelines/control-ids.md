@@ -23,6 +23,13 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 - `deck.<d>.rate` is the user's tempo fader; `DeckSnapshot::effective_rate` is what the deck plays at (fader × temporary sync correction). Read-only `deck.<d>.sync.state` is 0 off, 1 armed, 2 tempo-matched, 3 locked; a playing sync-enabled leader is 3 (locked to its own beat). `EngineSnapshot` and the snapshot packet carry the same state.
 - A MIDI change of `sync.mode` or `sync.keep.*` lasts for the session; only the Sync settings page stores it.
 
+## Sampler ids
+
+- `sampler.pad<0..7>.trigger`: velocity 0..1 (above 1 clamps; 0 or less releases, which ends gate voices only; on a loop pad a second non-zero trigger stops it). `.gate`: on from 0.5 (velocity 1, gate behaviour whatever the pad mode), off below 0.5. `.volume`: linear gain 0..1.5. `.pitch`: semitones -12..12. `.mode`: 0 one-shot, 1 gate, 2 loop; the value rounds to the nearest mode and clamps. Non-finite values are rejected.
+- Read-only state ids (`StateId`): `sampler.pad<n>.loaded|playing|volume|pitch|mode`, with mode in the same 0/1/2 encoding, so MIDI feedback rules can follow pad state.
+- MIDI learn offers all eight pads' trigger, gate, volume, pitch and mode. Learn defaults: volume 0..1.5 (initial 1), pitch -12..12, mode 0..2.
+- A MIDI change of a pad's gain, pitch or mode reaches the sampler's latest-wins atomics through the router and lasts for the session; only a pad edit in the sampler strip stores it in `sampler.json`.
+
 ## Plugin control targets
 
 - A plugin registers its target with the router (`register_target`, a string prefix). The router holds its reentrant gate across every target call, and registration and unregistration wait on the same gate. So a slow or blocking `set_parameter` stalls MIDI and UI dispatch for everything else. Do not block, wait on I/O or take a long lock in `set_parameter`; hand the work to a thread or queue and return `true` at once.

@@ -13,7 +13,7 @@
 //! fx.<rack>.fx<u>.enable | mix | bpm | <effect param>  u <= 999; <effect param> is one segment
 //! sync.leader | sync.mode | sync.keep.pause | sync.keep.jump | sync.keep.load | sync.<d>.sync
 //! stem.<d>.<s>.volume | mute | filter                s < 4
-//! sampler.pad<p>.trigger | volume | gate | pitch      p < 8
+//! sampler.pad<p>.trigger | volume | gate | pitch | mode      p < 8
 //! automix.enable | start | cancel | style
 //! record.start | stop | toggle        value >= 0.5 triggers
 //! <prefix>.<rest>                                     any other id: Ext, routed by prefix
@@ -230,6 +230,8 @@ pub enum SamplerParam {
     Volume,
     Gate,
     Pitch,
+    /// 0 one-shot, 1 gate, 2 loop; the nearest mode wins.
+    Mode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -399,6 +401,7 @@ impl fmt::Display for SamplerParam {
             Self::Volume => "volume",
             Self::Gate => "gate",
             Self::Pitch => "pitch",
+            Self::Mode => "mode",
         })
     }
 }

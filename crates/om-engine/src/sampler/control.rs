@@ -194,7 +194,8 @@ impl ParamTarget for SamplerControl {
     /// `trigger`: the value is the velocity (0 to 1, above 1 clamps); 0 or less releases the pad (which only ends gate voices; a loop pad latches: trigger again to stop it).
     /// `gate`: 0.5 or more presses the pad as a gate (velocity 1, whatever the pad's mode), below
     /// 0.5 releases it; one id carries MIDI note on and note off. `volume`: linear gain 0 to 1.5.
-    /// `pitch`: semitones, -12 to 12. Non-finite values are rejected.
+    /// `pitch`: semitones, -12 to 12. `mode`: 0 one-shot, 1 gate, 2 loop; values round to the
+    /// nearest mode and clamp. Non-finite values are rejected.
     fn set_param(&self, id: &ParamId, value: f64) -> bool {
         let ParamId::Sampler { pad, p } = id else {
             return false;
@@ -225,7 +226,13 @@ impl ParamTarget for SamplerControl {
                 pad,
                 value.clamp(-f64::from(PARAM_PITCH_RANGE), f64::from(PARAM_PITCH_RANGE)) as f32,
             ),
+            SamplerParam::Mode => self.set_mode(pad, pad_mode_for_value(value)),
         }
         true
     }
+}
+
+/// `sampler.pad<N>.mode`: 0 one-shot, 1 gate, 2 loop; nearest mode, clamped.
+fn pad_mode_for_value(value: f64) -> PadMode {
+    PadMode::from_u8(value.round().clamp(0.0, 2.0) as u8)
 }

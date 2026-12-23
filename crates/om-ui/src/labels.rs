@@ -238,6 +238,7 @@ mod tests {
             ("router.unknown", "Unrouted messages"),
             ("mixer.master", "Master"),
             ("sampler.pad2.trigger", "Sampler Pad 3 Trigger"),
+            ("sampler.pad2.mode", "Sampler Pad 3 Mode"),
             ("nonsense..id", "nonsense..id"),
         ] {
             assert_eq!(param_label(id), label, "{id}");

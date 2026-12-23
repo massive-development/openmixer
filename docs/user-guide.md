@@ -192,7 +192,7 @@ Off by default; nothing is mixed automatically until you turn it on.
 
 - **Input devices:** **All inputs** is on by default; turn it off to choose devices individually. The list is polled so a controller plugged in while the page is open appears within about a second. If the MIDI backend failed to start, the page says MIDI is unavailable and points at the terminal.
 - **Controller map:** shows the map file in use; **Load map file…** (JSON), **Load the current map**, **Use the default map**. Default map: `<user config>/OpenMixer/controller_map.json`; learned bindings go to `<user config>/OpenMixer/midi-user-map.json` when no map file is set.
-- **MIDI learn:** pick a target, press **Learn**, then move a control on the controller; a finished learn saves the live map and reports where or why no control arrived. **Cancel learn** stops waiting. Learnable targets cover deck transport/tempo, mixer channel controls, sync, sampler pads and stem controls.
+- **MIDI learn:** pick a target, press **Learn**, then move a control on the controller; a finished learn saves the live map and reports where or why no control arrived. **Cancel learn** stops waiting. Learnable targets cover deck transport/tempo, mixer channel controls, sync, stem controls and every sampler pad's trigger, gate, volume, pitch and mode. Learned sampler pad targets default to useful ranges (volume 0..1.5, pitch -12..12, mode 0..2); MIDI changes to pad settings last for the session, while pad edits in the drawer store them in `sampler.json`.
 
 ### Mapping
 

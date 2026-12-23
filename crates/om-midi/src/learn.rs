@@ -59,8 +59,8 @@ impl LearnRequest {
         }
     }
 
-    /// Sensible type and range for a router id (eq -48..6 dB, filter -1..1, rate 0.92..1.08, buttons
-    /// for pfl/play/...).
+    /// Sensible type and range for a router id (eq -48..6 dB, filter -1..1, rate 0.92..1.08,
+    /// sampler pad volume/pitch/mode, buttons for pfl/play/...).
     pub fn for_target(id: &str) -> Self {
         let mut r = Self::new(id);
         if ends_with_any(id, &[".eq.low", ".eq.mid", ".eq.high"]) {
@@ -83,6 +83,17 @@ impl LearnRequest {
         } else if id.ends_with(".trim") {
             r.max = 4.0;
             r.initial = 1.0;
+        } else if id.starts_with("sampler.pad") {
+            if id.ends_with(".volume") {
+                r.max = 1.5;
+                r.initial = 1.0;
+            } else if id.ends_with(".pitch") {
+                r.min = -12.0;
+                r.max = 12.0;
+            } else if id.ends_with(".mode") {
+                // One-shot, gate, loop.
+                r.max = 2.0;
+            }
         }
         if ends_with_any(
             id,

@@ -12,7 +12,8 @@
     {"type": "note", "channel": 10, "number": 43, "target": "sampler.pad7.trigger", "mode": "absolute", "min": 0, "max": 1},
     {"type": "note", "channel": 10, "number": 44, "target": "sampler.pad0.gate", "mode": "button"},
     {"type": "cc", "channel": 10, "number": 20, "target": "sampler.pad0.volume", "min": 0, "max": 1.5},
-    {"type": "cc", "channel": 10, "number": 21, "target": "sampler.pad0.pitch", "min": -12, "max": 12}
+    {"type": "cc", "channel": 10, "number": 21, "target": "sampler.pad0.pitch", "min": -12, "max": 12},
+    {"type": "cc", "channel": 10, "number": 22, "target": "sampler.pad0.mode", "min": 0, "max": 2}
   ],
   "outputs": [
     {"source": "sampler.pad0.playing", "type": "note", "channel": 10, "number": 36, "on": 127, "off": 0},
