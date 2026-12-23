@@ -100,7 +100,8 @@ impl Playback {
     /// Renders one block. Both slices have the same length. Silence unless playing and loaded.
     pub(super) fn render(&mut self, sh: &Shared, left: &mut [f32], right: &mut [f32]) {
         self.heard = None;
-        let step = sh.rate.load() * (sh.file_sample_rate.load() / sh.device_sample_rate.load());
+        let step =
+            sh.effective_rate() * (sh.file_sample_rate.load() / sh.device_sample_rate.load());
         self.render_block(sh, left, right, step);
         sh.clock
             .publish(self.heard.map(|frame| Heard { frame, step }));
@@ -371,7 +372,8 @@ impl Playback {
             return;
         }
 
-        let ratio = sh.rate.load() * (sh.file_sample_rate.load() / sh.device_sample_rate.load());
+        let ratio =
+            sh.effective_rate() * (sh.file_sample_rate.load() / sh.device_sample_rate.load());
         for i in 0..left.len() {
             while self.phase >= 1.0 {
                 if !self.pop_frame(sh) {

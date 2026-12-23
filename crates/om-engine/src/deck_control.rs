@@ -101,12 +101,13 @@ impl DeckControl {
         self.quantize.load(Relaxed)
     }
 
-    /// Control-timer step: moves the slip ghost playhead by elapsed time at the current rate.
+    /// Control-timer step: moves the slip ghost playhead by elapsed time at the rate the deck is
+    /// sounding at, including sync's temporary correction.
     pub fn tick(&self, elapsed_seconds: f64) {
         if !self.deck.is_playing() {
             return;
         }
-        let frames = elapsed_seconds * self.deck.rate() * self.deck.file_sample_rate();
+        let frames = elapsed_seconds * self.deck.effective_rate() * self.deck.file_sample_rate();
         self.slip_lock().advance(frames);
     }
 

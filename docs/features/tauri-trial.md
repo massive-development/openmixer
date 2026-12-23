@@ -40,31 +40,32 @@ The composition (engine, router, theme, demo library) comes from the binary: `cr
 
 ### Snapshot stream (out)
 
-`start_stream` starts the thread `om-ui-stream`, which every 1/30 s pulls `DjEngine::snapshot()`, packs it with `pack_snapshot` into one reused buffer and sends the bytes through a Tauri `Channel`. A deadline pacer advances by one period per packet and resets when it falls behind, so a late tick never becomes a burst. The front end decodes each packet (`web/src/lib/packet.ts`), drops bytes that do not decode, and interpolates the playhead between packets (`clock.ts`: position + elapsed × file rate × rate, wrapped inside an active loop, clamped to the track).
+`start_stream` starts the thread `om-ui-stream`, which every 1/30 s pulls `DjEngine::snapshot()`, packs it with `pack_snapshot` into one reused buffer and sends the bytes through a Tauri `Channel`. A deadline pacer advances by one period per packet and resets when it falls behind, so a late tick never becomes a burst. The front end decodes each packet (`web/src/lib/packet.ts`), drops bytes that do not decode, and interpolates the playhead between packets (`clock.ts`: position + elapsed × file rate × effective rate, wrapped inside an active loop, clamped to the track). BPM and remaining-time estimates use the effective rate; the tempo fader shows `rate`.
 
-Packet layout (version 2, little-endian; `packet_len(2, 2)` is 216 bytes). Offsets are from the start of each block.
+Packet layout (version 3, little-endian; `packet_len(2, 2)` is 232 bytes). Offsets are from the start of each block.
 
 | Block | Offset | Size | Type | Field |
 |---|---|---|---|---|
 | Header (24) | 0 | 4 | u32 | magic `0x4F4D5331` |
-| | 4 | 2 | u16 | version, `2` |
+| | 4 | 2 | u16 | version, `3` |
 | | 6 | 1 | u8 | deck count (saturates at 255) |
 | | 7 | 1 | u8 | channel count (saturates at 255) |
 | | 8 | 8 | u64 | `EngineSnapshot::ticks` |
 | | 16 | 4 | f32 | `age_ms`: milliseconds `DjEngine::snapshot()` took on the stream thread |
 | | 20 | 4 | u32 | reserved, 0 |
-| Deck (56 each, at 24 + 56 × i) | 0 | 8 | i64 | position, source frames |
+| Deck (64 each, at 24 + 64 × i) | 0 | 8 | i64 | position, source frames |
 | | 8 | 8 | i64 | length, source frames |
-| | 16 | 8 | f64 | rate |
+| | 16 | 8 | f64 | `rate`: the user's tempo fader |
 | | 24 | 8 | f64 | file sample rate |
-| | 32 | 1 | u8 | flags: bit 0 loaded, 1 playing, 2 looping, 3 sync, 4 keylock |
+| | 32 | 1 | u8 | flags: bit 0 loaded, 1 playing, 2 looping, 3 sync, 4 keylock; bits 5-6 sync state (0 off, 1 armed, 2 tempo-matched, 3 locked) |
 | | 33 | 7 | | padding, 0 |
 | | 40 | 8 | i64 | loop start, source frames |
 | | 48 | 8 | i64 | loop end, source frames |
+| | 56 | 8 | f64 | `effective_rate`: fader × temporary sync correction |
 | Channel (32 each, after the decks) | 0 | 4 × 8 | f32 | peak left, peak right, fader, trim, filter, EQ low, EQ mid, EQ high |
 | Master (16, last) | 0 | 4 × 4 | f32 | peak left, peak right, master gain, crossfader |
 
-A wrong magic, a wrong version or a buffer shorter than the counts say is refused. The golden packet `fixtures/ui-bridge/snapshot-v2.bin` is asserted by the Rust tests and decoded by the TypeScript tests; `cargo test -p om-ui-bridge write_golden -- --ignored` rewrites it. Bump `PACKET_VERSION` (both sides) whenever the layout changes.
+A wrong magic, a wrong version or a buffer shorter than the counts say is refused. The golden packet `fixtures/ui-bridge/snapshot-v3.bin` is asserted by the Rust tests and decoded by the TypeScript tests; `cargo test -p om-ui-bridge write_golden -- --ignored` rewrites it. Version 3 replaces version 2 with no backward compatibility: version 2 is refused, the shell and web front end ship together, and any layout change bumps `PACKET_VERSION` on both sides and regenerates the golden fixture.
 
 ### Controls (in)
 

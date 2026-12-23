@@ -184,8 +184,13 @@ fn sync_ids_select_leader_and_follower_and_match_tempo() {
     w.engine.deck(1).play(); // no audio renders: positions stay at 0, so phase is aligned
     w.engine.update_control(0.03);
     assert!(
-        (w.engine.deck(1).rate() - 1.2).abs() < 1e-9,
+        (w.engine.deck(1).effective_rate() - 1.2).abs() < 1e-9,
         "100 bpm deck sped up to the 120 bpm leader"
+    );
+    assert_eq!(
+        w.engine.deck(1).rate(),
+        1.0,
+        "the tempo fader stays where the user left it"
     );
     assert_eq!(w.engine.deck(0).rate(), 1.0);
 
@@ -249,8 +254,11 @@ fn sync_aligns_two_decks_on_fixed_grids() {
     }
     let states = [0, 1].map(|d| SyncDeckState {
         position: w.engine.deck(d).position_frames(),
-        rate: w.engine.deck(d).rate(),
+        rate: w.engine.deck(d).effective_rate(),
         playing: true,
+        looping: w.engine.deck(d).is_looping(),
+        length_frames: w.engine.deck(d).length_frames(),
+        reposition_pending: false,
     });
     let phase = w.engine.sync().phase_error(&states, 1);
     assert!(
