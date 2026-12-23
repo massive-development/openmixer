@@ -367,16 +367,21 @@ impl LibraryServices {
         let hash = track_hash(track);
         let wave = self.cached(&hash, "waveform");
         let bpm = self.cached(&hash, "bpm");
-        let mut out = TrackAnalysis {
-            analysed: wave.is_some() && bpm.is_some(),
-            ..TrackAnalysis::default()
-        };
+        let stored = stored_grid(track);
+        let cached_bpm = bpm.as_deref().and_then(BpmResult::from_json);
         let current = wave.and_then(|json| WaveformData::from_json(&json));
         let shown = current.or_else(|| self.legacy_silhouette(&hash));
+        let wave_present = shown.as_ref().is_some_and(WaveformData::is_valid);
+        let mut out = TrackAnalysis {
+            // A stored grid already answers the tempo question; waveform still has to exist,
+            // so a missing waveform still queues analysis.
+            analysed: wave_present && (stored.is_some() || cached_bpm.is_some()),
+            ..TrackAnalysis::default()
+        };
         out.waveform = shown.filter(WaveformData::is_valid).map(Arc::new);
-        if let Some(grid) = stored_grid(track) {
+        if let Some(grid) = stored {
             out.grid = make_engine_grid(&grid);
-        } else if let Some(result) = bpm.and_then(|json| BpmResult::from_json(&json)) {
+        } else if let Some(result) = cached_bpm {
             out.grid = make_engine_grid(&result.grid);
         }
         out

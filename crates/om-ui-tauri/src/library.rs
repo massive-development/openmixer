@@ -111,7 +111,7 @@ pub struct RowDto {
     pub on_deck: Option<usize>,
     /// Why the track would not load, in words.
     pub error: Option<&'static str>,
-    /// Imported track colour (ARGB); absent when the track has none.
+    /// Opaque track colour from the source library (0xFFRRGGBB); absent when the track has none.
     pub colour_argb: Option<u32>,
     /// Analysis progress `0..=1` while the track is queued or running; absent otherwise.
     pub preparing: Option<f32>,

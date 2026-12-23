@@ -47,7 +47,8 @@ export function filledStars(cell: string): number {
 /** The deck letter: A, B, C, D. */
 export const deckLetter = (deck: number): string => String.fromCharCode(65 + (deck % 26));
 
-/** A track colour as CSS rgb(), or null when there is none (ARGB 0). Data colours are not theme tokens. */
+/** A track colour as CSS rgb(), or null when there is none (ARGB 0). Colours are treated as
+ * opaque; the alpha byte is ignored. Data colours are not theme tokens. */
 export function trackColour(argb: number | null): string | null {
   if (argb === null || argb === 0) return null;
   const value = argb >>> 0;

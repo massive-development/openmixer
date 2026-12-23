@@ -293,8 +293,8 @@
 
   .colour {
     flex: none;
-    inline-size: var(--om-density-space-2);
-    block-size: var(--om-density-space-2);
+    inline-size: var(--om-density-space-3);
+    block-size: var(--om-density-space-3);
     border-radius: var(--om-control-radius);
   }
 

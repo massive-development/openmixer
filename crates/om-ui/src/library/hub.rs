@@ -178,7 +178,7 @@ pub struct RowView {
     pub on_deck: Option<usize>,
     /// Why the track would not load, in words, when its last load failed on the file.
     pub error: Option<&'static str>,
-    /// Imported track colour (ARGB); 0 = none.
+    /// Imported track colour as opaque ARGB (0xFF...); 0 = none.
     pub colour_argb: u32,
     /// Drag payload for the row (the library track id).
     pub drag: String,

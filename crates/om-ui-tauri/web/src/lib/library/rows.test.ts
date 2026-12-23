@@ -66,6 +66,7 @@ test('a clock reads minutes and seconds, and hours from an hour', () => {
 test('a track colour becomes rgb(), and absent stays null', () => {
   expect(trackColour(0xffff0000)).toBe('rgb(255 0 0)');
   expect(trackColour(0xff00ff7f)).toBe('rgb(0 255 127)');
+  expect(trackColour(0x80ff8000)).toBe('rgb(255 128 0)');
   expect(trackColour(0)).toBeNull();
   expect(trackColour(null)).toBeNull();
 });

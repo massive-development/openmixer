@@ -9,7 +9,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use library_common::*;
-use om_analysis::BeatGridModel;
+use om_analysis::{AnalysisContext, Analyzer, AudioClip, BeatGridModel};
 use om_library::{PrepStatus, TrackRecord};
 use om_ui::library::{
     describe_track_drag, parse_track_drag, ImportStatus, LibraryBrowser, LibraryEvent,
@@ -667,8 +667,9 @@ fn imported_grid_wins_over_analysis_and_keeps_its_bpm() {
         .unwrap();
     let track = services.library().tracks().find_by_id(id).unwrap().unwrap();
     assert!(services.has_beat_grid(&track));
-    let before = services.analysis_for(&track).grid.expect("imported grid");
-    assert_eq!(before.bpm(), 120.0);
+    let first = services.analysis_for(&track);
+    assert!(!first.analysed, "no waveform cached yet");
+    assert_eq!(first.grid.expect("imported grid").bpm(), 120.0);
 
     services.prep_queue_mut().enqueue(id, false).unwrap();
     assert!(pump_until(&mut services, |s| {
@@ -684,11 +685,77 @@ fn imported_grid_wins_over_analysis_and_keeps_its_bpm() {
         "analysis must not overwrite the grid BPM"
     );
     assert_eq!(after.beat_grid, Some(imported));
-    let found = services.analysis_for(&after).grid.expect("grid");
+    let found = services.analysis_for(&after);
+    assert!(found.analysed, "waveform plus stored grid is analysed");
     assert!(
-        (found.bpm() - 120.0).abs() < 1e-9,
+        found.waveform.is_some(),
+        "analysis still generated the missing waveform"
+    );
+    assert!(
+        (found.grid.expect("grid").bpm() - 120.0).abs() < 1e-9,
         "stored grid wins over 128 BPM analysis"
     );
+}
+
+struct BadBpmAnalyzer;
+
+impl Analyzer for BadBpmAnalyzer {
+    fn id(&self) -> &str {
+        "bpm"
+    }
+
+    fn version(&self) -> i32 {
+        1
+    }
+
+    fn analyze(&self, _clip: &AudioClip, _context: &dyn AnalysisContext) -> Option<String> {
+        Some("not a bpm payload".to_owned())
+    }
+}
+
+#[test]
+fn stored_grid_satisfies_tempo_when_only_the_waveform_is_cached() {
+    let mut options = Options::for_path(":memory:");
+    options.analyzers = Some(registry_with(Some(std::sync::Arc::new(BadBpmAnalyzer))));
+    let mut services = make_services(options);
+    let dir = tempfile::tempdir().unwrap();
+    let wav = write_wav(&dir.path().join("t.wav"), 1.0, 220.0);
+    let id = add_track(
+        services.library(),
+        &Seed {
+            title: "Grid only",
+            artist: "A",
+            bpm: None,
+            camelot: "",
+            genre: "",
+            rating: 0,
+        },
+        Some(&wav.to_string_lossy()),
+    );
+    let imported = BeatGridModel::constant(120.0, 8000.0, 100.0, 4);
+    services
+        .library()
+        .tracks()
+        .set_colour_and_grid(id, 0, Some(&imported))
+        .unwrap();
+    let track = services.library().tracks().find_by_id(id).unwrap().unwrap();
+    assert!(!services.analysis_for(&track).analysed);
+    services.prep_queue_mut().enqueue(id, false).unwrap();
+    assert!(pump_until(&mut services, |s| {
+        matches!(
+            s.library().prep_queue().find(id).unwrap().map(|e| e.status),
+            Some(PrepStatus::Done)
+        )
+    }));
+    let after = services.library().tracks().find_by_id(id).unwrap().unwrap();
+    let found = services.analysis_for(&after);
+    assert!(
+        found.analysed,
+        "the stored grid stands in for a cached BPM payload"
+    );
+    assert!(found.waveform.is_some());
+    assert_eq!(found.grid.expect("grid").bpm(), 120.0);
+    assert!(services.has_beat_grid(&after));
 }
 
 #[test]
