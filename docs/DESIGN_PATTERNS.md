@@ -308,6 +308,12 @@ pub trait AudioCallback: Send {
 - **Reuse when:** adding another library format (register an importer) or another bulk write that must be all-or-nothing and re-runnable.
 - **Notes:** merge policy (local data wins, imports fill gaps) is documented in the merge module. Re-import is idempotent. A failed lookup aborts the import rather than counting as "new". `recognises` and `parse` take an `ImportSource`: the chosen file or folder, plus `xml()`, which sniffs the start of the file and parses the document at most once, on first use. A format that is not XML checks `path()` and never triggers the parse. When no importer takes the source, `into_error()` reports its read or XML error before "not recognised".
 
+### Imported beat grids and track colours
+- **Where:** `om-library` (`import_model.rs`, `import_grid.rs`, `import_merge.rs`, `import_writer.rs`, `track_record.rs`, `track_dao.rs`, migration 9 in `migrations.rs`), `om-analysis` (`BeatGridModel::from_tempo_markers`), `om-ui` (`library/services.rs`, `library/hub.rs`), `om-ui-tauri` (`library.rs`, `web/src/lib/library/`)
+- **Why:** imported grids and colours must survive rescans and re-imports, and an imported grid must remain usable without the analysis cache.
+- **Reuse when:** storing other library-owned data that automatic analysis may only fill when absent.
+- **Notes:** importers produce an importer-neutral grid in seconds (`ImportedBeatGrid`); the writer converts it to the frame-based `BeatGridModel` at the track's sample rate (44100 when unknown) and stores it as JSON in `tracks.beat_grid`, marked manual. Track colour is an opaque ARGB value in `tracks.colour_argb` (0 = none). **Precedence decision:** a stored library grid wins over automatic analysis: `analysis_for`, `has_beat_grid` and `phrase_for` read it before the cached analysed grid, and `apply_prep_results` keeps its BPM while still writing key. Analysis still runs for waveform/key/structure. Import merge fills colour and grid only when the local row has none (local data wins); a later folder scan's row update leaves both columns untouched. Migration 9 adds both columns with defaults, so schema-8 databases open unchanged.
+
 ### Two-phase library import with owner-granted writes
 - **Where:** `om-ui` library services (`library/import_job.rs`, `library/services.rs`)
 - **Why:** large foreign-library reads must not block the 30 Hz control loop, but the atomic merge must coordinate with writes from that loop.
