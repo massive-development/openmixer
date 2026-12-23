@@ -40,3 +40,14 @@ export function loopBeats(start: number, end: number, bpm: number | null, sample
   if (bpm === null || !(bpm > 0) || !(sampleRate > 0) || !(end > start)) return 0;
   return ((end - start) * bpm) / 60 / sampleRate;
 }
+
+/** A pad's tint: the cue's stored colour when set, else its palette slot (null when neither). */
+export function hotcueTint(stored: string | null | undefined, palette: string | null | undefined): string | null {
+  const colour = stored?.trim();
+  return colour ? colour : (palette?.trim() || null);
+}
+
+/** A pad's stored name: trimmed with its whitespace runs collapsed; empty when it has none. */
+export function hotcueLabel(label: string | null | undefined): string {
+  return (label ?? '').replace(/\s+/g, ' ').trim();
+}

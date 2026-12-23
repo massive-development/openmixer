@@ -71,6 +71,12 @@ export interface PeakLevel {
   len: number;
 }
 
+/** One hot cue's stored colour and label; `colour` is `#rrggbb`, or null when it has none. */
+export interface HotcueMeta {
+  colour: string | null;
+  label: string;
+}
+
 /** A deck's track as the shell reports it; `null` where the track has no value. */
 export interface DeckInfo {
   title: string;
@@ -87,6 +93,8 @@ export interface DeckInfo {
   spectral: boolean;
   levels: PeakLevel[];
   hotcues: (number | null)[];
+  /** Stored colour and label per hot cue slot, aligned with `hotcues`. */
+  hotcueMeta: HotcueMeta[];
   /** Counts every change to the deck: track, waveform, hot cues, structure. */
   generation: number;
   /** Counts waveform changes only; the peaks are fetched again only when it moves. */

@@ -93,6 +93,11 @@ test('a hot cue pad says whether it is set, and where', () => {
   expect(hotcueName(1, '6', null)).toBe('Deck B hot cue 6, empty');
 });
 
+test('a named hot cue pad reads its stored label', () => {
+  expect(hotcueName(0, '3', 1.04, 'Drop')).toBe('Deck A hot cue 3 "Drop", set at 0:01.0');
+  expect(hotcueName(1, '6', null, '   ')).toBe('Deck B hot cue 6, empty');
+});
+
 test('a loop button names its length in beats', () => {
   expect(loopName(0, 0.25, '1/4')).toBe('Deck A loop 1/4 beat');
   expect(loopName(0, 1, '1')).toBe('Deck A loop 1 beat');

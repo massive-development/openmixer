@@ -83,9 +83,10 @@ function wholeClock(seconds: number): string {
 }
 
 /** `Deck A hot cue 3, set at 0:01.0`, or `..., empty`; `seconds` is null for an empty pad. */
-export function hotcueName(deck: number, label: string, seconds: number | null): string {
+export function hotcueName(deck: number, label: string, seconds: number | null, name = ''): string {
   const state = seconds === null ? 'empty' : `set at ${clockText(seconds)}`;
-  return `${deckName(deck)} hot cue ${label}, ${state}`;
+  const named = name.trim();
+  return `${deckName(deck)} hot cue ${label}${named ? ` "${named}"` : ''}, ${state}`;
 }
 
 /** `Deck A loop 4 beats`; `label` is the size as printed (`1/4`). */

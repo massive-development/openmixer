@@ -15,6 +15,7 @@
     type PeakLevel,
     type StripInk,
   } from '../ipc';
+  import { hotcueTint } from '../deck/pads';
   import { PeakSync } from '../peaks';
   import type { DeckFrame, Snapshot } from '../packet';
   import { WaveGl, laneInk, type LaneInk, type LanePaint, type PeakTexture } from './gl';
@@ -93,6 +94,7 @@
       : `Scrolling waveforms of ${boxes.map((_, i) => deckName(i)).join(' and ')}, top to bottom`,
   );
   let inks: (StripInk | null)[] = $state.raw([]);
+  let infos: (DeckInfo | null)[] = $state.raw([]);
 
   let wgl: WaveGl | null = null;
   let latest: Snapshot | null = null;
@@ -153,6 +155,7 @@
     for (let i = first; i < count; i++) lanes[i] = newLane(i);
     positions = new Float64Array(count);
     inks = lanes.map((lane) => lane.dto);
+    infos = lanes.map((lane) => lane.info);
     sliders.values = lanes.map((_, i) => sliders.values[i] ?? { seconds: 0, total: 0 });
     for (let i = first; i < count; i++) {
       void loadInfo(i);
@@ -169,6 +172,7 @@
       const info = await deckInfo(deck);
       if (request !== lane.request || lanes[deck] !== lane) return;
       lane.info = info;
+      infos = lanes.map((lane) => lane.info);
       dirty = true;
       const fetch = lane.sync.onInfo(info.peaksGeneration, info.levels.length > 0);
       // A different waveform (or none) now: the old track's peaks are not shown under it.
@@ -538,7 +542,7 @@
           <div class="guide" style:background={inks[i]?.cueGuide} style:opacity={inks[i]?.cueGuideAlpha}></div>
           <span
             class="tab num"
-            style:background={inks[i]?.cues[j]}
+            style:background={hotcueTint(infos[i]?.hotcueMeta?.[j]?.colour, inks[i]?.cues[j])}
             style:width={inks[i] ? `${inks[i]?.cueFlagWidth}px` : null}
             style:height={inks[i] ? `${inks[i]?.cueFlagHeight}px` : null}>{j + 1}</span
           >

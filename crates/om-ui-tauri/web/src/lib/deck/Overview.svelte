@@ -10,6 +10,7 @@
   import type { Snapshot } from '../packet';
   import { ticker } from '../ticker';
   import { seekValue } from '../waveform/view';
+  import { hotcueTint } from './pads';
   import { levelOffset, overviewColumns, overviewLevel } from './overview';
 
   interface Props {
@@ -48,9 +49,11 @@
 
   function cueTicks(i: DeckInfo | null, k: StripInk | null): { left: string; colour: string }[] {
     if (!i || !k || !(i.numSamples > 0)) return [];
-    return i.hotcues.flatMap((frame, n) =>
-      frame === null ? [] : [{ left: `${(frame / i.numSamples) * 100}%`, colour: k.cues[n] ?? k.mainCue }],
-    );
+    return i.hotcues.flatMap((frame, n) => {
+      if (frame === null) return [];
+      const colour = hotcueTint(i.hotcueMeta?.[n]?.colour, k.cues[n] ?? k.mainCue) ?? k.mainCue;
+      return [{ left: `${(frame / i.numSamples) * 100}%`, colour }];
+    });
   }
 
   // Hot cue and title changes reload the info but keep its peaks generation, so only a new

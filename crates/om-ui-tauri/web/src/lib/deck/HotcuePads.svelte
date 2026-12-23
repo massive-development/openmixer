@@ -4,7 +4,7 @@
   import { formatTime } from '../format';
   import Icon from '../icons/Icon.svelte';
   import { control, type Controls, type DeckInfo, type StripInk } from '../ipc';
-  import { hotcueKeys } from './pads';
+  import { hotcueKeys, hotcueLabel, hotcueTint } from './pads';
 
   interface Props {
     deck: number;
@@ -42,28 +42,38 @@
     send(pads[n].clear);
   }
 
-  function hint(label: string, cue: number | null): string {
-    if (cue === null) return `Set hot cue ${label} at the playhead`;
-    return `Jump to hot cue ${label}. Shift-click or Delete clears it`;
+  function hint(label: string, cue: number | null, name: string): string {
+    const named = name ? ` "${name}"` : '';
+    if (cue === null) return `Set hot cue ${label}${named} at the playhead`;
+    return `Jump to hot cue ${label}${named}. Shift-click or Delete clears it`;
   }
 </script>
 
 <div class="pads" role="group" aria-label="Hot cues">
   {#each pads as pad, n (pad.set)}
     {@const cue = cueAt(n)}
+    {@const meta = info?.hotcueMeta?.[n]}
+    {@const name = hotcueLabel(meta?.label)}
+    {@const tint = hotcueTint(meta?.colour, ink?.cues[n] ?? null)}
     <Button
       on={cue !== null}
-      tint={ink?.cues[n] ?? null}
+      tint={tint}
       disabled={!loaded}
-      label={hotcueName(deck, pad.label, cue)}
-      title={hint(pad.label, cue)}
+      label={hotcueName(deck, pad.label, cue, name)}
+      title={hint(pad.label, cue, name)}
       control={pad.set}
       onpress={(e) => press(n, e)}
       onkeydown={(e) => onKeyDown(n, e)}
     >
       <span class="pad">
         <!-- The flag marks a pad that holds a cue, so a set pad does not rest on its colour. -->
-        <span class="top"><span class="n num">{pad.label}</span>{#if cue !== null}<Icon name="cue" />{/if}</span>
+        <span class="top">
+          <span class="head">
+            <span class="n num">{pad.label}</span>
+            {#if name}<span class="name" title={name}>{name}</span>{/if}
+          </span>
+          {#if cue !== null}<Icon name="cue" />{/if}
+        </span>
         <span class="t num">{cue === null ? '' : formatTime(cue)}</span>
       </span>
     </Button>
@@ -97,11 +107,34 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: var(--om-inset-small);
+    min-width: 0;
+  }
+
+  /* The number and stored name share the top line; a long name cuts with an ellipsis. */
+  .head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--om-inset-small);
+    flex: 1;
+    min-width: 0;
   }
 
   .n {
+    flex: none;
     font-size: var(--om-type-numeral);
     font-weight: 700;
+  }
+
+  .name {
+    min-width: 0;
+    overflow: hidden;
+    color: inherit;
+    font-size: var(--om-type-label);
+    font-weight: 500;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-transform: none;
   }
 
   .t {
