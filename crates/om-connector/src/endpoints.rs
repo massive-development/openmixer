@@ -43,7 +43,7 @@ fn route(service: &Service, stream: &mut TcpStream, request: &Request) -> io::Re
         "/events" => crate::sse::serve(service, stream),
         "/audio.ogg" => audio::serve(service, stream),
         "/video.mjpg" => video::stream(service, stream),
-        "/video.jpg" => video::snapshot(service, stream),
+        "/video.png" => video::snapshot(service, stream),
         _ => response::error(stream, "404 Not Found", "not found"),
     }
 }

@@ -10,31 +10,32 @@ use om_engine::{SyncMode, SyncSettings};
 use om_ui::preferences::RECORD_FORMATS;
 use om_ui::preferences::{
     valid_live_tier, valid_stem_device, AutomixPrefs, LibraryPrefs, Preferences, DVS_DECKS,
-    MAX_BPM_GAP_PERCENT, MAX_DVS_VINYL_SECONDS, MAX_VIDEO_FPS, MAX_VIDEO_HEIGHT,
-    MAX_VIDEO_OFFSET_SECONDS, MAX_VIDEO_WIDTH, MIN_DVS_VINYL_SECONDS, MIN_VIDEO_FPS,
-    MIN_VIDEO_HEIGHT, MIN_VIDEO_WIDTH,
+    MAX_BPM_GAP_PERCENT, MAX_CONNECTOR_CLIENTS, MAX_DVS_VINYL_SECONDS, MAX_VIDEO_FPS,
+    MAX_VIDEO_HEIGHT, MAX_VIDEO_OFFSET_SECONDS, MAX_VIDEO_WIDTH, MIN_DVS_VINYL_SECONDS,
+    MIN_VIDEO_FPS, MIN_VIDEO_HEIGHT, MIN_VIDEO_WIDTH,
 };
 use om_ui::settings::{
     length_label, stats_text, sync_mode_label, sync_mode_note, AppearanceSettingsPage,
     AudioSettingsModel, AudioSettingsPage, AutomixSettingsPage, BroadcastSettingsPage,
-    DvsSettingsPage, KeepEvent, LibrarySettingsPage, QueueChoice, RecordSettingsPage,
-    SettingsResult, StemsSettingsPage, VideoSettingsPage, BITRATE_CHOICES, LENGTH_CHOICES,
-    RECORD_FORMAT_LABELS, STYLE_LABELS, SYNC_MODE_ORDER,
+    ConnectorSettingsPage, DvsSettingsPage, KeepEvent, LibrarySettingsPage, QueueChoice,
+    RecordSettingsPage, SettingsResult, StemsSettingsPage, VideoSettingsPage, BITRATE_CHOICES,
+    LENGTH_CHOICES, RECORD_FORMAT_LABELS, STYLE_LABELS, SYNC_MODE_ORDER,
 };
 use om_ui::theme::DensityChoice;
 use om_ui_tauri::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
-    AutomixPage, BroadcastChange, BroadcastPage, DevicesHost, DvsChange, DvsIssue, DvsPage,
-    DvsStatus, FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage,
-    QueueSource, RecordChange, RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage,
-    SyncChange, SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckStatus, VideoFrameDto,
-    VideoPage, VideoStatus,
+    AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage, ConnectorStatus,
+    DevicesHost, DvsChange, DvsIssue, DvsPage, DvsStatus, FormatChoice, KeepChoice, LengthChoice,
+    LibraryPrefsChange, LibraryPrefsPage, QueueSource, RecordChange, RecordPage, SettingsHost,
+    StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice,
+    VideoChange, VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
 };
 use openmixer::app_targets::AudioDeviceControl;
 use openmixer::audio_settings::SharedOutput;
 use openmixer::automix_settings::AppAutomixSettings;
 use openmixer::broadcast_service::AppBroadcastHost;
 use openmixer::composition::AppComposition;
+use openmixer::connector_service::{AppConnectorHost, ConnectorService};
 use openmixer::dvs_service::{self, AppDvsHost};
 use openmixer::record_service::{default_folder, AppRecordHost};
 use openmixer::video_service::{self, AppVideoHost};
@@ -379,6 +380,31 @@ impl SettingsHost for TauriSettings {
             self.store.save_and_apply(&mut composition);
         }
         Ok(broadcast_page(&composition.prefs.broadcast))
+    }
+
+    fn connector(&self) -> ConnectorPage {
+        let composition = self.composition();
+        connector_page(&composition.prefs.connector, &composition.connector)
+    }
+
+    fn change_connector(&self, change: ConnectorChange) -> Result<ConnectorPage, String> {
+        let mut composition = self.composition();
+        let mut host = AppConnectorHost(composition.connector.clone());
+        let changed = {
+            let mut page = ConnectorSettingsPage::new(&mut composition.prefs, &mut host);
+            edit_connector(&mut page, change).map_err(|e| e.to_string())?
+        };
+        if changed {
+            self.store.save_and_apply(&mut composition);
+        }
+        Ok(connector_page(
+            &composition.prefs.connector,
+            &composition.connector,
+        ))
+    }
+
+    fn connector_status(&self) -> ConnectorStatus {
+        connector_status(&self.composition().connector)
     }
 
     fn dvs(&self) -> DvsPage {
@@ -738,6 +764,65 @@ fn broadcast_page(b: &om_ui::preferences::BroadcastPrefs) -> BroadcastPage {
     }
 }
 
+fn edit_connector(
+    page: &mut ConnectorSettingsPage<'_>,
+    change: ConnectorChange,
+) -> SettingsResult<bool> {
+    match change {
+        ConnectorChange::Enable(on) => page.set_enabled(on),
+        ConnectorChange::Host(host) => page.set_host(&host),
+        ConnectorChange::Port(port) => page.set_port(port),
+        ConnectorChange::MaxClients(clients) => page.set_max_clients(clients),
+        ConnectorChange::RotateToken => page.rotate_token(),
+    }
+}
+
+/// The Connector page: the stored settings, with the switch and the token as the service has them.
+fn connector_page(
+    prefs: &om_ui::preferences::ConnectorPrefs,
+    service: &ConnectorService,
+) -> ConnectorPage {
+    let mut token = service.token();
+    if token.is_empty() {
+        token.clone_from(&prefs.token);
+    }
+    ConnectorPage {
+        enabled: service.is_enabled(),
+        host: prefs.host.clone(),
+        port: prefs.port,
+        max_clients: prefs.max_clients,
+        max_clients_limit: MAX_CONNECTOR_CLIENTS,
+        token,
+        status: connector_status(service),
+    }
+}
+
+fn connector_status(service: &ConnectorService) -> ConnectorStatus {
+    let idle = ConnectorStatus {
+        enabled: service.is_enabled(),
+        busy: service.is_busy(),
+        last_error: service.last_error(),
+        ..ConnectorStatus::default()
+    };
+    let Some(live) = service.status() else {
+        return idle;
+    };
+    ConnectorStatus {
+        running: true,
+        addr: live.addr.to_string(),
+        exposed: !live.addr.ip().is_loopback(),
+        clients: live.clients as u64,
+        audio_clients: live.audio_clients as u64,
+        video_clients: live.video_clients as u64,
+        audio_drops: live.audio_drops,
+        video_drops: live.video_drops,
+        client_drops: live.client_drops,
+        ring_drops: live.ring_drops,
+        uptime_ms: live.uptime_ms,
+        ..idle
+    }
+}
+
 /// The Recording page's data for the stored settings.
 fn record_page(r: &om_ui::preferences::RecordPrefs) -> RecordPage {
     RecordPage {
@@ -759,6 +844,9 @@ fn record_page(r: &om_ui::preferences::RecordPrefs) -> RecordPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openmixer::connector_service::DeckTracks;
+    use std::sync::Arc;
+    use std::time::Duration;
 
     #[test]
     fn the_queue_source_names_map_to_choices() {
@@ -829,6 +917,35 @@ mod tests {
         assert!(!format!("{page:?}").contains("hunter2"));
         b.server = "http://localhost:8000".to_owned();
         assert_eq!(broadcast_page(&b).problem, "");
+    }
+
+    #[test]
+    fn the_connector_page_follows_the_service_and_debug_hides_the_token() {
+        let (engine, _audio) = om_engine::DjEngine::new(2);
+        let engine = Arc::new(engine);
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let prefs = om_ui::preferences::ConnectorPrefs {
+            port: free.local_addr().unwrap().port(),
+            ..Default::default()
+        };
+        drop(free);
+        let tracks = Arc::<DeckTracks>::default().lookup();
+        let feed = engine.connector_audio();
+        let service = ConnectorService::new(feed, engine, tracks, Arc::new(|| None), &prefs);
+
+        let off = connector_page(&prefs, &service);
+        assert!(!off.enabled && !off.status.running);
+        assert_eq!((off.token.as_str(), off.status.addr.as_str()), ("", ""));
+        assert_eq!(off.max_clients_limit, MAX_CONNECTOR_CLIENTS);
+
+        service.set_enabled(true);
+        assert!(service.wait_settled(Duration::from_secs(20)));
+        let on = connector_page(&prefs, &service);
+        assert!(on.enabled && on.status.running && !on.status.exposed);
+        assert_eq!(on.status.addr, format!("127.0.0.1:{}", prefs.port));
+        assert!(!on.token.is_empty());
+        assert!(!format!("{on:?}").contains(&on.token));
+        service.shutdown();
     }
 
     #[test]

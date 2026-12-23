@@ -12,7 +12,7 @@
 //! | `GET /events` | SSE: `hello` with the full state, then `deck`, `mix`, `broadcast`, `recording` |
 //! | `GET /audio.ogg` | the live master as Ogg Opus |
 //! | `GET /video.mjpg` | the mixed video, `multipart/x-mixed-replace` of `image/png` parts |
-//! | `GET /video.jpg` | the latest mixed frame, `image/png` |
+//! | `GET /video.png` | the latest mixed frame, `image/png` |
 //!
 //! [`ConnectorTap::channel`] returns the audio half ([`ConnectorTap`], audio thread) and the
 //! [`AudioFeed`] the server reads. The state comes from a [`SnapshotSource`] and the pictures from

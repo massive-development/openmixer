@@ -10,6 +10,7 @@ mod appearance;
 mod audio;
 mod automix;
 mod broadcast;
+mod connector;
 mod dvs;
 mod library;
 mod midi;
@@ -26,6 +27,7 @@ pub use automix::{
     length_label, AutomixControl, AutomixSettingsPage, QueueChoice, LENGTH_CHOICES, STYLE_LABELS,
 };
 pub use broadcast::{BroadcastHost, BroadcastSettingsPage, BITRATE_CHOICES};
+pub use connector::{ConnectorHost, ConnectorSettingsPage};
 pub use dvs::{DvsHost, DvsSettingsPage};
 pub use library::{LibraryControl, LibrarySettingsPage};
 pub use midi::{learnable_targets, MidiHost, MidiInputs, MidiPage, MidiSettingsPage};
@@ -87,6 +89,9 @@ pub enum SettingsError {
     /// A broadcast setting the broadcaster would refuse; the text says why.
     #[error("{0}")]
     Broadcast(String),
+    /// A connector setting the server would refuse, or no token could be made.
+    #[error("{0}")]
+    Connector(String),
     #[error("unknown theme '{id}'")]
     UnknownTheme { id: String },
     #[error("no built-in plugin '{id}'")]

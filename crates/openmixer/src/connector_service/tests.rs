@@ -221,7 +221,7 @@ fn the_mixed_video_is_served_while_video_is_on() {
     let rig = rig(prefs());
     rig.enable(1.0);
     let (port, token) = (rig.prefs.port, rig.service.token());
-    let picture = || get_bytes(port, "/video.jpg", Some(&token));
+    let picture = || get_bytes(port, "/video.png", Some(&token));
     assert_eq!(picture().0, 503);
 
     rig.video.set_enabled(true);

@@ -92,10 +92,10 @@ fn showing(camera: &Camera, width: u32, height: u32) -> Server {
     server
 }
 
-/// Head and body of `/video.jpg`.
+/// Head and body of `/video.png`.
 fn picture(addr: std::net::SocketAddr) -> (String, Vec<u8>) {
     let mut bytes = Vec::new();
-    open(addr, "/video.jpg", Some(TOKEN))
+    open(addr, "/video.png", Some(TOKEN))
         .read_to_end(&mut bytes)
         .unwrap();
     let at = end_of_head(&bytes).unwrap();
@@ -229,7 +229,7 @@ fn video_that_is_off_or_not_ready_answers_503() {
             get(addr, "/state", Some(TOKEN)).0 == 200
         });
         assert!(ready);
-        for path in ["/video.mjpg", "/video.jpg"] {
+        for path in ["/video.mjpg", "/video.png"] {
             assert_eq!(get(addr, path, None).0, 401);
             let (status, body) = get(addr, path, Some(TOKEN));
             assert_eq!(status, 503);
@@ -237,7 +237,7 @@ fn video_that_is_off_or_not_ready_answers_503() {
         }
         mixer.lock().unwrap().as_mut().unwrap().engine.video.enabled = true;
         let told = wait_until(TIMEOUT, DEFAULT_POLL, || {
-            get(addr, "/video.jpg", Some(TOKEN))
+            get(addr, "/video.png", Some(TOKEN))
                 .1
                 .contains("video not ready")
         });

@@ -126,11 +126,12 @@ impl ConnectorPrefs {
     }
 }
 
-/// Checks one stored field against the connector's rules; the other fields are known good.
-fn check_connector_field(edit: impl FnOnce(&mut ConnectorConfig)) -> bool {
+/// Checks one field against the connector's rules; the other fields are known good. `Err` says
+/// what is wrong.
+pub fn check_connector_field(edit: impl FnOnce(&mut ConnectorConfig)) -> Result<(), String> {
     let mut config = ConnectorConfig::new("0123456789abcdef");
     edit(&mut config);
-    config.validate().is_ok()
+    config.validate().map_err(|error| error.to_string())
 }
 
 pub const DEFAULT_DVS_VINYL_SECONDS: u32 = 900;
@@ -855,10 +856,13 @@ fn write_connector(c: &ConnectorPrefs) -> Map<String, Value> {
 fn read_connector(s: &Map<String, Value>, c: &mut ConnectorPrefs) {
     c.enabled = bool_or(s.get("enabled"), c.enabled);
     let text = |key: &str| s.get(key).and_then(Value::as_str);
-    if let Some(host) = text("host").filter(|v| check_connector_field(|c| c.host = (*v).into())) {
+    if let Some(host) =
+        text("host").filter(|v| check_connector_field(|c| c.host = (*v).into()).is_ok())
+    {
         c.host = host.to_owned();
     }
-    if let Some(token) = text("token").filter(|v| check_connector_field(|c| c.token = (*v).into()))
+    if let Some(token) =
+        text("token").filter(|v| check_connector_field(|c| c.token = (*v).into()).is_ok())
     {
         c.token = token.to_owned();
     }

@@ -1,7 +1,7 @@
-//! The mixed video output: what the host feeds in, `/video.mjpg` and `/video.jpg`.
+//! The mixed video output: what the host feeds in, `/video.mjpg` and `/video.png`.
 //!
 //! The images are PNG, not JPEG (the pure-Rust JPEG encoder's licence is not allowed here), so
-//! both endpoints answer `image/png`; the paths are kept.
+//! the stream's parts are `image/png` although its path keeps the usual `.mjpg` name.
 
 use crate::endpoints::not_ready;
 use crate::fanout::Page;
@@ -102,7 +102,7 @@ fn part(out: &mut impl Write, frame: &Page) -> io::Result<()> {
     write!(out, "\r\n--{BOUNDARY}\r\n")
 }
 
-/// `/video.jpg`: the latest picture.
+/// `/video.png`: the latest picture.
 pub(crate) fn snapshot(service: &Service, out: &mut TcpStream) -> io::Result<()> {
     match service.video.request() {
         Some(frame) => response::body(out, "200 OK", IMAGE, &frame),

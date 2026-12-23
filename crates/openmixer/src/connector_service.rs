@@ -24,6 +24,7 @@ use om_core::sync::LockExt;
 use om_core::{ParamId, ParamTarget};
 use om_engine::DjEngine;
 use om_ui::preferences::{ConnectorPrefs, Preferences, PreferencesError};
+use om_ui::settings::ConnectorHost;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::Duration;
@@ -324,6 +325,19 @@ fn track_of(engine: &DjEngine, tracks: &TrackLookup, deck: usize) -> Option<Trac
         meta.bpm = Some(grid.bpm());
     }
     Some(meta)
+}
+
+/// Lets the Connector page push edits into the service.
+pub struct AppConnectorHost(pub Arc<ConnectorService>);
+
+impl ConnectorHost for AppConnectorHost {
+    fn apply(&mut self, prefs: &ConnectorPrefs) {
+        self.0.set_prefs(prefs);
+    }
+
+    fn set_enabled(&mut self, on: bool) {
+        self.0.set_enabled(on);
+    }
 }
 
 impl ParamTarget for ConnectorService {

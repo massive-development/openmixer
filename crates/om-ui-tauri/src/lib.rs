@@ -70,11 +70,11 @@ pub use library::{
 pub use live_dto::{reason_id, ChoiceDto, LiveDeckDto, LiveFactsDto, LiveReadyDto};
 pub use settings::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
-    AutomixPage, BroadcastChange, BroadcastPage, DvsChange, DvsIssue, DvsPage, DvsStatus,
-    FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage, QueueSource,
-    RecordChange, RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange,
-    SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckStatus, VideoFrameDto, VideoPage,
-    VideoStatus,
+    AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage, ConnectorStatus,
+    DvsChange, DvsIssue, DvsPage, DvsStatus, FormatChoice, KeepChoice, LengthChoice,
+    LibraryPrefsChange, LibraryPrefsPage, QueueSource, RecordChange, RecordPage, SettingsHost,
+    StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice,
+    VideoChange, VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
 };
 pub use smoke::{bench_timeout, SMOKE_TIMEOUT};
 pub use stream::{run_stream, spawn_stream, PacketSink, StreamConfig, STREAM_THREAD};
@@ -546,6 +546,9 @@ fn build_app(
             commands::record_change,
             commands::broadcast_settings,
             commands::broadcast_change,
+            commands::connector_settings,
+            commands::connector_change,
+            commands::connector_status,
             commands::dvs_settings,
             commands::dvs_change,
             commands::dvs_status,

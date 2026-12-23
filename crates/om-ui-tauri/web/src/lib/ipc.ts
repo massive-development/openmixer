@@ -795,6 +795,47 @@ export const broadcastSettings = (): Promise<BroadcastPage> => invoke<BroadcastP
 /** Applies one edit (stored, pushed to the broadcaster, saved); the page, or why it was refused. */
 export const broadcastChange = (change: BroadcastChange): Promise<BroadcastPage> => invoke<BroadcastPage>('broadcast_change', { change });
 
+/** What the connector is doing; polled while its page is open. */
+export interface ConnectorStatus {
+  enabled: boolean;
+  running: boolean;
+  busy: boolean;
+  addr: string;
+  exposed: boolean;
+  clients: number;
+  audioClients: number;
+  videoClients: number;
+  audioDrops: number;
+  videoDrops: number;
+  clientDrops: number[];
+  ringDrops: number;
+  uptimeMs: number;
+  lastError: string;
+}
+
+/** The Connector settings page. The token is sent so it can be copied into a bot. */
+export interface ConnectorPage {
+  enabled: boolean;
+  host: string;
+  port: number;
+  maxClients: number;
+  maxClientsLimit: number;
+  token: string;
+  status: ConnectorStatus;
+}
+
+export type ConnectorChange =
+  | { field: 'enable'; value: boolean }
+  | { field: 'host'; value: string }
+  | { field: 'port' | 'maxClients'; value: number }
+  | { field: 'rotateToken' };
+
+export const connectorSettings = (): Promise<ConnectorPage> => invoke<ConnectorPage>('connector_settings');
+
+export const connectorChange = (change: ConnectorChange): Promise<ConnectorPage> => invoke<ConnectorPage>('connector_change', { change });
+
+export const connectorStatus = (): Promise<ConnectorStatus> => invoke<ConnectorStatus>('connector_status');
+
 /** The DVS settings page. `enabled` and `mode` are the ones in force. */
 export interface DvsPage {
   enabled: boolean;

@@ -15,9 +15,9 @@ use crate::instruments::{Instruments, SamplerDto, StemAction, StemsDto};
 use crate::library::LibraryQueue;
 use crate::settings::{
     with_host, AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage,
-    AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, DvsChange, DvsPage, DvsStatus,
-    RecordChange, RecordPage, SyncChange, SyncPage, VideoChange, VideoFrameDto, VideoPage,
-    VideoStatus,
+    AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage,
+    ConnectorStatus, DvsChange, DvsPage, DvsStatus, RecordChange, RecordPage, SyncChange, SyncPage,
+    VideoChange, VideoFrameDto, VideoPage, VideoStatus,
 };
 use crate::stream::{PacketSink, StreamConfig};
 use crate::stream_slot::StreamSlot;
@@ -484,6 +484,24 @@ pub fn broadcast_settings() -> Result<BroadcastPage, String> {
 #[tauri::command]
 pub fn broadcast_change(change: BroadcastChange) -> Result<BroadcastPage, String> {
     with_host(|host| host.change_broadcast(change))?
+}
+
+/// The Connector settings page as it stands.
+#[tauri::command]
+pub fn connector_settings() -> Result<ConnectorPage, String> {
+    with_host(|host| host.connector())
+}
+
+/// One edit of the Connector page: stored, followed by the server and saved.
+#[tauri::command]
+pub fn connector_change(change: ConnectorChange) -> Result<ConnectorPage, String> {
+    with_host(|host| host.change_connector(change))?
+}
+
+/// The live connector status, for the page's polling.
+#[tauri::command]
+pub fn connector_status() -> Result<ConnectorStatus, String> {
+    with_host(|host| host.connector_status())
 }
 
 /// The DVS settings page as it stands.

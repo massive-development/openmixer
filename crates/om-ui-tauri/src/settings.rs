@@ -442,6 +442,71 @@ pub enum SyncChange {
     Keep { id: String, on: bool },
 }
 
+/// The Connector page. The token is sent so it can be copied into a bot; `Debug` redacts it.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorPage {
+    /// The server is switched on (it may still be starting, or have failed to).
+    pub enabled: bool,
+    pub host: String,
+    pub port: u16,
+    pub max_clients: u32,
+    pub max_clients_limit: u32,
+    /// Empty until the connector first starts.
+    pub token: String,
+    pub status: ConnectorStatus,
+}
+
+impl std::fmt::Debug for ConnectorPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectorPage")
+            .field("enabled", &self.enabled)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("max_clients", &self.max_clients)
+            .field("token", &"<redacted>")
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What the connector is doing, for the page's polling.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorStatus {
+    pub enabled: bool,
+    pub running: bool,
+    /// A start or stop is in progress.
+    pub busy: bool,
+    /// The listening address; empty when nothing listens.
+    pub addr: String,
+    /// Listening beyond this machine.
+    pub exposed: bool,
+    /// Open connections, streams included.
+    pub clients: u64,
+    pub audio_clients: u64,
+    pub video_clients: u64,
+    pub audio_drops: u64,
+    pub video_drops: u64,
+    /// Pages lost by each connected audio client.
+    pub client_drops: Vec<u64>,
+    pub ring_drops: u64,
+    pub uptime_ms: u64,
+    /// Why the last start failed; empty when it did not.
+    pub last_error: String,
+}
+
+/// One edit of the Connector page.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "field", content = "value", rename_all = "camelCase")]
+pub enum ConnectorChange {
+    Enable(bool),
+    Host(String),
+    Port(u32),
+    MaxClients(u32),
+    RotateToken,
+}
+
 /// What the app offers the settings pages. The app's composition (library, plugins) cannot leave
 /// the thread that built it, so a host is not `Send`: [`run`](crate::run) keeps it on the main
 /// thread, where Tauri runs the synchronous commands, and nothing else reaches it.
@@ -496,6 +561,12 @@ pub trait SettingsHost {
     fn video_status(&self) -> VideoStatus;
     /// The latest mixed frame; none while video is off or before the first one.
     fn video_frame(&self) -> Option<VideoFrameDto>;
+    /// The Connector page as it stands.
+    fn connector(&self) -> ConnectorPage;
+    /// Applies one edit (saved; a running server follows it).
+    fn change_connector(&self, change: ConnectorChange) -> Result<ConnectorPage, String>;
+    /// The live connector status; cheap enough to poll.
+    fn connector_status(&self) -> ConnectorStatus;
     /// The library's scan preferences as they stand.
     fn library_prefs(&self) -> LibraryPrefsPage;
     /// Applies one edit (saved, clamped to what the page allows); the preferences afterwards.
@@ -509,6 +580,18 @@ pub trait SettingsHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_connector_change_reads_with_or_without_a_value() {
+        let read = |json| serde_json::from_str::<ConnectorChange>(json);
+        let c = read(r#"{"field":"rotateToken"}"#).unwrap();
+        assert_eq!(c, ConnectorChange::RotateToken);
+        let c = read(r#"{"field":"maxClients","value":8}"#).unwrap();
+        assert_eq!(c, ConnectorChange::MaxClients(8));
+        let c = read(r#"{"field":"enable","value":true}"#).unwrap();
+        assert_eq!(c, ConnectorChange::Enable(true));
+        assert!(read(r#"{"field":"port","value":-1}"#).is_err());
+    }
 
     #[test]
     fn a_change_reads_its_field_and_value() {
