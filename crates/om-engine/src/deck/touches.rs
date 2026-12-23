@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 #[derive(Debug, Default)]
 pub struct DeckTouches {
     pauses: AtomicU32,
+    plays: AtomicU32,
     jumps: AtomicU32,
     tempo: AtomicU32,
     loads: AtomicU32,
@@ -19,6 +20,8 @@ pub struct DeckTouches {
 pub struct TouchCounts {
     /// A playing deck was paused. Running out at the end of the track is not a pause.
     pub pauses: u32,
+    /// A stopped deck was started. The play press triggers a quick phase alignment.
+    pub plays: u32,
     /// Seeks and hot cue jumps. Loop wraps, stem hand-overs and the end of slip are not jumps.
     pub jumps: u32,
     /// Moves of the deck's own tempo control. Rates that sync sets are not counted.
@@ -31,6 +34,7 @@ impl DeckTouches {
     pub fn read(&self) -> TouchCounts {
         TouchCounts {
             pauses: self.pauses.load(Relaxed),
+            plays: self.plays.load(Relaxed),
             jumps: self.jumps.load(Relaxed),
             tempo: self.tempo.load(Relaxed),
             loads: self.loads.load(Relaxed),
@@ -39,6 +43,10 @@ impl DeckTouches {
 
     pub(super) fn paused(&self) {
         self.pauses.fetch_add(1, Relaxed);
+    }
+
+    pub(super) fn played(&self) {
+        self.plays.fetch_add(1, Relaxed);
     }
 
     pub(super) fn jumped(&self) {

@@ -18,7 +18,7 @@ use crate::mixer::{ChannelInput, Mixer, MixerControl, MAX_CHANNELS};
 use crate::recorder::{Recorder, RecorderControl, RecorderTap};
 use crate::sampler::{Sample, SampleRegistry, SamplerAudio, SamplerControl, SamplerError};
 use crate::stem_control::{snapshot_stems, EngineCommands, StemBank, StemSetRegistry};
-use crate::sync::Sync;
+use crate::sync::{Sync, SyncDeckState};
 use om_core::param_id::Namespace;
 use om_core::{
     AutomixSnapshot, ChannelSnapshot, CommandSink, DeckSnapshot, EngineSnapshot, MixerSnapshot,
@@ -283,10 +283,33 @@ impl DjEngine {
     pub fn deck_snapshot(&self, index: usize) -> Option<DeckSnapshot> {
         let deck = self.decks.get(index)?;
         let control = self.controls.get(index)?;
-        Some(self.read_deck(index, deck, control))
+        let states = self.sync_states();
+        Some(self.read_deck(index, deck, control, &states))
     }
 
-    fn read_deck(&self, index: usize, deck: &Deck, control: &DeckControl) -> DeckSnapshot {
+    /// The control loop's view of every deck, for sync, without allocating.
+    fn sync_states(&self) -> [SyncDeckState; MAX_CHANNELS] {
+        let mut states = [SyncDeckState::default(); MAX_CHANNELS];
+        for (state, deck) in states.iter_mut().zip(&self.decks) {
+            *state = SyncDeckState {
+                position: deck.position_frames(),
+                rate: deck.effective_rate(),
+                playing: deck.is_playing(),
+                looping: deck.is_looping(),
+                length_frames: deck.length_frames(),
+                reposition_pending: deck.reposition_pending(),
+            };
+        }
+        states
+    }
+
+    fn read_deck(
+        &self,
+        index: usize,
+        deck: &Deck,
+        control: &DeckControl,
+        states: &[SyncDeckState],
+    ) -> DeckSnapshot {
         let bounds = deck.loop_state();
         DeckSnapshot {
             loaded: deck.is_loaded(),
@@ -297,7 +320,9 @@ impl DjEngine {
             quantize: control.is_quantize(),
             sync: self.sync.is_enabled(index),
             sync_master: self.sync.leader() == Some(index),
+            sync_state: self.sync.sync_state(states, index),
             rate: deck.rate(),
+            effective_rate: deck.effective_rate(),
             position_frames: deck.position_frames(),
             length_frames: deck.length_frames(),
             file_sample_rate: deck.file_sample_rate(),
@@ -329,12 +354,13 @@ impl DjEngine {
     /// so a snapshot can mix two audio blocks. Automix is left at its default: the app overlays it.
     pub fn snapshot(&self) -> EngineSnapshot {
         let built = self.builds.fetch_add(1, Relaxed) + 1;
+        let states = self.sync_states();
         let decks: Vec<DeckSnapshot> = self
             .decks
             .iter()
             .zip(&self.controls)
             .enumerate()
-            .map(|(index, (deck, control))| self.read_deck(index, deck, control))
+            .map(|(index, (deck, control))| self.read_deck(index, deck, control, &states))
             .collect();
         let mixer = MixerSnapshot {
             channels: (0..self.mixer.num_channels())

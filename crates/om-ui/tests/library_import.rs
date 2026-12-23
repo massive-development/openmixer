@@ -10,7 +10,7 @@ use library_common::*;
 use om_analysis::hash_file_content;
 use om_core::jobs::JobHandle;
 use om_engine::DjEngine;
-use om_library::{core_migrations, Library, LibraryError, OpenMode, TrackRecord};
+use om_library::{core_migrations, Library, LibraryError, OpenMode, PrepStatus, TrackRecord};
 use om_ui::library::hub::{HubStems, LibraryHub};
 use om_ui::library::{
     ImportStatus, LibraryEvent, LibraryServices, LoadError, Options, TrackLoader,
@@ -177,6 +177,61 @@ fn an_import_runs_beside_the_owner_and_tells_subscribers_once() {
         .count();
     assert_eq!(changes, 1);
     assert_eq!(rig.services.library().tracks().count().unwrap(), 1);
+}
+
+#[test]
+fn imported_grid_track_is_auto_queued_and_keeps_its_bpm() {
+    let dir = tempfile::tempdir().unwrap();
+    let wav = write_wav(&dir.path().join("imported.wav"), 2.0, 330.0);
+    let xml = dir.path().join("grid.xml");
+    let text = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<DJ_PLAYLISTS Version="1.0.0">
+  <COLLECTION Entries="1">
+    <TRACK TrackID="1" Name="Grid Import" AverageBpm="120" SampleRate="44100"
+           Location="file://localhost{}">
+      <TEMPO Inizio="0.5" Bpm="126.00" Metro="4/4" Battito="1"/>
+    </TRACK>
+  </COLLECTION>
+</DJ_PLAYLISTS>"#,
+        wav.display()
+    );
+    std::fs::write(&xml, text).unwrap();
+    let mut options = Options::for_path(db_path(dir.path()).to_string_lossy().into_owned());
+    options.analyzers = Some(fake_analyzers());
+    options.watch_folders = false;
+    options.scan_on_start = false;
+    let mut services = make_services(options);
+    services.start_import(xml).unwrap();
+    assert!(pump_until(&mut services, |s| matches!(
+        s.import_status(),
+        ImportStatus::Done(report) if report.tracks_added == 1
+    )));
+    let path = wav.to_string_lossy().into_owned();
+    let row = services
+        .library()
+        .tracks()
+        .find_by_path(&path)
+        .unwrap()
+        .unwrap();
+    let id = row.id;
+    assert_eq!(row.bpm, Some(126.0));
+    assert_eq!(row.beat_grid.as_ref().expect("grid").bpm(), 126.0);
+
+    assert!(
+        pump_until(&mut services, |s| matches!(
+            s.library().prep_queue().find(id).unwrap().map(|e| e.status),
+            Some(PrepStatus::Done)
+        )),
+        "the imported grid track was queued for waveform analysis"
+    );
+    let row = services.library().tracks().find_by_id(id).unwrap().unwrap();
+    assert_eq!(row.bpm, Some(126.0), "analysis did not overwrite grid BPM");
+    assert_eq!(row.beat_grid.as_ref().expect("grid kept").bpm(), 126.0);
+    let analysis = services.analysis_for(&row);
+    assert!(analysis.analysed);
+    assert!(analysis.waveform.is_some());
+    assert_eq!(analysis.grid.expect("grid").bpm(), 126.0);
 }
 
 #[test]

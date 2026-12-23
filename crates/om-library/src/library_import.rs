@@ -2,6 +2,7 @@
 //! `Library` in one transaction. Reading needs no library, so it can run while others write to it.
 
 use crate::error::Result;
+use crate::import_fields::plausible_sample_rate;
 use crate::import_model::{ImportReport, ImportedLibrary, ImportedTrack};
 use crate::import_source::ImportSource;
 use crate::import_writer::ImportWriter;
@@ -52,7 +53,10 @@ pub fn write_library(
 /// cannot be read stays at 0 (unknown).
 fn fill_sample_rates(tracks: &mut [ImportedTrack]) {
     for track in tracks {
-        if track.sample_rate <= 0.0 && !track.cues.is_empty() {
+        if plausible_sample_rate(track.sample_rate).is_none() {
+            track.sample_rate = 0.0;
+        }
+        if track.sample_rate == 0.0 && (!track.cues.is_empty() || track.beat_grid.is_some()) {
             track.sample_rate = file_sample_rate(Path::new(&track.record.path)).unwrap_or(0.0);
         }
     }

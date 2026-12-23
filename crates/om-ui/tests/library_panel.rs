@@ -76,6 +76,22 @@ fn panel(fx: &Fixture) -> (LibraryPanel, Arc<DjEngine>) {
 }
 
 #[test]
+fn track_colour_reaches_the_row_view() {
+    let fx = fixture("colour");
+    let id = add(&fx, "Colour", "8A", false);
+    fx.hub
+        .borrow()
+        .services
+        .library()
+        .tracks()
+        .set_colour_and_grid(id, 0xffff_0000, None)
+        .unwrap();
+    let (mut panel, _engine) = panel(&fx);
+    panel.tick();
+    assert_eq!(panel.row(0).expect("row").colour_argb, 0xffff_0000);
+}
+
+#[test]
 fn three_tracks_show_three_rows_and_the_first_loads_into_deck_a() {
     let fx = fixture("rows");
     add(&fx, "Alpha", "8A", true);

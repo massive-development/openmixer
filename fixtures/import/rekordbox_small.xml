@@ -4,7 +4,7 @@
   <COLLECTION Entries="3">
     <TRACK TrackID="1" Name="Pulse One" Artist="Fixture Artist" Album="Fixture EP" Genre="Techno"
            TotalTime="300" Year="2021" AverageBpm="128.00" Tonality="Am" Rating="153" PlayCount="4"
-           DateAdded="2022-05-06" SampleRate="48000" Comments="first"
+           DateAdded="2022-05-06" SampleRate="48000" Comments="first" Colour="0xFF007F"
            Location="file://localhost/music/Techno/Pulse%20One.flac">
       <TEMPO Inizio="0.050" Bpm="128.00" Metro="4/4" Battito="1"/>
       <POSITION_MARK Name="Intro" Type="0" Start="1.000" Num="0" Red="40" Green="226" Blue="20"/>

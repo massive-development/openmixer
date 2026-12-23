@@ -1,6 +1,6 @@
 //! Turns finished analysis payloads into track metadata. Runs on the caller's thread with the
-//! caller's `TrackDao`. The schema has no manual or locked flag for BPM or key, so analysis
-//! overwrites.
+//! caller's `TrackDao`. A stored library beat grid (imported or user-corrected) wins: analysis may
+//! fill the key but never overwrites the grid's BPM. Without a stored grid, analysis overwrites.
 
 use crate::error::{LibraryError, Result};
 use crate::track_dao::TrackDao;
@@ -24,10 +24,14 @@ pub fn apply_prep_results(
     track_id: i64,
     results: &BTreeMap<String, String>,
 ) -> Result<()> {
-    if tracks.find_by_id(track_id)?.is_none() {
+    let Some(track) = tracks.find_by_id(track_id)? else {
         return Err(LibraryError::NotFound("track no longer exists"));
-    }
-    let bpm = parse_bpm(results);
+    };
+    let bpm = if track.beat_grid.is_some() {
+        None
+    } else {
+        parse_bpm(results)
+    };
     let key = parse_key(results);
     if bpm.is_none() && key.is_none() {
         return Ok(());
