@@ -56,7 +56,9 @@ pub use musical_key::{is_harmonically_compatible, MusicalKey};
 pub use onset::{
     compute_band_onsets, compute_linear_band_flux, FrequencyBand, OnsetEnvelope, OnsetOptions,
 };
-pub use partial_waveform::{PartialWaveform, PartialWaveformSlot, PARTIAL_WAVEFORM_VERSION};
+pub use partial_waveform::{
+    PartialGate, PartialWaveform, PartialWaveformSlot, PARTIAL_WAVEFORM_VERSION,
+};
 pub use phrase::PhraseEstimate;
 pub use picker::{pick_onsets, OnsetPickOptions};
 pub use registry::{AnalyzerRegistry, RegistryError};

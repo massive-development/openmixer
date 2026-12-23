@@ -5,7 +5,7 @@
 
 use crate::job::{AnalysisJob, JobOutput};
 use crate::job_runner::run_analysis_job_watched;
-use crate::{AnalyzerRegistry, ClipSource, ResultCache};
+use crate::{AnalyzerRegistry, ClipSource, PartialGate, ResultCache};
 use om_core::jobs::{JobCtx, JobHandle, OnFinished, WorkerPool};
 use om_core::sync::LockExt;
 use std::sync::{Arc, Mutex};
@@ -18,8 +18,9 @@ struct Task {
     output: Arc<JobOutput>,
     source: Box<dyn ClipSource>,
     analyzer_ids: Vec<String>,
-    /// Only a watched deck needs partial waveform prefixes; background jobs skip that work.
-    partials: bool,
+    /// Whether a deck watches this job's partial waveform; shared so a track loaded mid-analysis
+    /// can turn publication on without restarting.
+    gate: PartialGate,
 }
 
 pub struct AnalysisService {
@@ -41,7 +42,7 @@ impl AnalysisService {
                 &task.analyzer_ids,
                 &registry,
                 cache.as_deref(),
-                task.partials,
+                &task.gate,
             );
         });
         Self { pool }
@@ -55,7 +56,7 @@ impl AnalysisService {
         analyzer_ids: Vec<String>,
         listener: Option<Listener>,
     ) -> Arc<AnalysisJob> {
-        self.submit_impl(source, analyzer_ids, listener, false)
+        self.submit_impl(source, analyzer_ids, listener, PartialGate::disabled())
     }
 
     /// Queues a job whose partial waveform is visible on a loaded deck, so it publishes bounded
@@ -66,7 +67,19 @@ impl AnalysisService {
         analyzer_ids: Vec<String>,
         listener: Option<Listener>,
     ) -> Arc<AnalysisJob> {
-        self.submit_impl(source, analyzer_ids, listener, true)
+        self.submit_impl(source, analyzer_ids, listener, PartialGate::enabled())
+    }
+
+    /// Queues a job with a shared gate the caller may turn on or off while it runs (a track onto
+    /// a deck mid-analysis).
+    pub fn submit_with_gate(
+        &self,
+        source: Option<Box<dyn ClipSource>>,
+        analyzer_ids: Vec<String>,
+        listener: Option<Listener>,
+        gate: PartialGate,
+    ) -> Arc<AnalysisJob> {
+        self.submit_impl(source, analyzer_ids, listener, gate)
     }
 
     fn submit_impl(
@@ -74,7 +87,7 @@ impl AnalysisService {
         source: Option<Box<dyn ClipSource>>,
         analyzer_ids: Vec<String>,
         listener: Option<Listener>,
-        partials: bool,
+        gate: PartialGate,
     ) -> Arc<AnalysisJob> {
         let Some(source) = source else {
             let handle = self.pool.submit_failed("no source");
@@ -87,7 +100,7 @@ impl AnalysisService {
             output: Arc::clone(&output),
             source,
             analyzer_ids,
-            partials,
+            gate,
         };
         let handle = match listener {
             None => self.pool.submit(task),

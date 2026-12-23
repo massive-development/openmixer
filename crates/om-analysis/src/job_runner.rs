@@ -5,8 +5,8 @@
 
 use crate::job::JobOutput;
 use crate::{
-    AnalysisContext, Analyzer, AnalyzerRegistry, AudioClip, ClipSource, PartialWaveform,
-    ResultCache,
+    AnalysisContext, Analyzer, AnalyzerRegistry, AudioClip, ClipSource, PartialGate,
+    PartialWaveform, ResultCache,
 };
 use om_core::jobs::JobCtx;
 use std::sync::Arc;
@@ -19,7 +19,7 @@ struct Run<'a> {
     ctx: &'a JobCtx,
     out: &'a JobOutput,
     /// Whether this job's partial waveform is watched (a loaded deck), so it may publish prefixes.
-    partials: bool,
+    gate: &'a PartialGate,
 }
 
 impl Run<'_> {
@@ -50,7 +50,7 @@ struct StepContext<'a> {
     ctx: &'a JobCtx,
     out: &'a JobOutput,
     analyzer_id: &'a str,
-    partials: bool,
+    gate: &'a PartialGate,
     base: f32,
     span: f32,
 }
@@ -66,7 +66,7 @@ impl AnalysisContext for StepContext<'_> {
     }
 
     fn publish_waveform(&self, mut partial: PartialWaveform) {
-        if !self.partials || self.analyzer_id != "waveform" {
+        if self.analyzer_id != "waveform" || !self.gate.is_enabled() {
             return;
         }
         partial.attempt = self.out.attempt();
@@ -74,7 +74,7 @@ impl AnalysisContext for StepContext<'_> {
     }
 
     fn wants_waveform(&self) -> bool {
-        self.partials && self.analyzer_id == "waveform"
+        self.analyzer_id == "waveform" && self.gate.is_enabled()
     }
 }
 
@@ -98,10 +98,11 @@ pub fn run_analysis_job(
     registry: &AnalyzerRegistry,
     cache: Option<&dyn ResultCache>,
 ) {
-    run_analysis_job_with(ctx, out, source, analyzer_ids, registry, cache, false);
+    let gate = PartialGate::disabled();
+    run_analysis_job_with(ctx, out, source, analyzer_ids, registry, cache, &gate);
 }
 
-/// Like [`run_analysis_job`], with opt-in partial waveform publication for a watched deck.
+/// Like [`run_analysis_job`], with a shared gate controlling partial waveform publication.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_analysis_job_watched(
     ctx: &JobCtx,
@@ -110,9 +111,9 @@ pub(crate) fn run_analysis_job_watched(
     analyzer_ids: &[String],
     registry: &AnalyzerRegistry,
     cache: Option<&dyn ResultCache>,
-    partials: bool,
+    gate: &PartialGate,
 ) {
-    run_analysis_job_with(ctx, out, source, analyzer_ids, registry, cache, partials);
+    run_analysis_job_with(ctx, out, source, analyzer_ids, registry, cache, gate);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -123,10 +124,10 @@ fn run_analysis_job_with(
     analyzer_ids: &[String],
     registry: &AnalyzerRegistry,
     cache: Option<&dyn ResultCache>,
-    partials: bool,
+    gate: &PartialGate,
 ) {
     let _clear = ClearPartial(out);
-    let run = Run { ctx, out, partials };
+    let run = Run { ctx, out, gate };
     match resolve(analyzer_ids, registry) {
         Ok(analyzers) => process(&run, source, &analyzers, cache),
         Err(missing) => run.fail(format!("unknown analyzer: {missing}")),
@@ -192,7 +193,7 @@ fn analyse_missing(
         ctx: run.ctx,
         out: run.out,
         analyzer_id: "",
-        partials: false,
+        gate: run.gate,
         base: HASH_END,
         span: LOAD_END - HASH_END,
     };
@@ -221,7 +222,7 @@ fn run_analyzers(
             ctx: run.ctx,
             out: run.out,
             analyzer_id: analyzer.id(),
-            partials: run.partials,
+            gate: run.gate,
             base: LOAD_END + span * index as f32,
             span,
         };

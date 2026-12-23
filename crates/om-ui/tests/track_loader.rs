@@ -148,6 +148,44 @@ impl Analyzer for RetryWaveform {
     }
 }
 
+#[derive(Default)]
+struct MidWaveform {
+    started: AtomicBool,
+    release: AtomicBool,
+}
+
+impl Analyzer for MidWaveform {
+    fn id(&self) -> &str {
+        "waveform"
+    }
+
+    fn version(&self) -> i32 {
+        3
+    }
+
+    fn analyze(&self, _clip: &AudioClip, context: &dyn AnalysisContext) -> Option<String> {
+        self.started.store(true, Ordering::SeqCst);
+        let mut revision = 0u64;
+        while !self.release.load(Ordering::SeqCst) && !context.is_cancelled() {
+            if context.wants_waveform() {
+                revision += 1;
+                context.publish_waveform(PartialWaveform {
+                    version: PARTIAL_WAVEFORM_VERSION,
+                    attempt: 0,
+                    revision,
+                    progress: (revision as f32 / 100.0).min(1.0),
+                    data: Arc::new(waveform_payload(16)),
+                });
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if context.is_cancelled() {
+            return None;
+        }
+        Some(waveform_payload(64).to_json())
+    }
+}
+
 struct LoaderRig {
     dir: tempfile::TempDir,
     services: LibraryServices,
@@ -1425,6 +1463,50 @@ fn retry_after_complete_waveform(mode: RetryMode) {
     let grid = rig.engine.deck_control(0).grid().expect("grid landed");
     assert!((grid.bpm() - 128.0).abs() < 1e-9);
     assert_eq!(waveform.attempts.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn loading_a_track_mid_analysis_turns_on_its_partial_waveform_stream() {
+    let mid = Arc::new(MidWaveform::default());
+    let mut options = memory_options();
+    options.analyzers = Some(registry_with(Some(mid.clone())));
+    let mut rig = LoaderRig::with_options(options);
+    let id = rig.add_file("mid.wav", "8A", true);
+
+    rig.services.prep_queue_mut().enqueue(id, true).unwrap();
+    assert!(wait_until(Duration::from_secs(8), DEFAULT_POLL, || {
+        rig.services.pump();
+        mid.started.load(Ordering::SeqCst)
+    }));
+    assert!(!rig.services.prep_queue().is_watched(id));
+    let running = rig
+        .services
+        .prep_queue()
+        .running_job(id)
+        .expect("in flight");
+    assert!(
+        running.partial_waveform().is_none(),
+        "a background job starts without partials"
+    );
+
+    rig.load(0, id).expect("loads mid-analysis");
+    assert!(rig.services.prep_queue().is_watched(id));
+    assert!(pump_paced(&mut rig, |rig| {
+        rig.loader.waveform_progress(0).state == WaveformState::Partial
+            && rig.loader.waveform(0).is_some()
+    }));
+    assert_eq!(rig.loader.waveform(0).unwrap().levels()[0].points.len(), 16);
+
+    mid.release.store(true, Ordering::SeqCst);
+    assert!(pump_paced(&mut rig, |rig| {
+        rig.loader.waveform_progress(0).state == WaveformState::Complete
+            && rig
+                .loader
+                .waveform(0)
+                .is_some_and(|w| w.levels()[0].points.len() == 64)
+    }));
+    assert!((rig.loader.track_info(0).bpm - 128.0).abs() < 1e-9);
+    assert!(rig.engine.deck_control(0).grid().is_some());
 }
 
 #[test]

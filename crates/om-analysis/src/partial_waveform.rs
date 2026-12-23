@@ -5,7 +5,33 @@
 
 use crate::WaveformData;
 use om_core::sync::LockExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+
+/// Runtime permission for a job to publish partial waveforms. Shared with the job's gate so a
+/// track loaded into a deck while background analysis is already running starts filling in.
+#[derive(Clone, Debug, Default)]
+pub struct PartialGate(Arc<AtomicBool>);
+
+impl PartialGate {
+    /// Background jobs: no partial snapshots.
+    pub fn disabled() -> Self {
+        Self(Arc::new(AtomicBool::new(false)))
+    }
+
+    /// A deck is showing this track: publish snapshots.
+    pub fn enabled() -> Self {
+        Self(Arc::new(AtomicBool::new(true)))
+    }
+
+    pub fn set(&self, enabled: bool) {
+        self.0.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
 
 /// Contract version of the in-progress snapshot. Bump when its meaning or shape changes; readers
 /// drop snapshots with another version.
