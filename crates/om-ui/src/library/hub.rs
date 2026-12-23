@@ -39,6 +39,20 @@ fn run_auto_prepare(analysed: Vec<i64>, hub: &mut LibraryHub) {
     }
 }
 
+/// A finished stem job may have cached a vocal stem: queue only the stale `vocal-activity`
+/// analyser for that track now instead of waiting for the next load or Analyze.
+fn run_finished_stem_refreshes(hub: &mut LibraryHub) {
+    let finished = hub.stems.take_finished_for_refresh();
+    for (track_id, status) in finished {
+        if status != JobStatus::Done {
+            continue;
+        }
+        if let Err(error) = hub.services.refresh_vocal_activity(track_id) {
+            eprintln!("openmixer: vocal activity refresh for track {track_id}: {error}");
+        }
+    }
+}
+
 /// The services and the loader, shared by the browser's handler and the window. The stems host
 /// is set by the app once the stems are attached (`None` before, or without a library file).
 pub struct LibraryHub {
@@ -391,6 +405,7 @@ impl LibraryPanel {
             let mut h = self.hub.borrow_mut();
             self.browser.flush_pending(&mut h.services);
             run_auto_prepare(self.browser.take_analysed(), &mut h);
+            run_finished_stem_refreshes(&mut h);
             let LibraryHub {
                 services, loader, ..
             } = &mut *h;
