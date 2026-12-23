@@ -29,8 +29,11 @@ pub struct ImportDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibrarySourcesPage {
-    /// False for a library without a file, which has no watch folders.
+    /// False when there is no watch service (an in-memory library, or its setup failed);
+    /// gates the folder and scan controls only, never the import.
     pub available: bool,
+    /// True only for a library running from `:memory:`; the sole case that blocks importing.
+    pub in_memory: bool,
     pub folders: Vec<String>,
     pub scanning: bool,
     /// What the last scan found, in words; empty before the first one ends.
@@ -82,6 +85,7 @@ fn sources(services: &LibraryServices) -> SettingsResult<LibrarySourcesPage> {
     let folders = LibraryControl::folders(services)?;
     Ok(LibrarySourcesPage {
         available: services.available(),
+        in_memory: services.is_in_memory(),
         folders: folders
             .iter()
             .map(|f| f.to_string_lossy().into_owned())

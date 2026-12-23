@@ -3,6 +3,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { failure } from './devices';
   import {
+    canImport,
     importing,
     libraryPrefs,
     libraryPrefsChange,
@@ -120,12 +121,12 @@
       {#if page.importers.length > 0}
         <p class="s-note">Reads: {page.importers.join(', ')}.</p>
       {/if}
-      {#if !page.available}
+      {#if page.inMemory}
         <p class="s-note">This library is not stored in a file, so importing another program's library is not available.</p>
       {/if}
       <div class="s-row">
-        <button type="button" class="s-btn" disabled={running || !page.available} onclick={() => void choose(false, (value) => ({ field: 'import', value }))}>Choose file…</button>
-        <button type="button" class="s-btn" disabled={running || !page.available} onclick={() => void choose(true, (value) => ({ field: 'import', value }))}>Choose folder…</button>
+        <button type="button" class="s-btn" disabled={running || !canImport(page)} onclick={() => void choose(false, (value) => ({ field: 'import', value }))}>Choose file…</button>
+        <button type="button" class="s-btn" disabled={running || !canImport(page)} onclick={() => void choose(true, (value) => ({ field: 'import', value }))}>Choose folder…</button>
       </div>
       <p class="outcome" class:failed={page.import.state === 'failed'} role={page.import.state === 'failed' ? 'alert' : 'status'}>{page.import.line}</p>
       {#if page.import.problems.length > 0}

@@ -20,8 +20,10 @@ export interface ImportState {
 
 /** Where the library's tracks come from. */
 export interface LibrarySources {
-  /** False for a library without a file, which has no watch folders. */
+  /** False when there is no watch service; gates folder and scan controls only, never the import. */
   available: boolean;
+  /** True only for a library running in memory; the sole case that blocks importing. */
+  inMemory: boolean;
   folders: string[];
   scanning: boolean;
   /** What the last scan found; empty before the first one ends. */
@@ -46,6 +48,11 @@ export const librarySources = (): Promise<View<LibrarySources>> => invoke('libra
 
 export const librarySourcesChange = (change: LibrarySourcesChange): Promise<View<LibrarySources>> =>
   invoke('library_sources_change', { change });
+
+/** Whether importing is offered: a file-backed library takes the background merge even when
+ * its watch service is absent (`available` gates scans and folders, not imports); only an
+ * in-memory library blocks it. */
+export const canImport = (sources: Pick<LibrarySources, 'inMemory'>): boolean => !sources.inMemory;
 
 /** Whether an import runs, so that a second one cannot start. */
 export const importing = (state: ImportState): boolean =>
