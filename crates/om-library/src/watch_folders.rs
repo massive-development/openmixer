@@ -18,7 +18,7 @@ use notify::{EventKind, RecursiveMode, Watcher};
 use om_core::sync::LockExt;
 use std::collections::HashSet;
 use std::panic::{self, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
@@ -32,12 +32,19 @@ pub type ScanDoneCallback = Arc<dyn Fn(&IngestSummary) + Send + Sync>;
 pub type ErrorCallback = Arc<dyn Fn(&str) + Send + Sync>;
 /// Receives the path of a filesystem event that may need a rescan.
 pub type WatchCallback = Arc<dyn Fn(&Path) + Send + Sync>;
+/// Reports a watcher failure from the backend's thread.
+pub type WatchErrorCallback = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// Filesystem-notification source for watched folders. The default is the OS watcher; tests inject
 /// a fake to make debounce and watch/unwatch behaviour deterministic.
 pub trait WatchBackend: Send + Sync {
-    /// Starts delivering changes through `on_change`. Called once before any `watch`.
-    fn start(&self, on_change: WatchCallback) -> std::result::Result<(), String>;
+    /// Starts delivering changes through `on_change` and failures through `on_error`. Called once
+    /// before any `watch`; an asynchronous failure switches the folders back to polling.
+    fn start(
+        &self,
+        on_change: WatchCallback,
+        on_error: WatchErrorCallback,
+    ) -> std::result::Result<(), String>;
     /// Starts watching `folder` recursively; adding a watched folder twice is a no-op.
     fn watch(&self, folder: &Path) -> std::result::Result<(), String>;
     /// Stops watching `folder`.
@@ -63,8 +70,10 @@ pub struct WatchFolderOptions {
     pub on_error: Option<ErrorCallback>,
     /// Use OS filesystem events when the backend starts; false keeps polling only.
     pub use_events: bool,
-    /// Coalescing window in milliseconds for a burst of filesystem events.
+    /// Quiet window after the last filesystem event before a scan starts.
     pub event_debounce_ms: i64,
+    /// Extra files (and their SQLite sidecars) to ignore, such as a custom analysis cache path.
+    pub ignore_paths: Vec<PathBuf>,
     /// Event source override (tests); `None` uses the OS watcher when `use_events` is true.
     pub watch_backend: Option<Arc<dyn WatchBackend>>,
 }
@@ -81,6 +90,7 @@ impl Default for WatchFolderOptions {
             on_error: None,
             use_events: true,
             event_debounce_ms: 300,
+            ignore_paths: Vec::new(),
             watch_backend: None,
         }
     }
@@ -109,10 +119,30 @@ struct Shared {
     writes_held: AtomicBool,
     /// Time between automatic rescans; the scan thread reads it on every poll.
     interval_ms: AtomicI64,
+    /// Whether filesystem events are currently trusted; cleared on any watcher failure.
+    events_active: AtomicBool,
+    /// A watcher failure waiting to be reported on the scan thread.
+    event_error: Mutex<Option<String>>,
     /// Monotonic clock shared with the event callback; tests inject a fake.
     clock: Clock,
     /// Quiet window for coalescing filesystem events.
     event_debounce_ms: i64,
+}
+
+impl Shared {
+    fn fail_events(&self, message: String) {
+        self.events_active.store(false, Ordering::SeqCst);
+        let mut slot = self.event_error.lock_unpoisoned();
+        if slot.is_none() {
+            *slot = Some(message);
+        }
+        drop(slot);
+        self.wake.notify_all();
+    }
+
+    fn take_event_error(&self) -> Option<String> {
+        self.event_error.lock_unpoisoned().take()
+    }
 }
 
 /// Persisted watched-folder list plus a background rescan thread.
@@ -146,6 +176,8 @@ impl WatchFolders {
             stop: AtomicBool::new(false),
             writes_held: AtomicBool::new(false),
             interval_ms: AtomicI64::new(options.interval_ms),
+            events_active: AtomicBool::new(false),
+            event_error: Mutex::new(None),
             clock,
             event_debounce_ms: options.event_debounce_ms.max(0),
         });
@@ -154,6 +186,7 @@ impl WatchFolders {
                 &control,
                 &shared,
                 library_path,
+                &options.ignore_paths,
                 options.watch_backend.clone(),
             )
         } else {
@@ -174,7 +207,7 @@ impl WatchFolders {
 
     /// Whether filesystem events are active (false means polling only).
     pub fn events_active(&self) -> bool {
-        self.backend.is_some()
+        self.shared.events_active.load(Ordering::SeqCst)
     }
 
     /// Adds a folder and asks for a scan. Fails if `folder` is not a directory. Adding a folder
@@ -198,11 +231,13 @@ impl WatchFolders {
         drop(control);
         if let Some(backend) = &self.backend {
             if let Err(error) = backend.watch(&normalized) {
-                tracing::warn!(
-                    %error,
-                    folder = %normalized.display(),
-                    "could not watch folder; polling fallback remains"
+                backend.unwatch(&normalized);
+                let message = format!(
+                    "watch folders: could not watch {}: {error}",
+                    normalized.display()
                 );
+                tracing::warn!(%error, folder = %normalized.display(), "could not watch folder; polling fallback remains");
+                self.shared.fail_events(message);
             }
         }
         self.trigger_scan();
@@ -325,37 +360,63 @@ impl Drop for WatchFolders {
     }
 }
 
-/// Starts the event backend and watches the folders already persisted. A backend that cannot start
-/// is logged and dropped; the scan thread keeps polling on its interval.
+/// Starts the event backend and watches the folders already persisted. A backend that cannot start,
+/// or a persisted folder that cannot be watched, is logged and dropped; the scan thread keeps
+/// polling on its interval.
 fn start_events(
     control: &Library,
     shared: &Arc<Shared>,
     library_path: &str,
+    ignore_paths: &[PathBuf],
     injected: Option<Arc<dyn WatchBackend>>,
 ) -> Option<Arc<dyn WatchBackend>> {
-    let backend = injected.unwrap_or_else(|| Arc::new(OsWatchBackend::new(library_path)) as _);
+    let backend =
+        injected.unwrap_or_else(|| Arc::new(OsWatchBackend::new(library_path, ignore_paths)) as _);
     let on_change = {
         let shared = Arc::clone(shared);
         Arc::new(move |_path: &Path| {
             let now = (shared.clock)();
             let mut state = shared.state.lock_unpoisoned();
-            if state.stopping || state.event_due_ms.is_some() {
+            if state.stopping || !shared.events_active.load(Ordering::SeqCst) {
                 return;
             }
-            state.event_due_ms = Some(now.saturating_add(shared.event_debounce_ms));
+            // Trailing quiet window: sustained writes keep moving the deadline and collapse into
+            // one scan once the folder is quiet.
+            let due = now.saturating_add(shared.event_debounce_ms);
+            let changed = state.event_due_ms != Some(due);
+            state.event_due_ms = Some(due);
             drop(state);
-            shared.wake.notify_all();
+            if changed {
+                shared.wake.notify_all();
+            }
         }) as WatchCallback
     };
-    if let Err(error) = backend.start(on_change) {
+    let on_error = {
+        let shared = Arc::clone(shared);
+        Arc::new(move |message: &str| {
+            tracing::warn!(%message, "watch folder events failed; using polling");
+            shared.fail_events(format!(
+                "watch folders: filesystem events failed: {message}"
+            ));
+        }) as WatchErrorCallback
+    };
+    shared.events_active.store(true, Ordering::SeqCst);
+    if let Err(error) = backend.start(on_change, Arc::clone(&on_error)) {
         tracing::warn!(%error, "watch folder events unavailable; using polling");
+        shared.fail_events(format!(
+            "watch folders: filesystem events unavailable: {error}"
+        ));
         backend.stop();
         return None;
     }
     if let Ok(folders) = control.watch_folders().list() {
         for folder in folders {
             if let Err(error) = backend.watch(Path::new(&folder)) {
+                backend.unwatch(Path::new(&folder));
                 tracing::warn!(%error, %folder, "could not watch folder; polling fallback remains");
+                shared.fail_events(format!("watch folders: could not watch {folder}: {error}"));
+                backend.stop();
+                return None;
             }
         }
     }
@@ -366,10 +427,11 @@ fn start_events(
 /// recursive watches run on a small worker thread, so control/UI calls only enqueue a command and
 /// never walk the tree. Events are delivered from notify's thread; the callback only schedules
 /// work. Reads/opens are ignored so scanning the folder does not feed back into more scans, as are
-/// the library's own database and cache files and hidden/temporary files.
+/// the library's own database/cache files and hidden/temporary names below watched roots.
 struct OsWatchBackend {
     worker: Mutex<Option<OsWorker>>,
     ignored: Vec<PathBuf>,
+    roots: Arc<Mutex<HashSet<PathBuf>>>,
 }
 
 struct OsWorker {
@@ -384,11 +446,19 @@ enum OsCommand {
 }
 
 impl OsWatchBackend {
-    fn new(library_path: &str) -> Self {
-        let mut ignored = Vec::new();
+    fn new(library_path: &str, extra_ignored: &[PathBuf]) -> Self {
+        let mut bases = Vec::new();
         if !library_path.is_empty() && library_path != ":memory:" {
-            let db = full_path(Path::new(library_path));
-            let base = db.to_string_lossy();
+            bases.push(normalize_path(&full_path(Path::new(library_path))));
+        }
+        for path in extra_ignored {
+            if !path.as_os_str().is_empty() && path != Path::new(":memory:") {
+                bases.push(normalize_path(path));
+            }
+        }
+        let mut ignored = Vec::new();
+        for base in bases {
+            let base_text = base.to_string_lossy().into_owned();
             for suffix in [
                 "",
                 "-wal",
@@ -399,41 +469,51 @@ impl OsWatchBackend {
                 ".analysis-shm",
                 ".analysis-journal",
             ] {
-                ignored.push(PathBuf::from(format!("{base}{suffix}")));
+                ignored.push(normalize_path(Path::new(&format!("{base_text}{suffix}"))));
             }
         }
         Self {
             worker: Mutex::new(None),
             ignored,
+            roots: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 }
 
 impl WatchBackend for OsWatchBackend {
-    fn start(&self, on_change: WatchCallback) -> std::result::Result<(), String> {
+    fn start(
+        &self,
+        on_change: WatchCallback,
+        on_error: WatchErrorCallback,
+    ) -> std::result::Result<(), String> {
         let mut slot = self.worker.lock_unpoisoned();
         if slot.is_some() {
             return Ok(());
         }
         let ignored = self.ignored.clone();
-        let mut watcher =
-            notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
-                let Ok(event) = result else {
-                    return;
-                };
-                // A scan opens and reads files; those accesses are not changes.
-                if matches!(event.kind, EventKind::Access(_)) {
-                    return;
-                }
-                for path in &event.paths {
-                    if ignored_path(path, &ignored) {
-                        continue;
+        let roots = Arc::clone(&self.roots);
+        let callback_error = Arc::clone(&on_error);
+        let mut watcher = notify::recommended_watcher(
+            move |result: notify::Result<notify::Event>| match result {
+                Ok(event) => {
+                    let changed = {
+                        let roots = roots.lock_unpoisoned();
+                        changed_event_paths(&event, &ignored, &roots)
+                    };
+                    for path in changed {
+                        on_change(&path);
                     }
-                    on_change(path);
                 }
-            })
-            .map_err(|error| error.to_string())?;
+                Err(error) => {
+                    tracing::warn!(%error, "watch folder event error");
+                    callback_error(&error.to_string());
+                }
+            },
+        )
+        .map_err(|error| error.to_string())?;
         let (commands, incoming) = std::sync::mpsc::channel();
+        let worker_roots = Arc::clone(&self.roots);
+        let worker_error = Arc::clone(&on_error);
         let handle = std::thread::Builder::new()
             .name("om-watch-events".into())
             .spawn(move || {
@@ -441,25 +521,39 @@ impl WatchBackend for OsWatchBackend {
                 while let Ok(command) = incoming.recv() {
                     match command {
                         OsCommand::Watch(folder) => {
+                            let folder = normalize_path(&folder);
                             if watched.contains(&folder) {
                                 continue;
                             }
                             match watcher.watch(&folder, RecursiveMode::Recursive) {
                                 Ok(()) => {
-                                    watched.insert(folder);
+                                    watched.insert(folder.clone());
+                                    worker_roots.lock_unpoisoned().insert(folder);
                                 }
                                 Err(error) => {
+                                    // A recursive watch may have added some subfolders before
+                                    // failing; remove them before reporting the fallback.
+                                    let _ = watcher.unwatch(&folder);
+                                    watched.remove(&folder);
+                                    worker_roots.lock_unpoisoned().remove(&folder);
                                     tracing::warn!(
                                         %error,
                                         folder = %folder.display(),
                                         "could not watch folder; polling fallback remains"
                                     );
+                                    worker_error(&format!(
+                                        "could not watch {}: {error}",
+                                        folder.display()
+                                    ));
+                                    break;
                                 }
                             }
                         }
                         OsCommand::Unwatch(folder) => {
+                            let folder = normalize_path(&folder);
                             if watched.remove(&folder) {
                                 let _ = watcher.unwatch(&folder);
+                                worker_roots.lock_unpoisoned().remove(&folder);
                             }
                         }
                         OsCommand::Stop => break,
@@ -475,7 +569,7 @@ impl WatchBackend for OsWatchBackend {
     }
 
     fn watch(&self, folder: &Path) -> std::result::Result<(), String> {
-        let folder = full_path(folder);
+        let folder = normalize_path(&full_path(folder));
         let slot = self.worker.lock_unpoisoned();
         let Some(worker) = slot.as_ref() else {
             return Err("the filesystem watcher is not running".into());
@@ -487,7 +581,7 @@ impl WatchBackend for OsWatchBackend {
     }
 
     fn unwatch(&self, folder: &Path) {
-        let folder = full_path(folder);
+        let folder = normalize_path(&full_path(folder));
         let slot = self.worker.lock_unpoisoned();
         if let Some(worker) = slot.as_ref() {
             let _ = worker.commands.send(OsCommand::Unwatch(folder));
@@ -496,27 +590,89 @@ impl WatchBackend for OsWatchBackend {
 
     fn stop(&self) {
         let worker = self.worker.lock_unpoisoned().take();
-        if let Some(mut worker) = worker {
+        if let Some(worker) = worker {
+            // Shutdown must not stall on a recursive watch/unwatch walking a large/network tree:
+            // signal the worker and detach its join handle. It drops the watcher once the current
+            // notify call returns.
             let _ = worker.commands.send(OsCommand::Stop);
-            if let Some(handle) = worker.handle.take() {
-                let _ = handle.join();
-            }
+            drop(worker.handle);
         }
     }
 }
 
-/// Whether an event path should not trigger a rescan: the library's own files (and sidecars) or
-/// hidden/temporary files an editor or download creates before moving the finished file in.
-fn ignored_path(path: &Path, ignored: &[PathBuf]) -> bool {
+/// The event paths that should schedule a scan: read/open accesses are ignored, and each path goes
+/// through [`ignored_path`].
+fn changed_event_paths(
+    event: &notify::Event,
+    ignored: &[PathBuf],
+    roots: &HashSet<PathBuf>,
+) -> Vec<PathBuf> {
+    // A scan opens and reads files; those accesses are not changes.
+    if matches!(event.kind, EventKind::Access(_)) {
+        return Vec::new();
+    }
+    event
+        .paths
+        .iter()
+        .filter(|path| !ignored_path(path, ignored, roots))
+        .cloned()
+        .collect()
+}
+
+/// Canonical form of `path` where possible (resolving symlinks); for a deleted leaf, canonicalize
+/// its parent and keep the file name. Falls back to the normalised absolute path.
+fn normalize_path(path: &Path) -> PathBuf {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return canonical;
+    }
+    if let Some(parent) = path.parent() {
+        if let Ok(canonical) = std::fs::canonicalize(parent) {
+            if let Some(name) = path.file_name() {
+                return canonical.join(name);
+            }
+        }
+    }
+    full_path(path)
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        a.to_string_lossy()
+            .eq_ignore_ascii_case(&b.to_string_lossy())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        a == b
+    }
+}
+
+/// Whether an event path should not trigger a rescan: the library's/cache's own files (and
+/// sidecars), or hidden/temporary names inside a watched folder (not a hidden watched root itself).
+fn ignored_path(path: &Path, ignored: &[PathBuf], roots: &HashSet<PathBuf>) -> bool {
+    let normalized = normalize_path(path);
     if ignored
         .iter()
-        .any(|blocked| blocked == path || (path.is_relative() && full_path(path) == *blocked))
+        .any(|blocked| same_path(&normalized, blocked))
     {
         return true;
     }
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
+    if let Some(relative) = roots
+        .iter()
+        .find_map(|root| normalized.strip_prefix(root).ok())
+    {
+        return relative.components().any(|component| match component {
+            Component::Normal(name) => name.to_str().is_some_and(temporary_name),
+            _ => false,
+        });
+    }
+    normalized
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(temporary_name)
+}
+
+fn temporary_name(name: &str) -> bool {
     if name.starts_with('.') || name.ends_with('~') {
         return true;
     }
@@ -547,6 +703,12 @@ fn run(
 
     let mut state = shared.state.lock_unpoisoned();
     while !state.stopping {
+        if let Some(message) = shared.take_event_error() {
+            drop(state);
+            report_error(options.on_error.as_ref(), &message);
+            state = shared.state.lock_unpoisoned();
+            continue;
+        }
         if state.paused {
             state = shared
                 .wake
@@ -683,15 +845,20 @@ fn scan_all(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use notify::event::{AccessKind, CreateKind};
 
     #[test]
     fn own_database_sidecars_and_temporary_files_are_ignored() {
-        let ignored = vec![
-            PathBuf::from("/lib/library.db"),
-            PathBuf::from("/lib/library.db-wal"),
-            PathBuf::from("/lib/library.db-shm"),
-            PathBuf::from("/lib/library.db.analysis"),
-        ];
+        let ignored: Vec<PathBuf> = [
+            "/lib/library.db",
+            "/lib/library.db-wal",
+            "/lib/library.db-shm",
+            "/lib/library.db.analysis",
+        ]
+        .into_iter()
+        .map(|path| normalize_path(Path::new(path)))
+        .collect();
+        let roots = HashSet::new();
         for path in [
             "/lib/library.db",
             "/lib/library.db-wal",
@@ -699,14 +866,120 @@ mod tests {
             "/lib/library.db.analysis",
         ] {
             let path = Path::new(path);
-            assert!(ignored_path(path, &ignored), "{path:?} is our own file");
+            assert!(
+                ignored_path(path, &ignored, &roots),
+                "{path:?} is our own file"
+            );
         }
         for path in [".song.wav", "song.wav~", "download.part", "file.TMP"] {
             let path = Path::new("/music").join(path);
-            assert!(ignored_path(&path, &ignored), "{path:?} is temporary");
+            assert!(
+                ignored_path(&path, &ignored, &roots),
+                "{path:?} is temporary"
+            );
         }
         for path in ["/music/song.wav", "/music/already.mp3", "/lib/library.wav"] {
-            assert!(!ignored_path(Path::new(path), &ignored), "{path} is music");
+            assert!(
+                !ignored_path(Path::new(path), &ignored, &roots),
+                "{path} is music"
+            );
         }
+    }
+
+    #[test]
+    fn nested_hidden_and_temporary_names_below_a_root_are_ignored() {
+        let roots: HashSet<PathBuf> = [PathBuf::from("/music")].into_iter().collect();
+        for path in [
+            "/music/.trash/song.wav",
+            "/music/album/.song.wav",
+            "/music/album/song.wav~",
+            "/music/album/download.part",
+        ] {
+            assert!(
+                ignored_path(Path::new(path), &[], &roots),
+                "{path} is hidden/temporary inside the watched folder"
+            );
+        }
+        for path in ["/music/song.wav", "/music/album/song.wav"] {
+            assert!(!ignored_path(Path::new(path), &[], &roots), "{path}");
+        }
+        // A watched folder that is itself hidden is not ignored just for its root name.
+        let hidden_root: HashSet<PathBuf> = [PathBuf::from("/home/.music")].into_iter().collect();
+        assert!(!ignored_path(
+            Path::new("/home/.music/song.wav"),
+            &[],
+            &hidden_root
+        ));
+    }
+
+    #[test]
+    fn custom_cache_paths_and_symlink_aliases_are_ignored() {
+        let tmp = tempfile::tempdir().expect("temp");
+        let real = tmp.path().join("real");
+        std::fs::create_dir_all(&real).expect("dir");
+        let db = real.join("library.db");
+        let cache = real.join("analysis.db");
+        std::fs::write(&db, b"db").expect("db");
+        std::fs::write(&cache, b"cache").expect("cache");
+        let backend =
+            OsWatchBackend::new(db.to_string_lossy().as_ref(), std::slice::from_ref(&cache));
+        let roots = backend.roots.lock_unpoisoned().clone();
+        assert!(ignored_path(
+            &real.join("library.db"),
+            &backend.ignored,
+            &roots
+        ));
+        assert!(ignored_path(
+            &real.join("analysis.db-wal"),
+            &backend.ignored,
+            &roots
+        ));
+        assert!(!ignored_path(
+            &real.join("song.wav"),
+            &backend.ignored,
+            &roots
+        ));
+        #[cfg(unix)]
+        {
+            let alias = tmp.path().join("alias");
+            std::os::unix::fs::symlink(&real, &alias).expect("symlink");
+            assert!(ignored_path(
+                &alias.join("library.db"),
+                &backend.ignored,
+                &roots
+            ));
+            assert!(ignored_path(
+                &alias.join("analysis.db-shm"),
+                &backend.ignored,
+                &roots
+            ));
+        }
+    }
+
+    #[test]
+    fn event_filter_ignores_access_events_and_ignored_paths() {
+        let ignored = vec![PathBuf::from("/music/library.db")];
+        let roots: HashSet<PathBuf> = [PathBuf::from("/music")].into_iter().collect();
+        let access = notify::Event {
+            kind: EventKind::Access(AccessKind::Any),
+            paths: vec![PathBuf::from("/music/song.wav")],
+            attrs: Default::default(),
+        };
+        assert!(changed_event_paths(&access, &ignored, &roots).is_empty());
+
+        let create = notify::Event {
+            kind: EventKind::Create(CreateKind::File),
+            paths: vec![
+                PathBuf::from("/music/song.wav"),
+                PathBuf::from("/music/library.db"),
+                PathBuf::from("/music/.hidden.wav"),
+                PathBuf::from("/music/temp.part"),
+            ],
+            attrs: Default::default(),
+        };
+        assert_eq!(
+            changed_event_paths(&create, &ignored, &roots),
+            vec![PathBuf::from("/music/song.wav")]
+        );
     }
 }

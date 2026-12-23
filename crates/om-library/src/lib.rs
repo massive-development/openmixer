@@ -133,7 +133,7 @@ pub use traktor_importer::TraktorImporter;
 pub use virtualdj_importer::VirtualDjImporter;
 pub use watch_folder_dao::WatchFolderDao;
 pub use watch_folders::{
-    Clock, ErrorCallback, ScanDoneCallback, WatchBackend, WatchCallback, WatchFolderOptions,
-    WatchFolders,
+    Clock, ErrorCallback, ScanDoneCallback, WatchBackend, WatchCallback, WatchErrorCallback,
+    WatchFolderOptions, WatchFolders,
 };
 pub use xml::{parse_xml, read_xml_file, XmlElement};
