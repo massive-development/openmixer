@@ -157,17 +157,20 @@ fn a_changed_file_updates_its_cover_and_a_removed_one_clears_it() {
             .unwrap();
         summary
     };
-    scan(&lib);
+    let first = scan(&lib);
     let id = lib
         .tracks()
         .find_by_path(&stored(&file))
         .unwrap()
         .unwrap()
         .id;
+    assert_eq!(first.artwork_changed, vec![id]);
     assert!(lib.artwork().get(id).unwrap().is_some());
 
-    // Same bytes and mtime: nothing is re-read, so the cover stays.
-    assert_eq!(scan(&lib).unchanged, 1);
+    // Same bytes and mtime: nothing is re-read, so the cover stays and nothing is invalidated.
+    let unchanged = scan(&lib);
+    assert_eq!(unchanged.unchanged, 1);
+    assert!(unchanged.artwork_changed.is_empty());
 
     // A new cover (a JPEG header) on a touched file replaces the old one.
     let jpeg = [
@@ -175,7 +178,9 @@ fn a_changed_file_updates_its_cover_and_a_removed_one_clears_it() {
     ];
     mp3_with_cover(&file, 10, Some((&jpeg, MimeType::Jpeg)));
     touch(&file, 1_700_000_000_000);
-    assert_eq!(scan(&lib).updated, 1);
+    let replaced = scan(&lib);
+    assert_eq!(replaced.updated, 1);
+    assert_eq!(replaced.artwork_changed, vec![id]);
     let art = lib.artwork().get(id).unwrap().unwrap();
     assert_eq!(art.mime, "image/jpeg");
     assert_eq!((art.width, art.height), (Some(7), Some(5)));
@@ -183,8 +188,46 @@ fn a_changed_file_updates_its_cover_and_a_removed_one_clears_it() {
     // The cover is gone from the file: the stored copy goes with it.
     mp3_with_cover(&file, 10, None);
     touch(&file, 1_800_000_000_000);
-    assert_eq!(scan(&lib).updated, 1);
+    let removed = scan(&lib);
+    assert_eq!(removed.updated, 1);
+    assert_eq!(removed.artwork_changed, vec![id]);
     assert!(lib.artwork().get(id).unwrap().is_none());
+
+    // Re-touching with no cover changes nothing, so there is nothing to invalidate.
+    touch(&file, 1_900_000_000_000);
+    let again = scan(&lib);
+    assert_eq!(again.updated, 1);
+    assert!(again.artwork_changed.is_empty());
+}
+
+#[test]
+fn a_touched_file_with_the_same_cover_is_not_reported_as_artwork_changed() {
+    let lib = memory_library();
+    let readers = MetadataReaderRegistry::with_defaults();
+    let tmp = TempDir::new().unwrap();
+    let file = tmp.path().join("same.mp3");
+    mp3_with_cover(&file, 10, Some((PNG_1X1, MimeType::Png)));
+    touch(&file, 1_600_000_000_000);
+    let scan = |lib: &Library| {
+        let mut summary = om_library::IngestSummary::default();
+        Ingestor::new(lib, &readers)
+            .ingest_folder(tmp.path(), &mut summary, &|| false)
+            .unwrap();
+        summary
+    };
+    let first = scan(&lib);
+    let id = lib
+        .tracks()
+        .find_by_path(&stored(&file))
+        .unwrap()
+        .unwrap()
+        .id;
+    assert_eq!(first.artwork_changed, vec![id]);
+
+    touch(&file, 1_700_000_000_000);
+    let updated = scan(&lib);
+    assert_eq!(updated.updated, 1);
+    assert!(updated.artwork_changed.is_empty(), "the cover is unchanged");
 }
 
 #[test]

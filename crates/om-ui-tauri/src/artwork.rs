@@ -7,7 +7,7 @@
 use crate::lock;
 use om_ui::artwork_binding::{ArtworkLoader, ArtworkView};
 use serde::Serialize;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 
 /// How many covers stay readable by the commands; enough for the visible table window, its
@@ -41,10 +41,60 @@ struct Entry {
 struct Inner {
     /// Least recently used first.
     entries: VecDeque<(i64, Entry)>,
-    /// Oldest queued request first; bounded by [`QUEUED_ARTWORK`].
-    queued: VecDeque<i64>,
-    pending: HashSet<i64>,
+    /// Oldest queued request first; bounded by [`QUEUED_ARTWORK`]. Each carries the token its
+    /// answer must echo to be accepted.
+    queued: VecDeque<(i64, u64)>,
+    /// The latest outstanding request token per track.
+    pending: HashMap<i64, u64>,
     next_generation: u64,
+    next_token: u64,
+}
+
+impl Inner {
+    fn remove_entry(&mut self, track_id: i64) -> bool {
+        let Some(at) = self.entries.iter().position(|(id, _)| *id == track_id) else {
+            return false;
+        };
+        self.entries.remove(at);
+        true
+    }
+
+    fn drop_queued(&mut self, track_id: i64) {
+        self.queued.retain(|(id, _)| *id != track_id);
+    }
+
+    /// Queues a fresh load for `track_id`, keeping the newest [`QUEUED_ARTWORK`] requests. Returns
+    /// the oldest request dropped to make room, if any.
+    fn enqueue(&mut self, track_id: i64) -> Option<i64> {
+        let dropped = if self.queued.len() >= QUEUED_ARTWORK {
+            self.queued.pop_front().map(|(dropped, _)| {
+                self.pending.remove(&dropped);
+                dropped
+            })
+        } else {
+            None
+        };
+        self.next_token = self.next_token.wrapping_add(1);
+        self.pending.insert(track_id, self.next_token);
+        self.queued.push_back((track_id, self.next_token));
+        dropped
+    }
+
+    fn store(&mut self, track_id: i64, view: ArtworkView) -> ArtworkChanged {
+        self.pending.remove(&track_id);
+        self.remove_entry(track_id);
+        self.next_generation = self.next_generation.wrapping_add(1);
+        let generation = self.next_generation;
+        self.entries
+            .push_back((track_id, Entry { generation, view }));
+        while self.entries.len() > STORED_ARTWORK {
+            self.entries.pop_front();
+        }
+        ArtworkChanged {
+            track_id,
+            generation,
+        }
+    }
 }
 
 /// The shared cover-art state. Commands ask for a track before the control thread forwards it to
@@ -66,42 +116,78 @@ impl ArtworkStore {
                 return answer;
             }
         }
-        if inner.pending.insert(track_id) {
-            if inner.queued.len() >= QUEUED_ARTWORK {
-                if let Some(dropped) = inner.queued.pop_front() {
-                    inner.pending.remove(&dropped);
-                }
-            }
-            inner.queued.push_back(track_id);
+        if !inner.pending.contains_key(&track_id) {
+            let _ = inner.enqueue(track_id);
         }
         (0, ArtworkView::None)
     }
 
-    /// Track ids the control thread should hand to the worker now (at most [`QUEUED_ARTWORK`]).
-    pub(crate) fn take_requests(&self) -> Vec<i64> {
+    /// Track ids (with their request tokens) the control thread should hand to the worker now.
+    pub(crate) fn take_requests(&self) -> Vec<(i64, u64)> {
         let mut inner = lock(&self.inner);
         std::mem::take(&mut inner.queued).into_iter().collect()
     }
 
-    /// Stores a worker result and returns the change to announce.
+    /// Stores a worker result and returns the change to announce. A result whose token was
+    /// overtaken by an invalidation is ignored (returns `None`).
+    pub fn publish_tagged(
+        &self,
+        track_id: i64,
+        token: u64,
+        view: ArtworkView,
+    ) -> Option<ArtworkChanged> {
+        let mut inner = lock(&self.inner);
+        if inner.pending.get(&track_id) != Some(&token) {
+            return None;
+        }
+        inner.drop_queued(track_id);
+        Some(inner.store(track_id, view))
+    }
+
+    /// Stores a worker result without a token check, for callers that do not tag requests.
     pub fn publish(&self, track_id: i64, view: ArtworkView) -> ArtworkChanged {
         let mut inner = lock(&self.inner);
-        inner.pending.remove(&track_id);
-        if let Some(at) = inner.entries.iter().position(|(id, _)| *id == track_id) {
-            inner.entries.remove(at);
+        inner.drop_queued(track_id);
+        inner.store(track_id, view)
+    }
+
+    /// Drops every cached cover in `track_ids` and queues a fresh load for each one that was
+    /// cached or loading. Returns notices for the other tracks: a viewer may still hold a cover
+    /// the bounded store evicted, so its next event makes the front end ask for a fresh load.
+    pub fn invalidate<I>(&self, track_ids: I) -> Vec<ArtworkChanged>
+    where
+        I: IntoIterator<Item = i64>,
+    {
+        let mut inner = lock(&self.inner);
+        let mut seen = HashSet::new();
+        let mut notices = Vec::new();
+        for track_id in track_ids {
+            if !seen.insert(track_id) {
+                continue;
+            }
+            let cached = inner.remove_entry(track_id);
+            let loading = inner.pending.contains_key(&track_id);
+            if cached || loading {
+                inner.drop_queued(track_id);
+                inner.pending.remove(&track_id);
+                if let Some(dropped) = inner.enqueue(track_id) {
+                    if dropped != track_id {
+                        inner.next_generation = inner.next_generation.wrapping_add(1);
+                        notices.push(ArtworkChanged {
+                            track_id: dropped,
+                            generation: inner.next_generation,
+                        });
+                    }
+                }
+            } else {
+                inner.next_generation = inner.next_generation.wrapping_add(1);
+                notices.push(ArtworkChanged {
+                    track_id,
+                    generation: inner.next_generation,
+                });
+            }
         }
-        inner.next_generation = inner.next_generation.wrapping_add(1);
-        let generation = inner.next_generation;
-        inner
-            .entries
-            .push_back((track_id, Entry { generation, view }));
-        while inner.entries.len() > STORED_ARTWORK {
-            inner.entries.pop_front();
-        }
-        ArtworkChanged {
-            track_id,
-            generation,
-        }
+        notices
     }
 }
 
@@ -145,14 +231,33 @@ impl ArtworkRuntime {
 
     /// Runs on the control thread each tick; returns the results to announce.
     pub fn pump(&self) -> Vec<ArtworkChanged> {
-        for track_id in self.store.take_requests() {
-            self.loader.request(track_id);
+        for (track_id, token) in self.store.take_requests() {
+            self.loader.request_tagged(track_id, token);
         }
         self.loader
-            .poll()
+            .poll_loaded()
             .into_iter()
-            .map(|(track_id, view)| self.store.publish(track_id, view))
+            .filter_map(|loaded| {
+                self.store
+                    .publish_tagged(loaded.track_id, loaded.tag, loaded.view)
+            })
             .collect()
+    }
+
+    /// Drops cached covers for `track_ids` and queues fresh loads for the ones the store had. The
+    /// worker's own cache is cleared once so the next load reads the library again; answers from
+    /// requests already in flight are ignored by their tokens. Returns the immediate notices for
+    /// tracks the bounded store no longer holds.
+    pub fn invalidate<I>(&self, track_ids: I) -> Vec<ArtworkChanged>
+    where
+        I: IntoIterator<Item = i64>,
+    {
+        let mut iter = track_ids.into_iter().peekable();
+        if iter.peek().is_none() {
+            return Vec::new();
+        }
+        self.loader.clear_cache();
+        self.store.invalidate(iter)
     }
 }
 
@@ -229,11 +334,12 @@ mod tests {
         let store = ArtworkStore::default();
         assert_eq!(store.request(5).0, 0);
         assert_eq!(store.request(5).0, 0);
-        assert_eq!(
-            store.take_requests(),
-            vec![5],
-            "one request reaches the worker"
-        );
+        let queued: Vec<i64> = store
+            .take_requests()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(queued, vec![5], "one request reaches the worker");
         assert!(store.take_requests().is_empty());
 
         let view = png(4, 4);
@@ -260,7 +366,12 @@ mod tests {
             store.publish(id, ArtworkView::None);
         }
         assert_eq!(store.request(0).0, 0, "evicted");
-        assert_eq!(store.take_requests(), vec![0]);
+        let queued: Vec<i64> = store
+            .take_requests()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(queued, vec![0]);
         assert!(store.request(STORED_ARTWORK as i64).0 > 0, "still stored");
     }
 
@@ -271,7 +382,11 @@ mod tests {
         for track_id in 0..total {
             assert_eq!(store.request(track_id).0, 0);
         }
-        let queued = store.take_requests();
+        let queued: Vec<i64> = store
+            .take_requests()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
         assert_eq!(queued.len(), QUEUED_ARTWORK);
         assert_eq!(queued, (10..total).collect::<Vec<_>>(), "newest win");
         assert!(store.take_requests().is_empty());
@@ -281,7 +396,91 @@ mod tests {
             0,
             "a dropped request is no longer pending"
         );
-        assert_eq!(store.take_requests(), vec![0]);
+        let queued: Vec<i64> = store
+            .take_requests()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(queued, vec![0]);
+    }
+
+    #[test]
+    fn invalidation_requeues_cached_and_pending_tracks_and_notifies_unknown_ones() {
+        let store = ArtworkStore::default();
+        store.publish(7, png(4, 4));
+        assert_eq!(store.request(8).0, 0);
+        let notices = store.invalidate([7, 8, 9, 9]);
+        assert_eq!(notices.len(), 1, "only the unknown track is announced now");
+        assert_eq!(notices[0].track_id, 9);
+        assert!(notices[0].generation > 0);
+
+        let queued: Vec<i64> = store
+            .take_requests()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(queued, vec![7, 8]);
+        assert_eq!(store.request(7).0, 0, "the old cover was dropped");
+        assert!(store.request(9).0 == 0);
+        let queued: Vec<i64> = store
+            .take_requests()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(queued, vec![9], "only the requested unknown track is new");
+    }
+
+    #[test]
+    fn invalidating_a_cover_evicted_from_the_store_still_notifies_a_front_end_viewer() {
+        let store = ArtworkStore::default();
+        store.publish(7, png(4, 4));
+        let shown = store.request(7).0;
+        for id in 100..100 + STORED_ARTWORK as i64 {
+            store.publish(id, ArtworkView::None);
+        }
+        let notices = store.invalidate([7]);
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].track_id, 7);
+        assert!(notices[0].generation > shown);
+
+        store.request(7);
+        let (_, token) = store.take_requests()[0];
+        let changed = store
+            .publish_tagged(7, token, png(5, 5))
+            .expect("fresh answer accepted");
+        assert!(changed.generation > notices[0].generation);
+        assert_eq!(store.request(7), (changed.generation, png(5, 5)));
+    }
+
+    #[test]
+    fn a_stale_worker_answer_is_ignored_after_invalidation() {
+        let store = ArtworkStore::default();
+        assert_eq!(store.request(5).0, 0);
+        let old = store.take_requests()[0].1;
+        store.invalidate([5]);
+        let fresh = store.take_requests()[0].1;
+        assert_ne!(old, fresh);
+
+        assert_eq!(store.publish_tagged(5, old, png(1, 1)), None);
+        assert_eq!(store.request(5).0, 0, "the old answer did not settle");
+        let change = store
+            .publish_tagged(5, fresh, png(2, 2))
+            .expect("fresh answer accepted");
+        assert_eq!(change.generation, 1);
+        assert_eq!(store.request(5), (1, png(2, 2)));
+    }
+
+    #[test]
+    fn invalidation_keeps_the_request_queue_bounded() {
+        let store = ArtworkStore::default();
+        for id in 0..QUEUED_ARTWORK as i64 {
+            store.request(id);
+        }
+        store.invalidate(0..QUEUED_ARTWORK as i64);
+        let queued = store.take_requests();
+        assert_eq!(queued.len(), QUEUED_ARTWORK);
+        assert_eq!(queued[0].0, 0);
+        assert_eq!(queued[QUEUED_ARTWORK - 1].0, QUEUED_ARTWORK as i64 - 1);
     }
 
     struct Stub(Option<ArtworkRecord>);
@@ -328,6 +527,58 @@ mod tests {
         assert_eq!(done[0].track_id, 12);
         assert_eq!(done[0].generation, 1);
         assert_eq!(store.request(12), (1, ArtworkView::None));
+    }
+
+    struct Mutable(Arc<std::sync::Mutex<Option<ArtworkRecord>>>);
+
+    impl ArtworkSource for Mutable {
+        fn artwork(&self, _: i64) -> Result<Option<ArtworkRecord>, LibraryError> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+    }
+
+    #[test]
+    fn invalidating_a_cached_cover_reloads_the_new_one_and_deleted_art_becomes_none() {
+        let store = Arc::new(ArtworkStore::default());
+        let current = Arc::new(std::sync::Mutex::new(Some(ArtworkRecord::new(
+            "image/png",
+            png_bytes(4, 4),
+        ))));
+        let source = Arc::clone(&current);
+        let runtime = runtime_with_source(Arc::clone(&store), move || Some(Mutable(source)));
+
+        store.request(21);
+        runtime.pump();
+        wait_for_changes(&runtime);
+        assert!(matches!(
+            store.request(21),
+            (1, ArtworkView::Image { width: 4, .. })
+        ));
+
+        *current.lock().unwrap() = Some(ArtworkRecord::new("image/png", png_bytes(7, 5)));
+        runtime.invalidate([21]);
+        let done = wait_for_changes(&runtime);
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].track_id, 21);
+        assert_eq!(done[0].generation, 2);
+        match store.request(21) {
+            (2, ArtworkView::Image { width, height, .. }) => assert_eq!((width, height), (7, 5)),
+            other => panic!("expected the replacement cover, got {other:?}"),
+        }
+
+        *current.lock().unwrap() = None;
+        runtime.invalidate([21]);
+        let done = wait_for_changes(&runtime);
+        assert_eq!(done[0].generation, 3);
+        assert_eq!(store.request(21), (3, ArtworkView::None));
+    }
+
+    fn png_bytes(w: u32, h: u32) -> Vec<u8> {
+        let mut data = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
+        data.extend_from_slice(b"IHDR");
+        data.extend_from_slice(&w.to_be_bytes());
+        data.extend_from_slice(&h.to_be_bytes());
+        data
     }
 
     #[test]

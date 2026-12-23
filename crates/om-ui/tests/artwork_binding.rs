@@ -4,7 +4,9 @@
 use std::cell::Cell;
 
 use om_library::{ArtworkRecord, LibraryError};
-use om_ui::artwork_binding::{artwork_for, ArtworkLoader, ArtworkSource, ArtworkView, DeckArtwork};
+use om_ui::artwork_binding::{
+    artwork_for, ArtworkCache, ArtworkLoader, ArtworkSource, ArtworkView, DeckArtwork,
+};
 
 struct Stub {
     record: Option<ArtworkRecord>,
@@ -91,6 +93,18 @@ fn a_missing_cover_is_cached_too() {
     artwork_for(&lib, 6);
     artwork_for(&lib, 6);
     assert_eq!(lib.calls.get(), 1);
+}
+
+#[test]
+fn invalidating_a_cache_entry_reads_the_library_again() {
+    let lib = Stub::new(Some(ArtworkRecord::new("image/png", png_header(8, 8))));
+    let mut cache = ArtworkCache::new();
+    cache.artwork_for(&lib, 7);
+    cache.artwork_for(&lib, 7);
+    assert_eq!(lib.calls.get(), 1);
+    cache.invalidate(7);
+    cache.artwork_for(&lib, 7);
+    assert_eq!(lib.calls.get(), 2);
 }
 
 #[test]

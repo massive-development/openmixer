@@ -785,6 +785,11 @@ impl LibraryPanel {
         self.hub.borrow().loader.loaded_track(deck).map(|t| t.id)
     }
 
+    /// Cover ids changed by recent rescans, for the window's artwork cache.
+    pub fn take_artwork_invalidations(&self) -> Vec<i64> {
+        self.hub.borrow_mut().services.take_artwork_invalidations()
+    }
+
     /// Hub for the window's own reads (the smoke check and tests).
     pub fn hub(&self) -> &SharedHub {
         &self.hub

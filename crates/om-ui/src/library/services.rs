@@ -146,6 +146,10 @@ pub struct LibraryServices {
     finished_scans: Arc<AtomicUsize>,
     seen_scans: usize,
     last_scan: Arc<Mutex<Option<IngestSummary>>>,
+    /// Tracks whose cover changed in finished scans; drained into `pending_artwork` by `pump`.
+    scan_artwork: Arc<Mutex<Vec<i64>>>,
+    /// Cover invalidations waiting for the window's artwork cache.
+    pending_artwork: Vec<i64>,
     listeners: Vec<Sender<LibraryEvent>>,
     importers: Arc<LibraryImporterRegistry>,
     import: Option<ImportJob>,
@@ -231,17 +235,24 @@ impl LibraryServices {
         let finished_scans = Arc::new(AtomicUsize::new(0));
         let scan_errors = Arc::new(Mutex::new(Vec::new()));
         let last_scan = Arc::new(Mutex::new(None));
+        let scan_artwork = Arc::new(Mutex::new(Vec::new()));
         let mut watch = None;
         if options.watch_folders && !in_memory {
             let scans = Arc::clone(&finished_scans);
             let errors = Arc::clone(&scan_errors);
             let last = Arc::clone(&last_scan);
+            let artwork = Arc::clone(&scan_artwork);
             let watch_options = WatchFolderOptions {
                 interval_ms: options.scan_interval_ms,
                 scan_on_start: options.scan_on_start,
                 on_scan_done: Some(Arc::new(move |summary| {
-                    *last.lock_unpoisoned() = Some(*summary);
+                    *last.lock_unpoisoned() = Some(summary.clone());
                     scans.fetch_add(1, Ordering::SeqCst);
+                    if !summary.artwork_changed.is_empty() {
+                        if let Ok(mut list) = artwork.lock() {
+                            list.extend_from_slice(&summary.artwork_changed);
+                        }
+                    }
                 })),
                 on_error: Some(Arc::new(move |message: &str| {
                     if let Ok(mut list) = errors.lock() {
@@ -268,6 +279,8 @@ impl LibraryServices {
             finished_scans,
             seen_scans: 0,
             last_scan,
+            scan_artwork,
+            pending_artwork: Vec::new(),
             listeners: Vec::new(),
             importers: Arc::new(LibraryImporterRegistry::with_defaults()),
             import: None,
@@ -350,7 +363,13 @@ impl LibraryServices {
 
     /// What the last finished watch-folder scan found.
     pub fn last_scan(&self) -> Option<IngestSummary> {
-        *self.last_scan.lock_unpoisoned()
+        self.last_scan.lock_unpoisoned().clone()
+    }
+
+    /// Track ids whose cached cover art must be dropped because a rescan changed or removed it.
+    /// The window drains this after `pump` and asks its artwork cache to reload them.
+    pub fn take_artwork_invalidations(&mut self) -> Vec<i64> {
+        std::mem::take(&mut self.pending_artwork)
     }
 
     pub fn importers(&self) -> &LibraryImporterRegistry {
@@ -507,6 +526,11 @@ impl LibraryServices {
             if let Err(error) = self.prep.enqueue_unanalysed() {
                 self.report(&format!("could not queue new tracks for analysis: {error}"));
             }
+            let changed_art: Vec<i64> = match self.scan_artwork.lock() {
+                Ok(mut list) => std::mem::take(&mut *list),
+                Err(_) => Vec::new(),
+            };
+            self.pending_artwork.extend(changed_art);
             self.notify_library_changed();
         }
         let scan_errors: Vec<String> = match self.scan_errors.lock() {
@@ -640,6 +664,24 @@ fn track_hash(track: &TrackRecord) -> String {
 mod tests {
     use super::*;
     use std::ffi::OsStr;
+
+    #[test]
+    fn artwork_invalidations_from_a_finished_scan_are_delivered_and_cleared() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut options =
+            Options::for_path(dir.path().join("library.db").to_string_lossy().into_owned());
+        options.scan_on_start = false;
+        let mut services = LibraryServices::create(options).expect("file library opens");
+        services.finished_scans.fetch_add(1, Ordering::SeqCst);
+        services
+            .scan_artwork
+            .lock()
+            .expect("scan artwork")
+            .extend([11, 12]);
+        services.pump();
+        assert_eq!(services.take_artwork_invalidations(), vec![11, 12]);
+        assert!(services.take_artwork_invalidations().is_empty());
+    }
 
     #[test]
     fn library_env_override_wins_over_both_folders() {
