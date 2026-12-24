@@ -58,7 +58,7 @@
 <g><title>#142 A15 Heatmap generated from issues: Verified (closed)</title><rect x="938" y="128" width="54" height="30" rx="4" fill="#2da44e"/><text x="965.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">A15</text></g>
 <g><title>#378 Update the v0.1.0-alpha.2 release notes before tagging: Partial</title><rect x="996" y="128" width="54" height="30" rx="4" fill="#bf8700"/><text x="1023.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">Update</text></g>
 <text x="16" y="195.0" font-size="12" font-weight="600" fill="#1f2328">beta</text>
-<text x="16" y="211.0" font-size="11" fill="#57606a">9/31 verified</text>
+<text x="16" y="211.0" font-size="11" fill="#57606a">9/32 verified</text>
 <g><title>#143 B1 Unpark HID: hidapi backend and output reports: Partial</title><rect x="126" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="153.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B1</text></g>
 <g><title>#144 B2 Merge om-midi and om-hid into om-controllers: Not started</title><rect x="184" y="176" width="54" height="30" rx="4" fill="#d0d7de"/><text x="211.0" y="195.0" font-size="10" text-anchor="middle" fill="#57606a">B2</text></g>
 <g><title>#145 B3 Traktor Kontrol S3 map from own captures: Not started</title><rect x="242" y="176" width="54" height="30" rx="4" fill="#d0d7de"/><text x="269.0" y="195.0" font-size="10" text-anchor="middle" fill="#57606a">B3</text></g>
@@ -90,6 +90,7 @@
 <g><title>#384 Video: fullscreen output window: Not started</title><rect x="358" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="385.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">Video:</text></g>
 <g><title>#385 Video: decks C and D, and preview encoding off the window thread: Not started</title><rect x="416" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="443.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">Video:</text></g>
 <g><title>#386 Replace the old GPUI screenshots with captures of the Tauri window: Partial</title><rect x="474" y="210" width="54" height="30" rx="4" fill="#bf8700"/><text x="501.0" y="229.0" font-size="10" text-anchor="middle" fill="#ffffff">Replace</text></g>
+<g><title>#394 MIDI: read one value per jog or toggle message instead of a full snapshot: Not started</title><rect x="532" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="559.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">MIDI:</text></g>
 <text x="16" y="277.0" font-size="12" font-weight="600" fill="#1f2328">1.0</text>
 <text x="16" y="293.0" font-size="11" fill="#57606a">11/21 verified</text>
 <g><title>#164 C1 macOS and Windows port and CI matrix legs: Not started</title><rect x="126" y="258" width="54" height="30" rx="4" fill="#d0d7de"/><text x="153.0" y="277.0" font-size="10" text-anchor="middle" fill="#57606a">C1</text></g>
@@ -116,5 +117,5 @@
 <rect x="126" y="306" width="14" height="14" rx="3" fill="#2da44e"/><text x="146" y="318" font-size="12" fill="#1f2328">Verified (closed) (62)</text>
 <rect x="316" y="306" width="14" height="14" rx="3" fill="#0969da"/><text x="336" y="318" font-size="12" fill="#1f2328">Built, unverified (10)</text>
 <rect x="506" y="306" width="14" height="14" rx="3" fill="#bf8700"/><text x="526" y="318" font-size="12" fill="#1f2328">Partial (17)</text>
-<rect x="696" y="306" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="318" font-size="12" fill="#1f2328">Not started (15)</text>
+<rect x="696" y="306" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="318" font-size="12" fill="#1f2328">Not started (16)</text>
 </svg>
