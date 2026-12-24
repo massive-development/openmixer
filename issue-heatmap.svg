@@ -59,7 +59,7 @@
 <g><title>#378 Update the v0.1.0-alpha.2 release notes before tagging: Not started</title><rect x="996" y="128" width="54" height="30" rx="4" fill="#d0d7de"/><text x="1023.0" y="147.0" font-size="10" text-anchor="middle" fill="#57606a">Update</text></g>
 <g><title>#395 Docs: fix stale PR and issue references in the alpha gate and hardware checklist: Verified (closed)</title><rect x="1054" y="128" width="54" height="30" rx="4" fill="#2da44e"/><text x="1081.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">Docs:</text></g>
 <text x="16" y="195.0" font-size="12" font-weight="600" fill="#1f2328">beta</text>
-<text x="16" y="211.0" font-size="11" fill="#57606a">12/37 verified</text>
+<text x="16" y="211.0" font-size="11" fill="#57606a">12/38 verified</text>
 <g><title>#143 B1 Unpark HID: hidapi backend and output reports: Not started</title><rect x="126" y="176" width="54" height="30" rx="4" fill="#d0d7de"/><text x="153.0" y="195.0" font-size="10" text-anchor="middle" fill="#57606a">B1</text></g>
 <g><title>#144 B2 Merge om-midi and om-hid into om-controllers: Not started</title><rect x="184" y="176" width="54" height="30" rx="4" fill="#d0d7de"/><text x="211.0" y="195.0" font-size="10" text-anchor="middle" fill="#57606a">B2</text></g>
 <g><title>#145 B3 Traktor Kontrol S3 map from own captures: Not started</title><rect x="242" y="176" width="54" height="30" rx="4" fill="#d0d7de"/><text x="269.0" y="195.0" font-size="10" text-anchor="middle" fill="#57606a">B3</text></g>
@@ -97,6 +97,7 @@
 <g><title>#406 Accessibility: screen-reader and keyboard audit with fixes: Not started</title><rect x="706" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="733.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">Accessibility:</text></g>
 <g><title>#407 Accessibility: modal and overlay focus management: Not started</title><rect x="764" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="791.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">Accessibility:</text></g>
 <g><title>#408 Accessibility: automated checks in the web test suite: Not started</title><rect x="822" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="849.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">Accessibility:</text></g>
+<g><title>#409 Localization and accessibility support (tracking): Not started</title><rect x="880" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="907.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">Localization</text></g>
 <text x="16" y="277.0" font-size="12" font-weight="600" fill="#1f2328">1.0</text>
 <text x="16" y="293.0" font-size="11" fill="#57606a">11/21 verified</text>
 <g><title>#164 C1 macOS and Windows port and CI matrix legs: Partial</title><rect x="126" y="258" width="54" height="30" rx="4" fill="#bf8700"/><text x="153.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">C1</text></g>
@@ -123,5 +124,5 @@
 <rect x="126" y="306" width="14" height="14" rx="3" fill="#2da44e"/><text x="146" y="318" font-size="12" fill="#1f2328">Verified (closed) (66)</text>
 <rect x="316" y="306" width="14" height="14" rx="3" fill="#0969da"/><text x="336" y="318" font-size="12" fill="#1f2328">Built, unverified (9)</text>
 <rect x="506" y="306" width="14" height="14" rx="3" fill="#bf8700"/><text x="526" y="318" font-size="12" fill="#1f2328">Partial (15)</text>
-<rect x="696" y="306" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="318" font-size="12" fill="#1f2328">Not started (21)</text>
+<rect x="696" y="306" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="318" font-size="12" fill="#1f2328">Not started (22)</text>
 </svg>
