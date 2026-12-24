@@ -65,6 +65,16 @@ build_binary() {
     (cd "$ROOT" && cargo "${args[@]}")
 }
 
+# A binary that links can still fail to start (a missing DLL, a front end that never loads), so the
+# Windows one passes its window smoke check before bundling. The Linux package job has no display
+# for it.
+smoke_binary() {
+    [ "$1" = windows ] || return 0
+    local exe="${CARGO_TARGET_DIR:-$ROOT/target}/${TARGET:+$TARGET/}release/openmixer.exe"
+    # From $ROOT, as cargo ran, so a relative CARGO_TARGET_DIR still resolves.
+    (cd "$ROOT" && "$exe" --mock-device --smoke)
+}
+
 # The AppImage tool embeds a GPG signature when SIGN is set (Tauri's Linux signing).
 appimage_signing() {
     [ "$1" = linux ] && [ -n "${OPENMIXER_GPG_KEY:-}" ] || return 0
@@ -193,6 +203,7 @@ main() {
     os="$(host_os)"
     build_web
     build_binary "$os"
+    smoke_binary "$os"
     appimage_signing "$os"
     bundle "$os"
     collect "$os"
