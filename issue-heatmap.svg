@@ -59,7 +59,7 @@
 <g><title>#378 Update the v0.1.0-alpha.2 release notes before tagging: Not started</title><rect x="996" y="128" width="54" height="30" rx="4" fill="#d0d7de"/><text x="1023.0" y="147.0" font-size="10" text-anchor="middle" fill="#57606a">Update</text></g>
 <g><title>#395 Docs: fix stale PR and issue references in the alpha gate and hardware checklist: Not started</title><rect x="1054" y="128" width="54" height="30" rx="4" fill="#d0d7de"/><text x="1081.0" y="147.0" font-size="10" text-anchor="middle" fill="#57606a">Docs:</text></g>
 <text x="16" y="195.0" font-size="12" font-weight="600" fill="#1f2328">beta</text>
-<text x="16" y="211.0" font-size="11" fill="#57606a">12/34 verified</text>
+<text x="16" y="211.0" font-size="11" fill="#57606a">12/29 verified</text>
 <g><title>#143 B1 Unpark HID: hidapi backend and output reports: Not started</title><rect x="126" y="176" width="54" height="30" rx="4" fill="#d0d7de"/><text x="153.0" y="195.0" font-size="10" text-anchor="middle" fill="#57606a">B1</text></g>
 <g><title>#144 B2 Merge om-midi and om-hid into om-controllers: Not started</title><rect x="184" y="176" width="54" height="30" rx="4" fill="#d0d7de"/><text x="211.0" y="195.0" font-size="10" text-anchor="middle" fill="#57606a">B2</text></g>
 <g><title>#145 B3 Traktor Kontrol S3 map from own captures: Not started</title><rect x="242" y="176" width="54" height="30" rx="4" fill="#d0d7de"/><text x="269.0" y="195.0" font-size="10" text-anchor="middle" fill="#57606a">B3</text></g>
@@ -83,17 +83,12 @@
 <g><title>#263 Verify the platform refresh on real hardware (checklist): Built, unverified</title><rect x="1286" y="176" width="54" height="30" rx="4" fill="#0969da"/><text x="1313.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">Verify</text></g>
 <g><title>#379 Headphone cue controls in the window: Partial</title><rect x="1344" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="1371.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">Headphone</text></g>
 <g><title>#380 MIDI learn: offer every mappable control: Partial</title><rect x="1402" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="1429.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">MIDI</text></g>
-<g><title>#381 Broadcast: reconnect, failure notice and a stop that does not wait: Not started</title><rect x="1460" y="176" width="54" height="30" rx="4" fill="#d0d7de"/><text x="1487.0" y="195.0" font-size="10" text-anchor="middle" fill="#57606a">Broadcast:</text></g>
-<g><title>#382 Timecode vinyl: export the timecode signal from the app: Not started</title><rect x="126" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="153.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">Timecode</text></g>
-<g><title>#383 Timecode vinyl: audible reverse, latency compensation and thru level: Not started</title><rect x="184" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="211.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">Timecode</text></g>
-<g><title>#384 Video: fullscreen output window: Not started</title><rect x="242" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="269.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">Video:</text></g>
-<g><title>#385 Video: decks C and D, and preview encoding off the window thread: Not started</title><rect x="300" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="327.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">Video:</text></g>
-<g><title>#386 Replace the old GPUI screenshots with captures of the Tauri window: Partial</title><rect x="358" y="210" width="54" height="30" rx="4" fill="#bf8700"/><text x="385.0" y="229.0" font-size="10" text-anchor="middle" fill="#ffffff">Replace</text></g>
-<g><title>#394 MIDI: read one value per jog or toggle message instead of a full snapshot: Not started</title><rect x="416" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="443.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">MIDI:</text></g>
-<g><title>#396 Re-analyse version 1 beat grids and move saved cues and loops with them: Not started</title><rect x="474" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="501.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">Re-analyse</text></g>
-<g><title>#397 Live (real-time) stems (ADR 0010, #310): Verified (closed)</title><rect x="532" y="210" width="54" height="30" rx="4" fill="#2da44e"/><text x="559.0" y="229.0" font-size="10" text-anchor="middle" fill="#ffffff">Live</text></g>
-<g><title>#398 Machined Faceplate redesign (ADR 0008, #265-#268, #271): Verified (closed)</title><rect x="590" y="210" width="54" height="30" rx="4" fill="#2da44e"/><text x="617.0" y="229.0" font-size="10" text-anchor="middle" fill="#ffffff">Machined</text></g>
-<g><title>#399 Tauri front end trial (ADR 0009, #272-#279): Verified (closed)</title><rect x="648" y="210" width="54" height="30" rx="4" fill="#2da44e"/><text x="675.0" y="229.0" font-size="10" text-anchor="middle" fill="#ffffff">Tauri</text></g>
+<g><title>#386 Replace the old GPUI screenshots with captures of the Tauri window: Partial</title><rect x="1460" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="1487.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">Replace</text></g>
+<g><title>#394 MIDI: read one value per jog or toggle message instead of a full snapshot: Not started</title><rect x="126" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="153.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">MIDI:</text></g>
+<g><title>#396 Re-analyse version 1 beat grids and move saved cues and loops with them: Not started</title><rect x="184" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="211.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">Re-analyse</text></g>
+<g><title>#397 Live (real-time) stems (ADR 0010, #310): Verified (closed)</title><rect x="242" y="210" width="54" height="30" rx="4" fill="#2da44e"/><text x="269.0" y="229.0" font-size="10" text-anchor="middle" fill="#ffffff">Live</text></g>
+<g><title>#398 Machined Faceplate redesign (ADR 0008, #265-#268, #271): Verified (closed)</title><rect x="300" y="210" width="54" height="30" rx="4" fill="#2da44e"/><text x="327.0" y="229.0" font-size="10" text-anchor="middle" fill="#ffffff">Machined</text></g>
+<g><title>#399 Tauri front end trial (ADR 0009, #272-#279): Verified (closed)</title><rect x="358" y="210" width="54" height="30" rx="4" fill="#2da44e"/><text x="385.0" y="229.0" font-size="10" text-anchor="middle" fill="#ffffff">Tauri</text></g>
 <text x="16" y="277.0" font-size="12" font-weight="600" fill="#1f2328">1.0</text>
 <text x="16" y="293.0" font-size="11" fill="#57606a">11/21 verified</text>
 <g><title>#164 C1 macOS and Windows port and CI matrix legs: Partial</title><rect x="126" y="258" width="54" height="30" rx="4" fill="#bf8700"/><text x="153.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">C1</text></g>
@@ -120,5 +115,5 @@
 <rect x="126" y="306" width="14" height="14" rx="3" fill="#2da44e"/><text x="146" y="318" font-size="12" fill="#1f2328">Verified (closed) (65)</text>
 <rect x="316" y="306" width="14" height="14" rx="3" fill="#0969da"/><text x="336" y="318" font-size="12" fill="#1f2328">Built, unverified (9)</text>
 <rect x="506" y="306" width="14" height="14" rx="3" fill="#bf8700"/><text x="526" y="318" font-size="12" fill="#1f2328">Partial (15)</text>
-<rect x="696" y="306" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="318" font-size="12" fill="#1f2328">Not started (19)</text>
+<rect x="696" y="306" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="318" font-size="12" fill="#1f2328">Not started (14)</text>
 </svg>
