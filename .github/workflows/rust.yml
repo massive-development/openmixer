@@ -1,12 +1,12 @@
-# OpenMixer Rust CI: fmt, clippy and test on Linux; the web front end and its window on Linux;
-# licence/ban policy on Linux.
+# OpenMixer Rust CI: the fast per-pull-request gate — fmt, clippy, the web front end (build,
+# `npm test`, `npm run check`) and licence/ban policy on Linux. The heavy tests (workspace tests,
+# the Tauri window under Xvfb, the onnx feature and the ignored soaks) run in `pre-release.yml`
+# before a release is pushed.
 name: Rust
 
 on:
   pull_request:
   workflow_dispatch:
-  schedule:
-    - cron: "0 3 * * 0"
 
 concurrency:
   group: rust-${{ github.ref }}
@@ -66,80 +66,14 @@ jobs:
       - name: cargo clippy (headless binary)
         run: cargo clippy -p openmixer --no-default-features --all-targets -- -D warnings
 
-  test:
-    name: test (ubuntu-24.04)
-    timeout-minutes: 60
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Read toolchain from rust-toolchain.toml
-        id: tc
-        shell: bash
-        run: |
-          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: ${{ steps.tc.outputs.channel }}
-          components: rustfmt, clippy
-
-      - name: Install Linux audio dependencies
-        run: |
-          sudo apt-get update
-          # libclang-dev: bindgen (rubberband-sys, via om-stretch) needs libclang at build time.
-          # libwebkit2gtk-4.1-dev (it brings GTK 3, libsoup 3 and JavaScriptCore): the Tauri window,
-          # om-ui-tauri, is a workspace member, so the workspace-wide clippy and test build it.
-          # The rest is left over from the retired GPUI window (X11, Wayland, Vulkan, fontconfig);
-          # webkit2gtk brings most of it back, so trimming the list is a follow-up.
-          sudo apt-get install -y -o Acquire::Retries=3 libasound2-dev pkg-config libclang-dev libxkbcommon-dev \
-            libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig1-dev libwayland-dev \
-            libvulkan-dev libssl-dev libdbus-1-dev libwebkit2gtk-4.1-dev
-
-      - uses: Swatinem/rust-cache@v2
-
-      # The binary's window tests need a display and the built front end, so the `web` job runs them.
-      - name: cargo test
-        run: cargo test --workspace --exclude openmixer
-
-      - name: cargo test (headless binary)
-        run: cargo test -p openmixer --no-default-features
-
-      # The fake-ffmpeg tests need no ffmpeg binary; the real ones skip without it.
-      - name: cargo test (ffmpeg decode fallback)
-        run: cargo test -p om-engine -p om-analysis --features om-engine/ffmpeg,om-analysis/ffmpeg
-
-  # The Tauri window (ADR 0009): builds and checks the web front end, then opens the window under
-  # Xvfb with the built front end embedded (`tauri_window.rs`). Linux only, like `check`.
+  # The web front end (ADR 0009): builds and checks it. The `gui-tauri` window tests under Xvfb
+  # are in pre-release.yml.
   web:
     name: web (linux)
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-
-      - name: Read toolchain from rust-toolchain.toml
-        id: tc
-        shell: bash
-        run: |
-          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: ${{ steps.tc.outputs.channel }}
-
-      - name: Install Linux audio and window dependencies
-        run: |
-          sudo apt-get update
-          # The `check` job's packages (the binary builds the Tauri window by default), plus xvfb:
-          # the window tests need a display.
-          sudo apt-get install -y -o Acquire::Retries=3 libasound2-dev pkg-config libclang-dev libxkbcommon-dev \
-            libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig1-dev libwayland-dev \
-            libvulkan-dev libssl-dev libdbus-1-dev libwebkit2gtk-4.1-dev xvfb
 
       - name: Install Node
         uses: actions/setup-node@v6
@@ -152,7 +86,6 @@ jobs:
         working-directory: crates/om-ui-tauri/web
         run: npm ci
 
-      # Before the cargo build: the files in web/dist are embedded at compile time.
       - name: npm run build
         working-directory: crates/om-ui-tauri/web
         run: npm run build
@@ -164,11 +97,6 @@ jobs:
       - name: npm run check
         working-directory: crates/om-ui-tauri/web
         run: npm run check
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: cargo test (Tauri window under Xvfb)
-        run: xvfb-run -a cargo test -p openmixer
 
   deny:
     name: cargo deny (licences and bans)
@@ -184,62 +112,6 @@ jobs:
 
       - name: cargo deny check
         run: cargo deny check
-
-  # The `onnx` feature of om-stems pulls ONNX Runtime (ort `download-binaries`: the build downloads a
-  # prebuilt runtime, so it needs network). Off in the default build and in the jobs above. Blocking
-  # since the real htdemucs graph was checked against the contract (`htdemucs_reference.rs`; its model
-  # test is `#[ignore]`d because the 174 MB graph is not in the repository).
-  onnx:
-    name: onnx (linux)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Read toolchain from rust-toolchain.toml
-        id: tc
-        shell: bash
-        run: |
-          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: ${{ steps.tc.outputs.channel }}
-
-      - name: Install Linux audio dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y -o Acquire::Retries=3 libasound2-dev pkg-config libclang-dev
-
-      - uses: Swatinem/rust-cache@v2
-
-      # ort-sys downloads a prebuilt ONNX Runtime from cdn.pyke.io at build time. Cache it, so most runs
-      # never touch the CDN.
-      - name: Cache the ONNX Runtime download
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ort.pyke.io
-          key: ort-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-
-      # The CDN has served a file whose hash did not match once (run 40648072742). That is a bad
-      # download, not a test failure: retry it, and only it. Any other failure fails the job at once.
-      - name: cargo test -p om-stems --features onnx
-        shell: bash
-        run: |
-          for attempt in 1 2 3; do
-            if cargo test -p om-stems --features onnx 2>&1 | tee "$RUNNER_TEMP/onnx.log"; then
-              exit 0
-            fi
-            if ! grep -q 'does not match the expected hash' "$RUNNER_TEMP/onnx.log"; then
-              exit 1
-            fi
-            echo "ONNX Runtime download failed its hash check (attempt $attempt); retrying"
-            rm -rf ~/.cache/ort.pyke.io
-            sleep 20
-          done
-          exit 1
 
   # The ASIO SDK must never be committed (ADR 0001). Searches every tracked
   # file except the docs, the workflows, the markdown policy docs and NOTICE, which name the rule.
@@ -264,43 +136,3 @@ jobs:
             echo "ERROR: ASIO SDK file name found in the tracked tree"
             exit 1
           fi
-
-  # Weekly (and on demand) 10-minute soaks. Ignored by default, so they never run in the PR gate.
-  soak:
-    name: soak (10-minute, ignored tests)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    if: github.event_name != 'pull_request' && github.event_name != 'push'
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Read toolchain from rust-toolchain.toml
-        id: tc
-        shell: bash
-        run: |
-          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: ${{ steps.tc.outputs.channel }}
-          components: rustfmt, clippy
-
-      - name: Install Linux audio dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          # libclang-dev: bindgen (rubberband-sys, via om-stretch) needs libclang at build time.
-          # The rest is left over from the retired GPUI window; the soak and the gate run headless.
-          sudo apt-get install -y -o Acquire::Retries=3 libasound2-dev pkg-config libclang-dev libxkbcommon-dev \
-            libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig1-dev libwayland-dev \
-            libvulkan-dev libssl-dev libdbus-1-dev
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: soak (om-audio, 10 minutes)
-        run: cargo test -p om-audio --test soak -- --ignored --nocapture
-
-      - name: ui gate (openmixer, 10 minutes)
-        run: cargo test -p openmixer --no-default-features --test ui_gate -- --ignored

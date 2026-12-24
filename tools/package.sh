@@ -66,11 +66,13 @@ build_binary() {
 }
 
 # A binary that links can still fail to start (a missing DLL, a front end that never loads), so the
-# Windows and macOS ones pass their window smoke check before bundling: GitHub's Windows and macOS
-# runners run jobs in a logged-in GUI session, and the smoke waits for the front end to report
-# ready. The Linux package job has no display for it.
+# Windows and macOS release builds pass their window smoke check before bundling: GitHub's Windows
+# and macOS runners run jobs in a logged-in GUI session, and the smoke waits for the front end to
+# report ready. It is a pre-release check — package.yml sets OPENMIXER_SMOKE=0 on pull requests to
+# skip it there — and the Linux package job has no display for it.
 smoke_binary() {
     [ "$1" = windows ] || [ "$1" = macos ] || return 0
+    case "${OPENMIXER_SMOKE:-1}" in 0|false) return 0 ;; esac
     local exe="${CARGO_TARGET_DIR:-$ROOT/target}/${TARGET:+$TARGET/}release/openmixer"
     if [ "$1" = windows ]; then exe="$exe.exe"; fi
     # From $ROOT, as cargo ran, so a relative CARGO_TARGET_DIR still resolves.
