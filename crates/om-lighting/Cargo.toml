@@ -1,0 +1,24 @@
+[package]
+name = "om-lighting"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+realfft = "3.5"
+rtrb.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+# WLED speaks plain HTTP on the local network, so no TLS stack is needed.
+ureq = { version = "2", default-features = false }
+
+[dev-dependencies]
+assert_no_alloc = "1.1"

@@ -23,6 +23,7 @@ pub mod demo_scene;
 pub mod dvs_service;
 pub mod engine_state;
 pub mod library_smoke;
+pub mod lighting_service;
 pub mod live_setup;
 pub mod live_stems;
 pub mod logging;

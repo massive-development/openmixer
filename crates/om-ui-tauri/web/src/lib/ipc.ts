@@ -1095,3 +1095,92 @@ export const stemsCancelDownload = (): Promise<void> => invoke<void>('stems_canc
 export const stemsLiveRetest = (): Promise<StemsPage> => invoke<StemsPage>('stems_live_retest');
 /** Removes every stem set; how many went. */
 export const stemsClearCache = (): Promise<number> => invoke<number>('stems_clear_cache');
+
+/** How WLED is driven: its own audio effects, or pixels OpenMixer draws. */
+export type LightingMode = 'auto' | 'wledEffects' | 'pixels';
+
+export type LightingPattern = 'spectrum' | 'vuMeter' | 'pulse';
+
+export interface LightingLimits {
+  maxLeds: number;
+  minFps: number;
+  maxFps: number;
+  minGamma: number;
+  maxGamma: number;
+  minSensitivity: number;
+  maxSensitivity: number;
+  bandCount: number;
+}
+
+/** How far the last audio sync setup got. */
+export type LightingSetup = 'idle' | 'running' | 'succeeded' | 'failed';
+
+/** What lighting is doing; polled while its page is open. */
+export interface LightingStatus {
+  phase: 'stopped' | 'starting' | 'streaming' | 'failed';
+  effectiveMode: 'off' | 'wledEffects' | 'pixels';
+  deviceName: string;
+  firmware: string;
+  /** 0 while unknown. */
+  deviceLeds: number;
+  reachable: boolean;
+  audioSyncReady: boolean;
+  /** WLED is showing a realtime source. */
+  live: boolean;
+  liveMode: string;
+  liveSource: string;
+  framesSent: number;
+  lastError: string | null;
+  setup: LightingSetup;
+  /** 16 levels, 0 to 255. */
+  bandLevels: number[];
+  level: number;
+}
+
+/** The Lighting settings page. */
+export interface LightingPage {
+  enabled: boolean;
+  host: string;
+  ddpPort: number;
+  syncPort: number;
+  mode: LightingMode;
+  pattern: LightingPattern;
+  /** 0 takes the count from the device. */
+  ledCount: number;
+  brightness: number;
+  fps: number;
+  gamma: number;
+  /** Percent. */
+  sensitivity: number;
+  autoGain: boolean;
+  syncMulticast: boolean;
+  mirror: boolean;
+  reverse: boolean;
+  manualSpectrum: boolean;
+  bandLevels: number[];
+  /** 16 `#rrggbb` colours. */
+  bandColors: string[];
+  bandLabels: string[];
+  limits: LightingLimits;
+  status: LightingStatus;
+}
+
+export type LightingChange =
+  | { field: 'enable'; value: boolean }
+  | { field: 'host'; value: string }
+  | { field: 'ddpPort' | 'syncPort' | 'ledCount' | 'brightness' | 'fps' | 'gamma' | 'sensitivity'; value: number }
+  | { field: 'mode'; value: LightingMode }
+  | { field: 'pattern'; value: LightingPattern }
+  | { field: 'autoGain' | 'syncMulticast' | 'mirror' | 'reverse' | 'manualSpectrum'; value: boolean }
+  | { field: 'bandLevel'; index: number; value: number }
+  | { field: 'bandColor'; index: number; value: string };
+
+export const lightingSettings = (): Promise<LightingPage> => invoke<LightingPage>('lighting_settings');
+
+/** Applies one edit (running lighting follows it); the page, or why it was refused. */
+export const lightingChange = (change: LightingChange): Promise<LightingPage> => invoke<LightingPage>('lighting_change', { change });
+
+export const lightingStatus = (): Promise<LightingStatus> => invoke<LightingStatus>('lighting_status');
+
+/** Starts writing WLED's AudioReactive config (explicit user action only); `status.setup` tells how it ended. */
+export const lightingSetupAudioSync = (): Promise<LightingStatus> => invoke<LightingStatus>('lighting_setup_audio_sync');

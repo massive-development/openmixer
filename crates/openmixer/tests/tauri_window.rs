@@ -64,7 +64,7 @@ fn tauri_control_round_trip() {
 /// A bad `--settings` tab fails before opening a window, naming the accepted tabs.
 #[test]
 fn tauri_settings_flag_rejects_an_unknown_tab() {
-    let out = run_openmixer(&["--settings=lighting", "--mock-device", "--smoke"]);
+    let out = run_openmixer(&["--settings=nosuchtab", "--mock-device", "--smoke"]);
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(

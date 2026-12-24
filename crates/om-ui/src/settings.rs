@@ -14,6 +14,7 @@ mod connector;
 mod discord;
 mod dvs;
 mod library;
+mod lighting;
 mod midi;
 mod panel;
 mod plugins;
@@ -35,6 +36,7 @@ pub use discord::{
 };
 pub use dvs::{DvsHost, DvsSettingsPage};
 pub use library::{LibraryControl, LibrarySettingsPage};
+pub use lighting::{LightingHost, LightingSettingsPage};
 pub use midi::{learnable_targets, MidiHost, MidiInputs, MidiPage, MidiSettingsPage};
 pub use panel::{PageKind, SettingsPanel};
 pub use plugins::{
@@ -97,6 +99,9 @@ pub enum SettingsError {
     /// A connector setting the server would refuse, or no token could be made.
     #[error("{0}")]
     Connector(String),
+    /// A lighting setting that cannot be used; the text says why.
+    #[error("{0}")]
+    Lighting(String),
     /// Something the Discord bot needs is missing, or its token was refused.
     #[error("{0}")]
     Discord(String),

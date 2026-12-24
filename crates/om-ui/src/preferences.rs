@@ -11,6 +11,7 @@ use om_connector::ConnectorConfig;
 use om_core::sync::LockExt;
 use om_discord::config::is_snowflake;
 use om_engine::{SyncMode, SyncSettings};
+use om_lighting::{LightingMode, LightingPattern, BAND_COUNT};
 use serde_json::{Map, Value};
 use std::ffi::OsStr;
 use std::fs;
@@ -29,8 +30,8 @@ use thiserror::Error;
 /// too: a file without them reads with the defaults, and an older build ignores them. 6 adds
 /// `broadcast` (live broadcast). 7 adds `dvs` (digital vinyl system). 8 adds `video` (video
 /// mixing). 9 adds `connector` (the local connector service). 10 adds `discord` (the built-in bot;
-/// its token is not stored here).
-pub const PREFERENCES_VERSION: i64 = 10;
+/// its token is not stored here). 11 adds `lighting` (WLED lighting output).
+pub const PREFERENCES_VERSION: i64 = 11;
 
 /// Longest clip offset, in seconds of deck position.
 pub const MAX_VIDEO_OFFSET_SECONDS: f64 = 86_400.0;
@@ -83,6 +84,74 @@ pub struct DiscordPrefs {
     /// Discord ids (digits); empty until entered.
     pub voice_channel_id: String,
     pub announce_channel_id: String,
+}
+
+pub const MIN_LIGHTING_FPS: u8 = 1;
+pub const MAX_LIGHTING_FPS: u8 = 60;
+pub const MIN_LIGHTING_GAMMA: f32 = 0.5;
+pub const MAX_LIGHTING_GAMMA: f32 = 4.0;
+pub const MIN_LIGHTING_SENSITIVITY: u8 = 25;
+pub const MAX_LIGHTING_SENSITIVITY: u8 = 200;
+
+/// WLED lighting output settings. Off, and nothing is sent, until the user turns it on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LightingPrefs {
+    pub enabled: bool,
+    /// Host name or IP address, optionally with the HTTP `:port`; empty = not set up.
+    pub host: String,
+    pub ddp_port: u16,
+    pub sync_port: u16,
+    pub mode: LightingMode,
+    pub pattern: LightingPattern,
+    /// 0 = the count the device reports.
+    pub led_count: u16,
+    pub brightness: u8,
+    pub fps: u8,
+    pub gamma: f32,
+    /// Percent.
+    pub sensitivity: u8,
+    pub auto_gain: bool,
+    /// Sound sync goes to the multicast group; off sends it to `host` alone.
+    pub sync_multicast: bool,
+    pub mirror: bool,
+    pub reverse: bool,
+    /// `band_levels` override the live audio.
+    pub manual_spectrum: bool,
+    pub band_levels: [u8; BAND_COUNT],
+    pub band_colors: [[u8; 3]; BAND_COUNT],
+}
+
+impl Default for LightingPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host: String::new(),
+            ddp_port: om_lighting::DDP_PORT,
+            sync_port: om_lighting::SOUND_SYNC_PORT,
+            mode: LightingMode::Auto,
+            pattern: LightingPattern::Spectrum,
+            led_count: 0,
+            brightness: 160,
+            fps: 40,
+            gamma: 2.2,
+            sensitivity: 100,
+            auto_gain: true,
+            sync_multicast: true,
+            mirror: false,
+            reverse: false,
+            manual_spectrum: false,
+            band_levels: [0; BAND_COUNT],
+            band_colors: om_lighting::default_band_colors(),
+        }
+    }
+}
+
+/// Checks a typed WLED host (surrounding space ignored): a host name or IP address, optionally
+/// with `:port`. `Err` says what is wrong.
+pub fn validate_lighting_host(host: &str) -> Result<(), String> {
+    om_lighting::udp_host(host.trim())
+        .map(drop)
+        .map_err(|error| error.to_string())
 }
 
 /// Most clients the connector setting accepts.
@@ -531,6 +600,7 @@ pub struct Preferences {
     pub video: VideoPrefs,
     pub connector: ConnectorPrefs,
     pub discord: DiscordPrefs,
+    pub lighting: LightingPrefs,
 }
 
 impl Default for Preferences {
@@ -552,6 +622,7 @@ impl Default for Preferences {
             video: VideoPrefs::default(),
             connector: ConnectorPrefs::default(),
             discord: DiscordPrefs::default(),
+            lighting: LightingPrefs::default(),
         }
     }
 }
@@ -716,6 +787,10 @@ impl Preferences {
             "discord".into(),
             Value::Object(write_discord(&self.discord)),
         );
+        root.insert(
+            "lighting".into(),
+            Value::Object(write_lighting(&self.lighting)),
+        );
         Value::Object(root).to_string()
     }
 
@@ -761,6 +836,7 @@ impl Preferences {
         read_video(section(root, "video"), &mut p.video);
         read_connector(section(root, "connector"), &mut p.connector);
         read_discord(section(root, "discord"), &mut p.discord);
+        read_lighting(section(root, "lighting"), &mut p.lighting);
         Ok(p)
     }
 
@@ -918,6 +994,96 @@ fn read_connector(s: &Map<String, Value>, c: &mut ConnectorPrefs) {
     c.max_clients = int_or(s.get("maxClients"), 1, max, c.max_clients.into()) as u32;
 }
 
+fn write_lighting(l: &LightingPrefs) -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("enabled".into(), l.enabled.into());
+    m.insert("host".into(), l.host.clone().into());
+    m.insert("ddpPort".into(), l.ddp_port.into());
+    m.insert("syncPort".into(), l.sync_port.into());
+    m.insert("mode".into(), serde_json::json!(l.mode));
+    m.insert("pattern".into(), serde_json::json!(l.pattern));
+    m.insert("ledCount".into(), l.led_count.into());
+    m.insert("brightness".into(), l.brightness.into());
+    m.insert("fps".into(), l.fps.into());
+    m.insert("gamma".into(), l.gamma.into());
+    m.insert("sensitivity".into(), l.sensitivity.into());
+    m.insert("autoGain".into(), l.auto_gain.into());
+    m.insert("syncMulticast".into(), l.sync_multicast.into());
+    m.insert("mirror".into(), l.mirror.into());
+    m.insert("reverse".into(), l.reverse.into());
+    m.insert("manualSpectrum".into(), l.manual_spectrum.into());
+    m.insert("bandLevels".into(), serde_json::json!(l.band_levels));
+    m.insert("bandColors".into(), serde_json::json!(l.band_colors));
+    m
+}
+
+/// Each value falls back or is clamped on its own. A host that does not validate reads as not set
+/// up, and lighting without a host reads as off.
+fn read_lighting(s: &Map<String, Value>, l: &mut LightingPrefs) {
+    for (key, flag) in [
+        ("enabled", &mut l.enabled),
+        ("autoGain", &mut l.auto_gain),
+        ("syncMulticast", &mut l.sync_multicast),
+        ("mirror", &mut l.mirror),
+        ("reverse", &mut l.reverse),
+        ("manualSpectrum", &mut l.manual_spectrum),
+    ] {
+        *flag = bool_or(s.get(key), *flag);
+    }
+    if let Some(host) = s
+        .get("host")
+        .and_then(Value::as_str)
+        .filter(|v| validate_lighting_host(v).is_ok())
+    {
+        host.trim().clone_into(&mut l.host);
+    }
+    l.enabled &= !l.host.is_empty();
+    l.ddp_port = int_or(s.get("ddpPort"), 1, u16::MAX.into(), l.ddp_port.into()) as u16;
+    l.sync_port = int_or(s.get("syncPort"), 1, u16::MAX.into(), l.sync_port.into()) as u16;
+    // An unknown enum name keeps the default.
+    let choice = |key: &str| s.get(key).cloned().unwrap_or_default();
+    l.mode = serde_json::from_value(choice("mode")).unwrap_or(l.mode);
+    l.pattern = serde_json::from_value(choice("pattern")).unwrap_or(l.pattern);
+    let leds = om_lighting::MAX_LED_COUNT.into();
+    l.led_count = clamped_or(s.get("ledCount"), 0, leds, l.led_count.into()) as u16;
+    l.brightness = clamped_or(s.get("brightness"), 0, 255, l.brightness.into()) as u8;
+    let (lo, hi) = (MIN_LIGHTING_FPS.into(), MAX_LIGHTING_FPS.into());
+    l.fps = clamped_or(s.get("fps"), lo, hi, l.fps.into()) as u8;
+    if let Some(gamma) = s.get("gamma").and_then(Value::as_f64) {
+        l.gamma = (gamma as f32).clamp(MIN_LIGHTING_GAMMA, MAX_LIGHTING_GAMMA);
+    }
+    let (lo, hi) = (
+        MIN_LIGHTING_SENSITIVITY.into(),
+        MAX_LIGHTING_SENSITIVITY.into(),
+    );
+    l.sensitivity = clamped_or(s.get("sensitivity"), lo, hi, l.sensitivity.into()) as u8;
+    read_bands(s, l);
+}
+
+/// A list of the wrong length keeps the defaults.
+fn read_bands(s: &Map<String, Value>, l: &mut LightingPrefs) {
+    let list = |key: &str| {
+        s.get(key)
+            .and_then(Value::as_array)
+            .filter(|list| list.len() == BAND_COUNT)
+    };
+    if let Some(levels) = list("bandLevels") {
+        for (slot, value) in l.band_levels.iter_mut().zip(levels) {
+            *slot = clamped_or(Some(value), 0, 255, (*slot).into()) as u8;
+        }
+    }
+    if let Some(colors) = list("bandColors") {
+        for (slot, value) in l.band_colors.iter_mut().zip(colors) {
+            let Some(channels) = value.as_array().filter(|c| c.len() == 3) else {
+                continue;
+            };
+            for (channel, value) in slot.iter_mut().zip(channels) {
+                *channel = int_or(Some(value), 0, 255, (*channel).into()) as u8;
+            }
+        }
+    }
+}
+
 fn write_video(v: &VideoPrefs) -> Map<String, Value> {
     let mut m = Map::new();
     m.insert("enabled".into(), v.enabled.into());
@@ -1014,6 +1180,12 @@ fn int_or(v: Option<&Value>, lo: i64, hi: i64, fallback: i64) -> i64 {
     v.and_then(Value::as_i64)
         .filter(|n| (lo..=hi).contains(n))
         .unwrap_or(fallback)
+}
+
+/// Integer clamped to `lo..=hi`, otherwise (not an integer) the fallback.
+fn clamped_or(v: Option<&Value>, lo: i64, hi: i64, fallback: i64) -> i64 {
+    v.and_then(Value::as_i64)
+        .map_or(fallback, |n| n.clamp(lo, hi))
 }
 
 fn read_audio(s: &Map<String, Value>, a: &mut AudioPrefs) {
@@ -1234,6 +1406,12 @@ mod tests {
                 token: "stored-token-0123456789".into(),
                 max_clients: 2,
             },
+            lighting: LightingPrefs {
+                enabled: true,
+                host: "wled.local".into(),
+                mode: LightingMode::Pixels,
+                ..LightingPrefs::default()
+            },
         }
     }
 
@@ -1334,6 +1512,90 @@ mod tests {
             ..Preferences::default()
         };
         assert_eq!(Preferences::from_json(&p.to_json()).unwrap().dvs, set);
+    }
+
+    #[test]
+    fn lighting_section_is_additive_and_roundtrips() {
+        for version in 1..=PREFERENCES_VERSION {
+            let text = format!(r#"{{"version":{version}}}"#);
+            let old = Preferences::from_json(&text).unwrap();
+            assert_eq!(old.lighting, LightingPrefs::default(), "{version}");
+            assert!(!old.lighting.enabled);
+        }
+        let mut band_colors = om_lighting::default_band_colors();
+        band_colors[15] = [1, 2, 3];
+        let mut band_levels = [0; BAND_COUNT];
+        band_levels[3] = 255;
+        let set = LightingPrefs {
+            enabled: true,
+            host: "wled.local:8080".into(),
+            ddp_port: 1,
+            sync_port: 65_535,
+            mode: LightingMode::WledEffects,
+            pattern: LightingPattern::VuMeter,
+            led_count: 2_048,
+            brightness: 255,
+            fps: 60,
+            gamma: 1.8,
+            sensitivity: 200,
+            auto_gain: false,
+            sync_multicast: false,
+            mirror: true,
+            reverse: true,
+            manual_spectrum: true,
+            band_levels,
+            band_colors,
+        };
+        let p = Preferences {
+            lighting: set.clone(),
+            ..Preferences::default()
+        };
+        assert_eq!(Preferences::from_json(&p.to_json()).unwrap().lighting, set);
+    }
+
+    #[test]
+    fn hostile_lighting_values_fall_back_or_clamp_one_by_one() {
+        let read = |body: &str| {
+            let text = format!(r#"{{"version":11,"lighting":{body}}}"#);
+            Preferences::from_json(&text).unwrap().lighting
+        };
+        let hostile = read(
+            r#"{"enabled":true,"host":"http://x/","ddpPort":0,"syncPort":70000,"mode":"disco",
+                "pattern":3,"ledCount":-1,"brightness":999,"fps":0,"gamma":99,"sensitivity":1,
+                "autoGain":"no","mirror":true,"bandLevels":[1],"bandColors":"red"}"#,
+        );
+        let expected = LightingPrefs {
+            brightness: 255,
+            fps: MIN_LIGHTING_FPS,
+            gamma: MAX_LIGHTING_GAMMA,
+            sensitivity: MIN_LIGHTING_SENSITIVITY,
+            mirror: true,
+            ..LightingPrefs::default()
+        };
+        assert_eq!(hostile, expected);
+
+        let bands = read(
+            r#"{"bandLevels":[-4,300,"x",9,0,0,0,0,0,0,0,0,0,0,0,0],
+                "bandColors":[[1,256,"b"],[1,2],7,[4,5,6],0,0,0,0,0,0,0,0,0,0,0,0]}"#,
+        );
+        assert_eq!(bands.band_levels[..4], [0, 255, 0, 9]);
+        let defaults = om_lighting::default_band_colors();
+        assert_eq!(bands.band_colors[0], [1, defaults[0][1], defaults[0][2]]);
+        assert_eq!(bands.band_colors[1..3], defaults[1..3]);
+        assert_eq!(bands.band_colors[3], [4, 5, 6]);
+    }
+
+    #[test]
+    fn lighting_hosts_are_names_or_addresses_with_an_optional_port() {
+        for good in ["wled.local", " 192.168.1.50 ", "wled:80", "[::1]:80"] {
+            assert_eq!(validate_lighting_host(good), Ok(()), "{good}");
+        }
+        let long = "a".repeat(254);
+        for bad in [
+            "", "  ", "a b", "a\nb", "a/b", "http://x", "x:0", "x:70000", "x:y", &long,
+        ] {
+            assert!(validate_lighting_host(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -1708,7 +1970,7 @@ mod tests {
             "[]",
             "{}",
             r#"{"version":0}"#,
-            r#"{"version":11}"#,
+            r#"{"version":12}"#,
             r#"{"version":"1"}"#,
         ] {
             assert!(Preferences::from_json(bad).is_err(), "{bad}");

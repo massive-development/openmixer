@@ -17,8 +17,8 @@ use crate::settings::{
     with_host, AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage,
     AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage,
     ConnectorStatus, DiscordChange, DiscordPage, DiscordStatus, DvsChange, DvsPage, DvsStatus,
-    RecordChange, RecordPage, SyncChange, SyncPage, VideoChange, VideoFrameDto, VideoPage,
-    VideoStatus,
+    LightingChange, LightingPage, LightingStatus, RecordChange, RecordPage, SyncChange, SyncPage,
+    VideoChange, VideoFrameDto, VideoPage, VideoStatus,
 };
 use crate::stream::{PacketSink, StreamConfig};
 use crate::stream_slot::StreamSlot;
@@ -521,6 +521,30 @@ pub fn discord_change(change: DiscordChange) -> Result<DiscordPage, String> {
 #[tauri::command]
 pub fn discord_status() -> Result<DiscordStatus, String> {
     with_host(|host| host.discord_status())
+}
+
+/// The Lighting settings page as it stands.
+#[tauri::command]
+pub fn lighting_settings() -> Result<LightingPage, String> {
+    with_host(|host| host.lighting())
+}
+
+/// One edit of the Lighting page: stored, followed by the output and saved.
+#[tauri::command]
+pub fn lighting_change(change: LightingChange) -> Result<LightingPage, String> {
+    with_host(|host| host.change_lighting(change))?
+}
+
+/// The live lighting status, for the page's polling.
+#[tauri::command]
+pub fn lighting_status() -> Result<LightingStatus, String> {
+    with_host(|host| host.lighting_status())
+}
+
+/// Starts the device's audio sync setup and returns at once; the page polls for the result.
+#[tauri::command]
+pub fn lighting_setup_audio_sync() -> Result<LightingStatus, String> {
+    with_host(|host| host.setup_lighting_audio_sync())?
 }
 
 /// The DVS settings page as it stands.

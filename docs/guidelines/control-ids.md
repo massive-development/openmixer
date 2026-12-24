@@ -48,6 +48,10 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 - `discord.enable` (0.5 or more starts the built-in Discord bot, below stops it) for this session; the stored setting is not changed. `discord` is a reserved namespace; the target is `openmixer::discord_service::DiscordBotService`.
 - There are no read-only `discord.*` ids: phase and message come from `DiscordBotService::status()`. See [Discord bot](../features/discord-bot.md).
 
+## Lighting ids
+
+- None in v1. [WLED lighting](../features/lighting.md) is set from the Settings page only: there are no control ids or read-only ids, and no `lighting` namespace is reserved. Status comes from `LightingService::status()`.
+
 ## Sampler ids
 
 - `sampler.pad<0..7>.trigger`: velocity 0..1 (above 1 clamps; 0 or less releases, which ends gate voices only; on a loop pad a second non-zero trigger stops it). `.gate`: on from 0.5 (velocity 1, gate behaviour whatever the pad mode), off below 0.5. `.volume`: linear gain 0..1.5. `.pitch`: semitones -12..12. `.mode`: 0 one-shot, 1 gate, 2 loop; the value rounds to the nearest mode and clamps. Non-finite values are rejected.

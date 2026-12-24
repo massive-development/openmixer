@@ -7,19 +7,22 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use om_dvs::{CalibrationIssue, Channel, SignalState};
 use om_engine::{SyncMode, SyncSettings};
+use om_lighting::{band_label, BAND_COUNT, MAX_LED_COUNT};
 use om_ui::preferences::RECORD_FORMATS;
 use om_ui::preferences::{
-    valid_live_tier, valid_stem_device, AutomixPrefs, LibraryPrefs, Preferences, DVS_DECKS,
-    MAX_BPM_GAP_PERCENT, MAX_CONNECTOR_CLIENTS, MAX_DVS_VINYL_SECONDS, MAX_VIDEO_FPS,
-    MAX_VIDEO_HEIGHT, MAX_VIDEO_OFFSET_SECONDS, MAX_VIDEO_WIDTH, MIN_DVS_VINYL_SECONDS,
-    MIN_VIDEO_FPS, MIN_VIDEO_HEIGHT, MIN_VIDEO_WIDTH,
+    valid_live_tier, valid_stem_device, AutomixPrefs, LibraryPrefs, LightingPrefs, Preferences,
+    DVS_DECKS, MAX_BPM_GAP_PERCENT, MAX_CONNECTOR_CLIENTS, MAX_DVS_VINYL_SECONDS, MAX_LIGHTING_FPS,
+    MAX_LIGHTING_GAMMA, MAX_LIGHTING_SENSITIVITY, MAX_VIDEO_FPS, MAX_VIDEO_HEIGHT,
+    MAX_VIDEO_OFFSET_SECONDS, MAX_VIDEO_WIDTH, MIN_DVS_VINYL_SECONDS, MIN_LIGHTING_FPS,
+    MIN_LIGHTING_GAMMA, MIN_LIGHTING_SENSITIVITY, MIN_VIDEO_FPS, MIN_VIDEO_HEIGHT, MIN_VIDEO_WIDTH,
 };
 use om_ui::settings::{
     length_label, stats_text, sync_mode_label, sync_mode_note, AppearanceSettingsPage,
     AudioSettingsModel, AudioSettingsPage, AutomixSettingsPage, BroadcastSettingsPage,
     ConnectorSettingsPage, DiscordSettingsPage, DvsSettingsPage, KeepEvent, LibrarySettingsPage,
-    QueueChoice, RecordSettingsPage, SettingsResult, StemsSettingsPage, VideoSettingsPage,
-    BITRATE_CHOICES, LENGTH_CHOICES, RECORD_FORMAT_LABELS, STYLE_LABELS, SYNC_MODE_ORDER,
+    LightingSettingsPage, QueueChoice, RecordSettingsPage, SettingsResult, StemsSettingsPage,
+    VideoSettingsPage, BITRATE_CHOICES, LENGTH_CHOICES, RECORD_FORMAT_LABELS, STYLE_LABELS,
+    SYNC_MODE_ORDER,
 };
 use om_ui::theme::DensityChoice;
 use om_ui_tauri::{
@@ -27,9 +30,10 @@ use om_ui_tauri::{
     AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage, ConnectorStatus,
     DevicesHost, DiscordChange, DiscordPage, DiscordStatus, DvsChange, DvsIssue, DvsPage,
     DvsStatus, FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage,
-    QueueSource, RecordChange, RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage,
-    SyncChange, SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckStatus, VideoFrameDto,
-    VideoPage, VideoStatus,
+    LightingChange, LightingEffectiveMode, LightingLimits, LightingPage, LightingPhase,
+    LightingSetup, LightingStatus, QueueSource, RecordChange, RecordPage, SettingsHost,
+    StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice,
+    VideoChange, VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
 };
 use openmixer::app_targets::AudioDeviceControl;
 use openmixer::audio_settings::SharedOutput;
@@ -39,6 +43,7 @@ use openmixer::composition::AppComposition;
 use openmixer::connector_service::{AppConnectorHost, ConnectorService};
 use openmixer::discord_service::{AppDiscordHost, DiscordBotService};
 use openmixer::dvs_service::{self, AppDvsHost};
+use openmixer::lighting_service::{self, AppLightingHost, LightingService};
 use openmixer::record_service::{default_folder, AppRecordHost};
 use openmixer::video_service::{self, AppVideoHost};
 use std::cell::{RefCell, RefMut};
@@ -439,6 +444,37 @@ impl SettingsHost for TauriSettings {
 
     fn discord_status(&self) -> DiscordStatus {
         discord_status(&self.composition().discord)
+    }
+
+    fn lighting(&self) -> LightingPage {
+        let composition = self.composition();
+        lighting_page(&composition.prefs.lighting, &composition.lighting)
+    }
+
+    fn change_lighting(&self, change: LightingChange) -> Result<LightingPage, String> {
+        let mut composition = self.composition();
+        let mut host = AppLightingHost(composition.lighting.clone());
+        let changed = {
+            let mut page = LightingSettingsPage::new(&mut composition.prefs, &mut host);
+            edit_lighting(&mut page, change).map_err(|e| e.to_string())?
+        };
+        if changed {
+            self.store.save_and_apply(&mut composition);
+        }
+        Ok(lighting_page(
+            &composition.prefs.lighting,
+            &composition.lighting,
+        ))
+    }
+
+    fn lighting_status(&self) -> LightingStatus {
+        lighting_status_dto(self.composition().lighting.status())
+    }
+
+    fn setup_lighting_audio_sync(&self) -> Result<LightingStatus, String> {
+        let service = self.composition().lighting.clone();
+        service.start_setup_audio_sync()?;
+        Ok(lighting_status_dto(service.status()))
     }
 
     fn dvs(&self) -> DvsPage {
@@ -896,6 +932,110 @@ fn discord_status(service: &DiscordBotService) -> DiscordStatus {
     }
 }
 
+fn edit_lighting(
+    page: &mut LightingSettingsPage<'_>,
+    change: LightingChange,
+) -> SettingsResult<bool> {
+    use LightingChange as C;
+    match change {
+        C::Enable { value } => page.set_enabled(value),
+        C::Host { value } => page.set_host(&value),
+        C::DdpPort { value } => page.set_ddp_port(value),
+        C::SyncPort { value } => page.set_sync_port(value),
+        C::Mode { value } => page.set_mode(value),
+        C::Pattern { value } => page.set_pattern(value),
+        C::LedCount { value } => page.set_led_count(value),
+        C::Brightness { value } => page.set_brightness(value),
+        C::Fps { value } => page.set_fps(value),
+        C::Gamma { value } => page.set_gamma(value),
+        C::Sensitivity { value } => page.set_sensitivity(value),
+        C::AutoGain { value } => page.set_auto_gain(value),
+        C::SyncMulticast { value } => page.set_sync_multicast(value),
+        C::Mirror { value } => page.set_mirror(value),
+        C::Reverse { value } => page.set_reverse(value),
+        C::ManualSpectrum { value } => page.set_manual_spectrum(value),
+        C::BandLevel { index, value } => page.set_band_level(index, value),
+        C::BandColor { index, value } => page.set_band_color(index, &value),
+    }
+}
+
+/// The Lighting page: the stored settings, with the switch as the service has it.
+fn lighting_page(l: &LightingPrefs, service: &LightingService) -> LightingPage {
+    LightingPage {
+        enabled: service.is_enabled(),
+        host: l.host.clone(),
+        ddp_port: l.ddp_port,
+        sync_port: l.sync_port,
+        mode: l.mode,
+        pattern: l.pattern,
+        led_count: l.led_count,
+        brightness: l.brightness,
+        fps: l.fps,
+        gamma: l.gamma,
+        sensitivity: l.sensitivity,
+        auto_gain: l.auto_gain,
+        sync_multicast: l.sync_multicast,
+        mirror: l.mirror,
+        reverse: l.reverse,
+        manual_spectrum: l.manual_spectrum,
+        band_levels: l.band_levels.to_vec(),
+        band_colors: l
+            .band_colors
+            .iter()
+            .map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"))
+            .collect(),
+        band_labels: (0..BAND_COUNT).map(band_label).collect(),
+        limits: LightingLimits {
+            max_leds: MAX_LED_COUNT,
+            min_fps: MIN_LIGHTING_FPS,
+            max_fps: MAX_LIGHTING_FPS,
+            min_gamma: MIN_LIGHTING_GAMMA,
+            max_gamma: MAX_LIGHTING_GAMMA,
+            min_sensitivity: MIN_LIGHTING_SENSITIVITY,
+            max_sensitivity: MAX_LIGHTING_SENSITIVITY,
+            band_count: BAND_COUNT,
+        },
+        status: lighting_status_dto(service.status()),
+    }
+}
+
+fn lighting_status_dto(s: lighting_service::LightingStatus) -> LightingStatus {
+    use lighting_service::{
+        EffectiveLightingMode as Mode, LightingPhase as Phase, LightingSetupState as Setup,
+    };
+    LightingStatus {
+        phase: match s.phase {
+            Phase::Stopped => LightingPhase::Stopped,
+            Phase::Starting => LightingPhase::Starting,
+            Phase::Streaming => LightingPhase::Streaming,
+            Phase::Failed => LightingPhase::Failed,
+        },
+        effective_mode: match s.effective_mode {
+            Mode::Off => LightingEffectiveMode::Off,
+            Mode::WledEffects => LightingEffectiveMode::WledEffects,
+            Mode::Pixels => LightingEffectiveMode::Pixels,
+        },
+        device_name: s.device_name,
+        firmware: s.firmware,
+        device_leds: s.device_leds,
+        reachable: s.reachable,
+        audio_sync_ready: s.audio_sync_ready,
+        live: s.live,
+        live_mode: s.live_mode,
+        live_source: s.live_source,
+        frames_sent: s.frames_sent,
+        last_error: s.last_error,
+        setup: match s.setup {
+            Setup::Idle => LightingSetup::Idle,
+            Setup::Running => LightingSetup::Running,
+            Setup::Succeeded => LightingSetup::Succeeded,
+            Setup::Failed => LightingSetup::Failed,
+        },
+        band_levels: s.band_levels.to_vec(),
+        level: s.level,
+    }
+}
+
 /// The Recording page's data for the stored settings.
 fn record_page(r: &om_ui::preferences::RecordPrefs) -> RecordPage {
     RecordPage {
@@ -1052,6 +1192,54 @@ mod tests {
         assert!(!format!("{shown:?}").contains(TOKEN));
         let refused = edit_discord(&mut page, DiscordChange::Enable(true)).unwrap_err();
         assert_eq!(refused.to_string(), "enter a voice channel ID");
+    }
+
+    #[test]
+    fn the_lighting_page_follows_the_edits_and_nothing_runs_while_off() {
+        let (engine, _audio) = om_engine::DjEngine::new(2);
+        let mut prefs = Preferences::default();
+        let service = LightingService::new(engine.lighting_audio(), &prefs.lighting);
+        let mut host = AppLightingHost(service.clone());
+        let mut page = LightingSettingsPage::new(&mut prefs, &mut host);
+
+        let color = LightingChange::BandColor {
+            index: 2,
+            value: "#0aBcFf".into(),
+        };
+        assert!(edit_lighting(&mut page, color).unwrap());
+        let level = LightingChange::BandLevel {
+            index: 15,
+            value: 255,
+        };
+        assert!(edit_lighting(&mut page, level).unwrap());
+        let on = LightingChange::Enable { value: true };
+        assert!(edit_lighting(&mut page, on).is_err(), "no host yet");
+
+        let shown = lighting_page(page.settings(), &service);
+        assert!(!shown.enabled);
+        assert_eq!(shown.band_colors[2], "#0abcff");
+        assert_eq!(shown.band_levels[15], 255);
+        assert_eq!(shown.band_colors.len(), shown.limits.band_count);
+        assert_eq!(shown.band_labels.len(), shown.limits.band_count);
+        assert_eq!(shown.status.phase, LightingPhase::Stopped);
+        assert_eq!(shown.status.effective_mode, LightingEffectiveMode::Off);
+    }
+
+    #[test]
+    fn the_lighting_status_carries_how_far_the_setup_got() {
+        use lighting_service::LightingSetupState as State;
+        for (setup, shown) in [
+            (State::Idle, LightingSetup::Idle),
+            (State::Running, LightingSetup::Running),
+            (State::Succeeded, LightingSetup::Succeeded),
+            (State::Failed, LightingSetup::Failed),
+        ] {
+            let status = lighting_service::LightingStatus {
+                setup,
+                ..Default::default()
+            };
+            assert_eq!(lighting_status_dto(status).setup, shown);
+        }
     }
 
     #[test]
