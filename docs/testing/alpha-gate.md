@@ -26,7 +26,7 @@ Have two or three real tracks of different tempo and key ready (WAV, FLAC or MP3
 - [ ] Load track 1 on deck A and track 2 on deck B with the Load button; then load a third by dropping a file on a deck.
 - [ ] Play A. Sound comes out of the device you expect, no clicks, no crackle. Run it 5 minutes and watch for dropouts.
 - [ ] While playing, open `top` or the system monitor: CPU is moderate. Note the figure.
-- [ ] Real-time priority: `chrt -p $(pidof openmixer)` or `ps -eo pid,cls,rtprio,comm | grep openmixer` shows a real-time class on the audio thread (#244). Note the result either way.
+- [ ] Real-time priority: `chrt -p $(pidof openmixer)` or `ps -eo pid,cls,rtprio,comm | grep openmixer` shows a real-time class on the audio thread (#263). Note the result either way.
 - [ ] Under load (for example `stress-ng --cpu 4` for a minute) the audio does not break up. Note when it does.
 
 ## 3. Mixer, EQ and sync by ear
@@ -35,11 +35,11 @@ Have two or three real tracks of different tempo and key ready (WAV, FLAC or MP3
 - [ ] EQ low, mid and high kill their bands; filter sweeps cleanly, no zipper noise.
 - [ ] Pitch fader changes speed; key-lock on keeps the pitch steady and keeps the displayed position and sync aligned across loops, seeks and rate changes.
 - [ ] Sync two tracks: beats stay locked for a full minute. Nudge and listen for flams.
-- [ ] On Settings → Sync, try Beat, Bar, Phrase and Tempo-only modes; phrase mode steers within the bar (one-step re-alignment is still #313).
+- [ ] On Settings → Sync, try Beat, Bar, Phrase and Tempo-only modes; phrase mode moves to the phrase in one step.
 - [ ] Hot cues and loops: set, trigger, and loop wrap are seamless.
 - [ ] Waveform scrolls smoothly (no stutter) with both decks playing.
 
-## 4. Beat grid on real music (#260 changed the phase)
+## 4. Beat grid on real music (#280 changed the phase)
 
 - [ ] On three real tracks (one with a heavy off-beat bass or open hats), the grid sits on the kick, not half a beat late.
 
@@ -77,4 +77,4 @@ Stems are in each deck's Stems tab and the sampler is in the drawer; Automix, re
 
 ## Report
 
-Per failed item: build commit, OS and desktop (X11 or Wayland), sound card, what you heard. Tick the matching boxes in #128 and #283 when done.
+Per failed item: build commit, OS and desktop (X11 or Wayland), sound card, what you heard. Tick the matching boxes in #128 and #263 when done.
