@@ -4381,6 +4381,7 @@ dependencies = [
  "om-connector",
  "om-core",
  "om-dsp",
+ "om-lighting",
  "om-stretch",
  "om-testing",
  "rtrb",
@@ -4408,6 +4409,20 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "walkdir",
+]
+
+[[package]]
+name = "om-lighting"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "assert_no_alloc",
+ "realfft",
+ "rtrb",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+ "ureq 2.12.1",
 ]
 
 [[package]]
@@ -4496,6 +4511,7 @@ dependencies = [
  "om-dvs",
  "om-engine",
  "om-library",
+ "om-lighting",
  "om-midi",
  "om-stems",
  "om-testing",
@@ -4524,6 +4540,7 @@ dependencies = [
  "om-core",
  "om-engine",
  "om-library",
+ "om-lighting",
  "om-testing",
  "om-ui",
  "om-ui-bridge",
@@ -4579,6 +4596,7 @@ dependencies = [
  "om-dvs",
  "om-engine",
  "om-library",
+ "om-lighting",
  "om-midi",
  "om-plugins",
  "om-stems",

@@ -895,6 +895,58 @@ fn dj_engine_process_does_not_allocate_with_a_connector_listener() {
     server.stop();
 }
 
+/// Lighting enabled: the engine pushes the final master into the lighting ring without allocating,
+/// and the reader gets exactly what reached the outputs, interleaved. Off by default.
+#[test]
+fn dj_engine_process_does_not_allocate_with_the_lighting_feed() {
+    use crate::callback::AudioCallback;
+    use crate::dj_engine::DjEngine;
+    use crate::sampler::Sample;
+    use std::sync::Arc;
+
+    let (engine, mut audio) = DjEngine::new(2);
+    audio.prepare(RATE, BLOCK);
+    let feed = engine.lighting_audio();
+    assert_eq!(feed.sample_rate(), Some(RATE));
+    // Different per channel, so a swapped or mono feed cannot pass.
+    let tone: Vec<f32> = (0..BLOCK * 300)
+        .flat_map(|n| {
+            let v = 0.4 * ((n as f32) * 0.03).sin();
+            [v, -0.5 * v]
+        })
+        .collect();
+    let sample = Sample::from_interleaved("t", RATE, tone).unwrap();
+    engine.sampler().assign(0, Arc::new(sample)).unwrap();
+    engine.sampler().trigger(0, 1.0);
+
+    let mut pump = [[0.0_f32; BLOCK]; 2];
+    let mut heard = Vec::new();
+    let mut drained = Vec::new();
+    for enabled in [false, true] {
+        feed.set_enabled(enabled);
+        heard.clear();
+        for _ in 0..50 {
+            let [a, b] = &mut pump;
+            let mut outs: [&mut [f32]; 2] = [a, b];
+            assert_no_alloc(|| audio.process(&[], &mut outs));
+            heard.extend(
+                outs[0]
+                    .iter()
+                    .zip(outs[1].iter())
+                    .flat_map(|(l, r)| [*l, *r]),
+            );
+        }
+        feed.drain_into(&mut drained);
+        if enabled {
+            assert!(heard.iter().any(|&v| v != 0.0), "the tone sounded");
+            assert_eq!(drained, heard);
+        } else {
+            assert!(drained.is_empty(), "off by default");
+        }
+    }
+    assert_eq!(feed.dropped_frames(), 0);
+}
+
 #[test]
 fn rubato_varispeed_with_changing_rates_and_a_loop_wrap_does_not_allocate() {
     use crate::quantizer::Loop;

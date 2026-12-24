@@ -29,6 +29,7 @@ use om_core::{
     AutomixSnapshot, BroadcastSnapshot, ChannelSnapshot, CommandSink, DeckSnapshot, EngineSnapshot,
     MixerSnapshot, ParameterRouter, SampleId, StemSetRef, StemSnapshot, XfaderAssign,
 };
+use om_lighting::{LightingFeed, LightingTap};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -55,6 +56,8 @@ pub struct DjEngine {
     broadcast: Arc<BroadcastControl>,
     /// The reading end of the connector tap, for the app's local connector service.
     connector_audio: AudioFeed,
+    /// The reading end of the lighting tap, for the app's lighting service.
+    lighting_audio: LightingFeed,
     /// DVS status and the thru switch.
     dvs: Arc<DvsLink>,
     /// The one thru producer, until the DVS service takes it.
@@ -82,6 +85,8 @@ pub struct DjEngineAudio {
     broadcast: BroadcastTap,
     /// Taps it again for local connector clients (idle until one listens).
     connector: ConnectorTap,
+    /// Taps it for WLED lighting (off until enabled).
+    lighting: LightingTap,
     /// Mixes the DVS input into master while thru is on.
     dvs: DvsThruAudio,
     max_block: usize,
@@ -136,6 +141,7 @@ impl DjEngine {
         let (loudness_tap, loudness) = Loudness::create();
         let (broadcast_tap, broadcast) = Broadcaster::create();
         let (connector_tap, connector_audio) = ConnectorTap::channel();
+        let (lighting_tap, lighting_audio) = LightingTap::channel();
         let (dvs_tap, dvs_audio, dvs) = crate::dvs::create();
         let engine = Self {
             decks,
@@ -150,6 +156,7 @@ impl DjEngine {
             loudness: Arc::new(loudness),
             broadcast: Arc::new(broadcast),
             connector_audio,
+            lighting_audio,
             dvs,
             dvs_tap: Mutex::new(Some(dvs_tap)),
             video: Arc::default(),
@@ -166,6 +173,7 @@ impl DjEngine {
             loudness: loudness_tap,
             broadcast: broadcast_tap,
             connector: connector_tap,
+            lighting: lighting_tap,
             dvs: dvs_audio,
             max_block: 0,
         };
@@ -269,6 +277,11 @@ impl DjEngine {
     /// The master output for the local connector; only one server at a time may read it.
     pub fn connector_audio(&self) -> AudioFeed {
         self.connector_audio.clone()
+    }
+
+    /// The master output for WLED lighting; off until the reader enables it.
+    pub fn lighting_audio(&self) -> LightingFeed {
+        self.lighting_audio.clone()
     }
 
     /// The sampler's control side.
@@ -514,6 +527,8 @@ impl DjEngineAudio {
             .process(&self.master.left[..n], &self.master.right[..n]);
         self.connector
             .process(&self.master.left[..n], &self.master.right[..n]);
+        self.lighting
+            .process(&self.master.left[..n], &self.master.right[..n]);
 
         let channels = outputs.len();
         for (c, out) in outputs.iter_mut().enumerate() {
@@ -554,6 +569,7 @@ impl AudioCallback for DjEngineAudio {
         self.loudness.prepare(sample_rate);
         self.broadcast.prepare(sample_rate);
         self.connector.prepare(sample_rate);
+        self.lighting.prepare(sample_rate);
         self.dvs.prepare(sample_rate);
         for buf in &mut self.deck_buffers {
             buf.resize(self.max_block);

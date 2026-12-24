@@ -103,6 +103,7 @@ mod tests {
             video: Default::default(),
             connector: Default::default(),
             discord: Default::default(),
+            lighting: Default::default(),
             sync: Default::default(),
         }
     }

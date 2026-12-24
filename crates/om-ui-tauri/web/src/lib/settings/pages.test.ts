@@ -6,7 +6,8 @@ describe('settings pages', () => {
     expect(initialSettingsPage('midi')).toBe('midi');
     expect(initialSettingsPage('stems')).toBe('stems');
     expect(initialSettingsPage('video')).toBe('video');
-    expect(initialSettingsPage('lighting')).toBe('audio');
+    expect(initialSettingsPage('lighting')).toBe('lighting');
+    expect(initialSettingsPage('nope')).toBe('audio');
     expect(initialSettingsPage(null)).toBe('audio');
     expect(initialSettingsPage(undefined)).toBe('audio');
   });
@@ -14,7 +15,7 @@ describe('settings pages', () => {
   it('lists Audio first and every accepted tab once', () => {
     expect(SETTINGS_PAGES[0].id).toBe('audio');
     expect(new Set(SETTINGS_PAGES.map((p) => p.id)).size).toBe(SETTINGS_PAGES.length);
-    for (const id of ['audio', 'appearance', 'library', 'sync', 'automix', 'recording', 'broadcast', 'dvs', 'video', 'connector', 'discord', 'midi', 'mapping', 'plugins', 'stems']) {
+    for (const id of ['audio', 'appearance', 'library', 'sync', 'automix', 'recording', 'broadcast', 'dvs', 'video', 'connector', 'discord', 'lighting', 'midi', 'mapping', 'plugins', 'stems']) {
       expect(initialSettingsPage(id)).toBe(id);
     }
   });

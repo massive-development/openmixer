@@ -38,6 +38,7 @@ use openmixer::connector_service::{file_token_saver, ConnectorService};
 use openmixer::discord_service::DiscordBotService;
 use openmixer::dvs_service;
 use openmixer::flags::DemoScene;
+use openmixer::lighting_service::LightingService;
 use openmixer::secret_store::KeyringStore;
 use openmixer::startup::{
     demo_user_track, ingest_demo_tracks, load_demo_deck_b, open_output, scope_demo_writes,
@@ -381,6 +382,7 @@ fn run_window(
     );
     let connector = start_connector(&composition, &prefs_file, unattended);
     let discord = start_discord(&composition, unattended);
+    let lighting = start_lighting(&composition, unattended);
     let store = Rc::new(PrefsStore::new(
         Rc::new(RefCell::new(composition)),
         output.clone(),
@@ -409,6 +411,8 @@ fn run_window(
     // The bot first: it reads from the connector.
     discord.shutdown();
     connector.shutdown();
+    // While the output still runs, so the strip is released before the audio stops.
+    lighting.shutdown();
     output.lock().stop();
     if result.is_ok() && window.frames.bench_seconds.is_some() {
         println!("openmixer tauri bench written to {}", window.out.display());
@@ -548,6 +552,15 @@ fn start_discord(composition: &AppComposition, unattended: bool) -> Arc<DiscordB
         discord.start_if_enabled();
     }
     discord
+}
+
+/// Starts WLED lighting when its setting is on. Checks and demos send nothing.
+fn start_lighting(composition: &AppComposition, unattended: bool) -> Arc<LightingService> {
+    let lighting = Arc::clone(&composition.lighting);
+    if !unattended {
+        lighting.start_if_enabled();
+    }
+    lighting
 }
 
 /// The control thread's step: automix, then the track text the connector serves.
@@ -813,7 +826,7 @@ mod tests {
             settings_of(&args(&["--settings=video"])),
             Ok(Some("video".to_owned()))
         );
-        assert!(settings_of(&args(&["--settings=lighting"])).is_err());
+        assert!(settings_of(&args(&["--settings=nosuchtab"])).is_err());
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! crate only carries the page's data to the front end and one change back.
 
 use crate::devices::DevicesHost;
+use om_lighting::{LightingMode, LightingPattern};
 use om_ui::preferences::AutomixPrefs;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -567,6 +568,129 @@ impl std::fmt::Debug for DiscordChange {
     }
 }
 
+/// The Lighting page. No secrets: the device is reached without one.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LightingPage {
+    pub enabled: bool,
+    pub host: String,
+    pub ddp_port: u16,
+    pub sync_port: u16,
+    pub mode: LightingMode,
+    pub pattern: LightingPattern,
+    /// 0 takes the count from the device.
+    pub led_count: u16,
+    pub brightness: u8,
+    pub fps: u8,
+    pub gamma: f32,
+    /// Percent.
+    pub sensitivity: u8,
+    pub auto_gain: bool,
+    pub sync_multicast: bool,
+    pub mirror: bool,
+    pub reverse: bool,
+    pub manual_spectrum: bool,
+    pub band_levels: Vec<u8>,
+    /// `#rrggbb`, one per band.
+    pub band_colors: Vec<String>,
+    pub band_labels: Vec<String>,
+    pub limits: LightingLimits,
+    pub status: LightingStatus,
+}
+
+/// The ranges the page's controls offer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LightingLimits {
+    pub max_leds: u16,
+    pub min_fps: u8,
+    pub max_fps: u8,
+    pub min_gamma: f32,
+    pub max_gamma: f32,
+    pub min_sensitivity: u8,
+    pub max_sensitivity: u8,
+    pub band_count: usize,
+}
+
+/// Where the lighting output is in its life.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LightingPhase {
+    #[default]
+    Stopped,
+    Starting,
+    Streaming,
+    Failed,
+}
+
+/// What is being sent; `auto` has resolved to one of these.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LightingEffectiveMode {
+    #[default]
+    Off,
+    WledEffects,
+    Pixels,
+}
+
+/// How far the last audio sync setup got.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LightingSetup {
+    #[default]
+    Idle,
+    Running,
+    Succeeded,
+    Failed,
+}
+
+/// What lighting is doing, for the page's polling.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LightingStatus {
+    pub phase: LightingPhase,
+    pub effective_mode: LightingEffectiveMode,
+    pub device_name: String,
+    pub firmware: String,
+    /// 0 while unknown.
+    pub device_leds: u16,
+    pub reachable: bool,
+    pub audio_sync_ready: bool,
+    /// The device is showing a realtime source.
+    pub live: bool,
+    pub live_mode: String,
+    pub live_source: String,
+    pub frames_sent: u64,
+    pub last_error: Option<String>,
+    pub setup: LightingSetup,
+    pub band_levels: Vec<u8>,
+    pub level: u8,
+}
+
+/// One edit of the Lighting page.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "field", rename_all = "camelCase", deny_unknown_fields)]
+pub enum LightingChange {
+    Enable { value: bool },
+    Host { value: String },
+    DdpPort { value: u32 },
+    SyncPort { value: u32 },
+    Mode { value: LightingMode },
+    Pattern { value: LightingPattern },
+    LedCount { value: u32 },
+    Brightness { value: u32 },
+    Fps { value: u32 },
+    Gamma { value: f32 },
+    Sensitivity { value: u32 },
+    AutoGain { value: bool },
+    SyncMulticast { value: bool },
+    Mirror { value: bool },
+    Reverse { value: bool },
+    ManualSpectrum { value: bool },
+    BandLevel { index: usize, value: u32 },
+    BandColor { index: usize, value: String },
+}
+
 /// What the app offers the settings pages. The app's composition (library, plugins) cannot leave
 /// the thread that built it, so a host is not `Send`: [`run`](crate::run) keeps it on the main
 /// thread, where Tauri runs the synchronous commands, and nothing else reaches it.
@@ -633,6 +757,15 @@ pub trait SettingsHost {
     fn change_discord(&self, change: DiscordChange) -> Result<DiscordPage, String>;
     /// The live bot status; cheap enough to poll.
     fn discord_status(&self) -> DiscordStatus;
+    /// The Lighting page as it stands.
+    fn lighting(&self) -> LightingPage;
+    /// Applies one edit (saved; running lighting follows it), or why it was refused.
+    fn change_lighting(&self, change: LightingChange) -> Result<LightingPage, String>;
+    /// The live lighting status; cheap enough to poll.
+    fn lighting_status(&self) -> LightingStatus;
+    /// Starts writing the device's audio sync config without waiting for it; the status
+    /// reports how it went.
+    fn setup_lighting_audio_sync(&self) -> Result<LightingStatus, String>;
     /// The library's scan preferences as they stand.
     fn library_prefs(&self) -> LibraryPrefsPage;
     /// Applies one edit (saved, clamped to what the page allows); the preferences afterwards.
@@ -686,6 +819,90 @@ mod tests {
         let save = read(r#"{"field":"saveToken","value":"secret-token"}"#);
         assert_eq!(save, DiscordChange::SaveToken("secret-token".into()));
         assert!(!format!("{save:?}").contains("secret"));
+    }
+
+    #[test]
+    fn every_lighting_change_the_page_sends_reads() {
+        use LightingChange as C;
+        let read = |json: &str| serde_json::from_str::<LightingChange>(json);
+        let host = "wled.local".to_owned();
+        let mode = LightingMode::WledEffects;
+        let pattern = LightingPattern::VuMeter;
+        for (field, value, change) in [
+            ("enable", "true", C::Enable { value: true }),
+            ("host", r#""wled.local""#, C::Host { value: host }),
+            ("ddpPort", "4048", C::DdpPort { value: 4048 }),
+            ("syncPort", "11988", C::SyncPort { value: 11_988 }),
+            ("mode", r#""wledEffects""#, C::Mode { value: mode }),
+            ("pattern", r#""vuMeter""#, C::Pattern { value: pattern }),
+            ("ledCount", "60", C::LedCount { value: 60 }),
+            ("brightness", "160", C::Brightness { value: 160 }),
+            ("fps", "40", C::Fps { value: 40 }),
+            ("gamma", "2", C::Gamma { value: 2.0 }),
+            ("sensitivity", "100", C::Sensitivity { value: 100 }),
+            ("autoGain", "false", C::AutoGain { value: false }),
+            ("syncMulticast", "true", C::SyncMulticast { value: true }),
+            ("mirror", "true", C::Mirror { value: true }),
+            ("reverse", "true", C::Reverse { value: true }),
+            ("manualSpectrum", "true", C::ManualSpectrum { value: true }),
+        ] {
+            let json = format!(r#"{{"field":"{field}","value":{value}}}"#);
+            assert_eq!(read(&json).unwrap(), change, "{field}");
+        }
+        assert_eq!(
+            read(r#"{"field":"bandLevel","index":0,"value":128}"#).unwrap(),
+            C::BandLevel {
+                index: 0,
+                value: 128
+            }
+        );
+        assert_eq!(
+            read(r##"{"field":"bandColor","index":15,"value":"#00ff00"}"##).unwrap(),
+            C::BandColor {
+                index: 15,
+                value: "#00ff00".into()
+            }
+        );
+        for bad in [
+            r#"{"field":"bogus","value":1}"#,
+            r#"{"field":"ddpPort","value":-1}"#,
+            r#"{"field":"mode","value":"strobe"}"#,
+            r#"{"field":"bandLevel","value":1}"#,
+            r#"{"field":"enable","value":true,"index":1}"#,
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_lighting_status_is_camel_case() {
+        let status = LightingStatus {
+            phase: LightingPhase::Streaming,
+            effective_mode: LightingEffectiveMode::WledEffects,
+            ..LightingStatus::default()
+        };
+        let json = serde_json::to_value(status).unwrap();
+        assert_eq!(json["phase"], "streaming");
+        assert_eq!(json["effectiveMode"], "wledEffects");
+        assert!(json["lastError"].is_null());
+        use LightingSetup as S;
+        let setups = [S::Idle, S::Running, S::Succeeded, S::Failed];
+        assert_eq!(
+            serde_json::to_value(setups).unwrap(),
+            serde_json::json!(["idle", "running", "succeeded", "failed"])
+        );
+        assert_eq!(json["setup"], "idle");
+        for key in [
+            "deviceName",
+            "deviceLeds",
+            "audioSyncReady",
+            "liveMode",
+            "liveSource",
+            "framesSent",
+            "bandLevels",
+        ] {
+            assert!(json.get(key).is_some(), "{key}");
+        }
     }
 
     #[test]
