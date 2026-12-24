@@ -297,7 +297,7 @@ The band under the decks (the top bar's Library button hides it and the stage gr
 
 ## Installers
 
-`tools/package.sh` builds the installers for the OS it runs on into `target/packages/<os>/`: Linux `.deb`, `.rpm` and `.AppImage`; Windows `.msi` and setup `.exe` (from Git Bash); macOS `.app` (zipped) and `.dmg`. It runs `npm ci` and `npm run build` in `web/`, builds `openmixer` with `--release --no-default-features --features gui-tauri` (plus `realtime-dbus` on Linux), so the app opens this window with no flag and carries no GPUI. On Windows and macOS it then runs that release binary with `--mock-device --smoke` and stops if it fails (the installers themselves are not installed or launched). It then runs the Tauri CLI's `tauri bundle` (pinned in `web/package.json`) with `tauri.bundle.json` merged over `tauri.conf.json`. `mainBinaryName` there points the bundler at the workspace's `openmixer` binary; the base file keeps `bundle.active` off, so plain cargo builds bundle nothing.
+`tools/package.sh` builds the installers for the OS it runs on into `target/packages/<os>/`: Linux `.deb`, `.rpm` and `.AppImage`; Windows `.msi` and setup `.exe` (from Git Bash); macOS `.app` (zipped) and `.dmg`. It runs `npm ci` and `npm run build` in `web/`, builds `openmixer` with `--release --no-default-features --features gui-tauri` (plus `realtime-dbus` on Linux), so the app opens this window with no flag and carries no GPUI. On Windows and macOS it then runs that release binary with `--mock-device --smoke` and stops if it fails (the installers themselves are not installed or launched). The smoke is a pre-release check: `package.yml` sets `OPENMIXER_SMOKE=0` on pull requests, so it runs on a `v*` tag or by hand. It then runs the Tauri CLI's `tauri bundle` (pinned in `web/package.json`) with `tauri.bundle.json` merged over `tauri.conf.json`. `mainBinaryName` there points the bundler at the workspace's `openmixer` binary; the base file keeps `bundle.active` off, so plain cargo builds bundle nothing.
 
 ```bash
 tools/package.sh                    # this OS, every bundle type
@@ -314,7 +314,7 @@ tools/package.sh --docker           # Linux packages in a Debian 12 container (t
 
 The packages take the workspace version (`Cargo.toml`, also in `web/package.json`). A pre-release such as `0.1.0-alpha.2` is rewritten where a format refuses it: the `.msi` gets a numeric `major.minor.patch.build` (`alpha.N` is build N, `beta.N` 100+N, `rc.N` 200+N, the final release 999, so upgrades move forward), and the `.rpm` gets version `0.1.0` with release `0.alpha.2`, bundled in its own `tauri bundle` run. The `.deb` keeps `0.1.0-alpha.2`.
 
-To release: bump the version in a pull request that also adds `docs/releases/v<version>.md` (the notes), merge it, and push the tag `v<version>` on `main`. The tag runs `package.yml`, whose `release` job collects every OS's packages, checksums and signatures into a **draft** GitHub release (a pre-release when the tag has a `-`), with the notes file followed by GitHub's list of merged pull requests. Try the installers on real machines, then publish the draft by hand.
+To release: bump the version in a pull request that also adds `docs/releases/v<version>.md` (the notes), merge it, and push the tag `v<version>` on `main`. The tag runs `pre-release.yml` (the heavy tests: workspace tests, the Tauri window under Xvfb, `onnx` and the 10-minute soak) beside `package.yml`, whose `release` job collects every OS's packages, checksums and signatures into a **draft** GitHub release (a pre-release when the tag has a `-`), with the notes file followed by GitHub's list of merged pull requests. Try the installers on real machines, check that the `Pre-release` run passed, then publish the draft by hand.
 
 ### Signing
 
@@ -423,7 +423,7 @@ The frame figures count drawn animation callbacks, not presented frames. The onl
 | `npm run check` | `svelte-check` with warnings as errors |
 | `tools/ui-bench.sh --self-test` | The bench script's arithmetic on a fake `/proc` |
 
-CI runs the front-end steps and the `gui-tauri` tests in the `web` job of `.github/workflows/rust.yml` (Linux, under Xvfb); see [build.md](../guidelines/build.md#tauri-window-web-front-end).
+CI runs the front-end steps in the `web` job of `.github/workflows/rust.yml` on every pull request, and the `gui-tauri` window tests in the `window` job of `.github/workflows/pre-release.yml` (Linux, under Xvfb) on a `v*` tag or by hand; see [build.md](../guidelines/build.md#tauri-window-web-front-end).
 
 ## Sampler and stems
 

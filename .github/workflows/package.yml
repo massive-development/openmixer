@@ -1,6 +1,7 @@
 # OpenMixer installers: `tools/package.sh` on Linux, Windows and macOS, the packages uploaded as
-# workflow artifacts. Runs on demand, on a version tag, and on a pull request that changes the
-# packaging. Signing (docs/features/tauri-trial.md, "Signing") runs only where its secrets or
+# workflow artifacts. Runs on demand (and a `v*` tag, which builds the draft release) with the
+# Windows/macOS window smoke run, and on a pull request that changes the packaging (bundles only;
+# OPENMIXER_SMOKE=0 skips the smoke, which is a pre-release check). Signing (docs/features/tauri-trial.md, "Signing") runs only where its secrets or
 # variables are set, so a fork or a pull request builds unsigned packages:
 #   GPG_PRIVATE_KEY, GPG_PASSPHRASE                  signed checksums, signed AppImage
 #   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_API_ISSUER,
@@ -124,6 +125,9 @@ jobs:
 
       - name: Build the packages
         shell: bash
+        env:
+          # The window smoke run is a pre-release check: package.sh runs it on tags and dispatch only.
+          OPENMIXER_SMOKE: ${{ github.event_name == 'pull_request' && '0' || '1' }}
         run: tools/package.sh
 
       # SignPath signs the uploaded installers and hands them back; then the checksums are redone.
