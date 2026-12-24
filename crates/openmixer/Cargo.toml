@@ -28,6 +28,9 @@ serde_json.workspace = true
 # Already in the dependency graph (om-stems, om-engine); the app installs a subscriber for it.
 tracing.workspace = true
 base64 = "0.22"
+# The Discord bot (optional at runtime, off by default) and the OS keychain that holds its token.
+om-discord.workspace = true
+keyring = "4"
 # The example plugin, compiled in as a built-in the Plugins page can load and unload.
 gain-plugin = { path = "../../examples/plugins/gain-plugin" }
 # The Tauri window (ADR 0009), on by default; `--no-default-features` builds the headless binary.

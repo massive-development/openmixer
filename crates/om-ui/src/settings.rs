@@ -11,6 +11,7 @@ mod audio;
 mod automix;
 mod broadcast;
 mod connector;
+mod discord;
 mod dvs;
 mod library;
 mod midi;
@@ -28,6 +29,10 @@ pub use automix::{
 };
 pub use broadcast::{BroadcastHost, BroadcastSettingsPage, BITRATE_CHOICES};
 pub use connector::{ConnectorHost, ConnectorSettingsPage};
+pub use discord::{
+    DiscordHost, DiscordSettingsPage, DISCORD_NEEDS_CONSENT, DISCORD_NEEDS_TOKEN,
+    DISCORD_NEEDS_VOICE,
+};
 pub use dvs::{DvsHost, DvsSettingsPage};
 pub use library::{LibraryControl, LibrarySettingsPage};
 pub use midi::{learnable_targets, MidiHost, MidiInputs, MidiPage, MidiSettingsPage};
@@ -92,6 +97,9 @@ pub enum SettingsError {
     /// A connector setting the server would refuse, or no token could be made.
     #[error("{0}")]
     Connector(String),
+    /// Something the Discord bot needs is missing, or its token was refused.
+    #[error("{0}")]
+    Discord(String),
     #[error("unknown theme '{id}'")]
     UnknownTheme { id: String },
     #[error("no built-in plugin '{id}'")]

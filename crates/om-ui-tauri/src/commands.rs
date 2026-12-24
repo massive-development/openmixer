@@ -16,8 +16,9 @@ use crate::library::LibraryQueue;
 use crate::settings::{
     with_host, AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage,
     AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage,
-    ConnectorStatus, DvsChange, DvsPage, DvsStatus, RecordChange, RecordPage, SyncChange, SyncPage,
-    VideoChange, VideoFrameDto, VideoPage, VideoStatus,
+    ConnectorStatus, DiscordChange, DiscordPage, DiscordStatus, DvsChange, DvsPage, DvsStatus,
+    RecordChange, RecordPage, SyncChange, SyncPage, VideoChange, VideoFrameDto, VideoPage,
+    VideoStatus,
 };
 use crate::stream::{PacketSink, StreamConfig};
 use crate::stream_slot::StreamSlot;
@@ -502,6 +503,24 @@ pub fn connector_change(change: ConnectorChange) -> Result<ConnectorPage, String
 #[tauri::command]
 pub fn connector_status() -> Result<ConnectorStatus, String> {
     with_host(|host| host.connector_status())
+}
+
+/// The Discord bot settings page as it stands.
+#[tauri::command]
+pub fn discord_settings() -> Result<DiscordPage, String> {
+    with_host(|host| host.discord())
+}
+
+/// One edit of the Discord page: stored, followed by the bot and saved.
+#[tauri::command]
+pub fn discord_change(change: DiscordChange) -> Result<DiscordPage, String> {
+    with_host(|host| host.change_discord(change))?
+}
+
+/// The live bot status, for the page's polling.
+#[tauri::command]
+pub fn discord_status() -> Result<DiscordStatus, String> {
+    with_host(|host| host.discord_status())
 }
 
 /// The DVS settings page as it stands.

@@ -5,6 +5,7 @@
   import AutomixPage from './AutomixPage.svelte';
   import BroadcastPage from './BroadcastPage.svelte';
   import ConnectorPage from './ConnectorPage.svelte';
+  import DiscordPage from './DiscordPage.svelte';
   import DvsPage from './DvsPage.svelte';
   import LibraryPage from './LibraryPage.svelte';
   import RecordingPage from './RecordingPage.svelte';
@@ -55,7 +56,7 @@
         {/each}
       </nav>
       <section class="page">
-        {#if page === 'audio'}<AudioPage />{:else if page === 'appearance'}<AppearancePage />{:else if page === 'library'}<LibraryPage />{:else if page === 'midi'}<MidiPage />{:else if page === 'mapping'}<MappingPage />{:else if page === 'plugins'}<PluginsPage />{:else if page === 'automix'}<AutomixPage />{:else if page === 'recording'}<RecordingPage />{:else if page === 'broadcast'}<BroadcastPage />{:else if page === 'dvs'}<DvsPage />{:else if page === 'video'}<VideoPage />{:else if page === 'connector'}<ConnectorPage />{:else if page === 'stems'}<StemsPage />{:else if page === 'sync'}<SyncPage />{/if}
+        {#if page === 'audio'}<AudioPage />{:else if page === 'appearance'}<AppearancePage />{:else if page === 'library'}<LibraryPage />{:else if page === 'midi'}<MidiPage />{:else if page === 'mapping'}<MappingPage />{:else if page === 'plugins'}<PluginsPage />{:else if page === 'automix'}<AutomixPage />{:else if page === 'recording'}<RecordingPage />{:else if page === 'broadcast'}<BroadcastPage />{:else if page === 'dvs'}<DvsPage />{:else if page === 'video'}<VideoPage />{:else if page === 'connector'}<ConnectorPage />{:else if page === 'discord'}<DiscordPage />{:else if page === 'stems'}<StemsPage />{:else if page === 'sync'}<SyncPage />{/if}
       </section>
     </div>
   </div>

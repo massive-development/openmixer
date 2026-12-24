@@ -4,6 +4,26 @@ version = 2
 # WebKit bindings, ...) is upstream's, and we cannot replace it. Vulnerabilities
 # and unsound advisories are still denied for the whole tree.
 unmaintained = "workspace"
+# Five advisories sit in the OpenMLS/hpke-rs tree under davey 0.2.1 (the Discord bot's DAVE E2EE,
+# om-discord). davey pins openmls_rust_crypto 0.5, so the fixed versions cannot be selected; each
+# note says why the reachable use is not affected and this list is removed when davey updates.
+ignore = [
+    # libcrux-sha3: incremental SHAKE squeezing; only used by hpke-rs on the post-quantum (ML-KEM/
+    # ML-DSA) paths, while DAVE negotiates the P-256 ciphersuite and never calls them.
+    { id = "RUSTSEC-2026-0207", reason = "post-quantum SHAKE path unused; DAVE uses P-256" },
+    # libcrux-sha3: AVX2 SHAKE-256 out-of-bounds in ML-KEM/ML-DSA; same post-quantum path, unused.
+    { id = "RUSTSEC-2026-0208", reason = "post-quantum SHAKE path unused; DAVE uses P-256" },
+    # libcrux-secrets: aarch64-only cmp in the constant-time swap/select; Linux/Windows/macOS
+    # desktop builds are tested on x86_64 and the crate is only pulled by the same unused path.
+    { id = "RUSTSEC-2026-0212", reason = "aarch64-only and only on the unused post-quantum path" },
+    # curve25519-dalek: wrong results only with the AVX-512 backend (nightly or explicit cfg);
+    # stable release builds use the serial backend.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend needs nightly/explicit cfg; stable uses serial" },
+    # crypto-bigint (via p256, which DAVE's MLS signatures and HPKE do use): secret-dependent
+    # branches in some big-int operations are a remote timing side channel in principle. Accepted
+    # interim risk for the voice handshake only; tracked for removal when davey bumps openmls.
+    { id = "RUSTSEC-2026-0387", reason = "p256 handshake timing side channel accepted until davey updates" },
+]
 
 [licenses]
 version = 2

@@ -148,7 +148,7 @@ Automix is described under [Automix](#automix). The Record button writes a strea
 
 ## Settings
 
-Open **Settings** in the top bar. The overlay has these pages, in this order: Audio, Appearance, Library, Sync, Automix, Recording, Broadcast, Turntables, Video, MIDI, Mapping, Plugins, Stems. Close with Escape, the Close button or a click on the scrim. Changes are saved to the preferences file and pushed to the running app where the subsystem allows it. On launch, `--settings[=TAB]` opens the overlay at the named page (for example `--settings=midi`; the Turntables page is `dvs`); the Settings button also works.
+Open **Settings** in the top bar. The overlay has these pages, in this order: Audio, Appearance, Library, Sync, Automix, Recording, Broadcast, Turntables, Video, Connector, Discord, MIDI, Mapping, Plugins, Stems. Close with Escape, the Close button or a click on the scrim. Changes are saved to the preferences file and pushed to the running app where the subsystem allows it. On launch, `--settings[=TAB]` opens the overlay at the named page (for example `--settings=midi`; the Turntables page is `dvs`); the Settings button also works.
 
 ### Audio
 

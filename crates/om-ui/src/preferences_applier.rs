@@ -102,6 +102,7 @@ mod tests {
             dvs: Default::default(),
             video: Default::default(),
             connector: Default::default(),
+            discord: Default::default(),
             sync: Default::default(),
         }
     }

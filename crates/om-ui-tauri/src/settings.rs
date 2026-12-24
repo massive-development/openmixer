@@ -507,6 +507,66 @@ pub enum ConnectorChange {
     RotateToken,
 }
 
+/// The Discord bot page. It never carries the token, only whether one is stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscordPage {
+    /// The bot is switched on (it may still be starting, or have failed to).
+    pub enabled: bool,
+    /// The music-rights notice is accepted.
+    pub consent: bool,
+    pub voice_channel_id: String,
+    /// Empty for no "now playing" messages.
+    pub announce_channel_id: String,
+    pub token_present: bool,
+    /// The page that adds the bot to a server; none until a token is stored.
+    pub invite_url: Option<String>,
+    pub status: DiscordStatus,
+}
+
+/// What the Discord bot is doing, for the page's polling.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscordStatus {
+    pub enabled: bool,
+    /// The bot's threads are up.
+    pub running: bool,
+    /// A start, stop or keychain call is in progress.
+    pub busy: bool,
+    /// `off`, `starting`, `connecting`, `joining`, `streaming`, `reconnecting`, `error` or
+    /// `stopped`.
+    pub phase: String,
+    /// Text for the current phase.
+    pub message: String,
+    /// Why it last failed; empty when nothing did.
+    pub last_error: String,
+}
+
+/// One edit of the Discord page. `Debug` redacts the token.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "field", content = "value", rename_all = "camelCase")]
+pub enum DiscordChange {
+    Enable(bool),
+    Consent(bool),
+    VoiceChannel(String),
+    AnnounceChannel(String),
+    SaveToken(String),
+    ClearToken,
+}
+
+impl std::fmt::Debug for DiscordChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Enable(on) => write!(f, "Enable({on})"),
+            Self::Consent(on) => write!(f, "Consent({on})"),
+            Self::VoiceChannel(id) => write!(f, "VoiceChannel({id:?})"),
+            Self::AnnounceChannel(id) => write!(f, "AnnounceChannel({id:?})"),
+            Self::SaveToken(_) => f.write_str("SaveToken(<redacted>)"),
+            Self::ClearToken => f.write_str("ClearToken"),
+        }
+    }
+}
+
 /// What the app offers the settings pages. The app's composition (library, plugins) cannot leave
 /// the thread that built it, so a host is not `Send`: [`run`](crate::run) keeps it on the main
 /// thread, where Tauri runs the synchronous commands, and nothing else reaches it.
@@ -567,6 +627,12 @@ pub trait SettingsHost {
     fn change_connector(&self, change: ConnectorChange) -> Result<ConnectorPage, String>;
     /// The live connector status; cheap enough to poll.
     fn connector_status(&self) -> ConnectorStatus;
+    /// The Discord bot page as it stands.
+    fn discord(&self) -> DiscordPage;
+    /// Applies one edit (saved; a running bot follows it), or why it was refused.
+    fn change_discord(&self, change: DiscordChange) -> Result<DiscordPage, String>;
+    /// The live bot status; cheap enough to poll.
+    fn discord_status(&self) -> DiscordStatus;
     /// The library's scan preferences as they stand.
     fn library_prefs(&self) -> LibraryPrefsPage;
     /// Applies one edit (saved, clamped to what the page allows); the preferences afterwards.
@@ -591,6 +657,35 @@ mod tests {
         let c = read(r#"{"field":"enable","value":true}"#).unwrap();
         assert_eq!(c, ConnectorChange::Enable(true));
         assert!(read(r#"{"field":"port","value":-1}"#).is_err());
+    }
+
+    #[test]
+    fn a_discord_change_reads_and_debug_hides_the_token() {
+        let read = |json| serde_json::from_str::<DiscordChange>(json).unwrap();
+        for (json, change) in [
+            (
+                r#"{"field":"enable","value":true}"#,
+                DiscordChange::Enable(true),
+            ),
+            (
+                r#"{"field":"consent","value":false}"#,
+                DiscordChange::Consent(false),
+            ),
+            (
+                r#"{"field":"voiceChannel","value":"12"}"#,
+                DiscordChange::VoiceChannel("12".into()),
+            ),
+            (
+                r#"{"field":"announceChannel","value":""}"#,
+                DiscordChange::AnnounceChannel(String::new()),
+            ),
+            (r#"{"field":"clearToken"}"#, DiscordChange::ClearToken),
+        ] {
+            assert_eq!(read(json), change);
+        }
+        let save = read(r#"{"field":"saveToken","value":"secret-token"}"#);
+        assert_eq!(save, DiscordChange::SaveToken("secret-token".into()));
+        assert!(!format!("{save:?}").contains("secret"));
     }
 
     #[test]

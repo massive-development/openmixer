@@ -17,18 +17,19 @@ use om_ui::preferences::{
 use om_ui::settings::{
     length_label, stats_text, sync_mode_label, sync_mode_note, AppearanceSettingsPage,
     AudioSettingsModel, AudioSettingsPage, AutomixSettingsPage, BroadcastSettingsPage,
-    ConnectorSettingsPage, DvsSettingsPage, KeepEvent, LibrarySettingsPage, QueueChoice,
-    RecordSettingsPage, SettingsResult, StemsSettingsPage, VideoSettingsPage, BITRATE_CHOICES,
-    LENGTH_CHOICES, RECORD_FORMAT_LABELS, STYLE_LABELS, SYNC_MODE_ORDER,
+    ConnectorSettingsPage, DiscordSettingsPage, DvsSettingsPage, KeepEvent, LibrarySettingsPage,
+    QueueChoice, RecordSettingsPage, SettingsResult, StemsSettingsPage, VideoSettingsPage,
+    BITRATE_CHOICES, LENGTH_CHOICES, RECORD_FORMAT_LABELS, STYLE_LABELS, SYNC_MODE_ORDER,
 };
 use om_ui::theme::DensityChoice;
 use om_ui_tauri::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
     AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage, ConnectorStatus,
-    DevicesHost, DvsChange, DvsIssue, DvsPage, DvsStatus, FormatChoice, KeepChoice, LengthChoice,
-    LibraryPrefsChange, LibraryPrefsPage, QueueSource, RecordChange, RecordPage, SettingsHost,
-    StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice,
-    VideoChange, VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
+    DevicesHost, DiscordChange, DiscordPage, DiscordStatus, DvsChange, DvsIssue, DvsPage,
+    DvsStatus, FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage,
+    QueueSource, RecordChange, RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage,
+    SyncChange, SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckStatus, VideoFrameDto,
+    VideoPage, VideoStatus,
 };
 use openmixer::app_targets::AudioDeviceControl;
 use openmixer::audio_settings::SharedOutput;
@@ -36,12 +37,17 @@ use openmixer::automix_settings::AppAutomixSettings;
 use openmixer::broadcast_service::AppBroadcastHost;
 use openmixer::composition::AppComposition;
 use openmixer::connector_service::{AppConnectorHost, ConnectorService};
+use openmixer::discord_service::{AppDiscordHost, DiscordBotService};
 use openmixer::dvs_service::{self, AppDvsHost};
 use openmixer::record_service::{default_folder, AppRecordHost};
 use openmixer::video_service::{self, AppVideoHost};
 use std::cell::{RefCell, RefMut};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
+
+/// Longest the window waits for the keychain before showing the Discord page without it.
+const TOKEN_READ_WAIT: Duration = Duration::from_millis(500);
 
 /// The shared composition and where the preferences are saved. The settings pages share one
 /// store, and every page edits the composition's own preferences, so a page never saves a section
@@ -405,6 +411,34 @@ impl SettingsHost for TauriSettings {
 
     fn connector_status(&self) -> ConnectorStatus {
         connector_status(&self.composition().connector)
+    }
+
+    fn discord(&self) -> DiscordPage {
+        let composition = self.composition();
+        // The token is read from the keychain the first time the page is asked for.
+        composition.discord.load_token(TOKEN_READ_WAIT);
+        discord_page(&composition.prefs.discord, &composition.discord)
+    }
+
+    fn change_discord(&self, change: DiscordChange) -> Result<DiscordPage, String> {
+        let mut composition = self.composition();
+        composition.discord.load_token(TOKEN_READ_WAIT);
+        let mut host = AppDiscordHost(composition.discord.clone());
+        let changed = {
+            let mut page = DiscordSettingsPage::new(&mut composition.prefs, &mut host);
+            edit_discord(&mut page, change).map_err(|e| e.to_string())?
+        };
+        if changed {
+            self.store.save_and_apply(&mut composition);
+        }
+        Ok(discord_page(
+            &composition.prefs.discord,
+            &composition.discord,
+        ))
+    }
+
+    fn discord_status(&self) -> DiscordStatus {
+        discord_status(&self.composition().discord)
     }
 
     fn dvs(&self) -> DvsPage {
@@ -823,6 +857,45 @@ fn connector_status(service: &ConnectorService) -> ConnectorStatus {
     }
 }
 
+fn edit_discord(page: &mut DiscordSettingsPage<'_>, change: DiscordChange) -> SettingsResult<bool> {
+    match change {
+        DiscordChange::Enable(on) => page.set_enabled(on),
+        DiscordChange::Consent(accepted) => page.set_consent(accepted),
+        DiscordChange::VoiceChannel(id) => page.set_voice_channel(&id),
+        DiscordChange::AnnounceChannel(id) => page.set_announce_channel(&id),
+        DiscordChange::SaveToken(token) => page.save_token(&token),
+        DiscordChange::ClearToken => page.clear_token(),
+    }
+}
+
+/// The Discord page: the stored settings, with the switch and token state as the service has them.
+fn discord_page(
+    prefs: &om_ui::preferences::DiscordPrefs,
+    service: &DiscordBotService,
+) -> DiscordPage {
+    DiscordPage {
+        enabled: service.is_enabled(),
+        consent: prefs.consent,
+        voice_channel_id: prefs.voice_channel_id.clone(),
+        announce_channel_id: prefs.announce_channel_id.clone(),
+        token_present: service.has_token(),
+        invite_url: service.invite_url(),
+        status: discord_status(service),
+    }
+}
+
+fn discord_status(service: &DiscordBotService) -> DiscordStatus {
+    let live = service.status();
+    DiscordStatus {
+        enabled: live.enabled,
+        running: live.running,
+        busy: live.busy,
+        phase: live.phase.as_str().to_owned(),
+        message: live.message,
+        last_error: live.last_error,
+    }
+}
+
 /// The Recording page's data for the stored settings.
 fn record_page(r: &om_ui::preferences::RecordPrefs) -> RecordPage {
     RecordPage {
@@ -946,6 +1019,39 @@ mod tests {
         assert!(!on.token.is_empty());
         assert!(!format!("{on:?}").contains(&on.token));
         service.shutdown();
+    }
+
+    #[test]
+    fn the_discord_page_tells_whether_a_token_is_stored_and_never_what_it_is() {
+        const TOKEN: &str = "MTIzNDU2Nzg5MDEyMzQ1Njc4.GaBcDe.sig";
+        let (engine, _audio) = om_engine::DjEngine::new(2);
+        let engine = Arc::new(engine);
+        let tracks = Arc::<DeckTracks>::default().lookup();
+        let feed = engine.connector_audio();
+        let connector =
+            ConnectorService::new(feed, engine, tracks, Arc::new(|| None), &Default::default());
+        let mut prefs = Preferences::default();
+        let service = DiscordBotService::in_memory(connector, &prefs.discord);
+        let mut host = AppDiscordHost(service.clone());
+        let mut page = DiscordSettingsPage::new(&mut prefs, &mut host);
+
+        assert!(!discord_page(page.settings(), &service).token_present);
+        let save = DiscordChange::SaveToken(TOKEN.into());
+        assert!(!edit_discord(&mut page, save).unwrap());
+        assert!(service.wait_settled(Duration::from_secs(20)));
+        assert!(edit_discord(&mut page, DiscordChange::Consent(true)).unwrap());
+
+        let shown = discord_page(page.settings(), &service);
+        assert!(shown.token_present && shown.consent && !shown.enabled);
+        assert_eq!(shown.status.phase, "off");
+        assert!(shown
+            .invite_url
+            .as_deref()
+            .unwrap()
+            .contains("client_id=123"));
+        assert!(!format!("{shown:?}").contains(TOKEN));
+        let refused = edit_discord(&mut page, DiscordChange::Enable(true)).unwrap_err();
+        assert_eq!(refused.to_string(), "enter a voice channel ID");
     }
 
     #[test]

@@ -11,6 +11,7 @@ pub mod automix_service;
 pub mod automix_settings;
 pub mod broadcast_service;
 pub mod connector_service;
+pub mod discord_service;
 pub mod error;
 pub mod flags;
 
@@ -31,6 +32,7 @@ pub mod plugin_state;
 pub mod plugins;
 pub mod record_service;
 pub mod sampler_demo;
+pub mod secret_store;
 pub mod startup;
 pub mod stems_host;
 pub mod stems_smoke;

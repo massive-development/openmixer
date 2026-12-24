@@ -135,6 +135,8 @@ const GOLDEN: &[&str] = &[
     "video.reload",
     // Connector
     "connector.enable",
+    // Discord bot
+    "discord.enable",
     // Plugin and other prefixes
     "plugin.x",
     "test.knob",
@@ -242,6 +244,10 @@ const NEGATIVE: &[&str] = &[
     "connector.bogus",
     "connector.enable.x",
     "connector.Enable",
+    "discord",
+    "discord.bogus",
+    "discord.enable.x",
+    "discord.Enable",
 ];
 
 #[test]
