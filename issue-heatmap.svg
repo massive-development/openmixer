@@ -40,7 +40,7 @@
 <g><title>#205 F35 E1 brand tokens, Inter font, deck-header readouts: Verified (closed)</title><rect x="706" y="80" width="54" height="30" rx="4" fill="#2da44e"/><text x="733.0" y="99.0" font-size="10" text-anchor="middle" fill="#ffffff">F35</text></g>
 <g><title>#206 F36 E3 partial: key relation and BPM-distance row tint: Verified (closed)</title><rect x="764" y="80" width="54" height="30" rx="4" fill="#2da44e"/><text x="791.0" y="99.0" font-size="10" text-anchor="middle" fill="#ffffff">F36</text></g>
 <text x="16" y="147.0" font-size="12" font-weight="600" fill="#1f2328">alpha</text>
-<text x="16" y="163.0" font-size="11" fill="#57606a">6/15 verified</text>
+<text x="16" y="163.0" font-size="11" fill="#57606a">6/16 verified</text>
 <g><title>#128 A1 Alpha gate (tracking issue): Partial</title><rect x="126" y="128" width="54" height="30" rx="4" fill="#bf8700"/><text x="153.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">A1</text></g>
 <g><title>#129 A2 Export htdemucs.onnx and check it against the ModelContract: Verified (closed)</title><rect x="184" y="128" width="54" height="30" rx="4" fill="#2da44e"/><text x="211.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">A2</text></g>
 <g><title>#130 A3 Run the real model through StemService and check CPU share: Verified (closed)</title><rect x="242" y="128" width="54" height="30" rx="4" fill="#2da44e"/><text x="269.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">A3</text></g>
@@ -56,6 +56,7 @@
 <g><title>#140 A13 ADR: controller clean-room rule: Verified (closed)</title><rect x="822" y="128" width="54" height="30" rx="4" fill="#2da44e"/><text x="849.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">A13</text></g>
 <g><title>#141 A14 Tracker migration: issues replace TODO.md: Partial</title><rect x="880" y="128" width="54" height="30" rx="4" fill="#bf8700"/><text x="907.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">A14</text></g>
 <g><title>#142 A15 Heatmap generated from issues: Verified (closed)</title><rect x="938" y="128" width="54" height="30" rx="4" fill="#2da44e"/><text x="965.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">A15</text></g>
+<g><title>#378 Update the v0.1.0-alpha.2 release notes before tagging: Partial</title><rect x="996" y="128" width="54" height="30" rx="4" fill="#bf8700"/><text x="1023.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">Update</text></g>
 <text x="16" y="195.0" font-size="12" font-weight="600" fill="#1f2328">beta</text>
 <text x="16" y="211.0" font-size="11" fill="#57606a">9/23 verified</text>
 <g><title>#143 B1 Unpark HID: hidapi backend and output reports: Partial</title><rect x="126" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="153.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B1</text></g>
@@ -102,6 +103,6 @@
 <g><title>#335 Key lock: a deck's published position runs 41 ms ahead of the sound: Verified (closed)</title><rect x="1054" y="224" width="54" height="30" rx="4" fill="#2da44e"/><text x="1081.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">Key</text></g>
 <rect x="126" y="272" width="14" height="14" rx="3" fill="#2da44e"/><text x="146" y="284" font-size="12" fill="#1f2328">Verified (closed) (62)</text>
 <rect x="316" y="272" width="14" height="14" rx="3" fill="#0969da"/><text x="336" y="284" font-size="12" fill="#1f2328">Built, unverified (10)</text>
-<rect x="506" y="272" width="14" height="14" rx="3" fill="#bf8700"/><text x="526" y="284" font-size="12" fill="#1f2328">Partial (13)</text>
+<rect x="506" y="272" width="14" height="14" rx="3" fill="#bf8700"/><text x="526" y="284" font-size="12" fill="#1f2328">Partial (14)</text>
 <rect x="696" y="272" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="284" font-size="12" fill="#1f2328">Not started (6)</text>
 </svg>
