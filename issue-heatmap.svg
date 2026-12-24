@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1534" height="318" viewBox="0 0 1534 318" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1534" height="352" viewBox="0 0 1534 352" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
 <rect width="100%" height="100%" fill="#ffffff"/>
 <text x="16" y="28" font-size="15" font-weight="600" fill="#1f2328">OpenMixer issue heatmap</text>
 <text x="16" y="65.0" font-size="12" font-weight="600" fill="#1f2328">foundation</text>
@@ -58,7 +58,7 @@
 <g><title>#142 A15 Heatmap generated from issues: Verified (closed)</title><rect x="938" y="128" width="54" height="30" rx="4" fill="#2da44e"/><text x="965.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">A15</text></g>
 <g><title>#378 Update the v0.1.0-alpha.2 release notes before tagging: Partial</title><rect x="996" y="128" width="54" height="30" rx="4" fill="#bf8700"/><text x="1023.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">Update</text></g>
 <text x="16" y="195.0" font-size="12" font-weight="600" fill="#1f2328">beta</text>
-<text x="16" y="211.0" font-size="11" fill="#57606a">9/23 verified</text>
+<text x="16" y="211.0" font-size="11" fill="#57606a">9/26 verified</text>
 <g><title>#143 B1 Unpark HID: hidapi backend and output reports: Partial</title><rect x="126" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="153.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B1</text></g>
 <g><title>#144 B2 Merge om-midi and om-hid into om-controllers: Not started</title><rect x="184" y="176" width="54" height="30" rx="4" fill="#d0d7de"/><text x="211.0" y="195.0" font-size="10" text-anchor="middle" fill="#57606a">B2</text></g>
 <g><title>#145 B3 Traktor Kontrol S3 map from own captures: Not started</title><rect x="242" y="176" width="54" height="30" rx="4" fill="#d0d7de"/><text x="269.0" y="195.0" font-size="10" text-anchor="middle" fill="#57606a">B3</text></g>
@@ -82,27 +82,30 @@
 <g><title>#165 C2 Broadcasting: Built, unverified</title><rect x="1286" y="176" width="54" height="30" rx="4" fill="#0969da"/><text x="1313.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">C2</text></g>
 <g><title>#166 C3 DVS (timecode vinyl): Built, unverified</title><rect x="1344" y="176" width="54" height="30" rx="4" fill="#0969da"/><text x="1371.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">C3</text></g>
 <g><title>#167 C4 Video mixing: Built, unverified</title><rect x="1402" y="176" width="54" height="30" rx="4" fill="#0969da"/><text x="1429.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">C4</text></g>
-<text x="16" y="243.0" font-size="12" font-weight="600" fill="#1f2328">1.0</text>
-<text x="16" y="259.0" font-size="11" fill="#57606a">11/17 verified</text>
-<g><title>#164 C1 macOS and Windows port and CI matrix legs: Not started</title><rect x="126" y="224" width="54" height="30" rx="4" fill="#d0d7de"/><text x="153.0" y="243.0" font-size="10" text-anchor="middle" fill="#57606a">C1</text></g>
-<g><title>#168 C5 Legal audit, trademark check: Not started</title><rect x="184" y="224" width="54" height="30" rx="4" fill="#d0d7de"/><text x="211.0" y="243.0" font-size="10" text-anchor="middle" fill="#57606a">C5</text></g>
-<g><title>#169 C6 Packaging, documentation: Partial</title><rect x="242" y="224" width="54" height="30" rx="4" fill="#bf8700"/><text x="269.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">C6</text></g>
-<g><title>#170 C7 v1.0.0 release: Not started</title><rect x="300" y="224" width="54" height="30" rx="4" fill="#d0d7de"/><text x="327.0" y="243.0" font-size="10" text-anchor="middle" fill="#57606a">C7</text></g>
-<g><title>#312 Sync modes and leader choice (Todo 60): Verified (closed)</title><rect x="358" y="224" width="54" height="30" rx="4" fill="#2da44e"/><text x="385.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">Sync</text></g>
-<g><title>#313 Continuous phase lock and auto-sync triggers (Todo 61): Verified (closed)</title><rect x="416" y="224" width="54" height="30" rx="4" fill="#2da44e"/><text x="443.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">Continuous</text></g>
-<g><title>#314 FX beat-phase lock for LFO and gate effects (Todo 62): Verified (closed)</title><rect x="474" y="224" width="54" height="30" rx="4" fill="#2da44e"/><text x="501.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">FX</text></g>
-<g><title>#315 Bar-aligned section boundaries and a section classifier (Todo 63): Verified (closed)</title><rect x="532" y="224" width="54" height="30" rx="4" fill="#2da44e"/><text x="559.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">Bar-aligned</text></g>
-<g><title>#316 Vocal-activity detection analyser (Todo 64): Partial</title><rect x="590" y="224" width="54" height="30" rx="4" fill="#bf8700"/><text x="617.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">Vocal-activity</text></g>
-<g><title>#317 Traktor library importer (Todo 65): Verified (closed)</title><rect x="648" y="224" width="54" height="30" rx="4" fill="#2da44e"/><text x="675.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">Traktor</text></g>
-<g><title>#318 Serato crates and tags importer (Todo 66): Verified (closed)</title><rect x="706" y="224" width="54" height="30" rx="4" fill="#2da44e"/><text x="733.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">Serato</text></g>
-<g><title>#319 Engine library importer (Todo 67): Partial</title><rect x="764" y="224" width="54" height="30" rx="4" fill="#bf8700"/><text x="791.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">Engine</text></g>
-<g><title>#320 VirtualDJ database importer (Todo 68): Verified (closed)</title><rect x="822" y="224" width="54" height="30" rx="4" fill="#2da44e"/><text x="849.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">VirtualDJ</text></g>
-<g><title>#321 Automix: gap list against the feature-brief triage (Todo 69): Verified (closed)</title><rect x="880" y="224" width="54" height="30" rx="4" fill="#2da44e"/><text x="907.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">Automix:</text></g>
-<g><title>#323 Tauri window: port the features that went with the GPUI window: Verified (closed)</title><rect x="938" y="224" width="54" height="30" rx="4" fill="#2da44e"/><text x="965.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">Tauri</text></g>
-<g><title>#324 Import beat grids and track colours from other DJ libraries: Verified (closed)</title><rect x="996" y="224" width="54" height="30" rx="4" fill="#2da44e"/><text x="1023.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">Import</text></g>
-<g><title>#335 Key lock: a deck's published position runs 41 ms ahead of the sound: Verified (closed)</title><rect x="1054" y="224" width="54" height="30" rx="4" fill="#2da44e"/><text x="1081.0" y="243.0" font-size="10" text-anchor="middle" fill="#ffffff">Key</text></g>
-<rect x="126" y="272" width="14" height="14" rx="3" fill="#2da44e"/><text x="146" y="284" font-size="12" fill="#1f2328">Verified (closed) (62)</text>
-<rect x="316" y="272" width="14" height="14" rx="3" fill="#0969da"/><text x="336" y="284" font-size="12" fill="#1f2328">Built, unverified (10)</text>
-<rect x="506" y="272" width="14" height="14" rx="3" fill="#bf8700"/><text x="526" y="284" font-size="12" fill="#1f2328">Partial (14)</text>
-<rect x="696" y="272" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="284" font-size="12" fill="#1f2328">Not started (6)</text>
+<g><title>#379 Headphone cue controls in the window: Partial</title><rect x="1460" y="176" width="54" height="30" rx="4" fill="#bf8700"/><text x="1487.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">Headphone</text></g>
+<g><title>#380 MIDI learn: offer every mappable control: Partial</title><rect x="126" y="210" width="54" height="30" rx="4" fill="#bf8700"/><text x="153.0" y="229.0" font-size="10" text-anchor="middle" fill="#ffffff">MIDI</text></g>
+<g><title>#381 Broadcast: reconnect, failure notice and a stop that does not wait: Not started</title><rect x="184" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="211.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">Broadcast:</text></g>
+<text x="16" y="277.0" font-size="12" font-weight="600" fill="#1f2328">1.0</text>
+<text x="16" y="293.0" font-size="11" fill="#57606a">11/17 verified</text>
+<g><title>#164 C1 macOS and Windows port and CI matrix legs: Not started</title><rect x="126" y="258" width="54" height="30" rx="4" fill="#d0d7de"/><text x="153.0" y="277.0" font-size="10" text-anchor="middle" fill="#57606a">C1</text></g>
+<g><title>#168 C5 Legal audit, trademark check: Not started</title><rect x="184" y="258" width="54" height="30" rx="4" fill="#d0d7de"/><text x="211.0" y="277.0" font-size="10" text-anchor="middle" fill="#57606a">C5</text></g>
+<g><title>#169 C6 Packaging, documentation: Partial</title><rect x="242" y="258" width="54" height="30" rx="4" fill="#bf8700"/><text x="269.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">C6</text></g>
+<g><title>#170 C7 v1.0.0 release: Not started</title><rect x="300" y="258" width="54" height="30" rx="4" fill="#d0d7de"/><text x="327.0" y="277.0" font-size="10" text-anchor="middle" fill="#57606a">C7</text></g>
+<g><title>#312 Sync modes and leader choice (Todo 60): Verified (closed)</title><rect x="358" y="258" width="54" height="30" rx="4" fill="#2da44e"/><text x="385.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Sync</text></g>
+<g><title>#313 Continuous phase lock and auto-sync triggers (Todo 61): Verified (closed)</title><rect x="416" y="258" width="54" height="30" rx="4" fill="#2da44e"/><text x="443.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Continuous</text></g>
+<g><title>#314 FX beat-phase lock for LFO and gate effects (Todo 62): Verified (closed)</title><rect x="474" y="258" width="54" height="30" rx="4" fill="#2da44e"/><text x="501.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">FX</text></g>
+<g><title>#315 Bar-aligned section boundaries and a section classifier (Todo 63): Verified (closed)</title><rect x="532" y="258" width="54" height="30" rx="4" fill="#2da44e"/><text x="559.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Bar-aligned</text></g>
+<g><title>#316 Vocal-activity detection analyser (Todo 64): Partial</title><rect x="590" y="258" width="54" height="30" rx="4" fill="#bf8700"/><text x="617.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Vocal-activity</text></g>
+<g><title>#317 Traktor library importer (Todo 65): Verified (closed)</title><rect x="648" y="258" width="54" height="30" rx="4" fill="#2da44e"/><text x="675.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Traktor</text></g>
+<g><title>#318 Serato crates and tags importer (Todo 66): Verified (closed)</title><rect x="706" y="258" width="54" height="30" rx="4" fill="#2da44e"/><text x="733.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Serato</text></g>
+<g><title>#319 Engine library importer (Todo 67): Partial</title><rect x="764" y="258" width="54" height="30" rx="4" fill="#bf8700"/><text x="791.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Engine</text></g>
+<g><title>#320 VirtualDJ database importer (Todo 68): Verified (closed)</title><rect x="822" y="258" width="54" height="30" rx="4" fill="#2da44e"/><text x="849.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">VirtualDJ</text></g>
+<g><title>#321 Automix: gap list against the feature-brief triage (Todo 69): Verified (closed)</title><rect x="880" y="258" width="54" height="30" rx="4" fill="#2da44e"/><text x="907.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Automix:</text></g>
+<g><title>#323 Tauri window: port the features that went with the GPUI window: Verified (closed)</title><rect x="938" y="258" width="54" height="30" rx="4" fill="#2da44e"/><text x="965.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Tauri</text></g>
+<g><title>#324 Import beat grids and track colours from other DJ libraries: Verified (closed)</title><rect x="996" y="258" width="54" height="30" rx="4" fill="#2da44e"/><text x="1023.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Import</text></g>
+<g><title>#335 Key lock: a deck's published position runs 41 ms ahead of the sound: Verified (closed)</title><rect x="1054" y="258" width="54" height="30" rx="4" fill="#2da44e"/><text x="1081.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Key</text></g>
+<rect x="126" y="306" width="14" height="14" rx="3" fill="#2da44e"/><text x="146" y="318" font-size="12" fill="#1f2328">Verified (closed) (62)</text>
+<rect x="316" y="306" width="14" height="14" rx="3" fill="#0969da"/><text x="336" y="318" font-size="12" fill="#1f2328">Built, unverified (10)</text>
+<rect x="506" y="306" width="14" height="14" rx="3" fill="#bf8700"/><text x="526" y="318" font-size="12" fill="#1f2328">Partial (16)</text>
+<rect x="696" y="306" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="318" font-size="12" fill="#1f2328">Not started (7)</text>
 </svg>
