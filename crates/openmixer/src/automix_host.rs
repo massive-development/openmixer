@@ -15,7 +15,7 @@ use std::sync::Arc;
 use om_analysis::{arrange, Section as AnalysisSection, VocalActivityResult};
 use om_automix::queue::{AutomixQueue, QueueTrack};
 use om_automix::{
-    AutomixHost, Camelot, DeckInfo, GridView, LoadPoll, NextTrack, Section, SectionKind,
+    AutomixHost, Camelot, DeckInfo, GridView, LoadPoll, NextTrack, Phrase, Section, SectionKind,
     VocalRegion,
 };
 use om_engine::grid::BeatGrid;
@@ -151,6 +151,7 @@ fn deck_info_for<L: AutomixLibrary>(library: &L, engine: &DjEngine, deck: u8) ->
             None,
         ),
     };
+    let has_grid = grid.is_some();
     Some(DeckInfo {
         deck,
         grid: grid.map(|g| Arc::new(EngineGrid(g)) as Arc<dyn GridView>),
@@ -164,6 +165,11 @@ fn deck_info_for<L: AutomixLibrary>(library: &L, engine: &DjEngine, deck: u8) ->
         vocal_regions,
         mix_out,
         mix_in,
+        user_cue: None,
+        phrase: structure.as_ref().and_then(|s| s.phrase).filter(|_| has_grid).map(|p| Phrase {
+            first_beat: p.first_beat,
+            beats: f64::from(p.beats),
+        }),
         has_stems: engine.deck(usize::from(deck)).has_stems(),
         length_beats,
         bpm,

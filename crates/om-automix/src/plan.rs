@@ -8,7 +8,7 @@
 //! Threads: pure data; any thread.
 
 use crate::stem_fade::{Curve, StemFadePlan};
-use om_core::{EngineSnapshot, ParamId};
+use om_core::{AutomixPlanInfo, EngineSnapshot, ParamId};
 
 pub use om_core::AutomixStyle as Style;
 
@@ -107,6 +107,8 @@ pub struct TransitionPlan {
     /// Stem moves (bass swap, bridge); run by `StemFadeRunner`.
     pub stem_plan: Option<StemFadePlan>,
     pub tempo_plan: TempoPlan,
+    /// The entry, exit and cue windows the start, cue and length were chosen in, and why.
+    pub info: AutomixPlanInfo,
     /// Applied once at the end: the outgoing deck stops, the incoming one leads sync, and the
     /// controls the plan moved on the outgoing side go back.
     pub cleanup: Vec<(ParamId, f64)>,

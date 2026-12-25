@@ -4,7 +4,7 @@
 
 use crate::preferences::AutomixPrefs;
 use crate::settings::STYLE_LABELS;
-use om_core::{AutomixGateLevel, AutomixSkip, AutomixSnapshot, AutomixState};
+use om_core::{AutomixGateLevel, AutomixLengthReason, AutomixPlanInfo, AutomixSkip, AutomixSnapshot, AutomixState};
 
 /// Widths of the bar's parts, in pixels. The window lays the bar out with these; the tests check
 /// that both rows (idle and running) fit the strip the header gives the bar at the minimum window.
@@ -195,7 +195,31 @@ fn reasons(snapshot: &AutomixSnapshot) -> Vec<String> {
         .iter()
         .map(|s| format!("Skipped {}: {}", skip_name(s), s.reason.label()));
     let error = (!queue.error.is_empty()).then(|| queue.error.clone());
-    gates.chain(error).chain(skips).collect()
+    let plan = snapshot.plan.map(|p| plan_text(&p));
+    plan.into_iter()
+        .chain(gates)
+        .chain(error)
+        .chain(skips)
+        .collect()
+}
+
+/// `Starts at beat 400 (mix-out point), cue at beat 0 (mix-in point), 16 beats`.
+pub fn plan_text(plan: &AutomixPlanInfo) -> String {
+    let length = match plan.length {
+        AutomixLengthReason::Cut => "cut".to_owned(),
+        AutomixLengthReason::FitOutgoing => format!("{:.0} beats to fit the end", plan.length_beats),
+        AutomixLengthReason::FitIncoming => format!("{:.0} beats to fit the cue", plan.length_beats),
+        AutomixLengthReason::Picked | AutomixLengthReason::Asked => {
+            format!("{:.0} beats", plan.length_beats)
+        }
+    };
+    format!(
+        "Starts at beat {:.0} ({}), cue at beat {:.0} ({}), {length}",
+        plan.entry.preferred,
+        plan.start.label(),
+        plan.cue.preferred,
+        plan.cue_reason.label()
+    )
 }
 
 /// A track the queue knows only by id still needs a name in a list.
@@ -515,5 +539,19 @@ mod tests {
         snapshot.gates[0].level = AutomixGateLevel::Blocked;
         let bar = AutomixBar::new(&snapshot, &AutomixPrefs::default());
         assert!(bar.notice.is_empty(), "a block is told by last_error");
+    }
+
+    #[test]
+    fn the_plan_is_told_in_words() {
+        let mut plan = AutomixPlanInfo {
+            length_beats: 8.0,
+            length: AutomixLengthReason::FitIncoming,
+            ..Default::default()
+        };
+        plan.entry.preferred = 400.0;
+        assert_eq!(
+            plan_text(&plan),
+            "Starts at beat 400 (mix-out point), cue at beat 0 (mix-in point), 8 beats to fit the cue"
+        );
     }
 }

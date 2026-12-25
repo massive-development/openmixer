@@ -226,6 +226,7 @@ impl AutomixController {
             last_error: self.last_error.clone(),
             gates: self.gates.clone(),
             queue: self.queue.clone(),
+            plan: self.plan().map(|p| p.info),
         }
     }
 

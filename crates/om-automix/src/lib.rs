@@ -34,6 +34,6 @@ pub use plan::{PlanError, PlanOptions, Step, Style, TempoPlan, TransitionPlan};
 pub use planner::{DefaultPlanner, TransitionPlanner};
 pub use readback::{blank_snapshot, read_param};
 pub use types::{
-    Camelot, DeckInfo, FixedGrid, GridView, Section, SectionKind, VocalRegion,
+    Camelot, DeckInfo, FixedGrid, GridView, Phrase, Section, SectionKind, VocalRegion,
     VOCAL_OVERLAP_MIN_CONFIDENCE,
 };

@@ -499,6 +499,8 @@ pub struct AutomixSnapshot {
     pub gates: Vec<crate::AutomixGate>,
     /// What the queue has lined up and left out.
     pub queue: crate::AutomixQueueReport,
+    /// The windows, cue and reasons of the armed or running plan.
+    pub plan: Option<crate::AutomixPlanInfo>,
 }
 
 /// Mix recording as readers see it (filled by the engine from the recorder's atomics).

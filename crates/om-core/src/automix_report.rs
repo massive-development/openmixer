@@ -109,3 +109,106 @@ pub struct AutomixQueueReport {
     pub given_up: usize,
     pub error: String,
 }
+
+/// Where a point of a transition may sit, in beats on that track's own grid.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct AutomixWindow {
+    pub earliest: f64,
+    /// The point the planner chose.
+    pub preferred: f64,
+    pub latest: f64,
+}
+
+impl AutomixWindow {
+    /// Whether `beat` lies inside, tolerating float noise.
+    pub fn contains(&self, beat: f64) -> bool {
+        beat >= self.earliest - 1e-9 && beat <= self.latest + 1e-9
+    }
+}
+
+/// Why the transition starts where it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AutomixStartReason {
+    /// The suggested mix-out point.
+    #[default]
+    MixOut,
+    /// The last outro section.
+    Outro,
+    /// The last breakdown still ahead.
+    Breakdown,
+    /// Nothing marks it: late in the track.
+    Late,
+    /// The user asked to start now.
+    Asap,
+    /// The wanted point was already behind the playhead.
+    AfterPlayhead,
+    /// The wanted point left too little track: moved earlier.
+    EarlierToFit,
+}
+
+impl AutomixStartReason {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::MixOut => "mix-out point",
+            Self::Outro => "outro",
+            Self::Breakdown => "breakdown",
+            Self::Late => "late in the track",
+            Self::Asap => "started now",
+            Self::AfterPlayhead => "next place ahead of the playhead",
+            Self::EarlierToFit => "moved earlier to fit",
+        }
+    }
+}
+
+/// Why the incoming deck is cued where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AutomixCueReason {
+    /// Where the user left the deck.
+    UserCue,
+    /// The suggested mix-in point.
+    #[default]
+    MixIn,
+    /// Nothing marks it (or the mix-in point leaves too little): the first bar.
+    FirstBar,
+}
+
+impl AutomixCueReason {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::UserCue => "your cue",
+            Self::MixIn => "mix-in point",
+            Self::FirstBar => "first bar",
+        }
+    }
+}
+
+/// Why the transition is as long as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AutomixLengthReason {
+    /// The planner's own pick.
+    #[default]
+    Picked,
+    /// The length set in the settings.
+    Asked,
+    /// Shortened to end before the outgoing track does.
+    FitOutgoing,
+    /// Shortened to fit after the incoming cue.
+    FitIncoming,
+    /// A cut has no length.
+    Cut,
+}
+
+/// The windows and reasons of a plan.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct AutomixPlanInfo {
+    /// Where the mix may start on the outgoing track (`preferred` is the start).
+    pub entry: AutomixWindow,
+    /// Where it may end on the outgoing track.
+    pub exit: AutomixWindow,
+    /// Where the incoming deck may be cued (`preferred` is the cue).
+    pub cue: AutomixWindow,
+    pub length_beats: f64,
+    pub start: AutomixStartReason,
+    pub cue_reason: AutomixCueReason,
+    pub length: AutomixLengthReason,
+}

@@ -387,7 +387,7 @@ impl AutomixController {
         // A track the user left at a cue point keeps it; a fresh one is cued at its mix-in.
         if inc_snap.position_frames > 0 {
             if let Some(grid) = &inc_info.grid {
-                inc_info.mix_in = Some(grid.beat_at_frame(inc_snap.position_frames));
+                inc_info.user_cue = Some(grid.beat_at_frame(inc_snap.position_frames));
             }
         }
         let out_snap = snap.decks[usize::from(run.out)];

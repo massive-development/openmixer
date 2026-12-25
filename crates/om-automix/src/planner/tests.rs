@@ -791,3 +791,140 @@ fn a_vocal_overlap_keeps_the_bass_swap_and_adds_the_vocal_fade() {
             p: StemParam::Volume
         }));
 }
+
+// ----- Entry and exit windows -----
+
+fn phrase32() -> Option<crate::types::Phrase> {
+    Some(crate::types::Phrase {
+        first_beat: 0.0,
+        beats: 32.0,
+    })
+}
+
+#[test]
+fn the_plan_records_its_windows_and_why() {
+    let (out, inc) = pair();
+    let p = plan(&out, &inc, Style::Crossfade).unwrap();
+    let w = p.info;
+    assert_eq!(w.start, om_core::AutomixStartReason::MixOut);
+    assert_eq!(w.cue_reason, om_core::AutomixCueReason::MixIn);
+    assert_eq!(w.entry.preferred, p.start_beat);
+    assert_eq!(w.exit.preferred, p.end_beat());
+    assert_eq!(w.exit.latest, LENGTH_BEATS);
+    assert_eq!(w.cue.preferred, p.in_cue_beat);
+    assert_eq!(w.length_beats, p.length_beats);
+}
+
+#[test]
+fn a_marked_point_wins_over_the_fallbacks_in_order() {
+    let (mut out, inc) = pair();
+    let reason = |out: &DeckInfo| plan(out, &inc, Style::Crossfade).unwrap().info.start;
+    assert_eq!(reason(&out), om_core::AutomixStartReason::MixOut);
+    out.mix_out = None;
+    assert_eq!(reason(&out), om_core::AutomixStartReason::Outro);
+    out.sections.pop();
+    out.sections.push(crate::types::Section {
+        start_beat: 300.0,
+        end_beat: 332.0,
+        kind: crate::types::SectionKind::Breakdown,
+        energy: 0.2,
+    });
+    assert_eq!(reason(&out), om_core::AutomixStartReason::Breakdown);
+    out.sections.clear();
+    assert_eq!(reason(&out), om_core::AutomixStartReason::Late);
+}
+
+#[test]
+fn an_unmarked_start_takes_the_phrase_line_and_a_marked_one_keeps_its_bar() {
+    let (mut out, inc) = pair();
+    out.mix_out = None;
+    out.sections.clear();
+    out.phrase = phrase32();
+    let late = plan(&out, &inc, Style::Crossfade).unwrap();
+    assert_eq!(late.start_beat % 32.0, 0.0, "{}", late.start_beat);
+    out.mix_out = Some(404.0);
+    let marked = plan(&out, &inc, Style::Crossfade).unwrap();
+    assert_eq!(marked.start_beat, 404.0);
+}
+
+#[test]
+fn a_start_behind_the_playhead_moves_to_the_next_phrase_line_that_fits() {
+    let (mut out, inc) = pair();
+    out.phrase = phrase32();
+    let opts = PlanOptions {
+        out_position_beat: 405.0,
+        ..PlanOptions::default()
+    };
+    let p = DefaultPlanner
+        .plan(&out, &inc, Style::Crossfade, &opts)
+        .unwrap();
+    assert_eq!(p.info.start, om_core::AutomixStartReason::AfterPlayhead);
+    assert_eq!(p.start_beat, 416.0);
+}
+
+#[test]
+fn a_users_cue_wins_and_the_mix_shortens_to_fit_after_it() {
+    let (out, mut inc) = pair();
+    inc.user_cue = Some(LENGTH_BEATS - 10.0);
+    let p = plan(&out, &inc, Style::Crossfade).unwrap();
+    assert_eq!(p.in_cue_beat, LENGTH_BEATS - 10.0);
+    assert_eq!(p.length_beats, 8.0);
+    assert_eq!(p.info.cue_reason, om_core::AutomixCueReason::UserCue);
+    assert_eq!(p.info.length, om_core::AutomixLengthReason::FitIncoming);
+    // Too close to the end for even the shortest mix: the typed reason, not a moved cue.
+    inc.user_cue = Some(LENGTH_BEATS - 4.0);
+    assert!(matches!(
+        plan(&out, &inc, Style::Crossfade),
+        Err(PlanError::IncomingTooShort { .. })
+    ));
+}
+
+#[test]
+fn a_mix_in_point_that_leaves_too_little_gives_way_to_the_first_bar() {
+    let (out, mut inc) = pair();
+    inc.mix_in = Some(LENGTH_BEATS - 4.0);
+    let p = plan(&out, &inc, Style::Crossfade).unwrap();
+    assert_eq!(p.in_cue_beat, 0.0);
+    assert_eq!(p.info.cue_reason, om_core::AutomixCueReason::FirstBar);
+}
+
+/// Over many playheads, lengths, mix points, phrases and styles: start, end, cue and every step
+/// stay inside the recorded windows.
+#[test]
+fn every_plan_stays_inside_its_windows() {
+    let inc = pair().1;
+    let mut planned = 0;
+    for position in (0..480).step_by(7) {
+        for mix_out in [None, Some(100.0), Some(401.3), Some(476.0)] {
+            for phrase in [None, phrase32()] {
+                for length_beats in [None, Some(8.0), Some(32.0)] {
+                    for style in [Style::Crossfade, Style::Cut, Style::EchoOut] {
+                        let mut out = pair().0;
+                        out.mix_out = mix_out;
+                        out.phrase = phrase;
+                        let opts = PlanOptions {
+                            out_position_beat: f64::from(position),
+                            length_beats,
+                            ..PlanOptions::default()
+                        };
+                        let Ok(p) = DefaultPlanner.plan(&out, &inc, style, &opts) else {
+                            continue;
+                        };
+                        planned += 1;
+                        let w = p.info;
+                        assert!(w.entry.contains(p.start_beat), "{position} {w:?}");
+                        assert!(w.exit.contains(p.end_beat()), "{position} {w:?}");
+                        assert!(w.cue.contains(p.in_cue_beat), "{position} {w:?}");
+                        assert!(p.start_beat >= f64::from(position) + 4.0 - 1e-9);
+                        assert!(p.end_beat() <= out.length_beats + 1e-9, "{position} {w:?}");
+                        for step in &p.steps {
+                            assert!(step.at_beat >= p.start_beat - 1e-9, "{step:?}");
+                            assert!(step.end_beat() <= p.end_beat() + 1.0 + 1e-9, "{step:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(planned > 1000, "{planned}");
+}
