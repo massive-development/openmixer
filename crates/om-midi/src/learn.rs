@@ -3,9 +3,12 @@
 //! are tiny and an atomic flag keeps the not-armed path lock-free. The mapper owns one and installs
 //! the result.
 
+mod defaults;
+
 use crate::event::{MidiEvent, MidiKind};
 use crate::lock;
 use crate::map::{MapMode, Mapping};
+use om_core::ParamId;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
@@ -117,6 +120,9 @@ impl LearnRequest {
             || id.contains(".loop.quantized.")
         {
             r.learn_type = LearnType::Button;
+        }
+        if let Ok(parsed) = id.parse::<ParamId>() {
+            defaults::apply(&mut r, &parsed);
         }
         r
     }

@@ -1,7 +1,7 @@
 //! Name to effect-creator registry; built-ins are pre-registered and plugins may add more.
 //! Control thread only.
 
-use super::effect::Effect;
+use super::effect::{Effect, ParamSpec};
 use super::{
     crush::CrushFx, echo::EchoFx, flanger::FlangerFx, gate::GateFx, phaser::PhaserFx,
     reverb::ReverbFx, roll::RollFx, tape_stop::TapeStopFx,
@@ -13,6 +13,20 @@ pub type Creator = Box<dyn Fn() -> Box<dyn Effect> + Send + Sync>;
 const BUILT_IN_NAMES: [&str; 8] = [
     "echo", "reverb", "flanger", "phaser", "crush", "gate", "roll", "tapestop",
 ];
+
+/// The effect of each unit of a default rack, in unit order, with the parameters it declares.
+/// Control surfaces read names and ranges from here.
+pub fn builtin_params() -> Vec<(&'static str, Vec<ParamSpec>)> {
+    let factory = FxFactory::with_built_ins();
+    BUILT_IN_NAMES
+        .iter()
+        .filter_map(|name| {
+            let effect = factory.create(name)?;
+            let set = effect.params();
+            Some((*name, (0..set.len()).map(|i| *set.spec(i)).collect()))
+        })
+        .collect()
+}
 
 #[derive(Default)]
 pub struct FxFactory {
