@@ -368,7 +368,7 @@ impl DjEngine {
             *state = SyncDeckState {
                 position: deck.position_frames(),
                 rate: deck.effective_rate(),
-                playing: deck.is_playing(),
+                playing: deck.is_playing() && !deck.is_reverse(),
                 looping: deck.is_looping(),
                 length_frames: deck.length_frames(),
                 reposition_pending: deck.reposition_pending(),

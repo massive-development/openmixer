@@ -8,11 +8,13 @@ use super::loop_state::LoopSnapshot;
 use super::prefetch::PrefetchSlot;
 use super::shared::Shared;
 use keylock::KeylockState;
+use reverse::Reverse;
 use om_dsp::{StemMixer, StemMixerControl, STEM_FRAME_FLOATS};
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::Arc;
 
 mod keylock;
+mod reverse;
 mod varispeed;
 
 use varispeed::Varispeed;
@@ -65,6 +67,7 @@ pub(super) struct Playback {
     /// Folds eight-float stem frames into stereo at pull time, ahead of the interpolator and the
     /// key-lock stretcher, so a stem deck still has one of each.
     mixer: StemMixer,
+    rev: Reverse,
 }
 
 impl Playback {
@@ -94,6 +97,7 @@ impl Playback {
             last_out: [0.0; 2],
             heard: None,
             unity_bypass: true,
+            rev: Reverse::default(),
         }
     }
 
@@ -103,6 +107,10 @@ impl Playback {
         let step =
             sh.effective_rate() * (sh.file_sample_rate.load() / sh.device_sample_rate.load());
         self.render_block(sh, left, right, step);
+        // No source clock in reverse: beat-synced effects free-run.
+        if self.reversing() {
+            self.heard = None;
+        }
         sh.clock
             .publish(self.heard.map(|frame| Heard { frame, step }));
     }
@@ -122,6 +130,12 @@ impl Playback {
         if self.stride > 2 {
             self.mixer.update_targets();
         }
+        if sh.reverse.load(Relaxed) {
+            self.path = Path::Cold;
+            self.render_reverse(sh, left, right, step);
+            return;
+        }
+        self.leave_reverse(sh);
         if sh.keylock.load(Relaxed) && self.keylock.stretch.is_some() {
             self.path = Path::Cold;
             self.render_keylocked(sh, left, right);
@@ -179,7 +193,10 @@ impl Playback {
 
     fn reset_playhead(&mut self, sh: &Shared, ack: u32) {
         self.last_control_ack = ack;
-        self.playing_load_id = sh.ack_load_id.load(Relaxed);
+        let load_id = sh.ack_load_id.load(Relaxed);
+        self.rev
+            .reposition(self.ring_idx, load_id == self.playing_load_id);
+        self.playing_load_id = load_id;
         self.read_idx = self.ring_idx;
         self.ring_wanted = self.ring_idx;
         self.prev_idx = self.ring_idx;
@@ -323,17 +340,29 @@ impl Playback {
             self.read_idx = loop_snap.start + (self.read_idx - loop_snap.start) % len;
             self.enter_loop_slot(sh);
         }
-        let raw = self
-            .read_slot_frame(sh)
-            .or_else(|| self.read_ring_frame(sh))?;
-        let frame = if self.stride > 2 {
+        let index = self.read_idx;
+        let frame = match self.read_slot_frame(sh) {
+            Some(raw) => self.fold(raw),
+            None => match self.read_history_frame() {
+                Some(frame) => frame,
+                None => {
+                    let raw = self.read_ring_frame(sh)?;
+                    self.fold(raw)
+                }
+            },
+        };
+        self.record_history(index, frame);
+        self.read_idx += 1;
+        Some((index, frame))
+    }
+
+    /// Stem frames are folded to stereo; plain frames pass through.
+    fn fold(&mut self, raw: [f32; STEM_FRAME_FLOATS]) -> [f32; 2] {
+        if self.stride > 2 {
             self.mixer.mix_frame(&raw)
         } else {
             [raw[0], raw[1]]
-        };
-        let index = self.read_idx;
-        self.read_idx += 1;
-        Some((index, frame))
+        }
     }
 
     fn pop_frame(&mut self, sh: &Shared) -> bool {

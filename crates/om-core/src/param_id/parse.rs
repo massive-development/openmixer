@@ -139,6 +139,7 @@ fn parse_deck_param(id: &str, tail: &[&str]) -> Result<DeckParam, ParamError> {
         ["cue"] => DeckParam::Cue,
         ["rate"] => DeckParam::Rate,
         ["keylock"] => DeckParam::Keylock,
+        ["reverse"] => DeckParam::Reverse,
         ["seek"] => DeckParam::Seek,
         ["loop", "exit"] => DeckParam::LoopExit,
         ["loop", "reloop"] => DeckParam::LoopReloop,
