@@ -119,8 +119,9 @@ pub struct RecordBarDto {
 pub struct BroadcastBarDto {
     pub live: bool,
     pub connecting: bool,
+    pub reconnecting: bool,
     pub failed: bool,
-    /// `Go live`, `Connecting`, `Live 01:15` or `Failed`.
+    /// `Go live`, `Connecting`, `Reconnecting`, `Live 01:15` or `Failed`.
     pub label: String,
     pub elapsed_ms: u64,
     pub bytes_sent: u64,
@@ -229,6 +230,7 @@ pub fn broadcast_dto(snapshot: &BroadcastSnapshot, error: &str) -> BroadcastBarD
     BroadcastBarDto {
         live: bar.live,
         connecting: bar.connecting,
+        reconnecting: bar.reconnecting,
         failed: bar.failed,
         detail: detail.join(", "),
         label: bar.label,

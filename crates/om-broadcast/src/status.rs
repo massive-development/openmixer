@@ -1,5 +1,6 @@
 //! State and counters shared by the tap, the control half and the worker, read without locks.
 
+use crate::TrackTags;
 use om_core::atomic::AtomicF64;
 use om_core::sync::LockExt;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
@@ -15,6 +16,8 @@ pub enum BroadcastState {
     Streaming,
     /// The worker stopped itself; `stop` returns the summary and clears the error.
     Error,
+    /// A dropped connection is being set up again after a backoff.
+    Reconnecting,
 }
 
 impl BroadcastState {
@@ -23,6 +26,7 @@ impl BroadcastState {
             1 => Self::Connecting,
             2 => Self::Streaming,
             3 => Self::Error,
+            4 => Self::Reconnecting,
             _ => Self::Idle,
         }
     }
@@ -65,9 +69,24 @@ pub(crate) struct Shared {
     pub dropped: AtomicU64,
     pub elapsed_ms: AtomicU64,
     error: Mutex<Option<String>>,
+    /// The track on air, and a counter the worker polls so it need not lock.
+    tags: Mutex<TrackTags>,
+    pub tags_revision: AtomicU64,
 }
 
 impl Shared {
+    pub fn tags(&self) -> TrackTags {
+        self.tags.lock_unpoisoned().clone()
+    }
+
+    pub fn set_tags(&self, tags: TrackTags) {
+        let mut current = self.tags.lock_unpoisoned();
+        if *current != tags {
+            *current = tags;
+            self.tags_revision.fetch_add(1, Ordering::Release);
+        }
+    }
+
     pub fn state(&self) -> BroadcastState {
         BroadcastState::from_u8(self.state.load(Ordering::Acquire))
     }
@@ -85,6 +104,17 @@ impl Shared {
         self.enabled.store(false, RELAXED);
         *self.error.lock_unpoisoned() = Some(message);
         self.set_state(BroadcastState::Error);
+    }
+
+    pub fn streaming(&self) {
+        *self.error.lock_unpoisoned() = None;
+        self.set_state(BroadcastState::Streaming);
+    }
+
+    /// The connection dropped; `message` says why until it is back.
+    pub fn reconnecting(&self, message: String) {
+        *self.error.lock_unpoisoned() = Some(message);
+        self.set_state(BroadcastState::Reconnecting);
     }
 
     pub fn reset(&self, bitrate_kbps: u32) {

@@ -563,16 +563,19 @@ fn start_lighting(composition: &AppComposition, unattended: bool) -> Arc<Lightin
     lighting
 }
 
-/// The control thread's step: automix, then the track text the connector serves.
+/// The control thread's step: automix, then the track text the connector and broadcast send.
 fn control_tick(composition: &AppComposition) -> TickSetup {
     let automix = automix_tick(composition);
     let tracks = Arc::clone(&composition.deck_tracks);
+    let broadcast = Arc::clone(&composition.broadcast);
+    let lookup = tracks.lookup();
     Box::new(move |hub| {
         let mut automix = automix(hub);
         let hub = hub.clone();
         Box::new(move |engine: &DjEngine, now| {
             automix(engine, now);
             tracks.refresh(&hub.borrow().loader, engine.num_decks());
+            broadcast.follow(&engine.snapshot(), &lookup);
         })
     })
 }

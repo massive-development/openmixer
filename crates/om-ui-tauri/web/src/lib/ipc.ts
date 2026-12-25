@@ -397,8 +397,10 @@ export interface RecordBarState {
 export interface BroadcastBarState {
   live: boolean;
   connecting: boolean;
+  /** The connection dropped and is being set up again; `connecting` is also true. */
+  reconnecting: boolean;
   failed: boolean;
-  /** `Go live`, `Connecting`, `Live 01:15` or `Failed`. */
+  /** `Go live`, `Connecting`, `Reconnecting`, `Live 01:15` or `Failed`. */
   label: string;
   elapsedMs: number;
   bytesSent: number;

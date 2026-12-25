@@ -52,7 +52,7 @@ pub(crate) struct ControlLoop {
     pub(crate) media: Option<MediaSession>,
     /// The last deck the media controls followed, so Pause then Play resumes it.
     pub(crate) media_lead: Option<usize>,
-    /// Desktop notifications for a stopped recording and an emptied stem queue; disabled in checks.
+    /// Desktop notifications (recording, stems, broadcast trouble); disabled in checks.
     pub(crate) notifier: Notifier,
     /// Cover-art views shared with the commands; the worker is built with the library.
     pub(crate) artwork: Arc<ArtworkStore>,
@@ -141,8 +141,14 @@ impl ControlLoop {
         (failures, self.decks.publish(&self.engine, shown))
     }
 
-    // A recording that stopped or a stem queue that emptied is announced once, off this thread.
+    // A stopped recording, an emptied stem queue or broadcast trouble is announced once, off
+    // this thread.
     fn report_finished(&self, panel: Option<&LibraryPanel>, watcher: &mut FinishedWatcher) {
+        let broadcast = self.engine.snapshot().broadcast;
+        let error = || self.engine.broadcast().error_message();
+        if let Some(notice) = watcher.broadcast_trouble(&broadcast, error) {
+            self.notifier.notify(notice);
+        }
         if watcher.recording_finished(&self.engine.recorder().snapshot()) {
             let status = self.engine.recorder().status();
             self.notifier.notify(recording_notice(&status));
