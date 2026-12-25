@@ -115,7 +115,7 @@ impl TimecodeLink {
                 running: self.running.load(RELAXED),
             };
             fence(Ordering::Acquire);
-            if before % 2 == 0 && before == self.seq.load(RELAXED) {
+            if before.is_multiple_of(2) && before == self.seq.load(RELAXED) {
                 return clock;
             }
             std::hint::spin_loop();
