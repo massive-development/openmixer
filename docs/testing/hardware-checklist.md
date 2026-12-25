@@ -29,7 +29,7 @@ cargo build -p openmixer --features clap
 The window is the Tauri window with a Svelte front end; the GPUI window these checks were written for is gone, and the items below cover the Tauri window unless noted.
 
 - [ ] The window opens at 1600 × 960 (`tauri.conf.json`) and fits a 1080p display; resize it to the minimum (`main_layout::MIN_WINDOW`, 1280 × 720) without clipping.
-- [ ] Capture the window (`import -silent`, ImageMagick) and compare it with `docs/screenshots/` (many are captures from the retired GPUI window, so layout differs). Look for: spacing, fonts, colours, dark and daylight themes, the settings tabs, the library table, dialogs.
+- [ ] Capture the window (`import -silent`, ImageMagick) and compare it with `docs/screenshots/` (virtual-display captures at 1600x960). Look for: spacing, fonts, colours, dark and daylight themes, the settings tabs, the library table, dialogs.
 - [ ] Dark and daylight themes both apply to the buttons, inputs, table, tabs and dialogs (the front end styles only from the `--om-*` theme variables).
 - [ ] Cover art (#338): deck headers and the library Art column show real covers; a track with no usable cover shows the placeholder tile; a cover added, removed or replaced in a track file refreshes after a rescan, without a restart (a removed cover shows the placeholder).
 - [ ] Library: the track table scrolls smoothly with a large library, sort arrows show, row selection works, the sidebar tree selects folders and playlists.
