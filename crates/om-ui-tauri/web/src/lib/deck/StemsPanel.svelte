@@ -152,17 +152,19 @@
     gap: var(--om-inner-gap);
   }
 
+  /* Wraps beside the buttons rather than being cut: two label lines fit within their height. */
   .status {
+    flex: 1;
     margin: 0;
     min-width: 0;
-    overflow: hidden;
     color: var(--om-text-secondary);
     font-size: var(--om-type-label);
-    white-space: nowrap;
-    text-overflow: ellipsis;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
   }
 
   .actions {
+    flex: none;
     display: flex;
     align-items: center;
     gap: var(--om-inner-gap);

@@ -12,3 +12,9 @@ test('the accent of native inputs is set once, at the root, from the theme', () 
   expect(rules).toEqual([['app.css', 'var(--om-accent-0)']]);
   expect(read('app.css')).toMatch(/:root\s*\{[^}]*accent-color/);
 });
+
+test('the deck stems status wraps instead of being cut', () => {
+  const rule = /\n {2}\.status \{[^}]*\}/.exec(read('lib/deck/StemsPanel.svelte'))?.[0];
+  expect(rule).toBeDefined();
+  expect(rule).not.toMatch(/nowrap|ellipsis|overflow:\s*hidden/);
+});
