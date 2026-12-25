@@ -64,6 +64,10 @@ pub struct VideoPrefs {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    /// The output window's display id; empty picks the second display when there is one.
+    pub output_display: String,
+    /// The output window covers its display.
+    pub output_fullscreen: bool,
 }
 
 impl Default for VideoPrefs {
@@ -75,6 +79,8 @@ impl Default for VideoPrefs {
             width: 640,
             height: 360,
             fps: 30,
+            output_display: String::new(),
+            output_fullscreen: false,
         }
     }
 }
@@ -1108,6 +1114,8 @@ fn write_video(v: &VideoPrefs) -> Map<String, Value> {
     m.insert("width".into(), v.width.into());
     m.insert("height".into(), v.height.into());
     m.insert("fps".into(), v.fps.into());
+    m.insert("outputDisplay".into(), v.output_display.clone().into());
+    m.insert("outputFullscreen".into(), v.output_fullscreen.into());
     m
 }
 
@@ -1115,6 +1123,12 @@ fn write_video(v: &VideoPrefs) -> Map<String, Value> {
 fn read_video(s: &Map<String, Value>, v: &mut VideoPrefs) {
     v.enabled = bool_or(s.get("enabled"), v.enabled);
     v.loop_clips = bool_or(s.get("loopClips"), v.loop_clips);
+    v.output_fullscreen = bool_or(s.get("outputFullscreen"), v.output_fullscreen);
+    if let Some(id) = s.get("outputDisplay").and_then(Value::as_str) {
+        if !id.contains('\0') {
+            id.clone_into(&mut v.output_display);
+        }
+    }
     for (deck, (path, offset)) in v.decks.iter_mut().zip(VIDEO_DECK_KEYS) {
         if let Some(text) = s.get(path).and_then(Value::as_str) {
             if !text.contains('\0') {
@@ -1718,6 +1732,8 @@ mod tests {
             width: 1_280,
             height: 720,
             fps: 25,
+            output_display: "HDMI-1@1920,0".into(),
+            output_fullscreen: true,
         };
         let p = Preferences {
             video: set.clone(),

@@ -1,17 +1,20 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { videoChange, videoFrame, videoSettings, videoStatus, type VideoChange, type VideoPage, type VideoStatus } from '../ipc';
-  import { deckLetter, deckText, frameBlob, outputText, singleFlight, typedNumber } from './video';
+  import { videoChange, videoFrame, videoOutputClose, videoOutputOpen, videoOutputState, videoSettings, videoStatus, type VideoChange, type VideoOutputStatus, type VideoPage, type VideoStatus } from '../ipc';
+  import { deckLetter, deckText, outputWindowText, frameBlob, outputText, singleFlight, typedNumber } from './video';
   import './shared.css';
 
   /** Status reads, about 4 a second. */
   const STATUS_MS = 250;
+  /** Output window reads; each enumerates the displays. */
+  const OUTPUT_MS = 1000;
   /** Preview reads, about 8 a second. */
   const PREVIEW_MS = 125;
 
   let page: VideoPage | null = $state(null);
   let status: VideoStatus | null = $state(null);
   let preview: string | null = $state(null);
+  let output: VideoOutputStatus | null = $state(null);
   // Text as typed; applied on Enter or when the field loses focus.
   let paths: string[] = $state([]);
   let offsets: string[] = $state([]);
@@ -91,6 +94,25 @@
     }
   });
 
+  const pollOutput = singleFlight(async () => {
+    if (document.hidden) return;
+    try {
+      output = await videoOutputState();
+    } catch (e) {
+      error = String(e);
+    }
+  });
+
+  async function setOutput(open: boolean): Promise<void> {
+    try {
+      await (open ? videoOutputOpen() : videoOutputClose());
+      error = null;
+    } catch (e) {
+      error = String(e);
+    }
+    await pollOutput();
+  }
+
   const pollFrame = singleFlight(async () => {
     if (document.hidden) return;
     if (!page?.enabled) {
@@ -112,11 +134,14 @@
   onMount(() => {
     videoSettings().then(show, (e: unknown) => (error = String(e)));
     void pollStatus();
+    void pollOutput();
     const statusTimer = setInterval(() => void pollStatus(), STATUS_MS);
+    const outputTimer = setInterval(() => void pollOutput(), OUTPUT_MS);
     const frameTimer = setInterval(() => void pollFrame(), PREVIEW_MS);
     return () => {
       closed = true;
       clearInterval(statusTimer);
+      clearInterval(outputTimer);
       clearInterval(frameTimer);
       setPreview(null);
     };
@@ -157,6 +182,36 @@
     </section>
 
     {#if error}<p class="s-error" role="alert">{error}</p>{/if}
+
+    <section class="s-stack output" aria-label="Output window">
+      <div class="s-row">
+        <label class="s-title" for="video-display">Output display</label>
+        <select
+          id="video-display"
+          class="s-field"
+          value={page.outputDisplay}
+          disabled={busy}
+          onchange={(e) => void change({ field: 'outputDisplay', value: e.currentTarget.value })}
+        >
+          <option value="">Automatic (second display when there is one)</option>
+          {#each output?.displays ?? [] as display (display.id)}
+            <option value={display.id}>{display.label}</option>
+          {/each}
+          {#if page.outputDisplay && !output?.displays.some((d) => d.id === page?.outputDisplay)}
+            <option value={page.outputDisplay}>{page.outputDisplay.split('@')[0]} (not connected)</option>
+          {/if}
+        </select>
+        <label class="s-check">
+          <input type="checkbox" checked={page.outputFullscreen} disabled={busy} onchange={(e) => void change({ field: 'outputFullscreen', value: e.currentTarget.checked })} />
+          <span>Fullscreen</span>
+        </label>
+        <button type="button" class="s-btn" class:on={output?.open} aria-pressed={output?.open ?? false} onclick={() => void setOutput(!output?.open)}>
+          {output?.open ? 'Close output window' : 'Open output window'}
+        </button>
+      </div>
+      {#if output}<p class="s-note" role="status">{outputWindowText(output)}</p>{/if}
+      <p class="s-note">In the output window, F or a double click switches fullscreen and Escape leaves it.</p>
+    </section>
 
     <form class="fields" onsubmit={(e) => e.preventDefault()} aria-busy={busy}>
       {#each page.decks as _, i (i)}

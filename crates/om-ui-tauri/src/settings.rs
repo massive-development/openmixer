@@ -326,6 +326,9 @@ pub struct VideoPage {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    /// The output window's display id; empty is automatic.
+    pub output_display: String,
+    pub output_fullscreen: bool,
     pub max_offset_seconds: f64,
     pub min_width: u32,
     pub max_width: u32,
@@ -356,6 +359,8 @@ pub enum VideoChange {
     Width(u32),
     Height(u32),
     Fps(u32),
+    OutputDisplay(String),
+    OutputFullscreen(bool),
     Reload,
 }
 
@@ -750,6 +755,10 @@ pub trait SettingsHost {
     fn video_status(&self) -> VideoStatus;
     /// The latest mixed frame; none while video is off or before the first one.
     fn video_frame(&self) -> Option<VideoFrameDto>;
+
+    /// The newest full frame for the output window as a [`crate::video_packet`], empty when the
+    /// window already shows frame `after`.
+    fn video_output_packet(&self, after: u64) -> Vec<u8>;
     /// The Connector page as it stands.
     fn connector(&self) -> ConnectorPage;
     /// Applies one edit (saved; a running server follows it).
@@ -1017,7 +1026,11 @@ mod tests {
         assert_eq!(read(r#"{"field":"reload"}"#).unwrap(), VideoChange::Reload);
         assert!(read(r#"{"field":"width","value":-1}"#).is_err());
         let page = serde_json::to_value(VideoPage::default()).unwrap();
-        for key in ["decks", "loopClips", "maxFps"] {
+        assert_eq!(
+            read(r#"{"field":"outputFullscreen","value":true}"#).unwrap(),
+            VideoChange::OutputFullscreen(true)
+        );
+        for key in ["decks", "loopClips", "maxFps", "outputDisplay"] {
             assert!(page.get(key).is_some(), "{key}");
         }
         let deck = serde_json::to_value(VideoDeckPage::default()).unwrap();

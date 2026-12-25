@@ -23,6 +23,7 @@ use crate::settings::{
 use crate::stream::{PacketSink, StreamConfig};
 use crate::stream_slot::StreamSlot;
 use crate::strip_ink::StripInkDto;
+use crate::video_output::{self, TauriScreen, VideoOutput, VideoOutputStatus};
 use crate::ShellTheme;
 use om_core::ParameterRouter;
 use om_engine::DjEngine;
@@ -38,6 +39,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use tauri::ipc::{Channel, InvokeResponseBody, Response};
+use tauri::Manager;
 use tauri::{AppHandle, State};
 
 /// What the commands share for the life of the window.
@@ -577,10 +579,54 @@ pub fn video_settings() -> Result<VideoPage, String> {
     with_host(|host| host.video())
 }
 
-/// One edit of the Video page: stored, applied to the running video and saved.
-#[tauri::command]
-pub fn video_change(change: VideoChange) -> Result<VideoPage, String> {
-    with_host(|host| host.change_video(change))?
+/// One edit of the Video page: stored, applied to the running video and saved. A changed
+/// display or fullscreen choice moves the output window.
+#[tauri::command(async)]
+pub fn video_change(app: AppHandle, change: VideoChange) -> Result<VideoPage, String> {
+    let moves_output = matches!(
+        change,
+        VideoChange::OutputDisplay(_) | VideoChange::OutputFullscreen(_)
+    );
+    let page = with_host(|host| host.change_video(change))??;
+    if moves_output {
+        let output = app.state::<Arc<VideoOutput>>();
+        output.apply(
+            &TauriScreen(app.clone()),
+            &page.output_display,
+            page.output_fullscreen,
+        )?;
+    }
+    Ok(page)
+}
+
+/// Opens the video output window on the chosen display, or moves the open one there.
+#[tauri::command(async)]
+pub fn video_output_open(app: AppHandle) -> Result<(), String> {
+    let page = with_host(|host| host.video())?;
+    video_output::open(&app, &page.output_display, page.output_fullscreen)
+}
+
+#[tauri::command(async)]
+pub fn video_output_close(app: AppHandle) {
+    let output = app.state::<Arc<VideoOutput>>();
+    output.close(&TauriScreen(app.clone()));
+}
+
+/// The connected displays and where the output window stands.
+#[tauri::command(async)]
+pub fn video_output_state(app: AppHandle) -> VideoOutputStatus {
+    let output = app.state::<Arc<VideoOutput>>();
+    output.status(&TauriScreen(app.clone()))
+}
+
+/// The newest frame for the output window: see [`video_output::video_packet`].
+#[tauri::command(async)]
+pub fn video_output_frame(app: AppHandle, after: u64) -> Result<Response, String> {
+    let packet = with_host(|host| host.video_output_packet(after))?;
+    if packet.len() > video_output::PACKET_HEADER_LEN {
+        app.state::<Arc<VideoOutput>>().delivered();
+    }
+    Ok(Response::new(packet))
 }
 
 /// The live video status, for the page's polling.

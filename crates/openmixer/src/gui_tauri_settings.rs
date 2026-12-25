@@ -548,6 +548,8 @@ impl SettingsHost for TauriSettings {
                 VideoChange::Width(v) => page.set_width(*v),
                 VideoChange::Height(v) => page.set_height(*v),
                 VideoChange::Fps(v) => page.set_fps(*v),
+                VideoChange::OutputDisplay(v) => page.set_output_display(v),
+                VideoChange::OutputFullscreen(v) => page.set_output_fullscreen(*v),
                 VideoChange::Reload => Ok(false),
             }
             .map_err(|e| e.to_string())?
@@ -575,6 +577,15 @@ impl SettingsHost for TauriSettings {
             frame: view.frame,
             png_base64: STANDARD.encode(view.png),
         })
+    }
+
+    fn video_output_packet(&self, after: u64) -> Vec<u8> {
+        let service = self.composition().video.clone();
+        let frame = service.frame_raw();
+        let view = frame
+            .as_ref()
+            .map(|(f, n)| (f.width(), f.height(), *n, f.data()));
+        om_ui_tauri::video_packet(view, after)
     }
 
     fn library_prefs(&self) -> LibraryPrefsPage {
@@ -749,6 +760,8 @@ fn video_page(v: &om_ui::preferences::VideoPrefs) -> VideoPage {
         width: v.width,
         height: v.height,
         fps: v.fps,
+        output_display: v.output_display.clone(),
+        output_fullscreen: v.output_fullscreen,
         max_offset_seconds: MAX_VIDEO_OFFSET_SECONDS,
         min_width: MIN_VIDEO_WIDTH,
         max_width: MAX_VIDEO_WIDTH,

@@ -65,6 +65,19 @@ impl<'a> VideoSettingsPage<'a> {
         self.edit(|v| set_if_changed(&mut v.fps, fps))
     }
 
+    /// Empty is automatic. A display that is not connected is kept and waited for.
+    pub fn set_output_display(&mut self, id: &str) -> SettingsResult<bool> {
+        if id.contains('\0') {
+            return Err(SettingsError::InvalidValue { field: "display" });
+        }
+        let id = id.to_owned();
+        self.edit(|v| set_if_changed(&mut v.output_display, id))
+    }
+
+    pub fn set_output_fullscreen(&mut self, fullscreen: bool) -> SettingsResult<bool> {
+        self.edit(|v| set_if_changed(&mut v.output_fullscreen, fullscreen))
+    }
+
     fn edit(&mut self, f: impl FnOnce(&mut VideoPrefs) -> bool) -> SettingsResult<bool> {
         let changed = f(&mut self.prefs.video);
         if changed {
@@ -134,7 +147,10 @@ mod tests {
         assert!(page.set_width(1_280).unwrap());
         assert!(page.set_height(720).unwrap());
         assert!(page.set_fps(25).unwrap());
-        assert_eq!(host.0.len(), 9);
+        assert!(page.set_output_display("HDMI-1@1920,0").unwrap());
+        assert!(page.set_output_fullscreen(true).unwrap());
+        assert!(!page.set_output_fullscreen(true).unwrap());
+        assert_eq!(host.0.len(), 11);
         assert_eq!(prefs.video.decks[0].path, "/clips/a.png");
         assert_eq!(host.0.last(), Some(&prefs.video));
     }
@@ -150,6 +166,7 @@ mod tests {
         for bad in [-1.0, f64::NAN, f64::INFINITY, 86_401.0] {
             assert!(page.set_deck_offset_seconds(0, bad).is_err(), "{bad}");
         }
+        assert!(page.set_output_display("a\0b").is_err());
         assert!(page.set_width(159).is_err());
         assert!(page.set_width(1_921).is_err());
         assert!(page.set_height(119).is_err());
