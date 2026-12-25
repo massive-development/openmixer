@@ -48,8 +48,7 @@ impl History {
     }
 
     pub(super) fn get(&self, index: i64) -> Option<[f32; 2]> {
-        self.contains(index)
-            .then(|| self.frames[self.slot(index)])
+        self.contains(index).then(|| self.frames[self.slot(index)])
     }
 
     /// Keeps a frame just decoded. A frame that does not touch the range starts a new one.

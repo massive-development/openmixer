@@ -160,7 +160,11 @@ fn a_backspin_past_the_kept_audio_re_reads_it() {
         // A real backspin lets the decoder answer between callbacks.
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert!(rig.deck.position_frames() < 100_000, "{}", rig.deck.position_frames());
+    assert!(
+        rig.deck.position_frames() < 100_000,
+        "{}",
+        rig.deck.position_frames()
+    );
     assert!(heard > 90_000, "{heard}");
     assert_eq!(jumps, 0);
 }

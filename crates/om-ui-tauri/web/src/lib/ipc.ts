@@ -885,13 +885,17 @@ export interface DvsPage {
   vinylMaxSeconds: number;
   /** Sample rates the timecode export offers. */
   exportSampleRates: number[];
+  /** Added to the latency DVS measures, in milliseconds, within the bounds. */
+  latencyOffsetMs: number;
+  latencyMinMs: number;
+  latencyMaxMs: number;
 }
 
 /** One edit of the DVS page. */
 export type DvsChange =
   | { field: 'enabled'; value: boolean }
   | { field: 'mode' | 'inputDevice'; value: string }
-  | { field: 'deck' | 'vinylLengthSeconds'; value: number };
+  | { field: 'deck' | 'vinylLengthSeconds' | 'latencyOffsetMs'; value: number };
 
 export type DvsState = 'noSignal' | 'stopped' | 'unreadable' | 'acquiring' | 'locked';
 

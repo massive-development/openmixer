@@ -1,10 +1,12 @@
 //! Pure mode logic: readings in, deck actions out. No I/O, no allocation.
 //!
-//! The engine deck has a playback rate of 0..=8 and cannot run backwards, so reverse motion
-//! (backspins, scratches) pauses the deck and walks it with seeks; reverse is therefore silent.
-//! Seeks interrupt audio and leave an active loop, so they are throttled: forward drift is only
-//! corrected above [`DRIFT_SECONDS`], at most every [`SEEK_INTERVAL`] seconds (needle drops over
-//! [`JUMP_SECONDS`] seek at once), and rate changes below [`RATE_DEADBAND`] are ignored.
+//! The deck's rate is a magnitude (0..=8) with a separate reverse switch, so backwards motion
+//! (backspins, scratches) plays and is heard. Seeks interrupt audio and leave an active loop, so
+//! only a needle drop (an error over [`JUMP_SECONDS`]) seeks; smaller drift is closed by nudging
+//! the rate by at most [`MAX_NUDGE`].
+//!
+//! In absolute mode the target leads the needle by the measured latency (see
+//! [`DvsController::set_latency`]), so the deck does not trail it.
 //!
 //! The deck is only paused for a lost signal after the record has been read once, so choosing a
 //! DVS mode with no turntable connected does not stop a playing deck.
@@ -15,14 +17,16 @@ use crate::{DvsError, DvsMode};
 
 /// Upper end of the engine deck's rate range.
 pub const MAX_DECK_RATE: f64 = 8.0;
-/// Position error tolerated while playing forward.
-const DRIFT_SECONDS: f64 = 0.05;
-/// An error this large is a needle drop and is not throttled.
+/// Position error left alone: below the deck's position reporting granularity.
+const DRIFT_SECONDS: f64 = 0.02;
+/// An error this large is a needle drop and seeks.
 const JUMP_SECONDS: f64 = 0.5;
-/// Minimum time between drift corrections.
-const SEEK_INTERVAL: f64 = 0.1;
-/// Minimum time between seeks while walking backwards.
-const REVERSE_SEEK_INTERVAL: f64 = 0.03;
+/// Rate added per second of position error.
+const NUDGE_GAIN: f64 = 2.0;
+/// Most a drift correction changes the rate.
+const MAX_NUDGE: f64 = 0.25;
+/// Latency compensation accepted, in seconds.
+const LATENCY_RANGE: (f64, f64) = (-0.2, 0.5);
 /// Rate changes smaller than this are timecode jitter.
 const RATE_DEADBAND: f64 = 0.002;
 /// In relative mode a deck this far from the accumulator was moved by the user.
@@ -33,6 +37,8 @@ const REANCHOR_SECONDS: f64 = 0.25;
 pub enum DvsAction {
     /// Set the deck rate, 0..=[`MAX_DECK_RATE`].
     SetRate(f64),
+    /// Play backwards (true) or forwards.
+    SetReverse(bool),
     /// Seek to this track time (multiply by the file sample rate for a frame).
     SeekSeconds(f64),
     SetPlaying(bool),
@@ -40,7 +46,7 @@ pub enum DvsAction {
     Thru(bool),
 }
 
-const MAX_ACTIONS: usize = 4;
+const MAX_ACTIONS: usize = 5;
 
 /// A small fixed list of actions.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -89,7 +95,8 @@ pub struct DvsController {
     playing: Option<bool>,
     rate: Option<f64>,
     thru: bool,
-    since_seek: f64,
+    reverse: bool,
+    latency: f64,
     relative: Option<f64>,
     remaining: f64,
 }
@@ -105,7 +112,8 @@ impl DvsController {
             playing: None,
             rate: None,
             thru: false,
-            since_seek: SEEK_INTERVAL,
+            reverse: false,
+            latency: 0.0,
             relative: None,
             remaining: vinyl_length,
         })
@@ -123,8 +131,20 @@ impl DvsController {
             self.playing = None;
             self.rate = None;
             self.relative = None;
-            self.since_seek = SEEK_INTERVAL;
         }
+    }
+
+    /// Seconds from the needle reading to sound leaving the deck: input, decode and output
+    /// buffering. Absolute mode aims this far ahead of the needle, in the direction it moves.
+    pub fn set_latency(&mut self, seconds: f64) {
+        if seconds.is_finite() {
+            self.latency = seconds.clamp(LATENCY_RANGE.0, LATENCY_RANGE.1);
+        }
+    }
+
+    /// The deck was last told to play backwards.
+    pub fn is_reversing(&self) -> bool {
+        self.reverse
     }
 
     /// Vinyl time left under the needle at the last update.
@@ -141,14 +161,14 @@ impl DvsController {
     /// the previous call.
     pub fn update(&mut self, reading: &DvsReading, deck_position: f64, dt: f64) -> DvsUpdate {
         let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
-        self.since_seek += dt;
         self.remaining = reading.remaining_seconds.clamp(0.0, self.vinyl_length);
         let mut actions = DvsActions::default();
         self.update_thru(&mut actions);
         match self.mode {
             DvsMode::Absolute => self.absolute(reading, deck_position, &mut actions),
             DvsMode::Relative => self.relative(reading, deck_position, dt, &mut actions),
-            DvsMode::Internal | DvsMode::Thru => {}
+            // Leaving a mode that follows the record must not leave the deck backwards.
+            DvsMode::Internal | DvsMode::Thru => self.set_reverse(false, &mut actions),
         }
         DvsUpdate {
             deck: self.deck,
@@ -169,15 +189,15 @@ impl DvsController {
             return self.stop(actions);
         }
         self.engaged = true;
-        let target = reading.position_seconds.clamp(0.0, self.vinyl_length);
-        let error = (target - deck).abs();
-        if reading.speed < 0.0 {
-            return self.reverse(target, error, actions);
-        }
-        self.follow_rate(reading.speed, actions);
-        let drifted = error > DRIFT_SECONDS && self.since_seek >= SEEK_INTERVAL;
-        if error > JUMP_SECONDS || drifted {
+        let needle = reading.position_seconds + reading.speed * self.latency;
+        let target = needle.clamp(0.0, self.vinyl_length);
+        let error = target - deck;
+        self.set_reverse(reading.speed < 0.0, actions);
+        if error.abs() > JUMP_SECONDS {
+            self.follow_rate(reading.speed.abs(), actions);
             self.seek(target, actions);
+        } else {
+            self.follow_rate(nudged(reading.speed, error), actions);
         }
         self.set_playing(true, actions);
     }
@@ -188,36 +208,34 @@ impl DvsController {
             return self.stop(actions);
         }
         self.engaged = true;
-        let forward = reading.speed > 0.0;
         let mut position = self.relative.map_or(deck, |p| p + reading.speed * dt);
-        // Forward the deck plays by itself, so a gap means a hotcue or loop moved it.
-        if forward && (position - deck).abs() > REANCHOR_SECONDS {
+        // The deck plays by itself, so a large gap means a hotcue or loop moved it.
+        if (position - deck).abs() > REANCHOR_SECONDS {
             position = deck;
         }
         let position = position.max(0.0);
         self.relative = Some(position);
-        if !forward {
-            return self.reverse(position, (position - deck).abs(), actions);
-        }
-        self.follow_rate(reading.speed, actions);
+        self.set_reverse(reading.speed < 0.0, actions);
+        self.follow_rate(nudged(reading.speed, position - deck), actions);
         self.set_playing(true, actions);
-    }
-
-    fn reverse(&mut self, target: f64, error: f64, actions: &mut DvsActions) {
-        self.set_playing(false, actions);
-        if error > 0.0 && self.since_seek >= REVERSE_SEEK_INTERVAL {
-            self.seek(target, actions);
-        }
     }
 
     fn stop(&mut self, actions: &mut DvsActions) {
         if self.engaged {
             self.set_playing(false, actions);
+            self.set_reverse(false, actions);
         }
     }
 
-    fn follow_rate(&mut self, speed: f64, actions: &mut DvsActions) {
-        let rate = speed.clamp(0.0, MAX_DECK_RATE);
+    fn set_reverse(&mut self, reverse: bool, actions: &mut DvsActions) {
+        if self.reverse != reverse {
+            self.reverse = reverse;
+            actions.push(DvsAction::SetReverse(reverse));
+        }
+    }
+
+    fn follow_rate(&mut self, rate: f64, actions: &mut DvsActions) {
+        let rate = rate.clamp(0.0, MAX_DECK_RATE);
         if self.rate.is_none_or(|r| (r - rate).abs() > RATE_DEADBAND) {
             self.rate = Some(rate);
             actions.push(DvsAction::SetRate(rate));
@@ -225,7 +243,6 @@ impl DvsController {
     }
 
     fn seek(&mut self, target: f64, actions: &mut DvsActions) {
-        self.since_seek = 0.0;
         actions.push(DvsAction::SeekSeconds(target));
     }
 
@@ -235,4 +252,14 @@ impl DvsController {
             actions.push(DvsAction::SetPlaying(playing));
         }
     }
+}
+
+/// The deck's rate magnitude for signed `speed` and a position `error` (target minus deck, in
+/// track seconds), pushed towards the target in the direction of travel.
+fn nudged(speed: f64, error: f64) -> f64 {
+    if error.abs() <= DRIFT_SECONDS {
+        return speed.abs();
+    }
+    let along = error * speed.signum();
+    speed.abs() + (along * NUDGE_GAIN).clamp(-MAX_NUDGE, MAX_NUDGE)
 }

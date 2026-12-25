@@ -14,6 +14,7 @@
   let devices: string[] = $state([]);
   // Minutes as typed; applied on Enter or when the field loses focus.
   let minutes = $state('');
+  let latency = $state('');
   let error: string | null = $state(null);
   let busy = $state(false);
   let polling = false;
@@ -48,6 +49,7 @@
 
   function show(p: DvsPage): void {
     page = p;
+    latency = String(p.latencyOffsetMs);
     minutes = String(Number((p.vinylLengthSeconds / 60).toFixed(2)));
   }
 
@@ -71,6 +73,16 @@
       return;
     }
     if (value !== page.vinylLengthSeconds) void change({ field: 'vinylLengthSeconds', value });
+  }
+
+  function applyLatency(): void {
+    if (!page) return;
+    const value = Number(latency);
+    if (latency.trim() === '' || !Number.isInteger(value)) {
+      error = 'Enter the latency correction in whole milliseconds.';
+      return;
+    }
+    if (value !== page.latencyOffsetMs) void change({ field: 'latencyOffsetMs', value });
   }
 
   async function poll(): Promise<void> {
@@ -144,6 +156,20 @@
         onkeydown={(e) => e.key === 'Enter' && applyLength()}
       />
     </label>
+    <label class="row">
+      <span class="s-title">Latency correction (ms)</span>
+      <input
+        class="s-field"
+        type="text"
+        inputmode="numeric"
+        aria-describedby="dvs-latency-note"
+        bind:value={latency}
+        readonly={busy}
+        onblur={applyLatency}
+        onkeydown={(e) => e.key === 'Enter' && applyLatency()}
+      />
+    </label>
+    <p class="s-note" id="dvs-latency-note">Buffering is compensated automatically. Add milliseconds ({page.latencyMinMs} to {page.latencyMaxMs}) if the deck still trails the needle, or subtract if it runs ahead.</p>
     <p class="s-note">Reads OpenMixer timecode only; other makers' timecode records are not recognised.</p>
     {#if error}<p class="s-error" role="alert">{error}</p>{/if}
   </form>

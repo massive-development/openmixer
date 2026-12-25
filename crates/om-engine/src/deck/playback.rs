@@ -8,8 +8,8 @@ use super::loop_state::LoopSnapshot;
 use super::prefetch::PrefetchSlot;
 use super::shared::Shared;
 use keylock::KeylockState;
-use reverse::Reverse;
 use om_dsp::{StemMixer, StemMixerControl, STEM_FRAME_FLOATS};
+use reverse::Reverse;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::Arc;
 

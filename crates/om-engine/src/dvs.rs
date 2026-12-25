@@ -20,6 +20,8 @@ pub struct DvsLink {
     thru: AtomicBool,
     input_rate: AtomicU32,
     output_rate: AtomicU32,
+    /// Frames in the last output block, for latency compensation.
+    output_frames: AtomicU32,
     dropped: AtomicU64,
     enabled: AtomicBool,
     locked: AtomicBool,
@@ -46,6 +48,15 @@ impl DvsLink {
     /// The output rate the engine was prepared at; zero before that.
     pub fn output_rate(&self) -> u32 {
         self.output_rate.load(Relaxed)
+    }
+
+    /// Seconds of audio in one output block: how far the engine runs ahead of the speakers,
+    /// not counting the device's own buffering. Zero before audio runs.
+    pub fn output_block_seconds(&self) -> f64 {
+        match self.output_rate() {
+            0 => 0.0,
+            rate => f64::from(self.output_frames.load(Relaxed)) / f64::from(rate),
+        }
     }
 
     /// Input frames thru lost because the ring was full.
@@ -141,6 +152,7 @@ impl DvsThruAudio {
 
     /// Audio thread. Adds the queued input to the master block at `gain`.
     pub fn mix_into(&mut self, left: &mut [f32], right: &mut [f32], gain: f32) {
+        self.link.output_frames.store(left.len() as u32, Relaxed);
         if !self.link.thru() {
             self.clear();
             return;
