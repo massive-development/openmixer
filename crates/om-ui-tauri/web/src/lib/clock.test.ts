@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { interpolate } from './clock';
 import { decodeSnapshot } from './packet';
 
-const golden = readFileSync(new URL('../../../../../fixtures/ui-bridge/snapshot-v3.bin', import.meta.url));
+const golden = readFileSync(new URL('../../../../../fixtures/ui-bridge/snapshot-v4.bin', import.meta.url));
 const buf = golden.buffer.slice(golden.byteOffset, golden.byteOffset + golden.byteLength) as ArrayBuffer;
 
 test('interpolates a playing deck at its effective rate', () => {

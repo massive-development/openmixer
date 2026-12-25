@@ -48,6 +48,8 @@ fn master_controls() -> impl Iterator<Item = (String, ParamId)> {
     [
         ("mixer.crossfader", MixerParam::Crossfader),
         ("mixer.master", MixerParam::Master),
+        ("mixer.cue.level", MixerParam::CueLevel),
+        ("mixer.cue.mix", MixerParam::CueMix),
     ]
     .into_iter()
     .map(|(key, p)| (key.to_owned(), ParamId::Mixer(p)))
@@ -61,10 +63,11 @@ const DECK_CONTROLS: [(&str, DeckParam); 5] = [
     ("seek", DeckParam::Seek),
 ];
 
-const CHANNEL_CONTROLS: [(&str, ChannelParam); 6] = [
+const CHANNEL_CONTROLS: [(&str, ChannelParam); 7] = [
     ("fader", ChannelParam::Fader),
     ("trim", ChannelParam::Trim),
     ("filter", ChannelParam::Filter),
+    ("pfl", ChannelParam::Pfl),
     ("eq.low", ChannelParam::Eq(EqBand::Low)),
     ("eq.mid", ChannelParam::Eq(EqBand::Mid)),
     ("eq.high", ChannelParam::Eq(EqBand::High)),
@@ -199,7 +202,7 @@ mod tests {
     fn slice_ids_cover_the_slice() {
         let ids = slice_control_ids(2, 2);
         let per_deck = 5 + 2 * usize::from(HOTCUES_PER_DECK) + SIZES.len() + 1;
-        assert_eq!(ids.len(), 2 * per_deck + 2 * 6 + 2);
+        assert_eq!(ids.len(), 2 * per_deck + 2 * 7 + 4);
         assert_eq!(id_for("deck1.tempo"), "deck.1.rate");
         assert_eq!(id_for("deck0.cue"), "deck.0.cue");
         assert_eq!(id_for("deck0.hotcue3"), "deck.0.hotcue3");
@@ -209,5 +212,8 @@ mod tests {
         assert_eq!(id_for("deck0.loop.exit"), "deck.0.loop.exit");
         assert_eq!(id_for("ch0.eq.low"), "mixer.ch0.eq.low");
         assert_eq!(id_for("mixer.crossfader"), "mixer.crossfader");
+        assert_eq!(id_for("ch1.pfl"), "mixer.ch1.pfl");
+        assert_eq!(id_for("mixer.cue.level"), "mixer.cue.level");
+        assert_eq!(id_for("mixer.cue.mix"), "mixer.cue.mix");
     }
 }
