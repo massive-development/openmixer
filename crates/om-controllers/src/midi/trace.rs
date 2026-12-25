@@ -4,6 +4,7 @@
 use crate::midi::error::MidiError;
 use crate::midi::mapper::MidiMapper;
 use crate::midi::message::message_length;
+pub use crate::parse_hex;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
@@ -72,23 +73,6 @@ impl MidiTrace {
         serde_json::to_string_pretty(&json!({ "name": self.name, "events": events }))
             .unwrap_or_default()
     }
-}
-
-/// Parses a hex dump such as `"B0 07 7F"` (whitespace optional). `None` when it is empty or not
-/// hex.
-pub fn parse_hex(text: &str) -> Option<Vec<u8>> {
-    let digits: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    if digits.is_empty() || !digits.len().is_multiple_of(2) || !digits.is_ascii() {
-        return None;
-    }
-    digits
-        .as_bytes()
-        .chunks(2)
-        .map(|pair| {
-            let s = std::str::from_utf8(pair).ok()?;
-            u8::from_str_radix(s, 16).ok()
-        })
-        .collect()
 }
 
 /// Why one trace event is rejected; `from_json` prefixes the event index.

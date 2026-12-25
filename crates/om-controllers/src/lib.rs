@@ -3,9 +3,12 @@
 //! Hardware controllers: MIDI ([`midi`]) and USB HID ([`hid`]) devices over one shared mapping
 //! layer ([`mapping`]: modes, learn, LED behaviour). Maps are data files; tests use the mock backends.
 
+mod hex;
+pub mod hid;
 pub mod mapping;
 pub mod midi;
 
+pub use hex::parse_hex;
 use om_core::sync::LockExt;
 use std::sync::{Mutex, MutexGuard};
 

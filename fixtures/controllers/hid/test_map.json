@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "name": "Test HID device (synthetic, not real hardware)",
+  "device": { "vendorId": "0x1234", "productId": "0x0001", "interface": 0 },
+  "inputs": [
+    { "id": 1, "length": 6, "controls": [
+      { "name": "play_a", "type": "button", "byte": 1, "bit": 0 },
+      { "name": "cue_a", "type": "button", "byte": 1, "bit": 1 },
+      { "name": "cross", "type": "axis", "byte": 2, "bits": 12, "max": 4095 },
+      { "name": "browse", "type": "encoder", "byte": 4, "bits": 4 } ] }
+  ],
+  "mappings": [
+    { "control": "play_a", "target": "deck.0.play", "mode": "toggle" },
+    { "control": "cue_a", "target": "deck.0.cue" },
+    { "control": "cross", "target": "mixer.crossfader" },
+    { "control": "browse", "target": "test.browse", "min": 0, "max": 100, "step": 1, "initial": 50 }
+  ],
+  "outputs": [ { "id": 128, "length": 4 } ],
+  "lights": [
+    { "name": "play_a_led", "report": 128, "byte": 1, "source": "deck.0.play", "on": 127 },
+    { "name": "cue_a_led", "report": 128, "byte": 2, "bit": 3, "source": "deck.0.cue" }
+  ]
+}
