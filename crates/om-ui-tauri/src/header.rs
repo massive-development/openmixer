@@ -10,7 +10,7 @@ use crate::commands::ShellState;
 use crate::settings::{with_host, AutomixChange};
 use om_core::{AutomixSnapshot, BroadcastSnapshot, RecordSnapshot};
 use om_engine::{DjEngine, LoudnessReading};
-use om_ui::automix_bar::AutomixBar;
+use om_ui::automix_bar::{skip_name, AutomixBar};
 use om_ui::broadcast_bar::BroadcastBar;
 use om_ui::labels::latency_text;
 use om_ui::library::hub::{SharedHub, SidebarLine};
@@ -54,6 +54,8 @@ pub trait HeaderHost: Send + Sync {
     fn record(&self) -> (RecordSnapshot, String);
     /// Start, Skip or Cancel.
     fn press_automix(&self, action: AutomixAction);
+    /// The track to play next, or `None` to leave it to the queue.
+    fn choose_next(&self, track_id: Option<i64>);
     /// The Record button and the `r` key: `record.toggle`.
     fn toggle_record(&self);
     /// The broadcaster's snapshot and the last failure (empty when none).
@@ -395,6 +397,104 @@ pub fn automix_press(action: AutomixAction, slot: State<'_, HeaderSlot>) -> Resu
     Ok(())
 }
 
+/// One upcoming track as the Automix page lists it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomixCandidateDto {
+    pub track_id: i64,
+    pub title: String,
+    /// `Artist · 124 BPM · 8A`, leaving out what is unknown.
+    pub detail: String,
+    pub chosen: bool,
+}
+
+/// The queue as the Automix page shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomixQueueDto {
+    pub source: String,
+    /// `In order, next is 3 of 12`, or `Shuffled`.
+    pub order: String,
+    pub upcoming: Vec<AutomixCandidateDto>,
+    /// One line each: `Title: file is missing`.
+    pub skips: Vec<String>,
+    /// Analyses waited for and given up, and the last queue error; empty when none.
+    pub notes: Vec<String>,
+}
+
+/// The queue page for `snapshot`.
+pub fn automix_queue_dto(snapshot: &AutomixSnapshot) -> AutomixQueueDto {
+    let queue = &snapshot.queue;
+    let order = if queue.source.is_empty() {
+        String::new()
+    } else if !queue.in_order {
+        "Shuffled".to_owned()
+    } else if queue.total == 0 {
+        "In order, the playlist is empty".to_owned()
+    } else {
+        format!("In order, next is {} of {}", queue.cursor + 1, queue.total)
+    };
+    let upcoming = queue
+        .upcoming
+        .iter()
+        .map(|c| {
+            let mut parts = Vec::new();
+            if !c.artist.is_empty() {
+                parts.push(c.artist.clone());
+            }
+            if let Some(bpm) = c.bpm {
+                parts.push(format!("{bpm:.0} BPM"));
+            }
+            if !c.key.is_empty() {
+                parts.push(c.key.clone());
+            }
+            AutomixCandidateDto {
+                track_id: c.track_id,
+                title: c.title.clone(),
+                detail: parts.join(" · "),
+                chosen: c.chosen,
+            }
+        })
+        .collect();
+    let mut notes = Vec::new();
+    if queue.pending_analysis > 0 {
+        notes.push(format!("{} waiting for analysis", queue.pending_analysis));
+    }
+    if queue.given_up > 0 {
+        notes.push(format!("{} could not be analysed", queue.given_up));
+    }
+    if !queue.error.is_empty() {
+        notes.push(queue.error.clone());
+    }
+    AutomixQueueDto {
+        source: queue.source.clone(),
+        order,
+        upcoming,
+        skips: queue
+            .skips
+            .iter()
+            .map(|s| format!("{}: {}", skip_name(s), s.reason.label()))
+            .collect(),
+        notes,
+    }
+}
+
+/// The queue, its skips and what is lined up.
+#[tauri::command]
+pub fn automix_queue(slot: State<'_, HeaderSlot>) -> Result<AutomixQueueDto, String> {
+    Ok(automix_queue_dto(&slot.host()?.automix()))
+}
+
+/// Picks the track to play next; no id goes back to the queue's own choice.
+#[tauri::command]
+pub fn automix_choose_next(
+    track_id: Option<i64>,
+    slot: State<'_, HeaderSlot>,
+) -> Result<(), String> {
+    slot.host()?.choose_next(track_id);
+    Ok(())
+}
+
 /// The Record button and the `r` key.
 #[tauri::command]
 pub fn record_toggle(slot: State<'_, HeaderSlot>) -> Result<(), String> {
@@ -431,6 +531,7 @@ impl HeaderSlot {
 mod tests {
     use super::*;
     use om_core::AutomixState;
+    use om_core::{AutomixCandidate, AutomixQueueReport, AutomixSkip, AutomixSkipReason};
 
     fn running() -> AutomixSnapshot {
         AutomixSnapshot {
@@ -662,5 +763,36 @@ mod tests {
         let a: AutomixAction = serde_json::from_str("\"skip\"").unwrap();
         assert_eq!(a.id(), "automix.skip");
         assert!(serde_json::from_str::<AutomixAction>("\"explode\"").is_err());
+    }
+
+    #[test]
+    fn the_queue_page_states_order_candidates_and_skips() {
+        let mut snapshot = running();
+        snapshot.queue = AutomixQueueReport {
+            source: "Playlist: Friday".into(),
+            in_order: true,
+            cursor: 2,
+            total: 12,
+            upcoming: vec![AutomixCandidate {
+                track_id: 7,
+                title: "Night Drive".into(),
+                artist: "Gen".into(),
+                bpm: Some(124.0),
+                key: "8A".into(),
+                chosen: true,
+            }],
+            skips: vec![AutomixSkip {
+                track_id: 3,
+                title: "Lost".into(),
+                reason: AutomixSkipReason::MissingFile,
+            }],
+            pending_analysis: 2,
+            ..Default::default()
+        };
+        let dto = automix_queue_dto(&snapshot);
+        assert_eq!(dto.order, "In order, next is 3 of 12");
+        assert_eq!(dto.upcoming[0].detail, "Gen · 124 BPM · 8A");
+        assert_eq!(dto.skips, ["Lost: file is missing"]);
+        assert_eq!(dto.notes, ["2 waiting for analysis"]);
     }
 }

@@ -749,6 +749,28 @@ export const automixSettings = (): Promise<AutomixPage> => invoke<AutomixPage>('
 export const automixChange = (change: AutomixChange): Promise<AutomixPage> =>
   invoke<AutomixPage>('automix_change', { change });
 
+/** One upcoming track; `detail` is artist, tempo and key as far as known. */
+export interface AutomixCandidate {
+  trackId: number;
+  title: string;
+  detail: string;
+  chosen: boolean;
+}
+
+/** The queue as the Automix page shows it; every line is worded by Rust. */
+export interface AutomixQueue {
+  source: string;
+  order: string;
+  upcoming: AutomixCandidate[];
+  skips: string[];
+  notes: string[];
+}
+
+export const automixQueue = (): Promise<AutomixQueue> => invoke<AutomixQueue>('automix_queue');
+
+/** The track to play next; `null` leaves the choice to the queue. */
+export const automixChooseNext = (trackId: number | null): Promise<void> => invoke<void>('automix_choose_next', { trackId });
+
 /** The library's playlists, for the queue source; rejects when no library is open. */
 export const automixPlaylists = (): Promise<PlaylistChoice[]> => invoke<PlaylistChoice[]>('automix_playlists');
 

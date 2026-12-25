@@ -55,8 +55,8 @@ use crate::stem_fade::StemFadeRunner;
 use crate::types::DeckInfo;
 use om_core::param_id::{ChannelParam, DeckParam, MixerParam};
 use om_core::{
-    AutomixSnapshot, AutomixState, Command, CommandError, CommandSink, DeckSnapshot,
-    EngineSnapshot, ParamId, XfaderAssign, AutomixGate, AutomixQueueReport,
+    AutomixGate, AutomixQueueReport, AutomixSnapshot, AutomixState, Command, CommandError,
+    CommandSink, DeckSnapshot, EngineSnapshot, ParamId, XfaderAssign,
 };
 use std::sync::Arc;
 
@@ -204,6 +204,19 @@ impl AutomixController {
     /// the next plan reads the new ones.
     pub fn set_config(&mut self, cfg: AutomixConfig) {
         self.cfg = cfg;
+    }
+
+    /// The user chose `track_id` to play next: it is offered again even if skipped before, and
+    /// a different pick that is loading or armed is abandoned for it.
+    pub fn prefer(&mut self, track_id: i64) {
+        self.skipped.retain(|(_, _, id)| *id != track_id);
+        let other_pick = self
+            .run
+            .as_ref()
+            .is_some_and(|r| r.auto_loaded && r.pick != Some(track_id));
+        if other_pick && matches!(self.state, AutomixState::Loading | AutomixState::Armed) {
+            self.control.request_skip();
+        }
     }
 
     /// The plan in flight or armed.

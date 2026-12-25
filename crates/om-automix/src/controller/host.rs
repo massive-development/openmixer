@@ -48,8 +48,12 @@ pub trait AutomixHost {
         false
     }
 
-    /// What the queue has lined up and left out. Called every tick: it must be cheap.
-    fn queue_report(&self) -> AutomixQueueReport {
+    /// The user's choice for the next pick (`None` clears it).
+    fn choose_next(&mut self, _track_id: Option<i64>) {}
+
+    /// What the queue has lined up and left out. Called every tick: it must be cheap unless
+    /// something changed.
+    fn queue_report(&mut self) -> AutomixQueueReport {
         AutomixQueueReport::default()
     }
 
@@ -162,6 +166,10 @@ impl AutomixControl {
 
     pub fn set_style(&self, style: AutomixStyle) {
         self.style.store(style.as_u8(), Ordering::Relaxed);
+    }
+
+    pub(crate) fn request_skip(&self) {
+        self.skip.store(true, Ordering::Release);
     }
 
     /// Takes a pending `automix.start` press.

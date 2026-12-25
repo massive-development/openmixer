@@ -85,7 +85,7 @@ impl AutomixHost for FakeHost {
         self.analysing.contains(&deck)
     }
 
-    fn queue_report(&self) -> om_core::AutomixQueueReport {
+    fn queue_report(&mut self) -> om_core::AutomixQueueReport {
         self.report.clone()
     }
 
@@ -1696,4 +1696,28 @@ fn the_queue_report_reaches_the_snapshot() {
     sim.host.report.error = "database is locked".into();
     sim.tick();
     assert_eq!(sim.ctrl.snapshot().queue.error, "database is locked");
+}
+
+#[test]
+fn choosing_another_track_abandons_the_pick_that_was_armed() {
+    let mut sim = Sim::new(380.0, false);
+    sim.host.tracks.insert(8, info(1, BPM, "8A", false));
+    for (id, title) in [(7, "Next One"), (8, "Chosen")] {
+        sim.host.queue.push(NextTrack {
+            id,
+            title: title.into(),
+            bpm: None,
+            key: String::new(),
+        });
+    }
+    sim.run_until("armed", 3000, |s| s.state() == AutomixState::Armed);
+    // Choosing the track already armed changes nothing.
+    sim.ctrl.prefer(7);
+    sim.tick();
+    assert_eq!(sim.state(), AutomixState::Armed);
+    sim.ctrl.prefer(8);
+    sim.run_until("the chosen track is loading", 3000, |s| {
+        s.host.starts.len() == 2
+    });
+    assert_eq!(sim.host.starts, vec![(1, 7), (1, 8)]);
 }

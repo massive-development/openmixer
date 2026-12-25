@@ -58,7 +58,12 @@ impl AutomixController {
             return;
         }
         let Some(inc) = partner_deck(snap, out) else {
-            self.fail_run(out, out_len, Kind::FreeDeck, "no free deck for the next track");
+            self.fail_run(
+                out,
+                out_len,
+                Kind::FreeDeck,
+                "no free deck for the next track",
+            );
             return;
         };
         let route = match crossfader_route(snap, out, inc) {
@@ -281,7 +286,12 @@ impl AutomixController {
         if snap.decks[usize::from(inc)].playing {
             // The user started the incoming deck while automix waited: it is theirs now.
             self.hold = Some((out, out_len, now + RETRY_HOLD_S));
-            self.gate(Kind::Cue, Level::Blocked, Some(inc), "the deck was started by hand");
+            self.gate(
+                Kind::Cue,
+                Level::Blocked,
+                Some(inc),
+                "the deck was started by hand",
+            );
             self.drop_run(AutomixState::Idle);
             return;
         }
@@ -376,7 +386,12 @@ impl AutomixController {
             self.state = AutomixState::Idle;
             if run.auto_loaded {
                 self.load_failed(&title, "no analysis for the track");
-                self.gate(Kind::Load, Level::Blocked, Some(run.inc), "no analysis for the track");
+                self.gate(
+                    Kind::Load,
+                    Level::Blocked,
+                    Some(run.inc),
+                    "no analysis for the track",
+                );
             } else {
                 // The user's cue cannot be mixed: leave it, and count no load failure.
                 let message = format!("no analysis for {title}");

@@ -539,6 +539,8 @@ fn build_app(
             header::automix_enable,
             header::automix_length,
             header::automix_press,
+            header::automix_queue,
+            header::automix_choose_next,
             header::record_toggle,
             header::broadcast_toggle,
             header::loudness_reset,

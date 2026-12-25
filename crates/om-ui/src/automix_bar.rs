@@ -4,7 +4,10 @@
 
 use crate::preferences::AutomixPrefs;
 use crate::settings::STYLE_LABELS;
-use om_core::{AutomixGateLevel, AutomixLengthReason, AutomixPlanInfo, AutomixSkip, AutomixSnapshot, AutomixState};
+use om_core::{
+    AutomixGateLevel, AutomixLengthReason, AutomixPlanInfo, AutomixSkip, AutomixSnapshot,
+    AutomixState,
+};
 
 /// Widths of the bar's parts, in pixels. The window lays the bar out with these; the tests check
 /// that both rows (idle and running) fit the strip the header gives the bar at the minimum window.
@@ -207,8 +210,12 @@ fn reasons(snapshot: &AutomixSnapshot) -> Vec<String> {
 pub fn plan_text(plan: &AutomixPlanInfo) -> String {
     let length = match plan.length {
         AutomixLengthReason::Cut => "cut".to_owned(),
-        AutomixLengthReason::FitOutgoing => format!("{:.0} beats to fit the end", plan.length_beats),
-        AutomixLengthReason::FitIncoming => format!("{:.0} beats to fit the cue", plan.length_beats),
+        AutomixLengthReason::FitOutgoing => {
+            format!("{:.0} beats to fit the end", plan.length_beats)
+        }
+        AutomixLengthReason::FitIncoming => {
+            format!("{:.0} beats to fit the cue", plan.length_beats)
+        }
         AutomixLengthReason::Picked | AutomixLengthReason::Asked => {
             format!("{:.0} beats", plan.length_beats)
         }
