@@ -4394,6 +4394,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-laser"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "om-library"
 version = "0.1.0-alpha.2"
 dependencies = [
