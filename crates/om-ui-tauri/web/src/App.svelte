@@ -3,6 +3,7 @@
   import { deckName } from './lib/a11y';
   import DeckHeader from './lib/deck/DeckHeader.svelte';
   import DeckPanel from './lib/deck/DeckPanel.svelte';
+  import { deckOf } from './lib/deck/selected';
   import AutomixBar from './lib/header/AutomixBar.svelte';
   import { Header } from './lib/header/header.svelte';
   import { isRecordKey, takesTyping } from './lib/header/keys';
@@ -58,6 +59,9 @@
 
   // The layout waits for the theme, so the first paint is already in the theme's colours.
   let themed = $state(false);
+  // The deck last pressed or focused: a marker only, nothing routes to it.
+  let selectedDeck = $state(DECKS[0]);
+  const pickDeck = (event: Event) => (selectedDeck = deckOf(event.target) ?? selectedDeck);
   // Raw: a snapshot is replaced whole 30 times a second, never mutated.
   let snapshot: Snapshot | null = $state.raw(null);
   let controls: Controls = $state.raw({});
@@ -236,7 +240,7 @@
   });
 </script>
 
-<svelte:window onkeydown={recordKey} />
+<svelte:window onkeydown={recordKey} onpointerdowncapture={pickDeck} onfocusin={pickDeck} />
 
 {#if themed}
   <!-- Source order is the reading and Tab order (deck A, mixer, deck B; a deck's header before its
@@ -283,6 +287,8 @@
     {#snippet deckRegions(deck: number)}
       <section
         class="region"
+        class:selected={selectedDeck === deck}
+        style:--hue="var(--om-accent-{deck})"
         style:grid-area="head-{SIDES[deck]}"
         aria-label="{deckName(deck)} track"
         {...{ [DECK_ATTRIBUTE]: deck }}
@@ -301,6 +307,8 @@
       <LaneSlider {deck} {sliders} />
       <section
         class="region"
+        class:selected={selectedDeck === deck}
+        style:--hue="var(--om-accent-{deck})"
         style:grid-area="deck-{SIDES[deck]}"
         aria-label="{deckName(deck)} controls"
         {...{ [DECK_ATTRIBUTE]: deck }}
@@ -364,6 +372,14 @@
   }
 
   /* The library hidden (the top bar's button): the stage takes its height. */
+  /* The selected deck's edge is its own hue mixed into the line colour; an outline, so the deck's
+     own faces cannot cover it. */
+  .region.selected {
+    outline: var(--om-focus-border-width) solid
+      color-mix(in srgb, var(--hue) calc(var(--om-deck-selected-alpha) * 100%), var(--om-border));
+    outline-offset: calc(-1 * var(--om-focus-border-width));
+  }
+
   .shell.library-hidden {
     grid-template-rows: 44px 104px minmax(180px, 1fr) 372px;
   }
@@ -446,7 +462,7 @@
     margin-left: var(--om-gap);
     min-height: var(--om-min-pointer-target);
     padding: 0 var(--om-inner-gap);
-    border: var(--om-border-width) solid var(--om-border);
+    border: var(--om-border-width) solid var(--om-border-strong);
     border-radius: var(--om-control-radius);
     background: var(--om-surface-raised);
     color: var(--om-text-secondary);
@@ -459,7 +475,7 @@
 
   .drawer-toggle.on {
     color: var(--om-text-primary);
-    border-color: var(--om-border-strong);
+    border-color: var(--om-text-muted);
     background: var(--om-surface-hover);
     box-shadow: inset 0 calc(-1 * var(--om-inset-small)) 0 currentColor;
   }
@@ -484,7 +500,7 @@
   .settings-button {
     margin-left: var(--om-gap);
     padding: var(--om-density-space-1) var(--om-inner-gap);
-    border: 1px solid var(--om-border);
+    border: 1px solid var(--om-border-strong);
     border-radius: var(--om-control-radius);
     background: var(--om-surface-raised);
     color: var(--om-text-secondary);
