@@ -85,6 +85,10 @@ pub struct AutomixBarDto {
     pub remaining: String,
     /// The last error or the reason a plan was dropped; empty when none.
     pub error: String,
+    /// What the next transition is waiting for or changed; empty when nothing.
+    pub notice: String,
+    /// Readiness gates and skipped tracks, one line each.
+    pub reasons: Vec<String>,
     pub length_beats: i32,
     /// `16 beats`, or `Auto`.
     pub length_label: String,
@@ -193,6 +197,8 @@ pub fn automix_dto(snapshot: &AutomixSnapshot, prefs: &AutomixPrefs) -> AutomixB
         progress: bar.progress,
         remaining: bar.remaining,
         error: bar.error,
+        notice: bar.notice,
+        reasons: bar.reasons,
         length_beats: bar.length_beats,
         length_label: length_label(bar.length_beats),
         next_length_beats: next_length(bar.length_beats),

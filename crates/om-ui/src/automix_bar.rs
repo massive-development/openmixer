@@ -4,7 +4,7 @@
 
 use crate::preferences::AutomixPrefs;
 use crate::settings::STYLE_LABELS;
-use om_core::{AutomixSnapshot, AutomixState};
+use om_core::{AutomixGateLevel, AutomixSkip, AutomixSnapshot, AutomixState};
 
 /// Widths of the bar's parts, in pixels. The window lays the bar out with these; the tests check
 /// that both rows (idle and running) fit the strip the header gives the bar at the minimum window.
@@ -65,6 +65,10 @@ pub struct AutomixBar {
     pub remaining: String,
     /// The last error or the reason a plan was dropped; empty when none.
     pub error: String,
+    /// What the next transition is waiting for or changed; empty when nothing.
+    pub notice: String,
+    /// Every readiness gate and skipped track, one line each, for the tooltip.
+    pub reasons: Vec<String>,
     /// Start now is useful: a track is loading or armed.
     pub can_start: bool,
     /// Cancel is useful: anything is planned or running.
@@ -126,6 +130,8 @@ impl AutomixBar {
                 .map(remaining_text)
                 .unwrap_or_default(),
             error: snapshot.last_error.clone(),
+            notice: notice(snapshot),
+            reasons: reasons(snapshot),
             can_start: enabled && snapshot.state != AutomixState::Transitioning,
             can_cancel: enabled && planned,
             can_skip: enabled
@@ -171,6 +177,36 @@ pub fn transition_text(length_beats: i32) -> String {
     format!("Transition {length_beats} beats")
 }
 
+/// The first gate that does not block the plan: a wait or a fallback. A block is `last_error`.
+fn notice(snapshot: &AutomixSnapshot) -> String {
+    snapshot
+        .gates
+        .iter()
+        .find(|g| g.level != AutomixGateLevel::Blocked)
+        .map(|g| g.message.clone())
+        .unwrap_or_default()
+}
+
+fn reasons(snapshot: &AutomixSnapshot) -> Vec<String> {
+    let gates = snapshot.gates.iter().map(|g| g.message.clone());
+    let queue = &snapshot.queue;
+    let skips = queue
+        .skips
+        .iter()
+        .map(|s| format!("Skipped {}: {}", skip_name(s), s.reason.label()));
+    let error = (!queue.error.is_empty()).then(|| queue.error.clone());
+    gates.chain(error).chain(skips).collect()
+}
+
+/// A track the queue knows only by id still needs a name in a list.
+pub fn skip_name(skip: &AutomixSkip) -> String {
+    if skip.title.is_empty() {
+        format!("track {}", skip.track_id)
+    } else {
+        skip.title.clone()
+    }
+}
+
 /// `12 beats left`, `1 beat left`, rounded to whole beats.
 pub fn remaining_text(beats: f64) -> String {
     let whole = beats.max(0.0).round() as i64;
@@ -184,6 +220,7 @@ pub fn remaining_text(beats: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use om_core::{AutomixGate, AutomixGateKind, AutomixSkipReason};
 
     fn snap(state: AutomixState) -> AutomixSnapshot {
         AutomixSnapshot {
@@ -454,5 +491,29 @@ mod tests {
             AutomixBar::new(&snap(AutomixState::Idle), &prefs).style,
             "Cut"
         );
+    }
+
+    #[test]
+    fn gates_and_skips_are_stated_and_a_block_stays_in_error() {
+        let mut snapshot = snap(AutomixState::Loading);
+        snapshot.gates = vec![AutomixGate {
+            kind: AutomixGateKind::PendingAnalysis,
+            level: AutomixGateLevel::Waiting,
+            deck: Some(1),
+            message: "waiting for the analysis of Night Drive".into(),
+        }];
+        snapshot.queue.skips = vec![AutomixSkip {
+            track_id: 4,
+            title: String::new(),
+            reason: AutomixSkipReason::MissingFile,
+        }];
+        let bar = AutomixBar::new(&snapshot, &AutomixPrefs::default());
+        assert_eq!(bar.notice, "waiting for the analysis of Night Drive");
+        assert_eq!(bar.reasons[1], "Skipped track 4: file is missing");
+        assert!(bar.error.is_empty());
+
+        snapshot.gates[0].level = AutomixGateLevel::Blocked;
+        let bar = AutomixBar::new(&snapshot, &AutomixPrefs::default());
+        assert!(bar.notice.is_empty(), "a block is told by last_error");
     }
 }

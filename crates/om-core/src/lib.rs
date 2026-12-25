@@ -4,6 +4,7 @@
 //! the UI and MIDI. No audio processing lives here.
 
 pub mod atomic;
+mod automix_report;
 pub mod command;
 mod frame_ring;
 pub mod jobs;
@@ -16,6 +17,10 @@ pub mod state_id;
 pub mod sync;
 mod tempo;
 
+pub use automix_report::{
+    AutomixCandidate, AutomixGate, AutomixGateKind, AutomixGateLevel, AutomixQueueReport,
+    AutomixSkip, AutomixSkipReason,
+};
 pub use command::{Command, CommandError, CommandSink, SampleId, StemSetRef};
 pub use frame_ring::FrameRing;
 pub use param_id::{Namespace, ParamError, ParamId};

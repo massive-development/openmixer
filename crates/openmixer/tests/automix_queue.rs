@@ -462,3 +462,19 @@ fn the_give_up_notice_is_capped() {
     assert!(msg.starts_with("6 tracks could not be analysed"), "{msg}");
     assert!(msg.len() < 80, "{msg}");
 }
+
+#[test]
+fn a_missing_file_is_skipped_and_reported_before_it_is_picked() {
+    let lib = library();
+    let a = add(&lib, 1, Some(124.0), "8A");
+    let b = add(&lib, 2, Some(125.0), "8A");
+    let pl = lib.playlists().create("Set", None, false).unwrap();
+    lib.playlists().add_track(pl, a, 0).unwrap();
+    lib.playlists().add_track(pl, b, 1).unwrap();
+    let mut q = queue(lib, QueueSource::Playlist(pl), QueueConfig::default(), 1)
+        .with_file_check(move |t| t.id != a);
+    assert_eq!(ids(&mut q, 2, None), vec![b, b]);
+    let skip = &q.report().skips[0];
+    assert_eq!((skip.track_id, skip.title.as_str()), (a, "Track 1"));
+    assert_eq!(skip.reason, SkipReason::MissingFile);
+}

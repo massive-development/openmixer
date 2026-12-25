@@ -19,8 +19,9 @@ use om_automix::{
     VocalRegion,
 };
 use om_engine::grid::BeatGrid;
+use om_core::AutomixQueueReport;
 use om_engine::DjEngine;
-use om_library::TrackRecord;
+use om_library::{PrepStatus, TrackRecord};
 use om_ui::library::{LibraryServices, TrackLoader};
 
 use crate::automix_queue::{LibraryQueue, SharedQueueSettings};
@@ -200,7 +201,8 @@ impl<L: AutomixLibrary + 'static> AppAutomixHost<L> {
     pub fn new(engine: Arc<DjEngine>, library: Rc<RefCell<L>>, mut queue: LibraryQueue) -> Self {
         let check_library = Rc::clone(&library);
         queue = queue
-            .with_grid_check(move |track| check_library.borrow().parts().0.has_beat_grid(track));
+            .with_grid_check(move |track| check_library.borrow().parts().0.has_beat_grid(track))
+            .with_file_check(|track| std::path::Path::new(&track.path).is_file());
         Self {
             engine,
             library,
@@ -264,6 +266,22 @@ impl<L: AutomixLibrary + 'static> AutomixHost for AppAutomixHost<L> {
     fn poll_load(&mut self, _deck: u8) -> LoadPoll {
         // Loads are synchronous: `start_load` returned, so the deck holds the track.
         LoadPoll::Ready
+    }
+
+    fn analysis_pending(&mut self, deck: u8) -> bool {
+        let library = self.library.borrow();
+        let (services, loader) = library.parts();
+        let Some(track) = loader.loaded_track(usize::from(deck)) else {
+            return false;
+        };
+        matches!(
+            services.library().prep_queue().find(track.id),
+            Ok(Some(entry)) if matches!(entry.status, PrepStatus::Queued | PrepStatus::Running)
+        )
+    }
+
+    fn queue_report(&self) -> AutomixQueueReport {
+        self.queue.report().clone()
     }
 
     fn deck_info(&mut self, deck: u8) -> Option<DeckInfo> {

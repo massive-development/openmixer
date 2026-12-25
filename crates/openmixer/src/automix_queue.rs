@@ -12,6 +12,7 @@ use om_automix::queue::{
     in_tempo_gate, select_next, AutomixQueue, Order, QueueConfig, QueueRng, QueueTrack, SkipReason,
     SplitMix64,
 };
+use om_core::{AutomixQueueReport, AutomixSkip};
 use om_library::{Library, PrepStatus, SearchEngine, TrackRecord};
 use om_ui::library::SearchFeed;
 use std::collections::{HashMap, HashSet};
@@ -52,6 +53,9 @@ pub const MAX_SUBMISSIONS_PER_PICK: usize = 8;
 /// Most track ids the give-up notice names.
 const NOTICE_IDS: usize = 3;
 type Clock = Box<dyn Fn() -> i64>;
+type FileCheck = Box<dyn Fn(&TrackRecord) -> bool>;
+/// Most skipped tracks the report names.
+pub const MAX_REPORTED_SKIPS: usize = 20;
 
 pub struct LibraryQueue {
     library: Arc<Library>,
@@ -60,6 +64,9 @@ pub struct LibraryQueue {
     rng: Box<dyn QueueRng>,
     clock: Clock,
     grid_check: GridCheck,
+    /// Whether the track's file can be loaded. Everything passes unless the app sets it.
+    file_check: FileCheck,
+    report: AutomixQueueReport,
     /// The browser's search text, read by [`QueueSource::CurrentSearch`]. Empty when unset.
     search_feed: SearchFeed,
     /// Position in the playlist of the last pick.
@@ -95,6 +102,8 @@ impl LibraryQueue {
             rng: Box::new(SplitMix64(seed)),
             clock: Box::new(system_now_ms),
             grid_check: Box::new(|t| t.bpm.is_some()),
+            file_check: Box::new(|_| true),
+            report: AutomixQueueReport::default(),
             search_feed: SearchFeed::default(),
             cursor: 0,
             skips: Vec::new(),
@@ -118,6 +127,17 @@ impl LibraryQueue {
     pub fn with_grid_check(mut self, check: impl Fn(&TrackRecord) -> bool + 'static) -> Self {
         self.grid_check = Box::new(check);
         self
+    }
+
+    /// Passes over tracks `check` refuses (a missing file), before they are loaded.
+    pub fn with_file_check(mut self, check: impl Fn(&TrackRecord) -> bool + 'static) -> Self {
+        self.file_check = Box::new(check);
+        self
+    }
+
+    /// What the last pick passed over and why, for the snapshot.
+    pub fn report(&self) -> &AutomixQueueReport {
+        &self.report
     }
 
     /// Reads [`QueueSource::CurrentSearch`] from `feed` (the library browser publishes there).
@@ -204,6 +224,12 @@ impl LibraryQueue {
                 self.submissions.insert(id, count + 1);
             }
         }
+    }
+
+    fn finish_report(&mut self) {
+        self.report.pending_analysis = self.pending.len();
+        self.report.given_up = self.given_up.len();
+        self.report.error = self.last_error.clone().unwrap_or_default();
     }
 
     fn candidates(&self) -> Result<Vec<TrackRecord>, String> {
@@ -303,7 +329,20 @@ impl LibraryQueue {
     }
 
     fn pick(&mut self, current: Option<&QueueTrack>) -> Result<Option<QueueTrack>, String> {
-        let records = self.candidates()?;
+        let mut records = self.candidates()?;
+        // A missing file would be a failed load: leave it out before anything is consumed.
+        let mut missing = Vec::new();
+        records.retain(|t| {
+            let present = (self.file_check)(t);
+            if !present {
+                missing.push((t.id, t.title.clone()));
+            }
+            present
+        });
+        let titles: HashMap<i64, String> = records
+            .iter()
+            .map(|t| (t.id, t.title.clone()))
+            .collect();
         // The recent window never covers more than half the pool, so a short pool still has tracks
         // to choose from.
         let window = self.cfg.recent_count.min(records.len() / 2);
@@ -350,7 +389,30 @@ impl LibraryQueue {
                 selection = select_next(&tracks, current, &relaxed, &cfg, self.rng.as_mut());
             }
         }
-        self.skips = selection.skipped;
+        self.skips = missing
+            .iter()
+            .map(|(id, _)| (*id, SkipReason::MissingFile))
+            .chain(selection.skipped.iter().copied())
+            .collect();
+        self.report.skips = self
+            .skips
+            .iter()
+            .take(MAX_REPORTED_SKIPS)
+            .map(|(id, reason)| AutomixSkip {
+                track_id: *id,
+                title: titles
+                    .get(id)
+                    .cloned()
+                    .or_else(|| {
+                        missing
+                            .iter()
+                            .find(|(m, _)| m == id)
+                            .map(|(_, t)| t.clone())
+                    })
+                    .unwrap_or_default(),
+                reason: *reason,
+            })
+            .collect();
         self.request_analysis(&selection.needs_analysis);
         if in_order {
             if let Some(pick) = &selection.pick {
@@ -382,11 +444,14 @@ impl AutomixQueue for LibraryQueue {
                         ids.join(", #")
                     )
                 });
+                self.finish_report();
                 pick
             }
             Err(error) => {
                 self.skips.clear();
+                self.report.skips.clear();
                 self.last_error = Some(error);
+                self.finish_report();
                 None
             }
         }

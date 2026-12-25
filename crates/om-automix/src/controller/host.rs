@@ -4,7 +4,7 @@
 use crate::stem_fade::CancelMode;
 use crate::types::DeckInfo;
 use om_core::param_id::AutomixParam;
-use om_core::{AutomixStyle, ParamId, ParamTarget};
+use om_core::{AutomixQueueReport, AutomixStyle, ParamId, ParamTarget};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// The track the queue chose to play next.
@@ -41,6 +41,17 @@ pub trait AutomixHost {
     fn start_load(&mut self, deck: u8, track: &NextTrack) -> Result<(), String>;
 
     fn poll_load(&mut self, deck: u8) -> LoadPoll;
+
+    /// Whether the analysis of the track on `deck` is still queued or running, so a missing grid
+    /// may yet arrive.
+    fn analysis_pending(&mut self, _deck: u8) -> bool {
+        false
+    }
+
+    /// What the queue has lined up and left out. Called every tick: it must be cheap.
+    fn queue_report(&self) -> AutomixQueueReport {
+        AutomixQueueReport::default()
+    }
 
     /// Grid, key, sections and stems of the track now on `deck`, from the analysis cache. `None`
     /// when the deck is empty or nothing is known about the track.

@@ -367,6 +367,10 @@ export interface AutomixBarState {
   remaining: string;
   /** The last error or the reason a plan was dropped; empty when none. */
   error: string;
+  /** What the next transition is waiting for or changed; empty when nothing. */
+  notice: string;
+  /** Readiness gates and skipped tracks, one line each. */
+  reasons: string[];
   lengthBeats: number;
   /** `16 beats`, or `Auto`. */
   lengthLabel: string;
