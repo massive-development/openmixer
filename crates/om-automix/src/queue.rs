@@ -38,13 +38,7 @@ impl QueueTrack {
 }
 
 /// Why a track was left out of a pick.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SkipReason {
-    /// Played within the history window.
-    Recent,
-    /// No BPM or no beat grid yet.
-    NotAnalysed,
-}
+pub use om_core::AutomixSkipReason as SkipReason;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Order {
@@ -142,7 +136,8 @@ pub fn select_next(
             skipped.push((track.id, SkipReason::NotAnalysed));
             needs_analysis.push(track.id);
         } else if !in_tempo_gate(current, track, cfg.tempo_gate) {
-            // Not a skip to report: the track is fine, only the tempo does not suit this style.
+            // The track is fine; only its tempo does not suit this style.
+            skipped.push((track.id, SkipReason::Tempo));
         } else {
             eligible.push(track);
         }

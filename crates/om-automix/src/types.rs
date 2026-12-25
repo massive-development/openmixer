@@ -166,6 +166,33 @@ impl VocalRegion {
     }
 }
 
+/// The phrases of a track in beats on its grid: one begins at `first_beat` and every `beats` after.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Phrase {
+    pub first_beat: f64,
+    pub beats: f64,
+}
+
+impl Phrase {
+    fn usable(&self) -> bool {
+        self.first_beat.is_finite() && self.beats.is_finite() && self.beats > 0.0
+    }
+
+    /// The last phrase line at or before `beat`.
+    pub fn floor(&self, beat: f64) -> Option<f64> {
+        self.usable().then(|| {
+            ((beat - self.first_beat) / self.beats + 1e-9).floor() * self.beats + self.first_beat
+        })
+    }
+
+    /// The first phrase line at or after `beat`.
+    pub fn ceil(&self, beat: f64) -> Option<f64> {
+        self.usable().then(|| {
+            ((beat - self.first_beat) / self.beats - 1e-9).ceil() * self.beats + self.first_beat
+        })
+    }
+}
+
 /// Everything the planner needs to know about one loaded track.
 #[derive(Clone)]
 pub struct DeckInfo {
@@ -182,6 +209,10 @@ pub struct DeckInfo {
     pub mix_out: Option<f64>,
     /// Suggested mix-in point (where the track is cued when it is the incoming one), in beats.
     pub mix_in: Option<f64>,
+    /// Where the user left the incoming deck, when they cued it. It wins over `mix_in`.
+    pub user_cue: Option<f64>,
+    /// The phrases of the track on its grid, when the music shows them.
+    pub phrase: Option<Phrase>,
     /// A complete stem set is loaded on the deck.
     pub has_stems: bool,
     /// Track length in beats on its grid.

@@ -11,7 +11,9 @@
   let { bar, header }: Props = $props();
 
   const progress = $derived(Math.round(Math.min(1, Math.max(0, bar.progress)) * 100));
-  const nextText = $derived(bar.error === '' ? bar.next : bar.error);
+  const nextText = $derived(bar.error || bar.notice || bar.next);
+  /** The whole list of reasons on hover; the line itself shows the most urgent one. */
+  const nextTitle = $derived([nextText, ...bar.reasons.filter((r) => r !== nextText)].join('\n'));
 </script>
 
 <!-- The bar belongs to no deck: its progress is drawn in the text colour. -->
@@ -38,7 +40,7 @@
     <span class="state" role="status">{bar.state}</span>
   {/if}
   {#if bar.enabled || bar.error !== ''}
-    <span class="next" title={nextText}>{nextText}</span>
+    <span class="next" title={nextTitle}>{nextText}</span>
   {/if}
   {#if bar.enabled && bar.remaining !== ''}
     <div class="progress" role="progressbar" aria-label="Transition" aria-valuemin="0" aria-valuemax="100" aria-valuenow={progress}>

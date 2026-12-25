@@ -16,6 +16,9 @@ Selection rules and thresholds remain ours and are tuned by listening (#132). Th
 changes no code and invents no default tuning values. Any new margin, window width, score or
 timeout below is intentionally left as a configurable experiment for the by-ear check.
 
+> Update 2026-12-25: Briefs 1-4 (#387-#390) are implemented; [automix.md](automix.md) describes the
+> current behaviour. The scorecard and briefs below record the baseline and are not updated.
+
 ## 1. Requirement scorecard
 
 | Requirement | Status | Evidence and remaining gap |
