@@ -907,6 +907,9 @@ fn dj_engine_process_does_not_allocate_with_the_lighting_feed() {
     let (engine, mut audio) = DjEngine::new(2);
     audio.prepare(RATE, BLOCK);
     let feed = engine.lighting_audio();
+    // The DMX reader has its own ring, filled by the same process call.
+    let dmx = engine.dmx_audio();
+    dmx.set_enabled(true);
     assert_eq!(feed.sample_rate(), Some(RATE));
     // Different per channel, so a swapped or mono feed cannot pass.
     let tone: Vec<f32> = (0..BLOCK * 300)

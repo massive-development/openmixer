@@ -1,10 +1,11 @@
-//! WLED lighting: the DDP pixel protocol, the AudioReactive sound-sync packet, a spectrum
+//! Lighting: DMX over Art-Net and sACN ([`dmx`]), the DDP pixel protocol, the AudioReactive sound-sync packet, a spectrum
 //! analyzer, a pixel renderer, a lock-free tap on the master output and a small WLED HTTP client.
 //!
 //! Only [`LightingTap::process`] runs on the audio thread. Everything else is control-side.
 
 use std::net::Ipv4Addr;
 
+pub mod dmx;
 mod error;
 mod protocol;
 mod render;
