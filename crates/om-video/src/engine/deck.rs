@@ -76,6 +76,8 @@ pub(super) struct Deck {
     offset_seconds: f64,
     loop_clip: bool,
     status: DeckStatus,
+    /// The last scaled picture, so a still is not rescaled on every tick.
+    fitted: Option<(VideoFrame, VideoFrame)>,
 }
 
 impl Deck {
@@ -85,6 +87,7 @@ impl Deck {
             offset_seconds,
             loop_clip,
             status: DeckStatus::Idle,
+            fitted: None,
         }
     }
 
@@ -104,7 +107,24 @@ impl Deck {
         &self.status
     }
 
-    pub fn frame(&mut self, position: Option<f64>) -> Option<VideoFrame> {
+    /// The deck's picture at `position`, scaled to the output and opaque.
+    pub fn fitted_frame(
+        &mut self,
+        position: Option<f64>,
+        output: OutputConfig,
+    ) -> Option<VideoFrame> {
+        let frame = self.frame(position)?;
+        if let Some((source, fitted)) = &self.fitted {
+            if source.shares_pixels(&frame) {
+                return Some(fitted.clone());
+            }
+        }
+        let fitted = frame.fitted(output.width(), output.height()).flattened();
+        self.fitted = Some((frame, fitted.clone()));
+        Some(fitted)
+    }
+
+    fn frame(&mut self, position: Option<f64>) -> Option<VideoFrame> {
         // A failed load has no source and keeps its error.
         self.source.as_ref()?;
         let Some(position) = position else {

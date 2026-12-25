@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { deckText, frameBlob, outputText, singleFlight, typedNumber } from './video';
+import { deckLetter, deckText, frameBlob, outputText, singleFlight, typedNumber } from './video';
 
 describe('video page helpers', () => {
   it('words every deck state', () => {
     for (const state of ['empty', 'idle', 'waiting', 'showing', 'ended', 'failed'] as const) {
       expect(deckText(state)).not.toBe('');
     }
+  });
+
+  it('letters the decks', () => {
+    expect([0, 1, 2, 3].map(deckLetter)).toEqual(['A', 'B', 'C', 'D']);
   });
 
   it('says off, starting or what is rendered', () => {

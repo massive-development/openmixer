@@ -560,6 +560,8 @@ pub struct VideoSnapshot {
     /// Deck A has a clip open that has not failed.
     pub ready_a: bool,
     pub ready_b: bool,
+    pub ready_c: bool,
+    pub ready_d: bool,
 }
 
 impl VideoSnapshot {
@@ -569,6 +571,8 @@ impl VideoSnapshot {
             VideoState::Frames => self.frames as f64,
             VideoState::ReadyA => flag(self.ready_a),
             VideoState::ReadyB => flag(self.ready_b),
+            VideoState::ReadyC => flag(self.ready_c),
+            VideoState::ReadyD => flag(self.ready_d),
         }
     }
 }
@@ -630,11 +634,15 @@ mod tests {
             frames: 42,
             ready_a: true,
             ready_b: false,
+            ready_c: true,
+            ready_d: false,
         };
         assert_eq!(v.read(VideoState::Enabled), 1.0);
         assert_eq!(v.read(VideoState::Frames), 42.0);
         assert_eq!(v.read(VideoState::ReadyA), 1.0);
         assert_eq!(v.read(VideoState::ReadyB), 0.0);
+        assert_eq!(v.read(VideoState::ReadyC), 1.0);
+        assert_eq!(v.read(VideoState::ReadyD), 0.0);
     }
 
     #[test]

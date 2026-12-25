@@ -19,7 +19,7 @@ use om_core::{ParamId, ParamTarget, VideoSnapshot};
 use om_engine::{DjEngine, VideoLink};
 use om_ui::preferences::VideoPrefs;
 use om_ui::settings::VideoHost;
-use om_video::{DeckSide, VideoFrame};
+use om_video::{DeckSlot, VideoFrame, DECKS};
 use renderer::Renderer;
 use std::ffi::OsString;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -45,11 +45,15 @@ pub struct VideoStatus {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
-    pub deck_a: VideoDeckStatus,
-    pub deck_b: VideoDeckStatus,
+    /// Decks A to D.
+    pub decks: [VideoDeckStatus; DECKS],
     /// Extra help, such as that ffmpeg is missing; empty when there is none.
     pub hint: String,
 }
+
+/// Widest and tallest preview PNG. The page shows it small, and a 1080p encode costs about
+/// 16 ms and 4 MB a frame.
+pub const PREVIEW_MAX: (u32, u32) = (640, 360);
 
 /// The latest frame as a PNG.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,15 +122,16 @@ impl Core {
             width: prefs.width,
             height: prefs.height,
             fps: prefs.fps,
-            deck_a: renderer.deck_status(&prefs, DeckSide::A),
-            deck_b: renderer.deck_status(&prefs, DeckSide::B),
+            decks: DeckSlot::ALL.map(|slot| renderer.deck_status(&prefs, slot)),
             hint: renderer.hint().to_owned(),
         };
         self.link.publish(VideoSnapshot {
             enabled: status.enabled,
             frames: rendered,
-            ready_a: status.deck_a.ready,
-            ready_b: status.deck_b.ready,
+            ready_a: status.decks[0].ready,
+            ready_b: status.decks[1].ready,
+            ready_c: status.decks[2].ready,
+            ready_d: status.decks[3].ready,
         });
         *self.status.lock_unpoisoned() = status;
         prefs
@@ -312,11 +317,13 @@ impl VideoService {
         self.core.latest.lock_unpoisoned().clone()
     }
 
-    /// The latest frame encoded as a PNG on the caller's thread; `None` before the first frame
-    /// and while disabled.
+    /// The latest frame as a preview PNG, scaled down to fit [`PREVIEW_MAX`] and encoded on
+    /// the caller's thread, which must not be the window's; `None` before the first frame and
+    /// while disabled.
     pub fn frame_png(&self) -> Option<VideoFrameView> {
         // Encoding after the clone does not hold up the worker.
         let (frame, number) = self.frame_raw()?;
+        let frame = preview_size(frame);
         match frame.to_png() {
             Ok(png) => Some(VideoFrameView {
                 width: frame.width(),
@@ -330,6 +337,17 @@ impl VideoService {
             }
         }
     }
+}
+
+/// The frame scaled down to fit [`PREVIEW_MAX`], keeping its shape; smaller ones are untouched.
+fn preview_size(frame: VideoFrame) -> VideoFrame {
+    let ((width, height), (max_w, max_h)) = ((frame.width(), frame.height()), PREVIEW_MAX);
+    if width <= max_w && height <= max_h {
+        return frame;
+    }
+    let scale = (f64::from(max_w) / f64::from(width)).min(f64::from(max_h) / f64::from(height));
+    let size = |n: u32| ((f64::from(n) * scale).round() as u32).max(1);
+    frame.fit(size(width), size(height)).unwrap_or(frame)
 }
 
 impl Drop for VideoService {

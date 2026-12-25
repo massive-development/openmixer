@@ -51,3 +51,8 @@ export function singleFlight(task: () => Promise<void>): () => Promise<void> {
     }
   };
 }
+
+/** The letter of video deck `index` (0 is A). */
+export function deckLetter(index: number): string {
+  return String.fromCharCode('A'.charCodeAt(0) + index);
+}

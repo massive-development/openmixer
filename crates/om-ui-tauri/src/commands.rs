@@ -589,8 +589,9 @@ pub fn video_status() -> Result<VideoStatus, String> {
     with_host(|host| host.video_status())
 }
 
-/// The latest mixed frame for the preview, if there is one.
-#[tauri::command]
+/// The latest mixed frame for the preview, if there is one. It runs off the window's thread:
+/// scaling and PNG-encoding a frame takes milliseconds.
+#[tauri::command(async)]
 pub fn video_frame() -> Result<Option<VideoFrameDto>, String> {
     with_host(|host| host.video_frame())
 }

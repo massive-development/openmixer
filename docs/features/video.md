@@ -1,6 +1,6 @@
 # Video mixing
 
-One clip for deck A and one for deck B, following the decks' positions and faded by the mixer's crossfader, with a live preview in **Settings > Video**. Off until you turn it on. There is no output window yet: the preview is the only place the picture shows, and video has no sound.
+One clip for each of decks A to D, following the decks' positions and faded by the mixer's crossfader, with a live preview in **Settings > Video**. Off until you turn it on. There is no output window yet: the preview is the only place the picture shows, and video has no sound.
 
 ## Parts
 
@@ -33,7 +33,7 @@ Nothing is linked: `ffmpeg` is run as a subprocess that writes raw RGBA frames t
 
 ## Following the decks
 
-Video deck A follows deck 1 and video deck B follows deck 2. The position is track time, `position_frames / file_sample_rate` from the engine snapshot; a deck with no track has none. The clip frame is
+Video decks A to D follow decks 1 to 4 (a two-deck engine leaves C and D without a position). The position is track time, `position_frames / file_sample_rate` from the engine snapshot; a deck with no track has none. The clip frame is
 
 ```
 index = floor((position - start) * clip_fps)
@@ -45,13 +45,15 @@ For video files, moving forward by up to 2 s reads through the running ffmpeg; a
 
 ## The mix
 
-Each picture is scaled (nearest neighbour) to fit the output keeping its shape, on black. With two pictures the output is `A * (1 - x) + B * x`, where `x` is the crossfader position, `0..=1`, taken linearly: the crossfader curve and channel assignments that shape the audio do not apply. A lone picture shows in full whatever the crossfader says, and with none the output is black.
+Each picture is scaled to fit the output keeping its shape, on black, with a triangle filter: linear interpolation when enlarging, widened by the scale factor when shrinking so fine detail does not alias. A still is scaled once, not on every frame.
+
+Every deck sits on one side of the crossfader: decks 1 and 3 (A and C) on the left, 2 and 4 (B and D) on the right. A channel assigned to the left or right side moves its clip there; thru, the default, keeps the natural side, so the crossfader still fades the picture. The pictures showing on one side are averaged, and the output is `left * (1 - x) + right * x`, where `x` is the crossfader position, `0..=1`, taken linearly. The crossfader curve and the channel faders that shape the audio do not apply. A side with no picture leaves the other in full whatever the crossfader says, and with none the output is black.
 
 ## Threads
 
 The `om-video` worker owns the engine and renders at the output rate. A decode can block for seconds, so it is never run on the control loop or the audio thread. The worker sleeps while video is off; turning video off drops the engine, which kills any ffmpeg child. Stopping waits up to 2 s, then leaves a still-blocked thread to finish on its own.
 
-The preview PNG is encoded only when the page asks, on the window's thread.
+The preview is scaled to fit 640×360 and PNG-encoded only when the page asks, on a worker thread of the window shell, never on the thread that draws the window.
 
 ## Settings
 
@@ -60,8 +62,8 @@ The `video` section of `preferences.json` (version 8):
 | Key | Default | Range |
 |---|---|---|
 | `enabled` | false | |
-| `deckAPath`, `deckBPath` | empty (no clip) | |
-| `deckAOffsetSeconds`, `deckBOffsetSeconds` | 0 | 0 to 86 400 |
+| `deckAPath` … `deckDPath` | empty (no clip) | |
+| `deckAOffsetSeconds` … `deckDOffsetSeconds` | 0 | 0 to 86 400 |
 | `loopClips` | true | |
 | `width` | 640 | 160 to 1920 |
 | `height` | 360 | 120 to 1080 |
@@ -73,7 +75,7 @@ Edits apply live. A new path or output size reopens the clips; a new start time 
 
 - `video.enable`: 0.5 or more enables, below disables. It changes the running state, not the stored setting.
 - `video.reload`: 0.5 or more reopens the clips; ignored while video is off.
-- Read-only `video.enabled`, `video.frames` (frames rendered), `video.ready.a`, `video.ready.b`.
+- Read-only `video.enabled`, `video.frames` (frames rendered), `video.ready.a` to `video.ready.d`.
 
 ## Status and preview
 
@@ -82,14 +84,14 @@ Each deck reports `empty` (no clip), `idle` (clip open, no track), `waiting` (be
 ## Tests
 
 - `om-video/tests`: frames, sources, sync and the engine. ffmpeg behaviour is tested against a fake script.
-- `openmixer/src/video_service/tests.rs`: PNG clips in temp folders with set deck positions: mixing, offsets, looping, live setting changes, reload, bad paths, the ids, the snapshot and the worker.
+- `openmixer/src/video_service/tests.rs`: PNG clips in temp folders with set deck positions: mixing, the four decks and their crossfader sides, the preview size, offsets, looping, live setting changes, reload, bad paths, the ids, the snapshot and the worker.
 - `web/src/lib/settings/video.test.ts`: the page's wording, frame decoding and request guard.
 
 ## Limits
 
 - No fullscreen or projector window, and no output to other software.
-- Two video decks only (decks 1 and 2); no audio from video files.
+- No audio from video files.
 - A real `ffmpeg` has not been run against this: the ffmpeg path is tested with fake programs only.
-- Nearest-neighbour scaling for PNG clips.
-- Large output sizes are costly: mixing runs on the CPU, and encoding a 1920×1080 preview on the window's thread can make the window stutter while the page is open. This has not been measured.
+- Large output sizes are costly: mixing and scaling run on the CPU. Measured on an x86-64 container in a release build: encoding a textured 1920×1080 frame as PNG takes about 16 ms and 4 MB (the reason the preview is encoded off the window's thread at 640×360), scaling a 4K still to 1080p about 37 ms (once per still; a 4K PNG sequence cannot keep a high frame rate) and 1080p to 720p about 11 ms. Re-measure with `cargo test --release -p om-video --test frames -- --ignored --nocapture`.
+- Four video files at once run four ffmpeg processes.
 - `video.*` ids are not in the MIDI learn list.

@@ -922,11 +922,8 @@ export const dvsDevices = (): Promise<string[]> => invoke<string[]>('dvs_devices
 /** The Video settings page. `enabled` is the one in force; the bounds come from Rust. */
 export interface VideoPage {
   enabled: boolean;
-  /** Empty is no clip. */
-  deckAPath: string;
-  deckBPath: string;
-  deckAOffsetSeconds: number;
-  deckBOffsetSeconds: number;
+  /** Decks A to D. */
+  decks: VideoDeckPage[];
   loopClips: boolean;
   width: number;
   height: number;
@@ -940,11 +937,18 @@ export interface VideoPage {
   maxFps: number;
 }
 
-/** One edit of the Video page; `reload` reopens the clips. */
+/** One video deck's clip; an empty path is no clip. */
+export interface VideoDeckPage {
+  path: string;
+  offsetSeconds: number;
+}
+
+/** One edit of the Video page; `deck` counts from 0 (deck A) and `reload` reopens the clips. */
 export type VideoChange =
   | { field: 'enabled' | 'loopClips'; value: boolean }
-  | { field: 'deckAPath' | 'deckBPath'; value: string }
-  | { field: 'deckAOffsetSeconds' | 'deckBOffsetSeconds' | 'width' | 'height' | 'fps'; value: number }
+  | { field: 'deckPath'; value: { deck: number; path: string } }
+  | { field: 'deckOffsetSeconds'; value: { deck: number; seconds: number } }
+  | { field: 'width' | 'height' | 'fps'; value: number }
   | { field: 'reload' };
 
 export type VideoDeckState = 'empty' | 'idle' | 'waiting' | 'showing' | 'ended' | 'failed';
@@ -965,8 +969,8 @@ export interface VideoStatus {
   width: number;
   height: number;
   fps: number;
-  deckA: VideoDeckStatus;
-  deckB: VideoDeckStatus;
+  /** Decks A to D. */
+  decks: VideoDeckStatus[];
   /** Extra help, such as that ffmpeg is missing; empty when there is none. */
   hint: string;
 }

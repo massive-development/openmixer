@@ -81,7 +81,7 @@ encoding.
 
 ## Video
 
-The mixed video output (deck A/B clips synced to track position, blended by the
+The mixed video output (deck A to D clips synced to track position, blended by the
 crossfader — see [video](video.md)) is served as a multipart stream: the
 connector pulls the latest mixed RGBA frame from the video service, PNG-encodes
 it once per frame tick (at most 15 fps while someone is watching, 2 fps

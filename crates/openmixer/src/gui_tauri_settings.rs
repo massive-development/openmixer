@@ -33,7 +33,7 @@ use om_ui_tauri::{
     LightingChange, LightingEffectiveMode, LightingLimits, LightingPage, LightingPhase,
     LightingSetup, LightingStatus, QueueSource, RecordChange, RecordPage, SettingsHost,
     StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice,
-    VideoChange, VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
+    VideoChange, VideoDeckPage, VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
 };
 use openmixer::app_targets::AudioDeviceControl;
 use openmixer::audio_settings::SharedOutput;
@@ -540,10 +540,10 @@ impl SettingsHost for TauriSettings {
             let mut page = VideoSettingsPage::new(&mut composition.prefs, &mut host);
             match &change {
                 VideoChange::Enabled(v) => page.set_enabled(*v),
-                VideoChange::DeckAPath(v) => page.set_deck_a_path(v),
-                VideoChange::DeckBPath(v) => page.set_deck_b_path(v),
-                VideoChange::DeckAOffsetSeconds(v) => page.set_deck_a_offset_seconds(*v),
-                VideoChange::DeckBOffsetSeconds(v) => page.set_deck_b_offset_seconds(*v),
+                VideoChange::DeckPath { deck, path } => page.set_deck_path(*deck, path),
+                VideoChange::DeckOffsetSeconds { deck, seconds } => {
+                    page.set_deck_offset_seconds(*deck, *seconds)
+                }
                 VideoChange::LoopClips(v) => page.set_loop_clips(*v),
                 VideoChange::Width(v) => page.set_width(*v),
                 VideoChange::Height(v) => page.set_height(*v),
@@ -737,10 +737,14 @@ fn dvs_page(d: &om_ui::preferences::DvsPrefs, decks: usize) -> DvsPage {
 fn video_page(v: &om_ui::preferences::VideoPrefs) -> VideoPage {
     VideoPage {
         enabled: v.enabled,
-        deck_a_path: v.deck_a_path.clone(),
-        deck_b_path: v.deck_b_path.clone(),
-        deck_a_offset_seconds: v.deck_a_offset_seconds,
-        deck_b_offset_seconds: v.deck_b_offset_seconds,
+        decks: v
+            .decks
+            .iter()
+            .map(|d| VideoDeckPage {
+                path: d.path.clone(),
+                offset_seconds: d.offset_seconds,
+            })
+            .collect(),
         loop_clips: v.loop_clips,
         width: v.width,
         height: v.height,
@@ -769,8 +773,7 @@ fn video_status_dto(s: &video_service::VideoStatus) -> VideoStatus {
         width: s.width,
         height: s.height,
         fps: s.fps,
-        deck_a: deck(&s.deck_a),
-        deck_b: deck(&s.deck_b),
+        decks: s.decks.iter().map(deck).collect(),
         hint: s.hint.clone(),
     }
 }

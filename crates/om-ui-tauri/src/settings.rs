@@ -320,11 +320,8 @@ pub struct DvsStatus {
 #[serde(rename_all = "camelCase")]
 pub struct VideoPage {
     pub enabled: bool,
-    /// Empty is no clip.
-    pub deck_a_path: String,
-    pub deck_b_path: String,
-    pub deck_a_offset_seconds: f64,
-    pub deck_b_offset_seconds: f64,
+    /// Decks A to D.
+    pub decks: Vec<VideoDeckPage>,
     pub loop_clips: bool,
     pub width: u32,
     pub height: u32,
@@ -338,15 +335,23 @@ pub struct VideoPage {
     pub max_fps: u32,
 }
 
-/// One edit of the Video page. `Reload` reopens the clips and stores nothing.
+/// One video deck's clip.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoDeckPage {
+    /// Empty is no clip.
+    pub path: String,
+    pub offset_seconds: f64,
+}
+
+/// One edit of the Video page; `deck` counts from 0 (deck A). `Reload` reopens the clips and
+/// stores nothing.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "field", content = "value", rename_all = "camelCase")]
 pub enum VideoChange {
     Enabled(bool),
-    DeckAPath(String),
-    DeckBPath(String),
-    DeckAOffsetSeconds(f64),
-    DeckBOffsetSeconds(f64),
+    DeckPath { deck: usize, path: String },
+    DeckOffsetSeconds { deck: usize, seconds: f64 },
     LoopClips(bool),
     Width(u32),
     Height(u32),
@@ -376,8 +381,8 @@ pub struct VideoStatus {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
-    pub deck_a: VideoDeckStatus,
-    pub deck_b: VideoDeckStatus,
+    /// Decks A to D.
+    pub decks: Vec<VideoDeckStatus>,
     /// Extra help, such as that ffmpeg is missing; empty when there is none.
     pub hint: String,
 }
@@ -996,21 +1001,33 @@ mod tests {
     fn a_video_change_reads_its_field_and_the_dtos_are_camel_case() {
         let read = |json: &str| serde_json::from_str::<VideoChange>(json);
         assert_eq!(
-            read(r#"{"field":"deckAOffsetSeconds","value":1.5}"#).unwrap(),
-            VideoChange::DeckAOffsetSeconds(1.5)
+            read(r#"{"field":"deckOffsetSeconds","value":{"deck":2,"seconds":1.5}}"#).unwrap(),
+            VideoChange::DeckOffsetSeconds {
+                deck: 2,
+                seconds: 1.5
+            }
         );
         assert_eq!(
-            read(r#"{"field":"deckBPath","value":"/clips/b"}"#).unwrap(),
-            VideoChange::DeckBPath("/clips/b".into())
+            read(r#"{"field":"deckPath","value":{"deck":1,"path":"/clips/b"}}"#).unwrap(),
+            VideoChange::DeckPath {
+                deck: 1,
+                path: "/clips/b".into()
+            }
         );
         assert_eq!(read(r#"{"field":"reload"}"#).unwrap(), VideoChange::Reload);
         assert!(read(r#"{"field":"width","value":-1}"#).is_err());
         let page = serde_json::to_value(VideoPage::default()).unwrap();
-        for key in ["deckAPath", "deckBOffsetSeconds", "loopClips", "maxFps"] {
+        for key in ["decks", "loopClips", "maxFps"] {
             assert!(page.get(key).is_some(), "{key}");
         }
-        let status = serde_json::to_value(VideoStatus::default()).unwrap();
-        assert!(status["framesRendered"].is_number() && status["deckA"]["state"].is_string());
+        let deck = serde_json::to_value(VideoDeckPage::default()).unwrap();
+        assert!(deck["offsetSeconds"].is_number() && deck["path"].is_string());
+        let status = serde_json::to_value(VideoStatus {
+            decks: vec![VideoDeckStatus::default()],
+            ..VideoStatus::default()
+        })
+        .unwrap();
+        assert!(status["framesRendered"].is_number() && status["decks"][0]["state"].is_string());
         let frame = VideoFrameDto {
             width: 1,
             height: 1,

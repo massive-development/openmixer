@@ -75,7 +75,7 @@ pub use settings::{
     FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage, LightingChange,
     LightingEffectiveMode, LightingLimits, LightingPage, LightingPhase, LightingSetup,
     LightingStatus, QueueSource, RecordChange, RecordPage, SettingsHost, StemsPrefsChange,
-    StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice, VideoChange,
+    StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckPage,
     VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
 };
 pub use smoke::{bench_timeout, SMOKE_TIMEOUT};
