@@ -30,6 +30,12 @@
   font-weight: 700;
 }
 
+/* Native checkboxes, radios, sliders and progress bars draw the theme accent. Inherited, so no
+   component sets its own. */
+:root {
+  accent-color: var(--om-accent-0);
+}
+
 html,
 body,
 #app {

@@ -321,7 +321,6 @@
 
   progress {
     width: 100%;
-    accent-color: var(--om-accent-0);
   }
 
   .field .value {
