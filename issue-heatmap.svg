@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1534" height="352" viewBox="0 0 1534 352" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1534" height="448" viewBox="0 0 1534 448" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
 <rect width="100%" height="100%" fill="#ffffff"/>
 <text x="16" y="28" font-size="15" font-weight="600" fill="#1f2328">OpenMixer issue heatmap</text>
 <text x="16" y="65.0" font-size="12" font-weight="600" fill="#1f2328">foundation</text>
@@ -116,8 +116,33 @@
 <g><title>#388 Automix: explicit entry and exit windows in the planner: Built, unverified</title><rect x="1170" y="258" width="54" height="30" rx="4" fill="#0969da"/><text x="1197.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Automix:</text></g>
 <g><title>#389 Automix: queue visibility and control: Built, unverified</title><rect x="1228" y="258" width="54" height="30" rx="4" fill="#0969da"/><text x="1255.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Automix:</text></g>
 <g><title>#390 Automix: recipe model for hand-over strategies: Built, unverified</title><rect x="1286" y="258" width="54" height="30" rx="4" fill="#0969da"/><text x="1313.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Automix:</text></g>
-<rect x="126" y="306" width="14" height="14" rx="3" fill="#2da44e"/><text x="146" y="318" font-size="12" fill="#1f2328">Verified (closed) (67)</text>
-<rect x="316" y="306" width="14" height="14" rx="3" fill="#0969da"/><text x="336" y="318" font-size="12" fill="#1f2328">Built, unverified (27)</text>
-<rect x="506" y="306" width="14" height="14" rx="3" fill="#bf8700"/><text x="526" y="318" font-size="12" fill="#1f2328">Partial (9)</text>
-<rect x="696" y="306" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="318" font-size="12" fill="#1f2328">Not started (4)</text>
+<text x="16" y="325.0" font-size="12" font-weight="600" fill="#1f2328">1.x</text>
+<text x="16" y="341.0" font-size="11" fill="#57606a">0/12 verified</text>
+<g><title>#165 C2 Broadcasting: Built, unverified</title><rect x="126" y="306" width="54" height="30" rx="4" fill="#0969da"/><text x="153.0" y="325.0" font-size="10" text-anchor="middle" fill="#ffffff">C2</text></g>
+<g><title>#166 C3 DVS (timecode vinyl): Built, unverified</title><rect x="184" y="306" width="54" height="30" rx="4" fill="#0969da"/><text x="211.0" y="325.0" font-size="10" text-anchor="middle" fill="#ffffff">C3</text></g>
+<g><title>#167 C4 Video mixing: Built, unverified</title><rect x="242" y="306" width="54" height="30" rx="4" fill="#0969da"/><text x="269.0" y="325.0" font-size="10" text-anchor="middle" fill="#ffffff">C4</text></g>
+<g><title>#261 Connector and Discord bot: set start/end events and a check with real clients: Partial</title><rect x="300" y="306" width="54" height="30" rx="4" fill="#bf8700"/><text x="327.0" y="325.0" font-size="10" text-anchor="middle" fill="#ffffff">Connector</text></g>
+<g><title>#381 Broadcast: reconnect, failure notice and a stop that does not wait: Built, unverified</title><rect x="358" y="306" width="54" height="30" rx="4" fill="#0969da"/><text x="385.0" y="325.0" font-size="10" text-anchor="middle" fill="#ffffff">Broadcast:</text></g>
+<g><title>#382 Timecode vinyl: export the timecode signal from the app: Built, unverified</title><rect x="416" y="306" width="54" height="30" rx="4" fill="#0969da"/><text x="443.0" y="325.0" font-size="10" text-anchor="middle" fill="#ffffff">Timecode</text></g>
+<g><title>#383 Timecode vinyl: audible reverse, latency compensation and thru level: Built, unverified</title><rect x="474" y="306" width="54" height="30" rx="4" fill="#0969da"/><text x="501.0" y="325.0" font-size="10" text-anchor="middle" fill="#ffffff">Timecode</text></g>
+<g><title>#384 Video: fullscreen output window: Built, unverified</title><rect x="532" y="306" width="54" height="30" rx="4" fill="#0969da"/><text x="559.0" y="325.0" font-size="10" text-anchor="middle" fill="#ffffff">Video:</text></g>
+<g><title>#385 Video: decks C and D, and preview encoding off the window thread: Built, unverified</title><rect x="590" y="306" width="54" height="30" rx="4" fill="#0969da"/><text x="617.0" y="325.0" font-size="10" text-anchor="middle" fill="#ffffff">Video:</text></g>
+<g><title>#391 Stems: GPU execution providers: Partial</title><rect x="648" y="306" width="54" height="30" rx="4" fill="#bf8700"/><text x="675.0" y="325.0" font-size="10" text-anchor="middle" fill="#ffffff">Stems:</text></g>
+<g><title>#392 Plugin delay compensation: Built, unverified</title><rect x="706" y="306" width="54" height="30" rx="4" fill="#0969da"/><text x="733.0" y="325.0" font-size="10" text-anchor="middle" fill="#ffffff">Plugin</text></g>
+<g><title>#393 Discord bot: resume dropped voice sessions and follow channel moves: Built, unverified</title><rect x="764" y="306" width="54" height="30" rx="4" fill="#0969da"/><text x="791.0" y="325.0" font-size="10" text-anchor="middle" fill="#ffffff">Discord</text></g>
+<text x="16" y="373.0" font-size="12" font-weight="600" fill="#1f2328">lighting</text>
+<text x="16" y="389.0" font-size="11" fill="#57606a">3/9 verified</text>
+<g><title>#369 WLED: check on a real device: Built, unverified</title><rect x="126" y="354" width="54" height="30" rx="4" fill="#0969da"/><text x="153.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">WLED:</text></g>
+<g><title>#370 WLED: find devices on the network and support a custom notifier port: Verified (closed)</title><rect x="184" y="354" width="54" height="30" rx="4" fill="#2da44e"/><text x="211.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">WLED:</text></g>
+<g><title>#371 Lighting: control ids, MIDI mapping and a demo flag: Verified (closed)</title><rect x="242" y="354" width="54" height="30" rx="4" fill="#2da44e"/><text x="269.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">Lighting:</text></g>
+<g><title>#372 Lighting: Art-Net and sACN output: Built, unverified</title><rect x="300" y="354" width="54" height="30" rx="4" fill="#0969da"/><text x="327.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">Lighting:</text></g>
+<g><title>#373 Lighting: MTC and LTC timecode output locked to the playing deck: Built, unverified</title><rect x="358" y="354" width="54" height="30" rx="4" fill="#0969da"/><text x="385.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">Lighting:</text></g>
+<g><title>#374 OSC output for visuals software: Built, unverified</title><rect x="416" y="354" width="54" height="30" rx="4" fill="#0969da"/><text x="443.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">OSC</text></g>
+<g><title>#375 Laser output: IDN and Ether Dream: Built, unverified</title><rect x="474" y="354" width="54" height="30" rx="4" fill="#0969da"/><text x="501.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">Laser</text></g>
+<g><title>#376 Add lighting to ROADMAP.md: Verified (closed)</title><rect x="532" y="354" width="54" height="30" rx="4" fill="#2da44e"/><text x="559.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">Add</text></g>
+<g><title>#377 Lighting: tracking: Partial</title><rect x="590" y="354" width="54" height="30" rx="4" fill="#bf8700"/><text x="617.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">Lighting:</text></g>
+<rect x="126" y="402" width="14" height="14" rx="3" fill="#2da44e"/><text x="146" y="414" font-size="12" fill="#1f2328">Verified (closed) (70)</text>
+<rect x="316" y="402" width="14" height="14" rx="3" fill="#0969da"/><text x="336" y="414" font-size="12" fill="#1f2328">Built, unverified (42)</text>
+<rect x="506" y="402" width="14" height="14" rx="3" fill="#bf8700"/><text x="526" y="414" font-size="12" fill="#1f2328">Partial (12)</text>
+<rect x="696" y="402" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="414" font-size="12" fill="#1f2328">Not started (4)</text>
 </svg>
