@@ -16,8 +16,8 @@ pub use mix_match::{
     MixReference, BPM_TOLERANCE_PERCENT,
 };
 pub use services::{
-    default_options, LibraryEvent, LibraryServices, Options, TrackAnalysis, LIBRARY_DB_ENV,
-    MEMORY_PATH,
+    default_options, GridReanalysis, LibraryEvent, LibraryServices, Options, TrackAnalysis,
+    LIBRARY_DB_ENV, MEMORY_PATH,
 };
 pub use track_drag::{describe as describe_track_drag, parse as parse_track_drag};
 pub use track_source::{PlaylistSource, PrepQueueSource, SearchTrackSource, TrackSource};
