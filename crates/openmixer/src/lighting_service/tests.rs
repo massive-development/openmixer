@@ -1,13 +1,15 @@
 //! The service against a loopback device: a hand-rolled HTTP server and UDP sockets.
 
 use super::*;
-use om_lighting::{LightingMode, LightingPattern, LightingTap};
+use om_lighting::{DiscoveredDevice, LightingMode, LightingPattern, LightingTap};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, UdpSocket};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Instant;
 
 const WAIT: Duration = Duration::from_secs(10);
+/// Long enough for a frame to take in a finished probe.
+const SYNC_PERIOD_WAIT: Duration = Duration::from_millis(100);
 
 /// What the fake device says, changeable while it serves.
 #[derive(Default)]
@@ -17,6 +19,8 @@ struct Device {
     refuse_writes: bool,
     /// The device's name; "Booth" when unset.
     name: Option<&'static str>,
+    /// The notifier port it reports; none when unset.
+    udp_port: Option<u16>,
     /// Status and body served instead of the config.
     cfg_fault: Option<(&'static str, &'static str)>,
     /// Request line and body.
@@ -27,10 +31,11 @@ fn answer(device: &Device, request: &str) -> (&'static str, String) {
     if request.starts_with("GET /json/info") {
         let info = r#"{"name":"Booth","ver":"0.15.0","leds":{"count":24},"live":true,
             "lm":"DDP","lip":"127.0.0.1","mac":"aabbcc"}"#;
-        (
-            "200 OK",
-            info.replace("Booth", device.name.unwrap_or("Booth")),
-        )
+        let mut info = info.replace("Booth", device.name.unwrap_or("Booth"));
+        if let Some(port) = device.udp_port {
+            info = info.replacen('{', &format!(r#"{{"udpport":{port},"#), 1);
+        }
+        ("200 OK", info)
     } else if request.starts_with("GET /json/state") {
         ("200 OK", r#"{"on":true,"bri":128}"#.into())
     } else if request.starts_with("GET /json/cfg") {
@@ -716,4 +721,119 @@ fn live_audio_lights_the_strip() {
     rig.tap.process(&block, &block);
     rig.feed.drain_into(&mut left);
     assert!(left.is_empty());
+}
+
+#[test]
+fn realtime_is_ended_on_the_port_the_device_reports() {
+    let (notifier, notifier_port) = receiver();
+    let (data, port) = receiver();
+    let (host, device) = fake_wled("127.0.0.1", None);
+    device.lock_unpoisoned().udp_port = Some(notifier_port);
+    let rig = rig(&manual(&host, port));
+    rig.on();
+    until("the device is read", || rig.service.status().reachable);
+    std::thread::sleep(SYNC_PERIOD_WAIT);
+    pixels_of(&receive(&data));
+    rig.off();
+    assert_eq!(receive(&notifier), [0x02, 0x00]);
+}
+
+#[test]
+fn ids_change_the_running_output_without_storing_anything() {
+    use om_core::param_id::LightingParam;
+    use om_core::{ParamId, ParamTarget};
+    let (data, port) = receiver();
+    let prefs = manual(&dead_host(), port);
+    let rig = rig(&prefs);
+    let set = |p, value| rig.service.set_param(&ParamId::Lighting(p), value);
+
+    assert!(set(LightingParam::Enable, 1.0));
+    assert!(rig.service.wait_settled(WAIT) && rig.service.is_enabled());
+    assert!(set(LightingParam::Brightness, 0.0));
+    until("dark pixels", || {
+        pixels_of(&receive(&data)).iter().all(|&b| b == 0)
+    });
+    assert!(set(LightingParam::Brightness, 7.0), "clamped to full");
+    until("full pixels", || pixels_of(&receive(&data))[0] == 200);
+    assert!(set(LightingParam::Pattern, 2.0));
+    until("pulse lights the last LED", || {
+        pixels_of(&receive(&data))[45] != 0
+    });
+    assert_eq!(rig.service.shared.prefs.lock_unpoisoned().brightness, 255);
+    assert_eq!(
+        rig.service.shared.live_prefs().pattern,
+        LightingPattern::Pulse
+    );
+
+    // A new stored value replaces the override; an untouched one does not.
+    let mut edited = prefs.clone();
+    edited.pattern = LightingPattern::VuMeter;
+    rig.service.set_prefs(&edited);
+    let live = rig.service.shared.live_prefs();
+    assert_eq!(
+        (live.pattern, live.brightness),
+        (LightingPattern::VuMeter, 255)
+    );
+    assert!(set(LightingParam::Brightness, f64::NAN), "ignored");
+    assert!(set(LightingParam::Enable, 0.0));
+    assert!(rig.service.wait_settled(WAIT) && !rig.service.is_enabled());
+}
+
+#[test]
+fn devices_are_searched_for_only_when_asked() {
+    let (tap, feed) = LightingTap::channel();
+    let service = LightingService::new(feed, &LightingPrefs::default());
+    let found = DiscoveredDevice {
+        name: "Booth".into(),
+        host: "192.168.1.20".into(),
+    };
+    let (answer, wait) = mpsc::channel::<()>();
+    let wait = Mutex::new(wait);
+    let reply = vec![found.clone()];
+    *service.shared.finder.lock_unpoisoned() = Arc::new(move || {
+        wait.lock_unpoisoned().recv().map_err(|e| e.to_string())?;
+        Ok(reply.clone())
+    });
+    assert_eq!(service.status().discovery.state, DiscoveryState::Idle);
+    service.start_discovery();
+    service.start_discovery();
+    assert_eq!(service.status().discovery.state, DiscoveryState::Searching);
+    answer.send(()).unwrap();
+    until("the search ends", || {
+        service.status().discovery.state == DiscoveryState::Done
+    });
+    assert_eq!(service.status().discovery.devices, [found]);
+    assert!(!service.is_enabled(), "searching does not start the output");
+
+    drop(answer);
+    service.start_discovery();
+    until("the failure shows", || {
+        service.status().discovery.state == DiscoveryState::Failed
+    });
+    assert!(service.status().discovery.error.is_some());
+    assert!(service.status().discovery.devices.is_empty());
+    drop(tap);
+}
+
+#[test]
+fn the_demo_streams_to_a_stand_in_on_this_machine() {
+    let stored = LightingPrefs {
+        host: "192.168.1.99".into(),
+        ..LightingPrefs::default()
+    };
+    let rig = rig(&stored);
+    let staged = rig.service.stage_demo(&stored).unwrap();
+    assert!(staged.host.starts_with("127.0.0.1:"), "{}", staged.host);
+    rig.service.set_prefs(&staged);
+    rig.on();
+    until("the stand-in is streamed to", || {
+        let status = rig.service.status();
+        status.phase == LightingPhase::Streaming && status.device_name == "Demo strip"
+    });
+    rig.service.start_discovery();
+    until("the stand-in is found", || {
+        !rig.service.status().discovery.devices.is_empty()
+    });
+    assert_eq!(rig.service.status().discovery.devices[0].host, staged.host);
+    rig.off();
 }

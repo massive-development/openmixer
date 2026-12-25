@@ -5,9 +5,9 @@ Control paths, and what is live today:
 - **Web front end (Tauri window, ADR 0009):** the front end never types an id or a range. It reads the `controls` command once: a map from a stable front-end key (`deck0.play`, `ch1.eq.low`, `mixer.crossfader`) to the canonical id and the range, default, detent, kind and label that `om_ui_bridge::slice_controls` takes from the `om-ui` widget models. It then sends `control(id, value)`; `om_ui_bridge::dispatch_control` rejects a non-finite value, parses and validates the id with `ParamId`, and calls `ParameterRouter::dispatch` once, in the Tauri command handler on the main thread. A new control for the web window is a new key in `om-ui-bridge/src/control.rs` and its shape in `control_spec.rs`. Details: [docs/features/tauri-trial.md](../features/tauri-trial.md).
 - **MIDI mappings and plugins:** the string façade, `ParameterTarget::set_parameter(&str, f64)` on the router. It parses the id once there and dispatches typed ids the same way.
 - **Typed entry point:** `Command` and `CommandSink` are used by tests, by automix and by the Wave 7 features. The router's sink accepts `Command::Param` and `Command::Automix` (routed to the `automix` target). `LoadStems` and `SamplerAssign` are handled by `DjEngine::command_sink(fallback)` (`EngineCommands`): `DjEngine::register_stem_set(dir)` turns a stem directory into the `StemSetRef` handle the command carries, `DjEngine::register_sample(Arc<Sample>)` / `load_sample(path)` the `SampleId` for `SamplerAssign`; the router's sink still rejects both.
-Rules: writers never write engine state directly; readers pull an `EngineSnapshot`; the audio thread takes no locks and never parses an id.
+Rules: writers never write engine state directly; readers pull an `EngineSnapshot`; the audio thread takes no locks and never parses an id. The one exception on the read side is `DjEngine::read_state`: a toggle or relative MIDI message asks for a single value, which it reads without building a snapshot.
 
-- Demo flags (`--demo-map`, `--demo-library`, `--demo-automix`, `--demo-record`) are listed in `openmixer::flags::DEMO_FLAGS`; `--demo-scene=NAME` takes a value, so `flags::demo_run` matches it by prefix instead. A demo run never writes the user's files: `composition::prefs_save_target` sends settings saves to `<scratch>/preferences.json` when `flags::demo_run` is true, and the recording and map paths also live in the scratch folder. Any new `--demo-*` flag must be added to `DEMO_FLAGS`, and its state must stay in memory or in the scratch folder. Covered by `openmixer/tests/demo_prefs.rs`.
+- Demo flags (`--demo-map`, `--demo-library`, `--demo-automix`, `--demo-record`, `--demo-lighting`) are listed in `openmixer::flags::DEMO_FLAGS`; `--demo-scene=NAME` takes a value, so `flags::demo_run` matches it by prefix instead. A demo run never writes the user's files: `composition::prefs_save_target` sends settings saves to `<scratch>/preferences.json` when `flags::demo_run` is true, and the recording and map paths also live in the scratch folder. Any new `--demo-*` flag must be added to `DEMO_FLAGS`, and its state must stay in memory or in the scratch folder. Covered by `openmixer/tests/demo_prefs.rs`.
 
 ## Deck main cue
 
@@ -17,7 +17,7 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 
 ## Deck reverse
 
-- `deck.<d>.reverse` (on from 0.5) plays the deck backwards at its rate, from the audio it keeps in memory; loading or unloading a track switches it off. DVS sends it for backspins and scratches. See [DVS](../features/dvs.md#reverse-playback).
+- `deck.<d>.reverse` (on from 0.5) plays the deck backwards at its rate, from the audio it keeps in memory; loading or unloading a track switches it off. A learned MIDI button plays backwards only while held. DVS sends it for backspins and scratches. See [DVS](../features/dvs.md#reverse-playback).
 
 ## Sync ids
 
@@ -54,7 +54,8 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 
 ## Lighting ids
 
-- None in v1. [WLED lighting](../features/lighting.md) is set from the Settings page only: there are no control ids or read-only ids, and no `lighting` namespace is reserved. Status comes from `LightingService::status()`.
+- `lighting.enable` (0.5 or more starts the output, below stops it), `lighting.brightness` (0..1, clamped) and `lighting.pattern` (0 spectrum, 1 VU meter, 2 pulse; rounded and clamped, new ones only appended). Session only: stored settings are not changed, and a later change of the same setting on the page wins. Non-finite values are ignored. `lighting` is a reserved namespace; the target is `openmixer::lighting_service::LightingService`. MIDI learn offers all three.
+- There are no read-only `lighting.*` ids: status comes from `LightingService::status()`. See [WLED lighting](../features/lighting.md).
 
 ## Sampler ids
 

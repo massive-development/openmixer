@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { lightingChange, lightingSettings, lightingSetupAudioSync, lightingStatus, type LightingPage, type LightingStatus } from '../ipc';
+import { lightingChange, lightingDiscover, lightingSettings, lightingSetupAudioSync, lightingStatus, type LightingPage, type LightingStatus } from '../ipc';
 import {
   advancedChips,
   bandCaption,
@@ -18,6 +18,7 @@ import {
   modeTag,
   placeOf,
   SAMPLE,
+  searchText,
   serialQueue,
   setupView,
   stateText,
@@ -45,6 +46,7 @@ const off: LightingStatus = {
   setup: 'idle',
   bandLevels: Array<number>(16).fill(0),
   level: 0,
+  discovery: { state: 'idle', devices: [], error: null },
 };
 const page: LightingPage = {
   enabled: false,
@@ -310,6 +312,19 @@ describe('lighting live levels', () => {
   });
 });
 
+describe('device search', () => {
+  const found = { name: 'Booth', host: '192.168.1.20' };
+
+  it('says nothing before the first search and then what came of it', () => {
+    expect(searchText({ state: 'idle', devices: [], error: null })).toBe('');
+    expect(searchText({ state: 'searching', devices: [], error: null })).toBe('Searching the network…');
+    expect(searchText({ state: 'done', devices: [], error: null })).toContain('Type the address');
+    expect(searchText({ state: 'done', devices: [found], error: null })).toBe('1 device found');
+    expect(searchText({ state: 'done', devices: [found, found], error: null })).toBe('2 devices found');
+    expect(searchText({ state: 'failed', devices: [], error: 'no network' })).toBe('Search failed: no network');
+  });
+});
+
 describe('lighting commands', () => {
   beforeEach(() => vi.mocked(invoke).mockReset().mockResolvedValue(page));
 
@@ -320,6 +335,7 @@ describe('lighting commands', () => {
     await lightingChange({ field: 'bandColor', index: 15, value: 'red' });
     await lightingStatus();
     await lightingSetupAudioSync();
+    await lightingDiscover();
     expect(vi.mocked(invoke).mock.calls).toEqual([
       ['lighting_settings'],
       ['lighting_change', { change: { field: 'enable', value: true } }],
@@ -327,6 +343,7 @@ describe('lighting commands', () => {
       ['lighting_change', { change: { field: 'bandColor', index: 15, value: 'red' } }],
       ['lighting_status'],
       ['lighting_setup_audio_sync'],
+      ['lighting_discover'],
     ]);
   });
 });

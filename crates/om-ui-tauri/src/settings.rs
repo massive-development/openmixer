@@ -650,6 +650,32 @@ pub enum LightingSetup {
     Failed,
 }
 
+/// The last search for devices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LightingSearch {
+    #[default]
+    Idle,
+    Searching,
+    Done,
+    Failed,
+}
+
+/// A device that answered the search.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LightingFound {
+    pub name: String,
+    /// What the host setting takes.
+    pub host: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct LightingDiscovery {
+    pub state: LightingSearch,
+    pub devices: Vec<LightingFound>,
+    pub error: Option<String>,
+}
+
 /// What lighting is doing, for the page's polling.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -671,6 +697,7 @@ pub struct LightingStatus {
     pub setup: LightingSetup,
     pub band_levels: Vec<u8>,
     pub level: u8,
+    pub discovery: LightingDiscovery,
 }
 
 /// One edit of the Lighting page.
@@ -772,6 +799,8 @@ pub trait SettingsHost {
     /// Starts writing the device's audio sync config without waiting for it; the status
     /// reports how it went.
     fn setup_lighting_audio_sync(&self) -> Result<LightingStatus, String>;
+    /// Starts looking for devices on the network without waiting; the status reports them.
+    fn discover_lighting(&self) -> LightingStatus;
     /// The library's scan preferences as they stand.
     fn library_prefs(&self) -> LibraryPrefsPage;
     /// Applies one edit (saved, clamped to what the page allows); the preferences afterwards.
@@ -906,6 +935,7 @@ mod tests {
             "liveSource",
             "framesSent",
             "bandLevels",
+            "discovery",
         ] {
             assert!(json.get(key).is_some(), "{key}");
         }

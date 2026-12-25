@@ -229,6 +229,14 @@ CREATE TRIGGER history_revision_plays_delete AFTER DELETE ON play_history
 BEGIN UPDATE history_revision SET revision = revision + 1 WHERE id = 1; END;
 "#;
 
+const SCHEMA_V12: &str = r#"
+CREATE TABLE queue_positions (
+  playlist_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE,
+  last_track_id INTEGER NOT NULL,
+  next_index INTEGER NOT NULL
+);
+"#;
+
 const CORE_MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -294,6 +302,12 @@ const CORE_MIGRATIONS: &[Migration] = &[
         version: 11,
         name: "history revision triggers",
         sql: SCHEMA_V11,
+        needs_fts5: false,
+    },
+    Migration {
+        version: 12,
+        name: "automix queue positions",
+        sql: SCHEMA_V12,
         needs_fts5: false,
     },
 ];
