@@ -42,6 +42,22 @@ fn main() -> ExitCode {
         println!("openmixer {}", om_core::VERSION);
         return ExitCode::SUCCESS;
     }
+    match openmixer::hid_tool::command(&args) {
+        Ok(None) => {}
+        Ok(Some(command)) => {
+            return match openmixer::hid_tool::run(&command) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("openmixer: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Err(message) => {
+            eprintln!("openmixer: {message}");
+            return ExitCode::FAILURE;
+        }
+    }
     #[cfg(feature = "gui-tauri")]
     if !headless {
         return gui_tauri::main(&args);

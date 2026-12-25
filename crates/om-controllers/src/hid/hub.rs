@@ -4,6 +4,7 @@
 
 use crate::hid::backend::{HidBackend, HidDevice, HidDeviceInfo};
 use crate::hid::error::HidError;
+use crate::hid::map::DeviceMatch;
 use crate::hid::map::MAX_REPORT;
 use crate::hid::mapper::HidMapper;
 use crate::hid::output::HidFeedback;
@@ -50,7 +51,8 @@ impl Drop for Session {
 
 pub struct HidHub {
     backend: Box<dyn HidBackend>,
-    mappers: Vec<Arc<HidMapper>>,
+    /// Each map's device match beside its mapper; the match never changes.
+    mappers: Vec<(DeviceMatch, Arc<HidMapper>)>,
     state: Arc<dyn StateReader>,
     sessions: Vec<Session>,
 }
@@ -63,7 +65,10 @@ impl HidHub {
     ) -> Self {
         Self {
             backend,
-            mappers,
+            mappers: mappers
+                .into_iter()
+                .map(|m| (m.snapshot().device, m))
+                .collect(),
             state,
             sessions: Vec::new(),
         }
@@ -106,8 +111,8 @@ impl HidHub {
     fn mapper_for(&self, info: &HidDeviceInfo) -> Option<Arc<HidMapper>> {
         self.mappers
             .iter()
-            .find(|m| m.snapshot().device.matches(info))
-            .cloned()
+            .find(|(device, _)| device.matches(info))
+            .map(|(_, mapper)| Arc::clone(mapper))
     }
 
     fn start(&mut self, info: &HidDeviceInfo, mapper: Arc<HidMapper>) -> Result<Session, HidError> {

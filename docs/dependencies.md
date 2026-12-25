@@ -12,6 +12,8 @@
 - `cpal` `realtime-dbus`: `om-audio` feature (needs `libdbus-1-dev`) for Linux real-time priority; `openmixer` forwards it and enables it by default.
 - `souvlaki` 0.9.3 (`default-features = false`, `use_zbus`, MIT) in `om-ui-tauri`: OS media keys and now-playing (MPRIS on Linux, SMTC on Windows, remote command centre on macOS), restored for the Tauri window (#323). On Linux, `zbus` 5 is also a direct dependency of `om-ui-tauri` to probe the session bus and check that `org.mpris.MediaPlayer2.openmixer` has no owner before `souvlaki` attaches, so headless runs and a second instance fail softly instead of hitting `souvlaki`'s panic. A late bus loss or name race after that probe can still panic inside `souvlaki`'s detached zbus service thread (upstream `unwrap`); the app survives, but the panic message may reach stderr. `souvlaki` also advertises next/previous/seek controls with no API to disable them; the app ignores those events.
 
+Added for HID controllers (#143): `hidapi` 2.6 (MIT) in `om-controllers`, with `linux-native-basic-udev` and `windows-native` so Linux and Windows build no C and need no system package; macOS builds the bundled C hidapi (BSD option). See [HID controllers](features/hid-controllers.md).
+
 Added for the web front end (ADR 0009, accepted 2026-11-16; `om-ui-tauri`, the `gui-tauri` feature of `openmixer`):
 
 - `tauri` 2 and `tauri-build` 2 (build dependency), with `serde` for the command payloads; `tauri-plugin-dialog` 2.8 with `@tauri-apps/plugin-dialog` 2.8.4 for the system file and folder dialogs; Linux needs `libwebkit2gtk-4.1-dev`.

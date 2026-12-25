@@ -29,7 +29,7 @@ All code must follow Rust best practices (edition 2021, toolchain pinned in `rus
 
 - **No monolithic files.** One focused responsibility per module; split anything that grows large or mixes concerns.
 - **Crates per area.** Put reusable code in a Cargo library crate under `crates/om-<area>` and depend on it where needed, instead of duplicating code or piling it into the `openmixer` binary.
-- **Keep dependencies one-way.** Arrows point toward `om-core`: `openmixer` -> `om-ui` -> `om-engine` / `om-library` / `om-analysis` / `om-midi` -> `om-dsp` / `om-audio` -> `om-core`; the web window adds `openmixer` -> `om-ui-tauri` -> `om-ui-bridge` -> `om-ui`. Crates below `om-ui` must not depend on it or on the binary, and every library crate must be testable on its own.
+- **Keep dependencies one-way.** Arrows point toward `om-core`: `openmixer` -> `om-ui` -> `om-engine` / `om-library` / `om-analysis` / `om-controllers` -> `om-dsp` / `om-audio` -> `om-core`; the web window adds `openmixer` -> `om-ui-tauri` -> `om-ui-bridge` -> `om-ui`. Crates below `om-ui` must not depend on it or on the binary, and every library crate must be testable on its own.
 - **Headless first.** Engine, analysis, library and MIDI crates must be fully testable without a window.
 
 ## Architecture & Design Patterns (required)

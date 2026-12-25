@@ -307,6 +307,7 @@ fn run_window(
     }
     // Before the audio start, so the first preferences push opens the stored inputs.
     attach_midi(&mut composition, &device);
+    attach_hid(&mut composition, &device);
     let Some((output, banner)) = start_audio(&mut composition, &device) else {
         return ExitCode::FAILURE;
     };
@@ -601,6 +602,16 @@ fn attach_midi(composition: &mut AppComposition, device: &Device) {
             Ok(backend) => composition.attach_midi(backend),
             Err(error) => eprintln!("openmixer: MIDI unavailable: {error}"),
         }
+    }
+}
+
+/// HID: the system backend, only on a real run and only when the user has report maps.
+fn attach_hid(composition: &mut AppComposition, device: &Device) {
+    if !device.mock {
+        composition.attach_hid(|| {
+            let backend = om_controllers::hid::SystemBackend::open()?;
+            Ok(Box::new(backend) as Box<dyn om_controllers::hid::HidBackend>)
+        });
     }
 }
 

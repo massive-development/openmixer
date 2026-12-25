@@ -8,9 +8,10 @@ Repo-root `fixtures/` holds the small test inputs that Rust tests (and, for `ui-
 - Keep each file small; generate larger audio in tests instead of checking it in
 
 ## Contents
-- `controllers/test_map.json`, `controllers/test_trace.json` - controller map and MIDI trace fixtures for `om-midi` tests
+- `controllers/test_map.json`, `controllers/test_trace.json` - controller map and MIDI trace fixtures for the `om-controllers` MIDI tests
 - `import/itunes_small.xml`, `import/rekordbox_small.xml`, `import/traktor_small.nml`, `import/virtualdj_small.xml` - small hand-written library exports (original content, not copies of any real export), used by the library import tests (the Serato and Engine DJ tests generate their files in `crates/om-library/tests/serato_import.rs` and `engine_import.rs`)
-- `controllers/generic_mixer_trace.json`, `controllers/generic_pads_trace.json` - MIDI traces replayed against the generic maps in `resources/controllers/` (`om-midi/tests/controller_maps.rs`)
+- `controllers/generic_mixer_trace.json`, `controllers/generic_pads_trace.json` - MIDI traces replayed against the generic maps in `resources/controllers/` (`om-controllers/tests/controller_maps.rs`)
+- `controllers/hid/test_map.json` - synthetic HID report map (no real device) for the `om-controllers` and `openmixer` HID tests
 - `artwork/demo-cover-a.png`, `artwork/demo-cover-b.png` - original abstract demo covers (CC0), embedded by the demo library so the Tauri window shows cover art without a user file
 - `controllers/record_map.json`, `controllers/sampler_map.json`, `controllers/stem_map.json` - example maps for the recorder, sampler and stem targets
 - `ui-bridge/snapshot-v3.bin` - the golden snapshot packet (version 3, no v2 compatibility): `om-ui-bridge` asserts its packer writes it, and `crates/om-ui-tauri/web/src/lib/packet.test.ts`, `clock.test.ts` and `deck/deckHeader.test.ts` decode it. Rewrite with `cargo test -p om-ui-bridge write_golden -- --ignored` after a layout change
