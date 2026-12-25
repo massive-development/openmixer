@@ -13,6 +13,8 @@ mod gui_tauri_devices;
 #[cfg(feature = "gui-tauri")]
 mod gui_tauri_header;
 #[cfg(feature = "gui-tauri")]
+mod gui_tauri_laser;
+#[cfg(feature = "gui-tauri")]
 mod gui_tauri_settings;
 #[cfg(feature = "gui-tauri")]
 mod gui_tauri_timecode;

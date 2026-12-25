@@ -99,9 +99,7 @@ impl TimecodeService {
         let ltc = prefs.ltc_enabled && prefs.ltc_channel > 0;
         self.shared.link.set_outputs(prefs.any_enabled(), ltc);
         if let Some(outputs) = &attached.outputs {
-            outputs.set_ltc_channel(
-                ltc.then(|| usize::from(prefs.ltc_channel).saturating_sub(1)),
-            );
+            outputs.set_ltc_channel(ltc.then(|| usize::from(prefs.ltc_channel).saturating_sub(1)));
         }
         if prefs.any_enabled() {
             self.start(&mut attached);
@@ -143,7 +141,10 @@ impl TimecodeService {
     /// Channels of the running audio device; 0 when unknown.
     pub fn device_channels(&self) -> usize {
         let attached = self.attached.lock_unpoisoned();
-        attached.outputs.as_ref().map_or(0, OutputPairs::device_channels)
+        attached
+            .outputs
+            .as_ref()
+            .map_or(0, OutputPairs::device_channels)
     }
 
     pub fn status(&self) -> TimecodeStatus {
@@ -264,8 +265,7 @@ impl Shared {
         let prefs = self.prefs.lock_unpoisoned();
         self.link.set_rate(prefs.rate);
         self.link.set_level(f32::from(prefs.ltc_level) / 100.0);
-        self.link
-            .set_pinned(usize::from(prefs.lead).checked_sub(1));
+        self.link.set_pinned(usize::from(prefs.lead).checked_sub(1));
         for deck in 0..self.decks {
             let track = (self.tracks)(deck).and_then(|track| track.id);
             self.link

@@ -163,7 +163,11 @@ mod tests {
 
     fn assert_counts_up(frames: &[Timecode], rate: FrameRate) {
         for pair in frames.windows(2) {
-            assert_eq!(pair[1].to_frame(rate), pair[0].to_frame(rate) + 1, "{rate:?}");
+            assert_eq!(
+                pair[1].to_frame(rate),
+                pair[0].to_frame(rate) + 1,
+                "{rate:?}"
+            );
         }
     }
 
@@ -172,7 +176,11 @@ mod tests {
         for rate in FrameRate::ALL {
             for sample_rate in [44_100.0, 48_000.0, 96_000.0] {
                 let frames = decode(&render(3599.5, 1.0, rate, sample_rate), sample_rate);
-                assert!(frames.len() as f64 >= rate.fps() - 3.0, "{rate:?} {}", frames.len());
+                assert!(
+                    frames.len() as f64 >= rate.fps() - 3.0,
+                    "{rate:?} {}",
+                    frames.len()
+                );
                 assert_counts_up(&frames, rate);
                 let first = Timecode::at(3599.5, rate).to_frame(rate);
                 assert!((first..first + 3).contains(&frames[0].to_frame(rate)));
@@ -184,7 +192,11 @@ mod tests {
     fn varispeed_changes_how_fast_frames_pass_not_their_order() {
         for speed in [0.92, 1.08, 1.5] {
             let frames = decode(&render(10.0, speed, FrameRate::F25, 48_000.0), 48_000.0);
-            assert!((frames.len() as f64 - 25.0 * speed).abs() < 3.0, "{}", frames.len());
+            assert!(
+                (frames.len() as f64 - 25.0 * speed).abs() < 3.0,
+                "{}",
+                frames.len()
+            );
             assert_counts_up(&frames, FrameRate::F25);
         }
     }

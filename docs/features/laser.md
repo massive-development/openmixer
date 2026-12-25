@@ -1,0 +1,35 @@
+# Laser output (IDN and Ether Dream)
+
+OpenMixer can drive a laser DAC with a few figures that move with the music, set up in Settings → Laser.
+
+**A laser can blind. OpenMixer is not a safety system and meets no laser regulation.** The software limits below reduce accidents; they are not protection. Use a qualified operator, a projector with its own scan-fail safety, key switch and hardware emergency stop, a beam path a person has checked, and whatever permits your jurisdiction requires (audience scanning in particular). No real projector or DAC has been tested with this code.
+
+## Spike decision: draw, don't forward
+
+OpenMixer generates its own figures (Wave, Circle, Sweeping line) and streams them. It does not forward frames from another application or play ILDA files. It can only guarantee "no static beam" and the zone for points it produces and checks itself; a relay would pass on whatever arrived. A show needing authored content should run dedicated laser software, cued by [timecode](timecode.md).
+
+Protocols: both are implemented from their public descriptions (ADR 0001), the ILDA IDN-Hello and IDN-Stream specifications and the [Ether Dream protocol page](https://ether-dream.com/protocol.html). IDN is the open ILDA standard; Ether Dream is the common low-cost DAC.
+
+## Safety design
+
+| Risk | Measure |
+| --- | --- |
+| Unintended output | Disarmed at every start; no armed or enabled state is stored. Arming needs a per-arm operator confirmation on the Laser page. No control id or MIDI mapping can arm. Nothing is connected while disarmed. Mock and demo runs refuse to connect. |
+| Wrong destination | Changing the protocol or address disarms. |
+| Static or near-static beam | Every frame passes `om_laser::Gate`: a lit point resting for more than 8 samples (0.4 ms), also across frames, is blanked; a lit figure spanning under 5 % of the field, or visiting only a few spots, is blanked whole. |
+| Beam into the crowd | Points outside the size limit or below "Lowest beam" are blanked (not clamped onto the border). Default: upper half, half size. What that means in the room depends on mounting. |
+| Too bright | Every colour channel is capped at "Power limit", default 10 %. A damaged preference reads as the default. |
+| Silence | Below 2 % master level the frame is dark. |
+| Stop | Disarm and app exit send a blank and stop: Ether Dream `stop`; IDN an empty frame, a channel close and a link close. |
+| Underrun | Ether Dream stops output itself; OpenMixer sees the underflow flag and disarms. IDN frames are sent with `once`, so nothing repeats when the stream stalls. |
+| Lost connection | Ether Dream: a missing reply within 500 ms disarms (the DAC also e-stops on link loss). IDN: the unit is pinged five times a second and 800 ms of silence disarms. |
+| Emergency stop on the DAC | Reported; never cleared by OpenMixer. |
+| Re-arming | Never automatic. |
+
+If the computer or app hangs or is killed, only the device's own behaviour protects: underflow on Ether Dream, and on IDN the `once` flag and the unit's session timeout. A software process cannot replace a hardware interlock.
+
+There is no panic-stop control id yet: stop with the Disarm button, or better, the hardware stop.
+
+## Code
+
+`om-laser` holds the protocols, figures and gate (20,000 points per second, 180-point frames). `openmixer/src/laser_service.rs` arms and streams on its own thread; the audio thread is not involved. Packet layouts, the gate, underrun, lost connection and close are tested against loopback stand-ins.

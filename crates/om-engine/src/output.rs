@@ -41,7 +41,9 @@ impl OutputPairs {
 
     /// Sends LTC to device channel `channel` (0-based), or nowhere.
     pub fn set_ltc_channel(&self, channel: Option<usize>) {
-        let value = channel.and_then(|c| i32::try_from(c).ok()).unwrap_or(NO_PAIR);
+        let value = channel
+            .and_then(|c| i32::try_from(c).ok())
+            .unwrap_or(NO_PAIR);
         self.cells.ltc.store(value, Ordering::Relaxed);
     }
 
@@ -107,7 +109,9 @@ impl OutputRouter {
         num_samples: usize,
     ) {
         let channels = i32::try_from(device_out.len()).unwrap_or(i32::MAX);
-        self.cells.device_channels.store(channels, Ordering::Relaxed);
+        self.cells
+            .device_channels
+            .store(channels, Ordering::Relaxed);
         if device_out.len() < 2 {
             match device_out {
                 [] => source.process(&[], &mut []),
@@ -132,8 +136,7 @@ impl OutputRouter {
             let n = chunk.min(num_samples - done);
             {
                 let [a, b, c, d, e] = &mut self.scratch;
-                let mut engine: [&mut [f32]; ENGINE_CHANNELS] =
-                    [
+                let mut engine: [&mut [f32]; ENGINE_CHANNELS] = [
                     &mut a[..n],
                     &mut b[..n],
                     &mut c[..n],

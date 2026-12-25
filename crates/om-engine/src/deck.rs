@@ -31,6 +31,7 @@ mod touches;
 
 use crate::callback::AudioCallback;
 use crate::quantizer::Loop;
+use crate::timecode::DeckTime;
 use decoder::DecoderWorker;
 use loop_state::LoopSnapshot;
 use om_core::param_id::DeckParam;
@@ -39,7 +40,6 @@ use om_core::{ParamId, ParamTarget, ParameterTarget};
 use playback::Playback;
 use shared::Shared;
 use std::panic::AssertUnwindSafe;
-use crate::timecode::DeckTime;
 use std::path::Path;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::Arc;

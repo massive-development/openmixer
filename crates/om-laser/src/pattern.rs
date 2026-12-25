@@ -36,7 +36,11 @@ pub fn frame(
     let size = if size > 0.0 { size.min(1.0) } else { 0.0 };
     let floor = floor.clamp(-size, size);
     let (centre, half) = ((size + floor) / 2.0, (size - floor) / 2.0);
-    let level = if level >= SILENCE { level.min(1.0) } else { 0.0 };
+    let level = if level >= SILENCE {
+        level.min(1.0)
+    } else {
+        0.0
+    };
     let rgb = if level > 0.0 { rgb } else { [0; 3] };
     for i in 0..FRAME_POINTS {
         // Out and back, so the figure ends where it starts and needs no retrace.
@@ -85,7 +89,15 @@ mod tests {
             let mut gate = Gate::default();
             for step in 0..200 {
                 let seconds = step as f32 * 0.037;
-                frame(pattern, [255, 0, 0], seconds, 0.5, limits.size, 0.0, &mut points);
+                frame(
+                    pattern,
+                    [255, 0, 0],
+                    seconds,
+                    0.5,
+                    limits.size,
+                    0.0,
+                    &mut points,
+                );
                 gate.apply(&mut points, limits);
                 let lit = points.iter().filter(|p| p.lit()).count();
                 assert!(lit > FRAME_POINTS / 2, "{pattern:?} at {seconds}: {lit}");

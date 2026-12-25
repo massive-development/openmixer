@@ -33,7 +33,9 @@ impl LeadSelector {
     }
 
     fn automatic(&self, decks: &[Candidate]) -> Option<usize> {
-        let current = self.lead.filter(|&d| decks.get(d).is_some_and(|c| c.loaded));
+        let current = self
+            .lead
+            .filter(|&d| decks.get(d).is_some_and(|c| c.loaded));
         if current.is_some_and(|d| decks[d].heard()) {
             return current;
         }
@@ -68,19 +70,34 @@ mod tests {
     #[test]
     fn the_lead_hands_over_only_when_it_stops_or_fades_out() {
         let mut s = LeadSelector::default();
-        assert_eq!(s.choose(None, &[deck(true, 0.5), deck(false, 1.0)]), Some(0));
+        assert_eq!(
+            s.choose(None, &[deck(true, 0.5), deck(false, 1.0)]),
+            Some(0)
+        );
         // A louder second deck does not take over mid-mix.
         assert_eq!(s.choose(None, &[deck(true, 0.5), deck(true, 1.0)]), Some(0));
         assert_eq!(s.choose(None, &[deck(true, 0.0), deck(true, 1.0)]), Some(1));
-        assert_eq!(s.choose(None, &[deck(true, 1.0), deck(false, 1.0)]), Some(0));
+        assert_eq!(
+            s.choose(None, &[deck(true, 1.0), deck(false, 1.0)]),
+            Some(0)
+        );
     }
 
     #[test]
     fn a_paused_lead_holds_and_a_pin_wins() {
         let mut s = LeadSelector::default();
-        assert_eq!(s.choose(None, &[deck(false, 1.0), deck(true, 1.0)]), Some(1));
-        assert_eq!(s.choose(None, &[deck(false, 1.0), deck(false, 1.0)]), Some(1));
-        assert_eq!(s.choose(Some(0), &[deck(false, 0.0), deck(true, 1.0)]), Some(0));
+        assert_eq!(
+            s.choose(None, &[deck(false, 1.0), deck(true, 1.0)]),
+            Some(1)
+        );
+        assert_eq!(
+            s.choose(None, &[deck(false, 1.0), deck(false, 1.0)]),
+            Some(1)
+        );
+        assert_eq!(
+            s.choose(Some(0), &[deck(false, 0.0), deck(true, 1.0)]),
+            Some(0)
+        );
         assert_eq!(s.choose(Some(0), &[Candidate::default()]), None);
         assert_eq!(s.choose(None, &[Candidate::default()]), None);
     }

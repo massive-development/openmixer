@@ -26,7 +26,9 @@ impl MtcMessage {
 
 pub fn full_frame(tc: Timecode, rate: FrameRate) -> [u8; 10] {
     let hours = rate.mtc_code() << 5 | tc.hours;
-    [0xF0, 0x7F, 0x7F, 0x01, 0x01, hours, tc.minutes, tc.seconds, tc.frames, 0xF7]
+    [
+        0xF0, 0x7F, 0x7F, 0x01, 0x01, hours, tc.minutes, tc.seconds, tc.frames, 0xF7,
+    ]
 }
 
 fn quarter(piece: u8, tc: Timecode, rate: FrameRate) -> [u8; 2] {
@@ -71,7 +73,10 @@ impl MtcSender {
             // Sampling jitter may read slightly behind; wait for time to catch up.
             Some(last) if now >= last - 2 && now - last <= MAX_CATCH_UP => last,
             _ => {
-                send(MtcMessage::Full(full_frame(Timecode::at(seconds, rate), rate)));
+                send(MtcMessage::Full(full_frame(
+                    Timecode::at(seconds, rate),
+                    rate,
+                )));
                 self.last = Some(now);
                 return;
             }
@@ -153,18 +158,29 @@ impl MtcDecoder {
 mod tests {
     use super::*;
 
-    fn run(sender: &mut MtcSender, from: f64, length: f64, speed: f64, rate: FrameRate) -> Vec<MtcMessage> {
+    fn run(
+        sender: &mut MtcSender,
+        from: f64,
+        length: f64,
+        speed: f64,
+        rate: FrameRate,
+    ) -> Vec<MtcMessage> {
         let mut out = Vec::new();
         let ticks = (length / 0.002) as u32;
         for i in 0..ticks {
-            sender.update(from + f64::from(i) * 0.002 * speed, true, rate, |m| out.push(m));
+            sender.update(from + f64::from(i) * 0.002 * speed, true, rate, |m| {
+                out.push(m)
+            });
         }
         out
     }
 
     fn decode(messages: &[MtcMessage]) -> Vec<(Timecode, FrameRate)> {
         let mut decoder = MtcDecoder::default();
-        messages.iter().filter_map(|m| decoder.push(m.bytes())).collect()
+        messages
+            .iter()
+            .filter_map(|m| decoder.push(m.bytes()))
+            .collect()
     }
 
     #[test]
@@ -188,7 +204,10 @@ mod tests {
         run(&mut sender, 10.0, 1.0, 1.0, FrameRate::F25);
         for target in [100.0, 2.0] {
             let after = run(&mut sender, target, 0.5, 1.0, FrameRate::F25);
-            assert_eq!(decode(&after[..1])[0].0, Timecode::at(target, FrameRate::F25));
+            assert_eq!(
+                decode(&after[..1])[0].0,
+                Timecode::at(target, FrameRate::F25)
+            );
             assert!(matches!(after[0], MtcMessage::Full(_)));
         }
     }

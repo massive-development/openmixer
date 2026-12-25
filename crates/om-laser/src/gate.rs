@@ -47,7 +47,11 @@ impl Gate {
         let cap = (fraction(limits.brightness) * 255.0) as u8;
         let size = (fraction(limits.size) * f32::from(i16::MAX)) as i32;
         let floor = (limits.min_height.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i32;
-        let floor = if limits.min_height.is_nan() { i32::MAX } else { floor };
+        let floor = if limits.min_height.is_nan() {
+            i32::MAX
+        } else {
+            floor
+        };
         for point in frame.iter_mut() {
             let (x, y) = (i32::from(point.x), i32::from(point.y));
             // Blanked, not clamped: clamping would pile light up on the border.

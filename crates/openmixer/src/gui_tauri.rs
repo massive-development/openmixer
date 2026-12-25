@@ -39,13 +39,13 @@ use openmixer::discord_service::DiscordBotService;
 use openmixer::dvs_service;
 use openmixer::flags::DemoScene;
 use openmixer::lighting_service::LightingService;
-use openmixer::timecode_service::{MidiFactory, TimecodeService};
 use openmixer::secret_store::KeyringStore;
 use openmixer::startup::{
     demo_user_track, ingest_demo_tracks, load_demo_deck_b, open_output, scope_demo_writes,
     start_output,
 };
 use openmixer::stems_host::StemsHost;
+use openmixer::timecode_service::{MidiFactory, TimecodeService};
 use openmixer::{demo_scene, library_smoke, wiring, AppError};
 use std::cell::RefCell;
 use std::ffi::OsString;
@@ -385,6 +385,15 @@ fn run_window(
     let discord = start_discord(&composition, unattended);
     let lighting = start_lighting(&composition, unattended);
     let timecode = start_timecode(&composition, &output, device.mock, unattended);
+    let laser = Arc::clone(&composition.laser);
+    if device.mock {
+        // Demo and check runs never reach a projector.
+        laser.set_connector(Arc::new(|_, _| {
+            Err(om_laser::LaserError::Refused(
+                "laser output is off on mock runs",
+            ))
+        }));
+    }
     let store = Rc::new(PrefsStore::new(
         Rc::new(RefCell::new(composition)),
         output.clone(),
@@ -416,6 +425,7 @@ fn run_window(
     // While the output still runs, so the strip is released before the audio stops.
     lighting.shutdown();
     timecode.shutdown();
+    laser.disarm();
     output.lock().stop();
     if result.is_ok() && window.frames.bench_seconds.is_some() {
         println!("openmixer tauri bench written to {}", window.out.display());

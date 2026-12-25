@@ -251,7 +251,12 @@ mod tests {
     }
 
     /// Runs `blocks` blocks of one playing deck from `from` and returns the decoded frames.
-    fn run(tap: &mut TimecodeTap, decoder: &mut LtcDecoder, from: f64, blocks: usize) -> Vec<Timecode> {
+    fn run(
+        tap: &mut TimecodeTap,
+        decoder: &mut LtcDecoder,
+        from: f64,
+        blocks: usize,
+    ) -> Vec<Timecode> {
         let mut frames = Vec::new();
         for i in 0..blocks {
             let end = from + ((i + 1) * BLOCK - 1) as f64 / RATE;
@@ -290,7 +295,10 @@ mod tests {
             seconds: 5.0,
             ..DeckTime::default()
         };
-        assert!(tap.process(&[(stopped, 1.0)], BLOCK).iter().all(|&s| s == 0.0));
+        assert!(tap
+            .process(&[(stopped, 1.0)], BLOCK)
+            .iter()
+            .all(|&s| s == 0.0));
         let clock = link.clock();
         assert_eq!((clock.seconds, clock.running), (5.0, false));
         link.set_outputs(false, false);

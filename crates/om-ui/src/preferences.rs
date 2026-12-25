@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use thiserror::Error;
 
+mod laser;
 mod timecode;
+pub use laser::LaserPrefs;
 pub use timecode::{
     TimecodePrefs, MAX_LTC_CHANNEL, MAX_TIMECODE_LEAD, MAX_TIMECODE_OFFSET_SECONDS,
 };
@@ -36,7 +38,7 @@ pub use timecode::{
 /// `broadcast` (live broadcast). 7 adds `dvs` (digital vinyl system). 8 adds `video` (video
 /// mixing). 9 adds `connector` (the local connector service). 10 adds `discord` (the built-in bot;
 /// its token is not stored here). 11 adds `lighting` (WLED lighting output).
-/// 12 is the DMX and OSC outputs. 13 adds `timecode` (MTC and LTC).
+/// 12 is the DMX and OSC outputs. 13 adds `timecode` (MTC and LTC) and `laser`.
 pub const PREFERENCES_VERSION: i64 = 13;
 
 /// Longest clip offset, in seconds of deck position.
@@ -608,6 +610,7 @@ pub struct Preferences {
     pub discord: DiscordPrefs,
     pub lighting: LightingPrefs,
     pub timecode: TimecodePrefs,
+    pub laser: LaserPrefs,
 }
 
 impl Default for Preferences {
@@ -631,6 +634,7 @@ impl Default for Preferences {
             discord: DiscordPrefs::default(),
             lighting: LightingPrefs::default(),
             timecode: TimecodePrefs::default(),
+            laser: LaserPrefs::default(),
         }
     }
 }
@@ -799,6 +803,7 @@ impl Preferences {
             "lighting".into(),
             Value::Object(write_lighting(&self.lighting)),
         );
+        root.insert("laser".into(), Value::Object(laser::write(&self.laser)));
         root.insert(
             "timecode".into(),
             Value::Object(timecode::write(&self.timecode)),
@@ -850,6 +855,7 @@ impl Preferences {
         read_discord(section(root, "discord"), &mut p.discord);
         read_lighting(section(root, "lighting"), &mut p.lighting);
         timecode::read(section(root, "timecode"), &mut p.timecode);
+        laser::read(section(root, "laser"), &mut p.laser);
         Ok(p)
     }
 
@@ -1418,6 +1424,11 @@ mod tests {
                 port: 9000,
                 token: "stored-token-0123456789".into(),
                 max_clients: 2,
+            },
+            laser: LaserPrefs {
+                host: "dac".into(),
+                brightness: 30,
+                ..LaserPrefs::default()
             },
             timecode: TimecodePrefs {
                 mtc_enabled: true,

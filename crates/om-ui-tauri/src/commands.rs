@@ -20,6 +20,7 @@ use crate::settings::{
     LightingChange, LightingPage, LightingStatus, RecordChange, RecordPage, SyncChange, SyncPage,
     VideoChange, VideoFrameDto, VideoPage, VideoStatus,
 };
+use crate::settings::{LaserChange, LaserPage, LaserStatusDto};
 use crate::settings::{TimecodeChange, TimecodePage, TimecodeStatusDto};
 use crate::stream::{PacketSink, StreamConfig};
 use crate::stream_slot::StreamSlot;
@@ -564,6 +565,24 @@ pub fn timecode_change(change: TimecodeChange) -> Result<TimecodePage, String> {
 #[tauri::command]
 pub fn timecode_status() -> Result<TimecodeStatusDto, String> {
     with_host(|host| host.timecode_status())
+}
+
+/// The Laser settings page as it stands.
+#[tauri::command]
+pub fn laser_settings() -> Result<LaserPage, String> {
+    with_host(|host| host.laser())
+}
+
+/// One edit, arm or disarm of the Laser page.
+#[tauri::command]
+pub fn laser_change(change: LaserChange) -> Result<LaserPage, String> {
+    with_host(|host| host.change_laser(change))?
+}
+
+/// The live laser status, for the page's polling.
+#[tauri::command]
+pub fn laser_status() -> Result<LaserStatusDto, String> {
+    with_host(|host| host.laser_status())
 }
 
 /// The DVS settings page as it stands.

@@ -19,6 +19,7 @@ om-library.workspace = true
 om-connector.workspace = true
 om-lighting.workspace = true
 om-timecode.workspace = true
+om-laser.workspace = true
 om-analysis.workspace = true
 om-stems.workspace = true
 om-automix.workspace = true

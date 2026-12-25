@@ -86,7 +86,9 @@ impl EtherDream {
     /// Reads one `dac_response`; true when it was an ACK.
     fn response(&mut self) -> Result<bool, LaserError> {
         let mut b = [0u8; 22];
-        self.stream.read_exact(&mut b).map_err(|_| LaserError::Lost)?;
+        self.stream
+            .read_exact(&mut b)
+            .map_err(|_| LaserError::Lost)?;
         let word = |at: usize| u16::from_le_bytes([b[at], b[at + 1]]);
         self.status = Status {
             light_engine: b[3],
@@ -197,7 +199,11 @@ mod tests {
                     s.read_exact(&mut [0u8; 6]).unwrap();
                     playing = PLAYING;
                 }
-                let full = if playing == PLAYING { 0 } else { (data * 500) as u16 };
+                let full = if playing == PLAYING {
+                    0
+                } else {
+                    (data * 500) as u16
+                };
                 if s.write_all(&reply(c, playing, flags, full)).is_err() {
                     break;
                 }

@@ -1,0 +1,282 @@
+//! Laser output in the app: arming, the streaming thread and its status. The protocols, patterns
+//! and safety gate are `om_laser`.
+//!
+//! Nothing is connected or lit until [`LaserService::arm`], and arming is never stored. Any error,
+//! a changed destination or app exit disarms; only the operator arms again. This is not a safety
+//! system: see `docs/features/laser.md`.
+
+use om_core::sync::LockExt;
+use om_laser::{Dac, Gate, LaserError, Limits, Protocol};
+use om_ui::preferences::LaserPrefs;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Instant;
+
+pub type LaserConnect =
+    Arc<dyn Fn(Protocol, &str) -> Result<Box<dyn Dac>, LaserError> + Send + Sync>;
+/// The master level, 0..=1, that the figures move with.
+pub type LaserLevel = Arc<dyn Fn() -> f32 + Send + Sync>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LaserPhase {
+    #[default]
+    Disarmed,
+    Connecting,
+    Armed,
+    /// Disarmed by an error, which `error` names.
+    Fault,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LaserStatus {
+    pub phase: LaserPhase,
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
+struct Shared {
+    prefs: Mutex<LaserPrefs>,
+    status: Mutex<LaserStatus>,
+}
+
+impl Shared {
+    fn set(&self, phase: LaserPhase, error: Option<String>) {
+        *self.status.lock_unpoisoned() = LaserStatus { phase, error };
+    }
+}
+
+pub struct LaserService {
+    shared: Arc<Shared>,
+    level: LaserLevel,
+    connect: Mutex<LaserConnect>,
+    worker: Mutex<Option<(Arc<AtomicBool>, JoinHandle<()>)>>,
+}
+
+impl LaserService {
+    pub fn new(level: LaserLevel, prefs: &LaserPrefs) -> Arc<Self> {
+        let shared = Shared::default();
+        *shared.prefs.lock_unpoisoned() = prefs.clone();
+        Arc::new(Self {
+            shared: Arc::new(shared),
+            level,
+            connect: Mutex::new(Arc::new(om_laser::connect)),
+            worker: Mutex::default(),
+        })
+    }
+
+    /// Replaces how devices are reached (mock runs and tests).
+    pub fn set_connector(&self, connect: LaserConnect) {
+        *self.connect.lock_unpoisoned() = connect;
+    }
+
+    /// Edits of the figure and zone reach a running stream on its next frame; a new destination
+    /// disarms.
+    pub fn set_prefs(&self, prefs: &LaserPrefs) {
+        let moved = {
+            let current = self.shared.prefs.lock_unpoisoned();
+            current.protocol != prefs.protocol || current.host.trim() != prefs.host.trim()
+        };
+        if moved {
+            self.disarm();
+        }
+        *self.shared.prefs.lock_unpoisoned() = prefs.clone();
+    }
+
+    /// Starts output. `confirmed` is the operator's statement that the beam path is clear and a
+    /// hardware stop is at hand.
+    pub fn arm(&self, confirmed: bool) -> Result<(), String> {
+        if !confirmed {
+            return Err("Confirm the operator checks before arming.".into());
+        }
+        let (protocol, host) = {
+            let prefs = self.shared.prefs.lock_unpoisoned();
+            (prefs.protocol, prefs.host.trim().to_owned())
+        };
+        if host.is_empty() {
+            return Err("Enter the laser DAC's address first.".into());
+        }
+        let mut worker = self.worker.lock_unpoisoned();
+        if worker.as_ref().is_some_and(|(_, t)| !t.is_finished()) {
+            return Ok(());
+        }
+        let quit = Arc::new(AtomicBool::new(false));
+        let (shared, flag) = (Arc::clone(&self.shared), Arc::clone(&quit));
+        let level = Arc::clone(&self.level);
+        let connect = Arc::clone(&self.connect.lock_unpoisoned());
+        self.shared.set(LaserPhase::Connecting, None);
+        let thread = std::thread::Builder::new()
+            .name("om-laser".into())
+            .spawn(move || {
+                match connect(protocol, &host).and_then(|dac| stream(&shared, &level, dac, &flag)) {
+                    Ok(()) => shared.set(LaserPhase::Disarmed, None),
+                    Err(error) => {
+                        tracing::warn!(%error, "laser disarmed");
+                        shared.set(LaserPhase::Fault, Some(error.to_string()));
+                    }
+                }
+            })
+            .map_err(|error| {
+                self.shared.set(LaserPhase::Disarmed, None);
+                error.to_string()
+            })?;
+        *worker = Some((quit, thread));
+        Ok(())
+    }
+
+    /// Blanks, stops and disconnects; returns once that is done.
+    pub fn disarm(&self) {
+        let mut worker = self.worker.lock_unpoisoned();
+        if let Some((quit, thread)) = worker.take() {
+            quit.store(true, Ordering::Release);
+            if thread.join().is_err() {
+                // The device connection closed itself while the thread unwound.
+                self.shared
+                    .set(LaserPhase::Fault, Some("the laser thread failed".into()));
+            }
+        }
+    }
+
+    pub fn status(&self) -> LaserStatus {
+        self.shared.status.lock_unpoisoned().clone()
+    }
+}
+
+impl Drop for LaserService {
+    fn drop(&mut self) {
+        self.disarm();
+    }
+}
+
+fn stream(
+    shared: &Shared,
+    level: &LaserLevel,
+    mut dac: Box<dyn Dac>,
+    quit: &AtomicBool,
+) -> Result<(), LaserError> {
+    let started = Instant::now();
+    let mut gate = Gate::default();
+    let mut points = Vec::with_capacity(om_laser::FRAME_POINTS);
+    let result = loop {
+        if quit.load(Ordering::Acquire) {
+            break Ok(());
+        }
+        let prefs = shared.prefs.lock_unpoisoned().clone();
+        let limits = Limits {
+            brightness: f32::from(prefs.brightness) / 100.0,
+            size: f32::from(prefs.size) / 100.0,
+            min_height: f32::from(prefs.min_height) / 100.0,
+        };
+        om_laser::frame(
+            prefs.pattern,
+            prefs.color,
+            started.elapsed().as_secs_f32(),
+            level(),
+            limits.size,
+            limits.min_height,
+            &mut points,
+        );
+        // The pattern's colour is full scale; the gate caps it at the brightness setting.
+        gate.apply(&mut points, limits);
+        if let Err(error) = dac.send(&points) {
+            break Err(error);
+        }
+        shared.set(LaserPhase::Armed, None);
+    };
+    dac.close();
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use om_laser::Point;
+    use std::time::Duration;
+
+    #[derive(Default)]
+    struct Seen {
+        frames: usize,
+        brightest: u8,
+        closed: bool,
+    }
+
+    struct Fake(Arc<Mutex<Seen>>, usize);
+
+    impl Dac for Fake {
+        fn send(&mut self, frame: &[Point]) -> Result<(), LaserError> {
+            std::thread::sleep(Duration::from_millis(1));
+            let mut seen = self.0.lock_unpoisoned();
+            seen.frames += 1;
+            let brightest = frame.iter().flat_map(|p| p.rgb).max().unwrap_or(0);
+            seen.brightest = seen.brightest.max(brightest);
+            if seen.frames > self.1 {
+                return Err(LaserError::Lost);
+            }
+            Ok(())
+        }
+
+        fn close(&mut self) {
+            self.0.lock_unpoisoned().closed = true;
+        }
+    }
+
+    fn service(fail_after: usize) -> (Arc<LaserService>, Arc<Mutex<Seen>>) {
+        let prefs = LaserPrefs {
+            host: "dac".into(),
+            ..LaserPrefs::default()
+        };
+        let service = LaserService::new(Arc::new(|| 0.8), &prefs);
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let shared = Arc::clone(&seen);
+        service.set_connector(Arc::new(move |_, _| {
+            Ok(Box::new(Fake(Arc::clone(&shared), fail_after)) as Box<dyn Dac>)
+        }));
+        (service, seen)
+    }
+
+    fn wait(done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn nothing_connects_until_armed_with_confirmation() {
+        let (service, seen) = service(usize::MAX);
+        service.set_prefs(&LaserPrefs {
+            host: "dac".into(),
+            ..LaserPrefs::default()
+        });
+        assert!(service.arm(false).is_err());
+        assert_eq!(seen.lock_unpoisoned().frames, 0);
+        assert_eq!(service.status().phase, LaserPhase::Disarmed);
+    }
+
+    #[test]
+    fn disarm_and_a_new_destination_close_the_output() {
+        let (service, seen) = service(usize::MAX);
+        service.arm(true).unwrap();
+        wait(|| seen.lock_unpoisoned().frames > 3);
+        service.set_prefs(&LaserPrefs {
+            host: "other".into(),
+            ..LaserPrefs::default()
+        });
+        assert_eq!(service.status().phase, LaserPhase::Disarmed);
+        let seen = seen.lock_unpoisoned();
+        assert!(seen.closed);
+        assert!(seen.brightest > 0 && seen.brightest <= 25);
+    }
+
+    #[test]
+    fn a_lost_device_disarms_and_stays_disarmed() {
+        let (service, seen) = service(2);
+        service.arm(true).unwrap();
+        wait(|| service.status().phase == LaserPhase::Fault);
+        assert!(seen.lock_unpoisoned().closed);
+        let frames = seen.lock_unpoisoned().frames;
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(seen.lock_unpoisoned().frames, frames);
+    }
+}

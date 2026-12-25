@@ -1,11 +1,7 @@
 //! The Timecode settings page: edits of the `timecode` preferences and what the page shows.
 
-use om_ui::preferences::{
-    MAX_LTC_CHANNEL, MAX_TIMECODE_LEAD, MAX_TIMECODE_OFFSET_SECONDS,
-};
-use om_ui_tauri::{
-    TimecodeChange, TimecodeDeck, TimecodePage, TimecodePort, TimecodeStatusDto,
-};
+use om_ui::preferences::{MAX_LTC_CHANNEL, MAX_TIMECODE_LEAD, MAX_TIMECODE_OFFSET_SECONDS};
+use om_ui_tauri::{TimecodeChange, TimecodeDeck, TimecodePage, TimecodePort, TimecodeStatusDto};
 use openmixer::composition::AppComposition;
 use openmixer::timecode_service::TimecodeStatus;
 
@@ -62,7 +58,9 @@ pub fn timecode_page(app: &AppComposition, decks: usize) -> TimecodePage {
             let id = track.as_ref().and_then(|t| t.id);
             TimecodeDeck {
                 deck: deck + 1,
-                title: track.filter(|_| id.is_some()).map_or_else(String::new, |t| t.title),
+                title: track
+                    .filter(|_| id.is_some())
+                    .map_or_else(String::new, |t| t.title),
                 offset_seconds: id.map_or(0.0, |id| prefs.offset(id)),
             }
         })

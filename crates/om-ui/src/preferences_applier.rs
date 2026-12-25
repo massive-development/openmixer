@@ -105,6 +105,7 @@ mod tests {
             discord: Default::default(),
             lighting: Default::default(),
             timecode: Default::default(),
+            laser: Default::default(),
             sync: Default::default(),
         }
     }

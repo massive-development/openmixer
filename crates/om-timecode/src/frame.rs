@@ -117,8 +117,8 @@ impl Timecode {
 
     pub fn to_frame(self, rate: FrameRate) -> u64 {
         let minutes = u64::from(self.hours) * 60 + u64::from(self.minutes);
-        let number = (minutes * 60 + u64::from(self.seconds)) * rate.nominal()
-            + u64::from(self.frames);
+        let number =
+            (minutes * 60 + u64::from(self.seconds)) * rate.nominal() + u64::from(self.frames);
         if rate.drop_frame() {
             number - 2 * (minutes - minutes / 10)
         } else {
@@ -166,7 +166,10 @@ mod tests {
 
     #[test]
     fn negative_and_nan_times_stay_in_range() {
-        assert_eq!(Timecode::at(-1.0, FrameRate::F25).to_string(), "23:59:59:00");
+        assert_eq!(
+            Timecode::at(-1.0, FrameRate::F25).to_string(),
+            "23:59:59:00"
+        );
         assert_eq!(Timecode::at(f64::NAN, FrameRate::F25), Timecode::default());
     }
 }

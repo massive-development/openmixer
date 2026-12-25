@@ -78,9 +78,8 @@ pub use settings::{
     StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice, VideoChange,
     VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
 };
-pub use settings::{
-    TimecodeChange, TimecodeDeck, TimecodePage, TimecodePort, TimecodeStatusDto,
-};
+pub use settings::{LaserChange, LaserPage, LaserPhaseDto, LaserStatusDto};
+pub use settings::{TimecodeChange, TimecodeDeck, TimecodePage, TimecodePort, TimecodeStatusDto};
 pub use smoke::{bench_timeout, SMOKE_TIMEOUT};
 pub use stream::{run_stream, spawn_stream, PacketSink, StreamConfig, STREAM_THREAD};
 pub use strip_ink::{strip_ink_dto, strip_ink_dto_for, StripInkDto};
@@ -564,6 +563,9 @@ fn build_app(
             commands::timecode_settings,
             commands::timecode_change,
             commands::timecode_status,
+            commands::laser_settings,
+            commands::laser_change,
+            commands::laser_status,
             commands::dvs_settings,
             commands::dvs_change,
             commands::dvs_status,

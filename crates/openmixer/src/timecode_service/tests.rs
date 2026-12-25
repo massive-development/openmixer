@@ -61,7 +61,10 @@ fn mtc_locates_the_desk_and_stops_with_the_setting() {
             .find_map(|message| decoder.push(message));
     }
     let (time, rate) = located.expect("a full frame");
-    assert_eq!((time.to_string().as_str(), rate), ("00:01:05:00", FrameRate::F25));
+    assert_eq!(
+        (time.to_string().as_str(), rate),
+        ("00:01:05:00", FrameRate::F25)
+    );
     assert_eq!(service.status().time, "00:01:05:00");
     prefs.mtc_enabled = false;
     service.set_prefs(&prefs);

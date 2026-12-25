@@ -13,7 +13,7 @@ Modules: `om-lighting` (protocol, spectrum, render, tap, WLED HTTP client),
 
 It has not been tried on real WLED hardware yet; see [Limitations](#limitations).
 
-See also [timecode output](timecode.md) for MTC and LTC.
+See also [timecode output](timecode.md) (MTC and LTC) and [laser output](laser.md).
 
 ## Scope and design
 

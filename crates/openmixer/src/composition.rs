@@ -20,13 +20,14 @@ use crate::discord_service::DiscordBotService;
 use crate::dvs_service::DvsService;
 use crate::engine_state::EngineStateReader;
 use crate::error::AppError;
+use crate::laser_service::LaserService;
 use crate::lighting_service::LightingService;
-use crate::timecode_service::TimecodeService;
 use crate::live_setup::{LiveSettings, RateSource};
 use crate::midi::{FeedbackThread, MidiService};
 use crate::plugin_state::{state_file_for, PluginStateStore};
 use crate::record_service::RecordService;
 use crate::stems_host::StemsHost;
+use crate::timecode_service::TimecodeService;
 use crate::video_service::VideoService;
 use om_audio::{DjEngine, DjEngineAudio};
 use om_core::param_id::Namespace;
@@ -124,6 +125,17 @@ pub fn load_themes(user_dir: Option<&std::path::Path>) -> ThemeRegistry {
     themes
 }
 
+/// The loudest channel's level, for the laser figures.
+fn master_level(engine: &Arc<DjEngine>) -> crate::laser_service::LaserLevel {
+    let engine = Arc::clone(engine);
+    Arc::new(move || {
+        let channels = engine.snapshot().mixer.channels;
+        channels
+            .iter()
+            .fold(0.0, |peak, c| c.peak_left.max(c.peak_right).max(peak))
+    })
+}
+
 /// Audio sink for plugin reloads, which never touch output routing.
 struct NoAudio;
 
@@ -168,6 +180,8 @@ pub struct AppComposition {
     pub lighting: Arc<LightingService>,
     /// MTC and LTC output. Idle until the window attaches the outputs and a setting turns it on.
     pub timecode: Arc<TimecodeService>,
+    /// Laser output. Disarmed until the operator arms it on the settings page.
+    pub laser: Arc<LaserService>,
     /// Each deck's track text for the connector; the window's control thread refreshes it.
     pub deck_tracks: Arc<DeckTracks>,
     /// DVS: the `dvs.*` target is registered with the router. The window attaches the input.
@@ -242,6 +256,7 @@ impl AppComposition {
             engine.num_decks(),
             &prefs.timecode,
         );
+        let laser = LaserService::new(master_level(&engine), &prefs.laser);
         let automix = AutomixShared::new();
         router.register_typed(Namespace::Automix, automix.control());
         // User input (any control, MIDI, string targets) reaches the controller through the
@@ -272,6 +287,7 @@ impl AppComposition {
             discord,
             lighting,
             timecode,
+            laser,
             deck_tracks,
             dvs,
             video,

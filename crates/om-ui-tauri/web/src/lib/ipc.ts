@@ -1224,3 +1224,38 @@ export const timecodeSettings = (): Promise<TimecodePage> => invoke<TimecodePage
 export const timecodeChange = (change: TimecodeChange): Promise<TimecodePage> => invoke<TimecodePage>('timecode_change', { change });
 
 export const timecodeStatus = (): Promise<TimecodeStatus> => invoke<TimecodeStatus>('timecode_status');
+
+export type LaserProtocol = 'idn' | 'etherDream';
+export type LaserPattern = 'wave' | 'circle' | 'fan';
+
+export interface LaserStatus {
+  phase: 'disarmed' | 'connecting' | 'armed' | 'fault';
+  error: string | null;
+}
+
+/** The Laser settings page; mirrors `LaserPage` in Rust. */
+export interface LaserPage {
+  protocol: LaserProtocol;
+  host: string;
+  pattern: LaserPattern;
+  patterns: LaserPattern[];
+  color: string;
+  brightness: number;
+  size: number;
+  minHeight: number;
+  status: LaserStatus;
+}
+
+export type LaserChange =
+  | { field: 'protocol'; value: LaserProtocol }
+  | { field: 'host' | 'color'; value: string }
+  | { field: 'pattern'; value: LaserPattern }
+  | { field: 'brightness' | 'size' | 'minHeight'; value: number }
+  | { field: 'arm'; confirmed: boolean }
+  | { field: 'disarm' };
+
+export const laserSettings = (): Promise<LaserPage> => invoke<LaserPage>('laser_settings');
+
+export const laserChange = (change: LaserChange): Promise<LaserPage> => invoke<LaserPage>('laser_change', { change });
+
+export const laserStatus = (): Promise<LaserStatus> => invoke<LaserStatus>('laser_status');

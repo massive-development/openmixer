@@ -126,7 +126,10 @@ mod tests {
         p.timecode.rate = FrameRate::F2997Df;
         assert!(p.timecode.set_offset(7, -1.5));
         assert!(!p.timecode.set_offset(8, f64::INFINITY));
-        assert_eq!(Preferences::from_json(&p.to_json()).unwrap().timecode, p.timecode);
+        assert_eq!(
+            Preferences::from_json(&p.to_json()).unwrap().timecode,
+            p.timecode
+        );
         let bad = r#"{"version":13,"timecode":{"mtcEnabled":"yes","ltcChannel":999,"rate":"60",
             "lead":9,"offsets":{"x":1,"3":"a","4":1e9}}}"#;
         assert_eq!(

@@ -458,6 +458,11 @@ pub trait AudioCallback: Send {
 - **Rule:** `om-ui-bridge` has no window dependency (no Tauri, no webview) and is tested headless. Shared formats are pinned by fixtures both sides test: `fixtures/ui-bridge/snapshot-v3.bin` (packet), `fixtures/ui-bridge/meter-table.txt` (meter scale), `fixtures/ui-bridge/fader-law.txt` (fader taper) and `fixtures/ui-bridge/knob-text.txt` (knob captions).
 - **Notes:** data flows one way in each direction. Out: the `om-ui-stream` thread reads `DjEngine::snapshot()` at 30 Hz and sends a little-endian binary packet (version 3) through a Tauri channel; the front end interpolates between packets using the effective rate. Bulk data is sent on request: peaks (four bytes per point) and track info when `deck-changed` fires, the theme CSS and lane ink once at start. In: the front end sends (id, value); the `control` command parses the id with `ParamId` and dispatches it, on Tauri's main thread, never the audio thread. Unknown ids and non-finite values are refused with an error and nothing is dispatched.
 
+### Single safety gate before a physical output (laser)
+- **Where:** `om-laser/src/gate.rs` (`Gate::apply`), called by `openmixer/src/laser_service.rs` on every frame before `Dac::send`.
+- **Why:** limits are enforced on the data that leaves, not trusted from whatever produced it; armed state is per session and any fault drops it.
+- **Reuse when:** an output can hurt someone or damage equipment. Refuse (blank) rather than clamp, and test the refusals.
+
 ## Idioms and their Rust equivalents
 
 What the code uses in place of common object-oriented patterns.
