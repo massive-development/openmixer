@@ -32,6 +32,14 @@ pub(crate) struct Deck {
     pub key: Option<String>,
     pub position_sec: f64,
     pub duration_sec: f64,
+    /// Beats since the first downbeat of the deck's grid; negative before it.
+    pub beat: Option<f64>,
+    /// 1 is the bar that starts at the first downbeat.
+    pub bar: Option<i64>,
+    /// 1 to the grid's beats per bar.
+    pub beat_in_bar: Option<u8>,
+    /// The deck's channel fader, 0 to 1.
+    pub fader: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -77,7 +85,8 @@ impl From<&SourceState> for MixerView {
         let engine = &source.engine;
         let decks = engine.decks.iter().enumerate().map(|(i, d)| {
             let meta = source.tracks.get(i).and_then(Option::as_ref);
-            deck(i, d, meta)
+            let fader = engine.mixer.channels.get(i).map_or(0.0, |c| c.fader);
+            deck(i, d, meta, fader)
         });
         Self {
             decks: decks.collect(),
@@ -92,10 +101,13 @@ impl From<&SourceState> for MixerView {
     }
 }
 
-fn deck(index: usize, d: &DeckSnapshot, meta: Option<&TrackMeta>) -> Deck {
+fn deck(index: usize, d: &DeckSnapshot, meta: Option<&TrackMeta>, fader: f32) -> Deck {
     // An unloaded deck must not show the metadata of the track it used to hold.
     let meta = meta.filter(|_| d.loaded);
     let bpm = meta.and_then(|m| m.bpm).filter(|b| *b > 0.0);
+    let beat = meta
+        .and_then(|m| m.beat)
+        .filter(|b| b.beat.is_finite() && b.beats_per_bar > 0);
     Deck {
         deck: char::from(b'A'.saturating_add(index as u8)),
         state: status(d),
@@ -111,6 +123,10 @@ fn deck(index: usize, d: &DeckSnapshot, meta: Option<&TrackMeta>) -> Deck {
         key: meta.map(|m| m.key.clone()).filter(|k| !k.is_empty()),
         position_sec: seconds(d.position_frames, d.file_sample_rate),
         duration_sec: seconds(d.length_frames, d.file_sample_rate),
+        beat: beat.map(|b| round(b.beat, 2)),
+        bar: beat.map(|b| b.bar()),
+        beat_in_bar: beat.map(|b| b.beat_in_bar()),
+        fader: round(f64::from(fader), 3),
     }
 }
 
@@ -166,6 +182,7 @@ fn round(value: f64, decimals: i32) -> f64 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::source::BeatPosition;
     use om_core::{
         AutomixSnapshot, DvsSnapshot, FxSnapshot, MixerSnapshot, RecordSnapshot, SamplerSnapshot,
         VideoSnapshot,
@@ -202,6 +219,10 @@ pub(crate) mod tests {
                 artist: "Artist".into(),
                 bpm: Some(100.0),
                 key: "8A".into(),
+                beat: Some(BeatPosition {
+                    beat: 9.5,
+                    beats_per_bar: 4,
+                }),
             })],
         }
     }
@@ -215,6 +236,26 @@ pub(crate) mod tests {
         assert_eq!((a.position_sec, a.duration_sec), (1.0, 2.0));
         assert_eq!(view.decks[1].state, DeckStatus::Empty);
         assert_eq!(view.decks[1].track, None);
+    }
+
+    #[test]
+    fn decks_carry_beat_bar_and_fader() {
+        let mut source = source();
+        source.engine.mixer.channels = vec![om_core::ChannelSnapshot {
+            fader: 0.75,
+            ..Default::default()
+        }];
+        let a = &MixerView::from(&source).decks[0];
+        assert_eq!(
+            (a.beat, a.bar, a.beat_in_bar),
+            (Some(9.5), Some(3), Some(2))
+        );
+        assert_eq!(a.fader, 0.75);
+        let before = BeatPosition {
+            beat: -0.5,
+            beats_per_bar: 4,
+        };
+        assert_eq!((before.bar(), before.beat_in_bar()), (0, 4));
     }
 
     #[test]

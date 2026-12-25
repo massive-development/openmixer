@@ -74,5 +74,7 @@ fn meta(track: &TrackRecord) -> TrackMeta {
         artist: track.artist.clone(),
         bpm: track.bpm,
         key: key_of(track).to_owned(),
+        // Read from the engine's grid when the state is built.
+        beat: None,
     }
 }

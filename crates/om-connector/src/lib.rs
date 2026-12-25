@@ -25,6 +25,7 @@ mod error;
 mod events;
 mod fanout;
 mod hub;
+mod osc;
 mod pump;
 mod request;
 mod response;
@@ -40,8 +41,9 @@ mod video_pump;
 
 pub use config::{ConnectorConfig, DEFAULT_HOST, DEFAULT_MAX_CLIENTS, DEFAULT_PORT};
 pub use error::ConnectorError;
+pub use osc::OscEncoder;
 pub use server::{ConnectorHandle, ConnectorServer, ConnectorStatus};
-pub use source::{SnapshotSource, SourceState, TrackMeta};
+pub use source::{BeatPosition, SnapshotSource, SourceState, TrackMeta};
 pub use tap::{AudioFeed, ConnectorTap};
 pub use token::generate_token;
 pub use video::{ConnectorVideoFrame, VideoFeed, VideoPoll};

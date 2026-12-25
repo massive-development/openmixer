@@ -80,7 +80,10 @@ fn topics(view: &MixerView) -> Vec<Topic> {
         .map(|d| {
             let data = json!(d);
             // Moving on their own, or (rate) already covered by the rounded tempo.
-            let identity = without(&data, &["positionSec", "effectiveRate"]);
+            let identity = without(
+                &data,
+                &["positionSec", "effectiveRate", "beat", "bar", "beatInBar"],
+            );
             topic("deck", d.deck, identity, data)
         })
         .collect();
@@ -127,6 +130,9 @@ mod tests {
         let mut source = source();
         let mut tracker = Tracker::new(&MixerView::from(&source));
         source.engine.decks[0].position_frames += 4_800;
+        if let Some(beat) = source.tracks[0].as_mut().and_then(|t| t.beat.as_mut()) {
+            beat.beat += 1.0;
+        }
         source.engine.record.elapsed_s += 0.5;
         let view = MixerView::from(&source);
         assert!(tracker.changes(&view, Instant::now()).is_empty());
