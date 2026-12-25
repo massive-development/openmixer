@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { themeCss, videoChange, videoOutputFrame, videoSettings } from './lib/ipc';
   import { applyThemeCss } from './lib/theme';
-  import { decodeVideoPacket } from './lib/videoPacket';
+  import { decodeVideoPacket, type VideoPacket } from './lib/videoPacket';
   import { singleFlight } from './lib/settings/video';
 
   /** The pointer hides this long after it last moved. */
@@ -12,17 +12,37 @@
   let blank = $state(true);
   let hidePointer = $state(false);
   let shown = 0;
+  /** A webview with WebCodecs draws I420 itself, so large frames can arrive in that smaller form. */
+  const planar = typeof VideoFrame === 'function';
 
   const pull = singleFlight(async () => {
-    const packet = decodeVideoPacket(await videoOutputFrame(shown));
+    const packet = decodeVideoPacket(await videoOutputFrame(shown, planar));
     if (!packet) return;
     shown = packet.frame;
     blank = packet.width === 0;
     if (packet.width === 0) return;
     if (canvas.width !== packet.width) canvas.width = packet.width;
     if (canvas.height !== packet.height) canvas.height = packet.height;
-    canvas.getContext('2d')?.putImageData(new ImageData(packet.pixels, packet.width, packet.height), 0, 0);
+    draw(packet);
   });
+
+  function draw({ pixels, width, height, frame, planar }: VideoPacket): void {
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    if (!planar) {
+      context.putImageData(new ImageData(pixels, width, height), 0, 0);
+      return;
+    }
+    const picture = new VideoFrame(pixels, {
+      format: 'I420',
+      codedWidth: width,
+      codedHeight: height,
+      timestamp: frame,
+      colorSpace: { matrix: 'bt709', primaries: 'bt709', transfer: 'bt709', fullRange: false },
+    });
+    context.drawImage(picture, 0, 0);
+    picture.close();
+  }
 
   /** Stored like the Settings checkbox, which also moves the window. */
   async function setFullscreen(value?: boolean): Promise<void> {

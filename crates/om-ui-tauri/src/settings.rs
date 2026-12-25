@@ -17,8 +17,9 @@ pub trait VideoFeed: Send + Sync {
     fn preview(&self) -> Option<VideoFrameDto>;
 
     /// The newest full frame for the output window as a [`crate::video_packet`], empty when the
-    /// window already shows frame `after`.
-    fn output_packet(&self, after: u64) -> Vec<u8>;
+    /// window already shows frame `after`. With `planar` the window can draw I420, so a large
+    /// frame may be sent that way.
+    fn output_packet(&self, after: u64, planar: bool) -> Vec<u8>;
 
     /// The chosen output display (empty is automatic) and whether to cover it.
     fn output_choice(&self) -> (String, bool);

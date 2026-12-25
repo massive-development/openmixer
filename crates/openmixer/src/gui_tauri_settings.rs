@@ -229,6 +229,10 @@ fn density_of(name: &str) -> Result<DensityChoice, String> {
 
 struct Feed(Arc<VideoService>);
 
+/// Outputs with more pixels than this go to the window as I420: as RGBA their bytes alone hold the
+/// window below the output rate. Smaller ones keep full colour resolution.
+const PLANAR_ABOVE_PIXELS: u32 = 1280 * 720;
+
 impl VideoFeed for Feed {
     fn preview(&self) -> Option<VideoFrameDto> {
         self.0.frame_png().map(|view| VideoFrameDto {
@@ -239,11 +243,17 @@ impl VideoFeed for Feed {
         })
     }
 
-    fn output_packet(&self, after: u64) -> Vec<u8> {
+    fn output_packet(&self, after: u64, planar: bool) -> Vec<u8> {
         let frame = self.0.frame_raw();
-        let view = frame
+        // Convert only a frame the window has not seen.
+        let planes = frame
             .as_ref()
-            .map(|(f, n)| (f.width(), f.height(), *n, f.data()));
+            .filter(|(f, n)| planar && *n != after && f.width() * f.height() > PLANAR_ABOVE_PIXELS)
+            .and_then(|(f, _)| f.to_i420());
+        let view = frame.as_ref().map(|(f, n)| {
+            let pixels = planes.as_deref().unwrap_or_else(|| f.data());
+            (f.width(), f.height(), *n, pixels)
+        });
         om_ui_tauri::video_packet(view, after)
     }
 

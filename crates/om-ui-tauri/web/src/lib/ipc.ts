@@ -1022,7 +1022,7 @@ export const videoOutputOpen = (): Promise<void> => invoke<void>('video_output_o
 export const videoOutputClose = (): Promise<void> => invoke<void>('video_output_close');
 
 /** The newest frame packet: empty when `after` is still the newest; see `decodeVideoPacket`. */
-export const videoOutputFrame = (after: number): Promise<ArrayBuffer> => invoke<ArrayBuffer>('video_output_frame', { after });
+export const videoOutputFrame = (after: number, planar: boolean): Promise<ArrayBuffer> => invoke<ArrayBuffer>('video_output_frame', { after, planar });
 
 /** The Sync settings page; every label comes from Rust. */
 export interface SyncPage {

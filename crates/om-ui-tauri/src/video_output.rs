@@ -197,7 +197,8 @@ fn label(display: &Display) -> String {
     )
 }
 
-/// A frame packet for the output window: the header and the RGBA pixels. Empty when the window
+/// A frame packet for the output window: the header and the pixels, RGBA (4 bytes a pixel) or
+/// I420 (1.5 bytes), told apart by length. Empty when the window
 /// already has frame `after`; a zero header (no picture) while there is no frame.
 pub fn video_packet(frame: Option<(u32, u32, u64, &[u8])>, after: u64) -> Vec<u8> {
     let Some((width, height, number, pixels)) = frame else {

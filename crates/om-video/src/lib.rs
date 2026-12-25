@@ -8,6 +8,7 @@ mod engine;
 mod error;
 mod fit;
 mod frame;
+mod i420;
 mod mixer;
 mod png_codec;
 mod source;

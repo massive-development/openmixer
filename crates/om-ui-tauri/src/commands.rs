@@ -621,8 +621,11 @@ pub fn video_output_state(app: AppHandle) -> VideoOutputStatus {
 
 /// The newest frame for the output window: see [`video_output::video_packet`].
 #[tauri::command(async)]
-pub fn video_output_frame(app: AppHandle, after: u64) -> Result<Response, String> {
-    let packet = app.state::<VideoFeedSlot>().get()?.output_packet(after);
+pub fn video_output_frame(app: AppHandle, after: u64, planar: bool) -> Result<Response, String> {
+    let packet = app
+        .state::<VideoFeedSlot>()
+        .get()?
+        .output_packet(after, planar);
     if packet.len() > video_output::PACKET_HEADER_LEN {
         app.state::<Arc<VideoOutput>>().delivered();
     }

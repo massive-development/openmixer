@@ -7,6 +7,8 @@ export interface VideoPacket {
   width: number;
   height: number;
   frame: number;
+  /** I420 planes (BT.709, limited range) rather than RGBA. */
+  planar: boolean;
   pixels: Uint8ClampedArray<ArrayBuffer>;
 }
 
@@ -17,6 +19,8 @@ export function decodeVideoPacket(bytes: ArrayBuffer): VideoPacket | null {
   const width = view.getUint32(0, true);
   const height = view.getUint32(4, true);
   const frame = Number(view.getBigUint64(8, true));
-  if (bytes.byteLength - HEADER !== width * height * 4) return null;
-  return { width, height, frame, pixels: new Uint8ClampedArray(bytes, HEADER) };
+  const length = bytes.byteLength - HEADER;
+  const planar = length > 0 && length * 2 === width * height * 3;
+  if (!planar && length !== width * height * 4) return null;
+  return { width, height, frame, planar, pixels: new Uint8ClampedArray(bytes, HEADER) };
 }
