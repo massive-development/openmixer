@@ -52,6 +52,16 @@ changed, and it stays on when the bot is switched off.
   MIDI and audio threads never wait for Discord. A dropped link is retried; an
   error that retrying cannot fix (bad token, missing channel) stops the bot and
   is shown on the page. Enabling it again retries.
+- **Voice resume:** when only the voice link is lost (a dead socket, or close
+  4015, a crashed voice server) the bot opens a new voice WebSocket and resumes
+  the same session (opcode 7), keeping the UDP path and the encryption state; it
+  does not leave and join again. If Discord refuses the resume, or after three
+  resumes in a row without a stable 30 s, it joins afresh.
+- **Channel moves:** a bot moved to another voice channel carries on there, also
+  across later reconnects, until the bot is switched off; the channel ID in the
+  settings is not changed. Discord closes the old voice link with 4014 both for a
+  move and for a kick, so the bot waits up to 3 s for its voice state to tell them
+  apart. Disconnected from voice, it stops and says so.
 - If the connector stops or restarts (for example after its port is changed or
   its token rotated) the bot's audio ends and the bot stops with a message.
 - The control id `discord.enable` switches the bot for the session without
@@ -82,8 +92,8 @@ changed, and it stays on when the bot is switched off.
   exchange is covered by mock tests only.
 - Stage channels work without end-to-end encryption, but the bot joins as
   audience: a stage moderator has to invite it to speak.
-- No voice session resume (a dropped voice link joins again), and moving the bot
-  to another channel is not handled.
+- A move or kick made while the bot's main gateway connection is down is not
+  seen: it joins the last channel it knew.
 - One server and one voice channel at a time.
 - The bot needs the View Channel, Connect and Speak permissions in the voice
   channel, and Send Messages in the announcement channel.

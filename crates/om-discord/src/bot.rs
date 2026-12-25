@@ -1,11 +1,12 @@
-//! The bot's life: log in, join the voice channel, stream, and come back after a dropped link.
+//! The bot's life: log in, join the voice channel, stream, and come back after a dropped link. A
+//! dropped voice link is resumed, and a bot moved to another channel carries on there.
 
 use crate::config::DiscordConfig;
 use crate::gateway::{GatewayEvent, GatewaySession, DEFAULT_GATEWAY_URL};
 use crate::rest::{self, DEFAULT_API_BASE};
 use crate::stream::Pacer;
 use crate::util::{cancellable, check_stop, wait_for};
-use crate::voice::{voice_url, VoiceParams, VoiceSession};
+use crate::voice::{resumable, voice_url, VoiceParams, VoiceSession, DISCONNECTED};
 use crate::DiscordError;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
@@ -17,6 +18,10 @@ const STEP_TIMEOUT: Duration = Duration::from_secs(10);
 const BACKOFF: [u64; 3] = [1, 5, 15];
 // A connection that lasted this long starts the backoff over.
 const STABLE: Duration = Duration::from_secs(30);
+// How long Discord has to say where a moved bot went.
+const MOVE_TIMEOUT: Duration = Duration::from_secs(3);
+// Resumes in a row before joining afresh, in case the link "resumes" without ever working.
+const MAX_RESUMES: u32 = 3;
 const VOICE_CHANNEL: u8 = 2;
 const STAGE_CHANNEL: u8 = 13;
 
@@ -66,6 +71,7 @@ pub fn run_bot(
     endpoints: BotEndpoints,
 ) -> Result<(), DiscordError> {
     let mut bot = Bot {
+        channel: config.voice_channel_id.clone(),
         config,
         packets,
         stop,
@@ -102,6 +108,40 @@ struct VoiceServer {
 enum StreamEnd {
     SourceEnded,
     ServerMoved(VoiceServer),
+    /// Someone moved the bot to another voice channel.
+    Moved(Place),
+    /// The voice connection failed; the gateway is still fine.
+    VoiceLost(DiscordError),
+}
+
+/// A voice channel and the voice session the bot has in it.
+struct Place {
+    channel: String,
+    session_id: String,
+}
+
+/// Where the bot's own voice state went.
+enum Whereabouts {
+    Moved(Place),
+    Removed,
+}
+
+/// Counts resumes in a row.
+#[derive(Default)]
+struct Resumes {
+    count: u32,
+    last: Option<Instant>,
+}
+
+impl Resumes {
+    fn allow(&mut self) -> bool {
+        if self.last.is_some_and(|t| t.elapsed() >= STABLE) {
+            self.count = 0;
+        }
+        self.count += 1;
+        self.last = Some(Instant::now());
+        self.count <= MAX_RESUMES
+    }
 }
 
 struct Bot {
@@ -111,6 +151,8 @@ struct Bot {
     status: Arc<dyn Fn(BotStatus) + Send + Sync>,
     endpoints: BotEndpoints,
     guild_id: Option<String>,
+    // The configured voice channel until someone moves the bot.
+    channel: String,
     resume: Option<Resume>,
     // Set once a voice join was asked for, on any gateway session.
     joined: bool,
@@ -277,19 +319,113 @@ impl Bot {
         if std::mem::replace(&mut self.joined, true) {
             gateway.voice_state_update(guild, None)?;
         }
-        gateway.voice_state_update(guild, Some(&self.config.voice_channel_id))?;
-        let (session_id, mut server) = self.await_voice(gateway, &identity.user_id, guild)?;
+        gateway.voice_state_update(guild, Some(&self.channel))?;
+        let (mut session_id, mut server) = self.await_voice(gateway, &identity.user_id, guild)?;
         loop {
             let params = self.voice_params(identity, guild, &session_id, &server);
             let mut voice = VoiceSession::connect(&params, &self.stop)?;
             self.report(BotPhase::Streaming, "streaming to the voice channel");
             self.streaming_since.get_or_insert_with(Instant::now);
-            let end = self.stream(gateway, &mut voice, guild);
+            let end = self.stream_resuming(gateway, &mut voice, &params);
             voice.close();
             match end? {
                 StreamEnd::SourceEnded => return Ok(()),
                 StreamEnd::ServerMoved(next) => server = next,
+                StreamEnd::Moved(place) => {
+                    let message = "moved to another voice channel; following";
+                    self.report(BotPhase::JoiningVoice, message);
+                    self.channel = place.channel;
+                    session_id = place.session_id;
+                    server = self.server_after_move(gateway, guild)?.unwrap_or(server);
+                }
+                StreamEnd::VoiceLost(error) => return Err(error),
             }
+        }
+    }
+
+    // Streams, resuming the voice connection when only its link was lost.
+    fn stream_resuming(
+        &self,
+        gateway: &mut GatewaySession,
+        voice: &mut VoiceSession,
+        params: &VoiceParams,
+    ) -> Result<StreamEnd, DiscordError> {
+        let mut resumes = Resumes::default();
+        loop {
+            let error = match self.stream(gateway, voice, params)? {
+                StreamEnd::VoiceLost(error) => error,
+                end => return Ok(end),
+            };
+            if matches!(
+                error,
+                DiscordError::Rejected {
+                    code: DISCONNECTED,
+                    ..
+                }
+            ) {
+                return self.after_disconnect(gateway, params, error);
+            }
+            if !resumable(&error) || !resumes.allow() {
+                return Ok(StreamEnd::VoiceLost(error));
+            }
+            tracing::warn!(%error, "discord voice link lost");
+            self.report(BotPhase::Reconnecting, "resuming the voice connection");
+            match voice.resume(params, &self.stop) {
+                Ok(()) => self.report(BotPhase::Streaming, "streaming to the voice channel"),
+                Err(failed) if failed.is_fatal() => return Err(failed),
+                // Discord would not take the session back: join afresh.
+                Err(failed) => return Ok(StreamEnd::VoiceLost(failed)),
+            }
+        }
+    }
+
+    // A move closes the old voice connection too, so ask the gateway which it was.
+    fn after_disconnect(
+        &self,
+        gateway: &mut GatewaySession,
+        params: &VoiceParams,
+        error: DiscordError,
+    ) -> Result<StreamEnd, DiscordError> {
+        let found = self.wait_briefly(gateway, "the bot's voice state", |event| {
+            whereabouts(&event, params)
+        })?;
+        match found {
+            Some(Whereabouts::Moved(place)) => Ok(StreamEnd::Moved(place)),
+            _ => Err(error),
+        }
+    }
+
+    // Discord names the voice server again after a move; without that the old one still serves.
+    fn server_after_move(
+        &self,
+        gateway: &mut GatewaySession,
+        guild: &str,
+    ) -> Result<Option<VoiceServer>, DiscordError> {
+        self.wait_briefly(gateway, "the new voice server", |event| {
+            voice_server(event, guild)
+        })
+    }
+
+    // Like `wait_gateway`, but silence is an answer rather than a failure.
+    fn wait_briefly<T>(
+        &self,
+        gateway: &mut GatewaySession,
+        what: &'static str,
+        mut wanted: impl FnMut(GatewayEvent) -> Option<T>,
+    ) -> Result<Option<T>, DiscordError> {
+        let found = wait_for(&self.stop, MOVE_TIMEOUT, what, || {
+            while let Some(event) = gateway.poll()? {
+                usable(&event)?;
+                if let Some(value) = wanted(event) {
+                    return Ok(Some(value));
+                }
+            }
+            Ok(None)
+        });
+        match found {
+            Ok(value) => Ok(Some(value)),
+            Err(DiscordError::Timeout(_)) => Ok(None),
+            Err(other) => Err(other),
         }
     }
 
@@ -309,9 +445,7 @@ impl Bot {
                     channel_id,
                     session_id,
                     ..
-                } if user == user_id
-                    && channel_id.as_deref() == Some(&self.config.voice_channel_id) =>
-                {
+                } if user == user_id && channel_id.as_deref() == Some(&self.channel) => {
                     session = Some(session_id);
                 }
                 other => server = voice_server(other, guild).or(server.take()),
@@ -334,7 +468,7 @@ impl Bot {
         VoiceParams {
             url: voice_url(endpoint.unwrap_or(&server.endpoint)),
             guild_id: guild.to_string(),
-            channel_id: self.config.voice_channel_id.clone(),
+            channel_id: self.channel.clone(),
             user_id: identity.user_id.clone(),
             session_id: session_id.to_string(),
             token: server.token.clone(),
@@ -345,20 +479,26 @@ impl Bot {
         &self,
         gateway: &mut GatewaySession,
         voice: &mut VoiceSession,
-        guild: &str,
+        params: &VoiceParams,
     ) -> Result<StreamEnd, DiscordError> {
         let mut pacer = Pacer::new();
         loop {
             check_stop(&self.stop)?;
-            // Gateway first: a moved server must be seen before the old one's close.
+            // Gateway first: a moved bot or server must be seen before the old link's close.
             while let Some(event) = gateway.poll()? {
                 usable(&event)?;
-                if let Some(server) = voice_server(event, guild) {
+                match whereabouts(&event, params) {
+                    Some(Whereabouts::Moved(place)) => return Ok(StreamEnd::Moved(place)),
+                    Some(Whereabouts::Removed) => return Err(removed()),
+                    None => {}
+                }
+                if let Some(server) = voice_server(event, &params.guild_id) {
                     return Ok(StreamEnd::ServerMoved(server));
                 }
             }
-            voice.poll()?;
-            pacer.tick(&self.packets, voice)?;
+            if let Err(error) = voice.poll().and_then(|()| pacer.tick(&self.packets, voice)) {
+                return Ok(StreamEnd::VoiceLost(error));
+            }
             if pacer.finished() {
                 return Ok(StreamEnd::SourceEnded);
             }
@@ -368,6 +508,37 @@ impl Bot {
                     .clamp(Duration::from_millis(1), Duration::from_millis(5)),
             );
         }
+    }
+}
+
+fn removed() -> DiscordError {
+    DiscordError::Rejected {
+        code: DISCONNECTED,
+        reason: "removed from the voice channel",
+    }
+}
+
+// What a voice state says about the bot, relative to the channel it is streaming to.
+fn whereabouts(event: &GatewayEvent, params: &VoiceParams) -> Option<Whereabouts> {
+    let GatewayEvent::VoiceState {
+        guild_id,
+        channel_id,
+        user_id,
+        session_id,
+    } = event
+    else {
+        return None;
+    };
+    if *guild_id != params.guild_id || *user_id != params.user_id {
+        return None;
+    }
+    match channel_id {
+        None => Some(Whereabouts::Removed),
+        Some(channel) if *channel != params.channel_id => Some(Whereabouts::Moved(Place {
+            channel: channel.clone(),
+            session_id: session_id.clone(),
+        })),
+        Some(_) => None,
     }
 }
 
