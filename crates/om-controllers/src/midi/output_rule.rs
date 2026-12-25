@@ -13,6 +13,8 @@
 //! [min, max] maps linearly onto off..on). `on`/`off`: 0-127 (defaults 127/0). `blink` (bool mode):
 //! "on" blinks while the state is on, "off" while it is off; `blinkMs` is the half period.
 
+use crate::mapping::Light;
+pub use crate::mapping::{Blink, OutputMode};
 use crate::midi::error::MidiError;
 use crate::midi::map::{invalid, number_of, text_of};
 use crate::midi::message::{control_change, note_off, note_on};
@@ -22,19 +24,6 @@ use serde_json::{json, Map, Value};
 pub enum OutputKind {
     Note,
     Cc,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OutputMode {
-    Bool,
-    Level,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Blink {
-    None,
-    WhenOn,
-    WhenOff,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,27 +111,20 @@ impl OutputRule {
 
     /// Controller value (0-127) for `state` at `now_ms` (any monotonic clock, milliseconds).
     pub fn evaluate(&self, state: f64, now_ms: f64) -> i32 {
-        if self.mode == OutputMode::Level {
-            let norm = ((state - self.min) / (self.max - self.min)).clamp(0.0, 1.0);
-            let value =
-                f64::from(self.off_value) + norm * f64::from(self.on_value - self.off_value);
-            return value.round() as i32;
-        }
-        let on = state >= self.threshold;
-        let blinking = match self.blink {
-            Blink::WhenOn => on,
-            Blink::WhenOff => !on,
-            Blink::None => false,
-        };
-        if !blinking {
-            return if on { self.on_value } else { self.off_value };
-        }
-        // Lit on even half periods, so every blinking rule shares one phase.
-        let phase = (now_ms / f64::from(self.blink_ms)).floor() as i64;
-        if phase % 2 == 0 {
-            self.on_value
-        } else {
-            self.off_value
+        self.light().evaluate(state, now_ms)
+    }
+
+    /// The device-independent part of this rule.
+    pub(crate) fn light(&self) -> Light {
+        Light {
+            mode: self.mode,
+            on_value: self.on_value,
+            off_value: self.off_value,
+            threshold: self.threshold,
+            min: self.min,
+            max: self.max,
+            blink: self.blink,
+            blink_ms: self.blink_ms,
         }
     }
 

@@ -23,6 +23,7 @@ mod output_rule;
 mod trace;
 mod writer;
 
+pub use crate::mapping::{LearnRequest, LearnType};
 pub use backend::{
     system_backend, MidiBackend, MidiCallback, MidiInputConnection, MidiOutputPort, MidiPortInfo,
     PortSnapshot,
@@ -39,7 +40,7 @@ pub use error::MidiError;
 pub use event::{MidiEvent, MidiKind};
 pub use feedback::{system_clock, Clock, MidiFeedback};
 pub use input::{EnableReport, MidiInputRouter};
-pub use learn::{LearnRequest, LearnType, MidiLearn};
+pub use learn::MidiLearn;
 pub use map::{MapMode, Mapping, MidiMap, MAP_VERSION};
 pub use mapper::{MidiMapper, MonitorEntry, MONITOR_CAPACITY};
 pub use message::{control_change, message_length, note_off, note_on, pitch_bend, program_change};

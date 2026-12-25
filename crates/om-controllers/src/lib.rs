@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
-//! Hardware controllers: MIDI ([`midi`]) devices, maps, learn and feedback.
+//! Hardware controllers: MIDI ([`midi`]) and USB HID ([`hid`]) devices over one shared mapping
+//! layer ([`mapping`]: modes, learn, LED behaviour). Maps are data files; tests use the mock backends.
 
+pub mod mapping;
 pub mod midi;
 
 use om_core::sync::LockExt;

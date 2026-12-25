@@ -6,9 +6,10 @@
 //! this mapper on the same thread. Never call from the audio thread.
 
 use crate::lock;
+use crate::mapping::{Input, LearnRequest, Outlet};
 use crate::midi::error::MidiError;
 use crate::midi::event::{MidiEvent, MidiKind};
-use crate::midi::learn::{LearnRequest, MidiLearn};
+use crate::midi::learn::MidiLearn;
 use crate::midi::map::{MapMode, Mapping, MidiMap};
 use crate::midi::output_rule::OutputRule;
 use om_core::{ParameterTarget, StateReader};
@@ -149,18 +150,17 @@ impl MidiMapper {
             ..
         } = &mut *guard;
         let mut fired = 0;
+        let mut outlet = Outlet {
+            values,
+            target: target.as_deref(),
+            reader: reader.as_deref(),
+        };
         for channel in [e.channel, 0] {
             let Some(listeners) = index.get(&(e.kind, channel, e.number)) else {
                 continue;
             };
             for &i in listeners {
-                let source = Source {
-                    values,
-                    halves14,
-                    target: target.as_deref(),
-                    reader: reader.as_deref(),
-                };
-                if apply(&map.mappings[i], e, source) {
+                if apply(&map.mappings[i], e, halves14, &mut outlet) {
                     fired += 1;
                 }
             }
@@ -360,78 +360,38 @@ fn bind(s: &mut State, learned: Mapping) {
     rebuild_index(s);
 }
 
-/// The mutable pieces a mapping application reads and writes.
-struct Source<'a> {
-    values: &'a mut HashMap<String, f64>,
-    halves14: &'a mut HashMap<(i32, i32), i32>,
-    target: Option<&'a dyn ParameterTarget>,
-    reader: Option<&'a dyn StateReader>,
-}
-
 /// Applies one mapping to an event. Returns true when a parameter update was produced.
-fn apply(m: &Mapping, incoming: &MidiEvent, source: Source<'_>) -> bool {
-    let Source {
-        values,
-        halves14,
-        target,
-        reader,
-    } = source;
+fn apply(
+    m: &Mapping,
+    incoming: &MidiEvent,
+    halves14: &mut HashMap<(i32, i32), i32>,
+    outlet: &mut Outlet<'_>,
+) -> bool {
     let mut e = *incoming;
     if m.mode == MapMode::Absolute14 {
         combine14(halves14, m, &mut e);
     }
-    let stored = values.get(m.target.as_str()).copied().unwrap_or(0.0);
-    // Toggle and relative work from the current value; the engine's is the truth when it is known.
-    let current = match m.mode {
-        MapMode::Toggle | MapMode::Relative | MapMode::RelativeTwosComplement => reader
-            .and_then(|r| r.read_state(&m.target))
-            .unwrap_or(stored),
-        _ => stored,
-    };
-    let Some(raw) = compute(m, &e, current) else {
-        return false;
-    };
-    let value = raw.clamp(m.min.min(m.max), m.min.max(m.max));
-    match values.get_mut(m.target.as_str()) {
-        Some(slot) => *slot = value,
-        None => {
-            values.insert(m.target.clone(), value);
-        }
-    }
-    if let Some(target) = target {
-        target.set_parameter(&m.target, value);
-    }
-    true
+    outlet.apply(&m.target, &m.scale(), input_of(m, &e))
 }
 
-/// The new value for `m` given `e`, or `None` when the event does not change the parameter
-/// (a toggle's release, for one).
-fn compute(m: &Mapping, e: &MidiEvent, current: f64) -> Option<f64> {
-    let pressed = if e.kind == MidiKind::Note {
-        e.note_on
-    } else {
-        e.value > 0
-    };
+/// What the event means to a binding in this mode.
+fn input_of(m: &Mapping, e: &MidiEvent) -> Input {
     match m.mode {
         MapMode::Absolute | MapMode::Absolute14 => {
             let wide = e.kind == MidiKind::PitchBend || m.mode == MapMode::Absolute14;
-            let norm = f64::from(e.value) / if wide { 16383.0 } else { 127.0 };
-            let norm = if m.invert { 1.0 - norm } else { norm };
-            Some(m.min + norm * (m.max - m.min))
+            Input::Position(f64::from(e.value) / if wide { 16383.0 } else { 127.0 })
         }
-        MapMode::Relative | MapMode::RelativeTwosComplement => {
-            let raw = if m.mode == MapMode::Relative {
-                e.value - 64
-            } else if e.value < 64 {
-                e.value
-            } else {
-                e.value - 128
-            };
-            let raw = if m.invert { -raw } else { raw };
-            Some(current + f64::from(raw) * m.step)
-        }
-        MapMode::Button => Some(if pressed != m.invert { m.max } else { m.min }),
-        MapMode::Toggle => pressed.then_some(if current == m.max { m.min } else { m.max }),
+        MapMode::Relative => Input::Turn(f64::from(e.value - 64)),
+        MapMode::RelativeTwosComplement => Input::Turn(f64::from(if e.value < 64 {
+            e.value
+        } else {
+            e.value - 128
+        })),
+        MapMode::Button | MapMode::Toggle => Input::Press(if e.kind == MidiKind::Note {
+            e.note_on
+        } else {
+            e.value > 0
+        }),
     }
 }
 

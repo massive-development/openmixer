@@ -16,6 +16,8 @@
 //! newer than [`MAP_VERSION`] is rejected. The `outputs` array holds the feedback rules
 //! ([`OutputRule`]); each one is validated when the map is parsed.
 
+pub use crate::mapping::MapMode;
+use crate::mapping::Scale;
 use crate::midi::error::MidiError;
 use crate::midi::event::MidiKind;
 use crate::midi::output_rule::OutputRule;
@@ -23,30 +25,6 @@ use serde_json::Value;
 
 /// Schema version written by [`MidiMap::to_json`].
 pub const MAP_VERSION: u32 = 2;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MapMode {
-    Absolute,
-    Relative,
-    RelativeTwosComplement,
-    Button,
-    Toggle,
-    Absolute14,
-}
-
-impl MapMode {
-    /// The JSON spelling of the mode.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Absolute => "absolute",
-            Self::Relative => "relative",
-            Self::RelativeTwosComplement => "relative2c",
-            Self::Button => "button",
-            Self::Toggle => "toggle",
-            Self::Absolute14 => "absolute14",
-        }
-    }
-}
 
 /// One binding from a control to a parameter id.
 #[derive(Clone, Debug, PartialEq)]
@@ -85,6 +63,17 @@ impl Default for Mapping {
 }
 
 impl Mapping {
+    /// The device-independent part of this binding.
+    pub(crate) fn scale(&self) -> Scale {
+        Scale {
+            mode: self.mode,
+            min: self.min,
+            max: self.max,
+            step: self.step,
+            invert: self.invert,
+        }
+    }
+
     /// The rules [`MidiMap::parse`] applies, for a mapping built in code.
     pub fn validate(&self) -> Result<(), MidiError> {
         if self.target.is_empty() {

@@ -2,10 +2,11 @@
 //! CC only when its value changes. Blinking rules change on a half-period clock. Control thread only; reads state through a [`StateReader`],
 //! never touches the audio thread.
 
+use crate::mapping::Lamps;
 use crate::midi::mapper::MidiMapper;
 use crate::midi::output_router::MidiOutputSink;
 use crate::midi::output_rule::OutputRule;
-use om_core::{StateKey, StateReader};
+use om_core::StateReader;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -19,12 +20,7 @@ pub struct MidiFeedback {
     sink: Option<Arc<dyn MidiOutputSink>>,
     seen_generation: Option<u64>,
     rules: Vec<OutputRule>,
-    /// Per rule: its source id, parsed once when the rules load.
-    keys: Vec<StateKey>,
-    /// Scratch for one pass: per rule, the state read this pass.
-    values: Vec<Option<f64>>,
-    /// Per rule: the value last sent, or `None` after a reset.
-    last_sent: Vec<Option<i32>>,
+    lamps: Lamps,
 }
 
 /// The system clock, in milliseconds from when it was created.
@@ -43,9 +39,7 @@ impl MidiFeedback {
             sink: None,
             seen_generation: None,
             rules: Vec::new(),
-            keys: Vec::new(),
-            values: Vec::new(),
-            last_sent: Vec::new(),
+            lamps: Lamps::default(),
         }
     }
 
@@ -57,7 +51,7 @@ impl MidiFeedback {
 
     /// Forgets what was sent: the next update re-sends every LED (controller reconnected).
     pub fn resend(&mut self) {
-        self.last_sent = vec![None; self.rules.len()];
+        self.lamps.resend();
     }
 
     /// One evaluation pass at the clock's current time. Returns how many messages were sent.
@@ -69,35 +63,16 @@ impl MidiFeedback {
             self.reload_rules();
         }
         let now = (self.clock)();
-        // One read for the whole pass, so every rule sees the same state.
-        self.state.read_states(&self.keys, &mut self.values);
-        let mut sent = 0;
-        for (i, rule) in self.rules.iter().enumerate() {
-            // An unknown id (a plugin that is not loaded) leaves its LED alone.
-            let Some(state) = self.values[i] else {
-                continue;
-            };
-            let value = rule.evaluate(state, now);
-            if self.last_sent[i] == Some(value) {
-                continue;
-            }
-            sink.send(&rule.to_message(value));
-            self.last_sent[i] = Some(value);
-            sent += 1;
-        }
-        sent
+        let rules = &self.rules;
+        self.lamps.update(self.state.as_ref(), now, |i, value| {
+            sink.send(&rules[i].to_message(value));
+        })
     }
 
     /// A map load or edit changes the rules: take the new set and light everything again.
     fn reload_rules(&mut self) {
         self.seen_generation = Some(self.mapper.generation());
         self.rules = self.mapper.outputs();
-        self.keys = self
-            .rules
-            .iter()
-            .map(|r| StateKey::new(&r.source))
-            .collect();
-        self.values = vec![None; self.rules.len()];
-        self.resend();
+        self.lamps = Lamps::new(self.rules.iter().map(|r| (r.source.as_str(), r.light())));
     }
 }

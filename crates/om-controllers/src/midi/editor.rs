@@ -8,9 +8,9 @@
 //! Control-thread only. Learn captures happen on the MIDI thread; the editor settles them when
 //! the UI calls [`MapEditor::poll_learn`] or before the next edit.
 
+use crate::mapping::{LearnRequest, LearnType};
 use crate::midi::error::MidiError;
 use crate::midi::event::MidiKind;
-use crate::midi::learn::{LearnRequest, LearnType};
 use crate::midi::map::{MapMode, Mapping, MidiMap};
 use crate::midi::mapper::MidiMapper;
 use crate::midi::output_rule::OutputRule;
