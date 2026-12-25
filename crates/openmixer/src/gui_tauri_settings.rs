@@ -730,6 +730,7 @@ fn dvs_page(d: &om_ui::preferences::DvsPrefs, decks: usize) -> DvsPage {
         input_device: d.input_device.clone(),
         vinyl_length_seconds: d.vinyl_length_seconds,
         vinyl_min_seconds: MIN_DVS_VINYL_SECONDS,
+        export_sample_rates: om_ui::settings::EXPORT_SAMPLE_RATES.to_vec(),
         vinyl_max_seconds: MAX_DVS_VINYL_SECONDS,
     }
 }

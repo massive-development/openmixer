@@ -561,6 +561,7 @@ fn build_app(
             commands::dvs_settings,
             commands::dvs_change,
             commands::dvs_status,
+            commands::dvs_export,
             commands::dvs_devices,
             commands::video_settings,
             commands::video_change,

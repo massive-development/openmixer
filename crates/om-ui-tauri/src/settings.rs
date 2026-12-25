@@ -273,6 +273,8 @@ pub struct DvsPage {
     pub vinyl_length_seconds: u32,
     pub vinyl_min_seconds: u32,
     pub vinyl_max_seconds: u32,
+    /// Sample rates the timecode export offers.
+    pub export_sample_rates: Vec<u32>,
 }
 
 /// One edit of the DVS page.

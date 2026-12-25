@@ -2,10 +2,25 @@
 //! edit is stored in the `dvs` preferences section and pushed to the app through [`DvsHost::apply`],
 //! which applies it live. The page covers settings only: live status comes from the app.
 
+use std::path::Path;
+
 use super::{set_if_changed, SettingsError, SettingsResult};
 use crate::preferences::{
     DvsPrefs, Preferences, DVS_DECKS, MAX_DVS_VINYL_SECONDS, MIN_DVS_VINYL_SECONDS,
 };
+
+/// Sample rates offered when exporting the timecode.
+pub const EXPORT_SAMPLE_RATES: [u32; 3] = om_dvs::EXPORT_SAMPLE_RATES;
+
+/// Writes `seconds` of timecode to a WAV at `path`. Blocking: call it off the UI thread.
+pub fn export_timecode(path: &Path, seconds: u32, sample_rate: u32) -> Result<(), String> {
+    if !(MIN_DVS_VINYL_SECONDS..=MAX_DVS_VINYL_SECONDS).contains(&seconds) {
+        return Err(format!(
+            "length must be {MIN_DVS_VINYL_SECONDS} to {MAX_DVS_VINYL_SECONDS} seconds"
+        ));
+    }
+    om_dvs::export_wav(path, sample_rate, seconds).map_err(|e| e.to_string())
+}
 
 /// What the DVS section needs from the app.
 pub trait DvsHost {

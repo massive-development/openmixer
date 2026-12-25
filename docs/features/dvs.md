@@ -20,7 +20,20 @@ The position tone rises linearly with the vinyl position, from 400 Hz at 0 s to 
 - direction is the sign of the right-channel marker's quadrature against the pilot (`+90°` or `−90°`), which a single tone per channel could not tell;
 - swapped channels show as the pilot (always more than three times higher) on the right.
 
-`TimecodeGenerator` renders the signal. The app has no export for it yet, so there is no way to make a record from the window.
+`TimecodeGenerator` renders the signal; `export_wav` writes it to a file.
+
+## Exporting the timecode
+
+Settings > Turntables > **Timecode file** writes a 16-bit stereo WAV: 44.1, 48 or 96 kHz, 30 seconds to 60 minutes (the field is empty for the current record length). The file is written under a `.part` name and renamed when complete; 15 minutes at 48 kHz is about 170 MB, an hour at 96 kHz about 1.4 GB.
+
+How to use it:
+
+1. **Cut a record** from the file (or burn it to a CD, or play it from any player) and feed the turntable or player output into the DVS input. Keep it lossless: MP3 or AAC would damage the pilot and marker.
+2. **Without a turntable**, play the file from another device into a line input, or route it with a virtual cable, to try the modes. A player's pitch control behaves like a platter.
+3. Set **Record length** to the file's length. The position tone spans the whole side, so a mismatch reads the wrong positions. The page offers this after an export.
+4. Do not edit, normalise or resample-and-trim the file: a cut side is a different record length.
+
+A lathe or CD cut has its own speed and level; calibration on the Turntables page reports level and channel problems. Real records and turntables are untested ([#166](https://github.com/massive-development/openmixer/issues/166)).
 
 ## Decoder
 
@@ -91,7 +104,7 @@ Settings > Turntables (`--settings=dvs`) edits these and shows the live state, p
 
 ## Tests
 
-- `om-dvs`: codec, decoder, calibration, controller, input ring.
+- `om-dvs`: codec, decoder, calibration, controller, input ring, WAV export (header, decode round trip, refusals).
 - `om-audio`: channel adaptation and input configuration choice.
 - `om-engine`: thru mixing and resampling; `assert_no_alloc` with thru on and off.
 - `openmixer` `dvs_service`: synthetic timecode through a fake input drives a real engine (modes, needle drop, reverse, lost and missing devices, calibration, ids).

@@ -34,7 +34,7 @@ pub use discord::{
     DiscordHost, DiscordSettingsPage, DISCORD_NEEDS_CONSENT, DISCORD_NEEDS_TOKEN,
     DISCORD_NEEDS_VOICE,
 };
-pub use dvs::{DvsHost, DvsSettingsPage};
+pub use dvs::{export_timecode, DvsHost, DvsSettingsPage, EXPORT_SAMPLE_RATES};
 pub use library::{LibraryControl, LibrarySettingsPage};
 pub use lighting::{LightingHost, LightingSettingsPage};
 pub use midi::{learnable_targets, MidiHost, MidiInputs, MidiPage, MidiSettingsPage};

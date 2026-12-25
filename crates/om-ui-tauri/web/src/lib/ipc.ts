@@ -883,6 +883,8 @@ export interface DvsPage {
   vinylLengthSeconds: number;
   vinylMinSeconds: number;
   vinylMaxSeconds: number;
+  /** Sample rates the timecode export offers. */
+  exportSampleRates: number[];
 }
 
 /** One edit of the DVS page. */
@@ -916,6 +918,10 @@ export const dvsSettings = (): Promise<DvsPage> => invoke<DvsPage>('dvs_settings
 export const dvsChange = (change: DvsChange): Promise<DvsPage> => invoke<DvsPage>('dvs_change', { change });
 
 export const dvsStatus = (): Promise<DvsStatus> => invoke<DvsStatus>('dvs_status');
+
+/** Writes `seconds` of timecode to a WAV at `path`; refused with a reason. */
+export const dvsExport = (path: string, seconds: number, sampleRate: number): Promise<void> =>
+  invoke<void>('dvs_export', { path, seconds, sampleRate });
 
 export const dvsDevices = (): Promise<string[]> => invoke<string[]>('dvs_devices');
 
