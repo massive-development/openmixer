@@ -131,6 +131,13 @@ impl OutputRouter {
         let master = self.cells.master.load(Ordering::Relaxed);
         let cue = self.cells.cue.load(Ordering::Relaxed);
         let ltc = self.cells.ltc.load(Ordering::Relaxed);
+        // The source renders the LTC channel only when it has somewhere to go.
+        let target = ltc_target(ltc, device_out.len(), master, cue);
+        let used = if target.is_some() {
+            ENGINE_CHANNELS
+        } else {
+            LTC
+        };
         let mut done = 0;
         while done < num_samples {
             let n = chunk.min(num_samples - done);
@@ -143,10 +150,10 @@ impl OutputRouter {
                     &mut d[..n],
                     &mut e[..n],
                 ];
-                source.process(&[], &mut engine);
+                source.process(&[], &mut engine[..used]);
             }
             route(device_out, &self.scratch, done, n, master, cue);
-            if let Some(channel) = ltc_target(ltc, device_out.len(), master, cue) {
+            if let Some(channel) = target {
                 device_out[channel][done..done + n].copy_from_slice(&self.scratch[LTC][..n]);
             }
             done += n;
@@ -205,6 +212,36 @@ fn copy_pair(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Writes each channel's number and counts the channels it was given.
+    struct Numbered(usize);
+
+    impl AudioCallback for Numbered {
+        fn process(&mut self, _: &[&[f32]], outputs: &mut [&mut [f32]]) {
+            self.0 = outputs.len();
+            for (c, out) in outputs.iter_mut().enumerate() {
+                out.fill(c as f32 + 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn ltc_reaches_its_channel_and_is_only_asked_for_when_routed() {
+        let (mut router, pairs) = OutputRouter::new();
+        router.prepare(8);
+        let mut source = Numbered(0);
+        let mut buffers = vec![vec![0.0f32; 8]; 6];
+        let mut run = |source: &mut Numbered| {
+            let mut out: Vec<&mut [f32]> = buffers.iter_mut().map(Vec::as_mut_slice).collect();
+            router.process(source, &mut out, 8);
+            buffers.iter().map(|b| b[7]).collect::<Vec<_>>()
+        };
+        assert_eq!(run(&mut source), [1.0, 2.0, 3.0, 4.0, 0.0, 0.0]);
+        assert_eq!(source.0, 4);
+        pairs.set_ltc_channel(Some(5));
+        assert_eq!(run(&mut source), [1.0, 2.0, 3.0, 4.0, 0.0, 5.0]);
+        assert_eq!(source.0, 5);
+    }
 
     #[test]
     fn ltc_never_lands_on_music_or_headphones() {
