@@ -7,13 +7,20 @@
 //! The device's config is written only on request: [`LightingService::setup_audio_sync`] or
 //! [`LightingService::start_setup_audio_sync`].
 
+mod control;
+mod demo;
 mod device;
+mod discovery;
 mod output;
 mod setup;
 #[cfg(test)]
 mod tests;
 mod worker;
 
+pub use discovery::{DiscoveryState, LightingDiscovery};
+
+use control::Overrides;
+use discovery::Finder;
 use om_core::sync::LockExt;
 use om_lighting::{LightingFeed, BAND_COUNT, NOTIFIER_PORT};
 use om_ui::preferences::LightingPrefs;
@@ -86,6 +93,7 @@ pub struct LightingStatus {
     pub last_error: Option<String>,
     pub band_levels: [u8; BAND_COUNT],
     pub level: u8,
+    pub discovery: LightingDiscovery,
 }
 
 /// What the service and its threads share.
@@ -101,6 +109,9 @@ struct Shared {
     setup: Mutex<Setup>,
     /// Where the packet that ends realtime mode goes.
     notifier_port: u16,
+    overrides: Mutex<Overrides>,
+    discovery: Mutex<LightingDiscovery>,
+    finder: Mutex<Finder>,
 }
 
 #[derive(Default)]
@@ -143,6 +154,9 @@ impl LightingService {
             refresh: AtomicU64::new(0),
             setup: Mutex::default(),
             notifier_port,
+            overrides: Mutex::default(),
+            discovery: Mutex::default(),
+            finder: Mutex::new(discovery::mdns_finder()),
         };
         Arc::new(Self {
             shared: Arc::new(shared),
@@ -182,6 +196,10 @@ impl LightingService {
             let mut current = self.shared.prefs.lock_unpoisoned();
             std::mem::replace(&mut *current, prefs.clone())
         };
+        self.shared
+            .overrides
+            .lock_unpoisoned()
+            .settled_by(&was, prefs);
         let moved = was.host.trim() != prefs.host.trim();
         if moved || was.sync_port != prefs.sync_port {
             // What the last setup and the last error said was about another device or port.
@@ -209,6 +227,7 @@ impl LightingService {
         };
         let mut status = self.shared.status.lock_unpoisoned().clone();
         status.setup = setup;
+        status.discovery = self.shared.discovery.lock_unpoisoned().clone();
         status.last_error = setup_error.or(status.last_error);
         status
     }

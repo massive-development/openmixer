@@ -23,6 +23,7 @@ pub mod plan;
 pub mod planner;
 pub mod queue;
 pub mod readback;
+pub mod recipe;
 pub mod stem_fade;
 pub mod types;
 pub mod vocal;
@@ -33,7 +34,8 @@ pub use controller::{
 pub use plan::{PlanError, PlanOptions, Step, Style, TempoPlan, TransitionPlan};
 pub use planner::{DefaultPlanner, TransitionPlanner};
 pub use readback::{blank_snapshot, read_param};
+pub use recipe::{AutoPolicy, MoveSpec, Needs, Policy, Recipe, Tuning, RECIPES};
 pub use types::{
-    Camelot, DeckInfo, FixedGrid, GridView, Section, SectionKind, VocalRegion,
+    Camelot, DeckInfo, FixedGrid, GridView, Phrase, Section, SectionKind, VocalRegion,
     VOCAL_OVERLAP_MIN_CONFIDENCE,
 };

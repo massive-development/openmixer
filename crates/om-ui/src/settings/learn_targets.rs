@@ -6,8 +6,8 @@
 use crate::widgets::loops::SIZES;
 use om_core::param_id::{
     AutomixParam, BroadcastParam, ChannelParam, ConnectorParam, DeckParam, DiscordParam, DvsParam,
-    EqBand, FxParam, FxRack, MixerParam, RecordParam, SamplerParam, StemParam, SyncParam,
-    VideoParam, HOTCUES_PER_DECK, SAMPLER_PADS, STEMS_PER_DECK,
+    EqBand, FxParam, FxRack, LightingParam, MixerParam, RecordParam, SamplerParam, StemParam,
+    SyncParam, VideoParam, HOTCUES_PER_DECK, SAMPLER_PADS, STEMS_PER_DECK,
 };
 use om_core::ParamId;
 use om_engine::fx::builtin_params;
@@ -66,6 +66,7 @@ pub fn learn_group(id: &str) -> String {
         ParamId::Record(_) | ParamId::Broadcast(_) => "Recording and broadcast".to_owned(),
         ParamId::Dvs(_) | ParamId::Video(_) => "Turntables and video".to_owned(),
         ParamId::Connector(_) | ParamId::Discord(_) => "Connections".to_owned(),
+        ParamId::Lighting(_) => "Lighting".to_owned(),
         ParamId::Ext { .. } => "Other".to_owned(),
     }
 }
@@ -181,6 +182,14 @@ fn service_ids() -> Vec<ParamId> {
     ids.extend([VideoParam::Enable, VideoParam::Reload].map(ParamId::Video));
     ids.push(ParamId::Connector(ConnectorParam::Enable));
     ids.push(ParamId::Discord(DiscordParam::Enable));
+    ids.extend(
+        [
+            LightingParam::Enable,
+            LightingParam::Brightness,
+            LightingParam::Pattern,
+        ]
+        .map(ParamId::Lighting),
+    );
     ids
 }
 
@@ -244,6 +253,9 @@ mod tests {
             "video.reload",
             "connector.enable",
             "discord.enable",
+            "lighting.enable",
+            "lighting.brightness",
+            "lighting.pattern",
         ] {
             assert!(ids.contains(&id.to_owned()), "missing learn target {id}");
         }
