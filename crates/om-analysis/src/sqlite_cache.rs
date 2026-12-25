@@ -17,6 +17,10 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS analysis_results (
     payload TEXT NOT NULL,
     PRIMARY KEY (content_hash, analyzer));";
 
+/// Where the cache keeps the BPM result that a newer analyser version replaced. Its grid is what
+/// saved cues were placed against, so they can be moved off it later.
+pub const PREVIOUS_BPM_ID: &str = "bpm-previous";
+
 #[derive(Debug, thiserror::Error)]
 pub enum CacheError {
     #[error("cannot open analysis cache {path}: {source}")]
@@ -77,13 +81,25 @@ impl ResultCache for SqliteResultCache {
     }
 
     fn store(&self, content_hash: &str, analyzer_id: &str, version: i32, payload: &str) -> bool {
-        self.lock()
-            .execute(
-                "INSERT OR REPLACE INTO analysis_results
-                 (content_hash, analyzer, version, payload) VALUES (?1, ?2, ?3, ?4);",
-                params![content_hash, analyzer_id, version, payload],
-            )
-            .is_ok()
+        let db = self.lock();
+        if analyzer_id == "bpm" {
+            // Kept before the replace below drops it; the first one kept is the oldest.
+            let kept = db.execute(
+                "INSERT OR IGNORE INTO analysis_results (content_hash, analyzer, version, payload)
+                 SELECT content_hash, ?3, version, payload FROM analysis_results
+                 WHERE content_hash = ?1 AND analyzer = 'bpm' AND version < ?2;",
+                params![content_hash, version, PREVIOUS_BPM_ID],
+            );
+            if kept.is_err() {
+                return false;
+            }
+        }
+        db.execute(
+            "INSERT OR REPLACE INTO analysis_results
+             (content_hash, analyzer, version, payload) VALUES (?1, ?2, ?3, ?4);",
+            params![content_hash, analyzer_id, version, payload],
+        )
+        .is_ok()
     }
 
     fn erase(&self, content_hash: &str) -> usize {
