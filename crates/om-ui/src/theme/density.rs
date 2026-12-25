@@ -64,6 +64,8 @@ pub struct DensityMetrics {
     /// Corner of large panels, and of controls.
     pub panel_radius: f32,
     pub control_radius: f32,
+    /// The deck header's track title.
+    pub deck_title_size: f32,
 }
 
 impl DensityMetrics {
@@ -77,6 +79,7 @@ impl DensityMetrics {
             mixer_width: 320.0,
             panel_radius: 3.0,
             control_radius: 2.0,
+            deck_title_size: 16.0,
         }
     }
 
@@ -90,6 +93,7 @@ impl DensityMetrics {
             mixer_width: 260.0,
             panel_radius: 2.0,
             control_radius: 2.0,
+            deck_title_size: 13.0,
         }
     }
 
@@ -107,6 +111,7 @@ impl DensityMetrics {
             "mixerWidth" => &mut self.mixer_width,
             "panelRadius" => &mut self.panel_radius,
             "controlRadius" => &mut self.control_radius,
+            "deckTitleSize" => &mut self.deck_title_size,
             _ => return false,
         };
         *slot = value;
@@ -134,6 +139,7 @@ pub(super) const KEYS: &[&str] = &[
     "mixerWidth",
     "panelRadius",
     "controlRadius",
+    "deckTitleSize",
 ];
 
 /// Accepted range of a density key (px).
@@ -141,6 +147,7 @@ pub(super) fn range(key: &str) -> (f32, f32) {
     match key {
         "panelRadius" | "controlRadius" => (0.0, 16.0),
         "mixerWidth" => (0.0, 1000.0),
+        "deckTitleSize" => (super::MIN_LABEL_SIZE, 200.0),
         _ => (0.0, 200.0),
     }
 }
