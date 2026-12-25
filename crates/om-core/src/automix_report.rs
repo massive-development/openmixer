@@ -3,6 +3,8 @@
 //!
 //! Plain data; any thread. `message` is for people, `kind` and `level` for code.
 
+use crate::snapshot::AutomixStyle;
+
 /// What a gate is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AutomixGateKind {
@@ -211,4 +213,26 @@ pub struct AutomixPlanInfo {
     pub start: AutomixStartReason,
     pub cue_reason: AutomixCueReason,
     pub length: AutomixLengthReason,
+    /// The recipe the plan was built from (never `Auto`).
+    pub style: AutomixStyle,
+    /// Why it is not the recipe first chosen.
+    pub fallback: Option<AutomixFallbackReason>,
+}
+
+/// Why the planner used another recipe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutomixFallbackReason {
+    TempoGap,
+    NoStems,
+    NoEchoUnit,
+}
+
+impl AutomixFallbackReason {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TempoGap => "tempos too far apart",
+            Self::NoStems => "no stems on both decks",
+            Self::NoEchoUnit => "no free echo unit",
+        }
+    }
 }

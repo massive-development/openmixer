@@ -123,6 +123,7 @@ pub(super) fn frame(
             start: start_reason,
             cue_reason,
             length: length_reason,
+            ..AutomixPlanInfo::default()
         },
     })
 }
@@ -138,9 +139,9 @@ fn pick_length(
     if let Some(want) = opts.length_beats {
         return (snap_length(want), LengthReason::Asked);
     }
-    let length = if key_ok == Some(false) || distance > 0.04 {
+    let length = if key_ok == Some(false) || distance > opts.policy.tuning.short_above_gap {
         LENGTHS[0]
-    } else if distance <= 0.03
+    } else if distance <= opts.policy.tuning.long_up_to_gap
         && (out.outro_beats() >= LENGTHS[2] || inc.intro_beats() >= LENGTHS[2])
     {
         LENGTHS[2]

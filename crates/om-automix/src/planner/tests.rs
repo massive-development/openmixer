@@ -928,3 +928,38 @@ fn every_plan_stays_inside_its_windows() {
     }
     assert!(planned > 1000, "{planned}");
 }
+
+#[test]
+fn the_plan_names_its_recipe_and_why_it_fell_back() {
+    let (out, inc) = pair();
+    let made = |style| plan(&out, &inc, style).unwrap();
+    let p = made(Style::StemBridge);
+    assert_eq!(p.info.style, Style::Crossfade);
+    assert_eq!(
+        p.info.fallback,
+        Some(om_core::AutomixFallbackReason::NoStems)
+    );
+    assert_eq!(made(Style::Cut).info.fallback, None);
+}
+
+#[test]
+fn a_policy_changes_the_pick_and_the_numbers() {
+    let (out, inc) = pair();
+    let mut opts = PlanOptions::default();
+    opts.policy.auto.otherwise = Style::Cut;
+    opts.policy.auto.key_clash = Style::Cut;
+    let p = DefaultPlanner.plan(&out, &inc, Style::Auto, &opts).unwrap();
+    assert_eq!(p.info.style, Style::Cut);
+    let mut opts = PlanOptions::default();
+    opts.policy.tuning.echo_mix = 0.25;
+    let p = DefaultPlanner
+        .plan(&out, &inc, Style::EchoOut, &opts)
+        .unwrap();
+    assert!(p.steps.iter().any(|s| matches!(
+        s.id,
+        ParamId::Fx {
+            p: FxParam::Mix,
+            ..
+        }
+    ) && s.to == 0.25));
+}

@@ -4,11 +4,10 @@
 //! 1. **Feasibility.** Both tracks need a grid and a tempo. A beat-matched style needs the tempo
 //!    gap within `max_bpm_ratio`; with `Auto` a wider gap becomes a `Cut`, with an explicit style it
 //!    is a [`PlanError::BpmRatio`].
-//! 2. **Style** (`Auto` only). Keys that agree on the Camelot wheel give `BassSwap` when both decks
-//!    play stems and `Crossfade` otherwise; keys that clash give `EchoOut`, which hides the clash;
-//!    an unknown key is treated as neutral (`Crossfade`). `BassSwap` and `StemBridge` fall back to
-//!    `Crossfade` unless both decks have stems. `EchoOut` falls back to `Crossfade` when the
-//!    snapshot lists the outgoing rack and no echo unit on it is off.
+//! 2. **Recipe** (`recipe.rs`). `Auto` picks by `AutoPolicy`: by default keys that agree on the
+//!    Camelot wheel give `BassSwap` when both decks play stems and `Crossfade` otherwise, clashing
+//!    keys give `EchoOut`, and an unknown key is neutral (`Crossfade`). A recipe whose stems or
+//!    echo unit are missing falls back to `Crossfade`; the plan records why.
 //! 3. **Length.** 8, 16 or 32 beats. Long (32) needs a tight tempo, no key clash and an outro or
 //!    intro that long; a key clash or a wide tempo gap gets the short one (8). Shrunk to fit.
 //! 4. **Windows.** The outgoing entry and exit windows and the incoming cue window are built
@@ -22,10 +21,11 @@
 
 use crate::moves::{build_moves, pick_echo_unit};
 use crate::plan::{PlanError, PlanOptions, Style, TempoPlan, TransitionPlan};
+use crate::recipe::{select, Situation};
 use crate::types::DeckInfo;
 
 mod windows;
-use om_core::TempoMatch;
+use om_core::{AutomixPlanInfo, TempoMatch};
 
 /// Anything that can plan a transition.
 pub trait TransitionPlanner {
@@ -76,37 +76,32 @@ impl TransitionPlanner for DefaultPlanner {
             (Some(a), Some(b)) => Some(a.compatible(b)),
             _ => None,
         };
-        let both_stems = out.has_stems && inc.has_stems;
 
-        let mut resolved = match style {
-            Style::Auto if !tempo_ok => Style::Cut,
-            Style::Auto => match key_ok {
-                Some(false) => Style::EchoOut,
-                Some(true) if both_stems => Style::BassSwap,
-                _ => Style::Crossfade,
-            },
-            other => other,
+        let situation = Situation {
+            tempo_ok,
+            key_ok,
+            both_stems: out.has_stems && inc.has_stems,
+            echo_free: pick_echo_unit(opts, out.deck).is_some(),
         };
-        if resolved != Style::Cut && !tempo_ok {
+        let (recipe, fallback) = select(style, &opts.policy.auto, situation);
+        if recipe.needs.beat_match && !tempo_ok {
             return Err(PlanError::BpmRatio {
                 distance: distance * 100.0,
                 limit: opts.max_bpm_ratio * 100.0,
             });
         }
-        if matches!(resolved, Style::BassSwap | Style::StemBridge) && !both_stems {
-            resolved = Style::Crossfade;
-        }
-        // No free echo unit on the outgoing rack: plain crossfade (a tempo gap already chose Cut
-        // above, and a Cut needs no unit).
-        if resolved == Style::EchoOut && pick_echo_unit(opts, out.deck).is_none() {
-            resolved = Style::Crossfade;
-        }
+        let resolved = recipe.style;
 
         let cut = resolved == Style::Cut;
         let frame = windows::frame(out, inc, inc_grid.as_ref(), opts, cut, key_ok, distance)?;
         let (start, length, in_cue_beat) = (frame.start, frame.length, frame.cue);
 
-        let moves = build_moves(resolved, out, inc, start, length, in_cue_beat, opts);
+        let moves = build_moves(recipe, out, inc, start, length, in_cue_beat, opts);
+        let info = AutomixPlanInfo {
+            style: resolved,
+            fallback,
+            ..frame.info
+        };
         Ok(TransitionPlan {
             style: resolved,
             out_deck: out.deck,
@@ -116,7 +111,7 @@ impl TransitionPlanner for DefaultPlanner {
             in_cue_beat,
             steps: moves.steps,
             stem_plan: moves.stem_plan,
-            info: frame.info,
+            info,
             tempo_plan: TempoPlan {
                 leader_deck: out.deck,
                 follower_deck: inc.deck,
@@ -130,5 +125,7 @@ impl TransitionPlanner for DefaultPlanner {
     }
 }
 
+#[cfg(test)]
+mod equivalence;
 #[cfg(test)]
 mod tests;

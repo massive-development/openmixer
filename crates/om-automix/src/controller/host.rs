@@ -76,6 +76,8 @@ pub trait AutomixHost {
 /// Settings of the controller. `Default` is what the app starts with.
 #[derive(Debug, Clone)]
 pub struct AutomixConfig {
+    /// What `Auto` picks and the numbers of the moves (experiments; see `recipe.rs`).
+    pub policy: crate::recipe::Policy,
     /// Start loading the next track when the playing deck has this many beats left.
     pub arm_beats: f64,
     /// Largest tempo gap a beat-matched style accepts (fraction).
@@ -115,6 +117,7 @@ pub struct AutomixConfig {
 impl Default for AutomixConfig {
     fn default() -> Self {
         Self {
+            policy: Default::default(),
             arm_beats: 96.0,
             max_bpm_ratio: 0.06,
             min_length_beats: 8.0,

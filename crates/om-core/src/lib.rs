@@ -18,9 +18,9 @@ pub mod sync;
 mod tempo;
 
 pub use automix_report::{
-    AutomixCandidate, AutomixCueReason, AutomixGate, AutomixGateKind, AutomixGateLevel,
-    AutomixLengthReason, AutomixPlanInfo, AutomixQueueReport, AutomixSkip, AutomixSkipReason,
-    AutomixStartReason, AutomixWindow,
+    AutomixCandidate, AutomixCueReason, AutomixFallbackReason, AutomixGate, AutomixGateKind,
+    AutomixGateLevel, AutomixLengthReason, AutomixPlanInfo, AutomixQueueReport, AutomixSkip,
+    AutomixSkipReason, AutomixStartReason, AutomixWindow,
 };
 pub use command::{Command, CommandError, CommandSink, SampleId, StemSetRef};
 pub use frame_ring::FrameRing;

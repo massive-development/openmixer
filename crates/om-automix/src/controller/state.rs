@@ -543,6 +543,7 @@ impl AutomixController {
             route: run.route.clone(),
             echo_unit: self.cfg.echo_unit,
             snapshot: Some(snap),
+            policy: self.cfg.policy,
         }
     }
 

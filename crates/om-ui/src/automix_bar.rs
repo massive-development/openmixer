@@ -206,7 +206,7 @@ fn reasons(snapshot: &AutomixSnapshot) -> Vec<String> {
         .collect()
 }
 
-/// `Starts at beat 400 (mix-out point), cue at beat 0 (mix-in point), 16 beats`.
+/// `Crossfade: starts at beat 400 (mix-out point), cue at beat 0 (mix-in point), 16 beats`.
 pub fn plan_text(plan: &AutomixPlanInfo) -> String {
     let length = match plan.length {
         AutomixLengthReason::Cut => "cut".to_owned(),
@@ -220,8 +220,12 @@ pub fn plan_text(plan: &AutomixPlanInfo) -> String {
             format!("{:.0} beats", plan.length_beats)
         }
     };
+    let recipe = match plan.fallback {
+        Some(why) => format!("{} ({})", plan.style.label(), why.label()),
+        None => plan.style.label().to_owned(),
+    };
     format!(
-        "Starts at beat {:.0} ({}), cue at beat {:.0} ({}), {length}",
+        "{recipe}: starts at beat {:.0} ({}), cue at beat {:.0} ({}), {length}",
         plan.entry.preferred,
         plan.start.label(),
         plan.cue.preferred,
@@ -551,6 +555,8 @@ mod tests {
     #[test]
     fn the_plan_is_told_in_words() {
         let mut plan = AutomixPlanInfo {
+            style: om_core::AutomixStyle::Crossfade,
+            fallback: Some(om_core::AutomixFallbackReason::NoStems),
             length_beats: 8.0,
             length: AutomixLengthReason::FitIncoming,
             ..Default::default()
@@ -558,7 +564,7 @@ mod tests {
         plan.entry.preferred = 400.0;
         assert_eq!(
             plan_text(&plan),
-            "Starts at beat 400 (mix-out point), cue at beat 0 (mix-in point), 8 beats to fit the cue"
+            "Crossfade (no stems on both decks): starts at beat 400 (mix-out point), cue at beat 0 (mix-in point), 8 beats to fit the cue"
         );
     }
 }
