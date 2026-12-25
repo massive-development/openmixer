@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import type { ControlSpec, Controls } from '../ipc';
@@ -62,5 +63,15 @@ describe('headphone cue controls', () => {
     const body = render(Mixer, { props: { controls: {}, snapshot: null } }).body;
     expect(body).not.toContain('headphone cue');
     expect(body).not.toContain('Headphones');
+  });
+});
+
+// The placement is CSS, which the server render does not lay out, so the grid itself is pinned (#154).
+describe('channel strip layout', () => {
+  const source = new TextDecoder().decode(readFileSync(new URL('./ChannelStrip.svelte', import.meta.url)));
+
+  it('stands the meter directly beside the knob column, mirrored on channel B', () => {
+    expect(source).toContain("'knobs meter fader'");
+    expect(source).toContain("'fader meter knobs'");
   });
 });
