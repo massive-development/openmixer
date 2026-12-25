@@ -262,7 +262,7 @@ The zoomed lanes' canvas carries a text summary ("Scrolling waveforms of Deck A 
 | Loop size | the loop function (`padLoop` rule over the size); lit, the deck's hue says which deck | "Loop" heading and glyph, size in beats |
 | Sampler | the pad's mode: `padOneShot`, `padGate`, `padLoop` (side bar, glyph; the playing bar) | key, sample name, mode word and glyph |
 
-Function colours are theme tokens (`--om-pad-one-shot`, `--om-pad-gate`, `--om-pad-loop`), never a deck hue or signal red; a theme test holds each at 3:1 on the pad face. An empty sampler pad has no colour. None of this has been judged on a live display or with real sound (#154, #155 stay open for that).
+Function colours are theme tokens (`--om-pad-one-shot`, `--om-pad-gate`, `--om-pad-loop`), never a deck hue or signal red; a theme test holds each at 3:1 on the pad face. An empty sampler pad has no colour. None of this has been judged on a live display or with real sound; those checks are in the [hardware checklist](../testing/hardware-checklist.md).
 
 ## Icons
 
