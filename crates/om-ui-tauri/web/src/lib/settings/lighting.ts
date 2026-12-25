@@ -19,6 +19,15 @@ export function stateText(status: LightingStatus): string {
   return mode ? `${PHASES[status.phase]}: ${mode.label}` : PHASES[status.phase];
 }
 
+/** What the last search has to say; empty before the first. */
+export function searchText({ state, devices, error }: LightingStatus['discovery']): string {
+  if (state === 'searching') return 'Searching the network…';
+  if (state === 'failed') return `Search failed: ${error ?? 'unknown reason'}`;
+  if (state !== 'done') return '';
+  if (devices.length === 0) return 'No WLED devices answered. Type the address instead.';
+  return devices.length === 1 ? '1 device found' : `${devices.length} devices found`;
+}
+
 export function deviceText(status: LightingStatus): string {
   const parts = [status.deviceName, status.firmware && `WLED ${status.firmware}`, status.deviceLeds > 0 && `${status.deviceLeds} LEDs`];
   return parts.filter(Boolean).join(' · ') || 'Not found yet';

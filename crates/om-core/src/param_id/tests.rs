@@ -137,6 +137,10 @@ const GOLDEN: &[&str] = &[
     "connector.enable",
     // Discord bot
     "discord.enable",
+    // Lighting
+    "lighting.enable",
+    "lighting.brightness",
+    "lighting.pattern",
     // Plugin and other prefixes
     "plugin.x",
     "test.knob",
@@ -248,6 +252,10 @@ const NEGATIVE: &[&str] = &[
     "discord.bogus",
     "discord.enable.x",
     "discord.Enable",
+    "lighting",
+    "lighting.bogus",
+    "lighting.enable.x",
+    "lighting.Brightness",
 ];
 
 #[test]

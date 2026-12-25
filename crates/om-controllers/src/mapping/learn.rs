@@ -74,6 +74,9 @@ impl LearnRequest {
             r.initial = 1.0;
         } else if id == "mixer.master" || id == "mixer.cue.level" {
             r.max = 2.0;
+        } else if id == "lighting.pattern" {
+            // Spectrum, VU meter, pulse.
+            r.max = 2.0;
         } else if id == "sync.mode" {
             // Beat, bar, phrase, tempo only.
             r.max = 3.0;
@@ -104,6 +107,7 @@ impl LearnRequest {
                 ".keep.pause",
                 ".keep.jump",
                 ".keep.load",
+                "lighting.enable",
             ],
         ) {
             r.learn_type = LearnType::Toggle;

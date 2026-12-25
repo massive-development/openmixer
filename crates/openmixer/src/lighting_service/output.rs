@@ -18,12 +18,15 @@ pub(super) struct Target {
 struct Link {
     target: Target,
     socket: UdpSocket,
+    /// The device's notifier port, where the realtime exit packet goes.
+    exit_port: u16,
     /// Something reached the socket, so the device may have to be let go of.
     used: bool,
 }
 
 /// The current destination and the packet counters, which outlive it.
 pub(super) struct Output {
+    /// Used when the device does not report its own.
     notifier_port: u16,
     link: Option<Link>,
     counter: u8,
@@ -40,9 +43,13 @@ impl Output {
         }
     }
 
-    /// Points at `target`, leaving the old destination first when it differs.
-    pub fn aim(&mut self, target: Option<Target>) -> Result<(), String> {
+    /// Points at `target`, leaving the old destination first when it differs. `reported` is the
+    /// device's notifier port, 0 while unknown.
+    pub fn aim(&mut self, target: Option<Target>, reported: u16) -> Result<(), String> {
         if self.link.as_ref().map(|link| link.target) == target {
+            if let (Some(link), 1..) = (&mut self.link, reported) {
+                link.exit_port = reported;
+            }
             return Ok(());
         }
         self.leave();
@@ -54,6 +61,10 @@ impl Output {
         self.link = Some(Link {
             target,
             socket,
+            exit_port: match reported {
+                0 => self.notifier_port,
+                port => port,
+            },
             used: false,
         });
         Ok(())
@@ -95,7 +106,7 @@ impl Output {
         match link.target.mode {
             EffectiveLightingMode::WledEffects => self.send_silence(&link),
             EffectiveLightingMode::Pixels => {
-                let notifier = SocketAddr::new(link.target.destination.ip(), self.notifier_port);
+                let notifier = SocketAddr::new(link.target.destination.ip(), link.exit_port);
                 if let Err(error) = link.socket.send_to(&realtime_exit_packet(), notifier) {
                     tracing::debug!(%error, "lighting exit packet not sent");
                 }

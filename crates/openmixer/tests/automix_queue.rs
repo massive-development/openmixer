@@ -462,3 +462,107 @@ fn the_give_up_notice_is_capped() {
     assert!(msg.starts_with("6 tracks could not be analysed"), "{msg}");
     assert!(msg.len() < 80, "{msg}");
 }
+
+#[test]
+fn a_missing_file_is_skipped_and_reported_before_it_is_picked() {
+    let lib = library();
+    let a = add(&lib, 1, Some(124.0), "8A");
+    let b = add(&lib, 2, Some(125.0), "8A");
+    let pl = lib.playlists().create("Set", None, false).unwrap();
+    lib.playlists().add_track(pl, a, 0).unwrap();
+    lib.playlists().add_track(pl, b, 1).unwrap();
+    let mut q = queue(lib, QueueSource::Playlist(pl), QueueConfig::default(), 1)
+        .with_file_check(move |t| t.id != a);
+    assert_eq!(ids(&mut q, 2, None), vec![b, b]);
+    let skip = &q.report().skips[0];
+    assert_eq!((skip.track_id, skip.title.as_str()), (a, "Track 1"));
+    assert_eq!(skip.reason, SkipReason::MissingFile);
+}
+
+// ----- Visibility and control -----
+
+fn four() -> (Arc<Library>, i64, Vec<i64>) {
+    let lib = shared_library();
+    let tracks: Vec<i64> = (1..=4).map(|n| add(&lib, n, Some(124.0), "8A")).collect();
+    let pl = playlist_of(&lib, &tracks);
+    (lib, pl, tracks)
+}
+
+#[test]
+fn a_playlist_keeps_its_place_across_restarts_and_source_changes() {
+    let (lib, pl, t) = four();
+    let mut q = shared_queue(&lib, pl);
+    assert_eq!(ids(&mut q, 2, None), t[..2]);
+    q.set_source(QueueSource::Search(String::new()));
+    q.set_source(QueueSource::Playlist(pl));
+    assert_eq!(q.next_track(None).unwrap().id, t[2]);
+    // A new queue over the same library, as after a restart.
+    let mut again = shared_queue(&lib, pl);
+    assert_eq!(again.next_track(None).unwrap().id, t[3]);
+}
+
+#[test]
+fn a_removed_last_pick_leaves_the_index_to_carry_on_from() {
+    let (lib, pl, t) = four();
+    assert_eq!(ids(&mut shared_queue(&lib, pl), 2, None), t[..2]);
+    let entry = lib.playlists().entries(pl).unwrap()[1].id;
+    lib.playlists().remove_entry(entry).unwrap();
+    // Index 2 of the three left.
+    assert_eq!(shared_queue(&lib, pl).next_track(None).unwrap().id, t[3]);
+}
+
+#[test]
+fn the_users_choice_is_picked_once_and_order_carries_on_from_it() {
+    let (lib, pl, t) = four();
+    let mut q = shared_queue(&lib, pl);
+    q.choose_next(Some(t[2]));
+    assert_eq!(ids(&mut q, 3, None), [t[2], t[3], t[0]]);
+}
+
+#[test]
+fn a_choice_that_cannot_play_is_dropped_and_reported() {
+    let (lib, pl, t) = four();
+    let bare = add(&lib, 9, None, "");
+    let mut q = shared_queue(&lib, pl);
+    q.choose_next(Some(bare));
+    assert_eq!(q.next_track(None).unwrap().id, t[0]);
+    let skip = &q.report().skips[0];
+    assert_eq!(
+        (skip.track_id, skip.reason),
+        (bare, SkipReason::NotAnalysed)
+    );
+}
+
+#[test]
+fn the_preview_lists_the_order_the_position_and_the_choice_first() {
+    let (lib, pl, t) = four();
+    let mut q = shared_queue(&lib, pl);
+    q.next_track(None);
+    q.choose_next(Some(t[3]));
+    q.refresh_preview();
+    let report = q.report();
+    assert_eq!(report.source, "Playlist: Set");
+    assert!(report.in_order);
+    assert_eq!((report.cursor, report.total), (1, 4));
+    let upcoming: Vec<(i64, bool)> = report
+        .upcoming
+        .iter()
+        .map(|c| (c.track_id, c.chosen))
+        .collect();
+    assert_eq!(
+        upcoming,
+        [(t[3], true), (t[1], false), (t[2], false), (t[0], false)]
+    );
+}
+
+#[test]
+fn the_preview_is_bounded() {
+    let lib = shared_library();
+    let tracks: Vec<i64> = (1..=20).map(|n| add(&lib, n, Some(124.0), "8A")).collect();
+    let mut q = shared_queue(&lib, playlist_of(&lib, &tracks));
+    q.refresh_preview();
+    assert_eq!(
+        q.report().upcoming.len(),
+        openmixer::automix_queue::MAX_UPCOMING
+    );
+}

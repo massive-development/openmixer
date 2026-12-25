@@ -4,6 +4,7 @@
 - `ebur128`: EBU R128 loudness metering in `om-engine`.
 - `midir`: MIDI I/O in `om-controllers`.
 - `realfft` and `ureq` (both already in the lock file) and `rtrb` are reused by `om-lighting`: the spectrum FFT, WLED's JSON API over plain HTTP, and the master tap.
+- `mdns-sd` (MIT or Apache-2.0, blocking API, no async runtime): the on-request WLED device search in `om-lighting`.
 - `tempfile`: private copy of another program's database during an import in `om-library` (elsewhere tests only); `rusqlite` has its `limits` feature on there, to cap values from such a file.
 - `walkdir`: library folder scans in `om-library`; `bytemuck`: sample casts in the optional ffmpeg decode path of `om-engine`.
 - `divan` (dev-dependency): benches in `om-engine` and `om-analysis`.

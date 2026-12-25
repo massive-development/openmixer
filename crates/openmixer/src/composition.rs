@@ -164,7 +164,7 @@ pub struct AppComposition {
     /// The built-in Discord bot: the `discord.*` target. It keeps its token in memory until the
     /// window gives it the OS keychain, and connects nowhere until asked.
     pub discord: Arc<DiscordBotService>,
-    /// WLED lighting output. No control id; nothing is sent until the window starts it or the
+    /// WLED lighting output: the `lighting.*` target. Nothing is sent until the window starts it or the
     /// settings page turns it on.
     pub lighting: Arc<LightingService>,
     /// Each deck's track text for the connector; the window's control thread refreshes it.
@@ -239,6 +239,7 @@ impl AppComposition {
         let discord = DiscordBotService::in_memory(connector.clone(), &prefs.discord);
         router.register_typed(Namespace::Discord, discord.clone());
         let lighting = LightingService::new(engine.lighting_audio(), &prefs.lighting);
+        router.register_typed(Namespace::Lighting, lighting.clone());
         let automix = AutomixShared::new();
         router.register_typed(Namespace::Automix, automix.control());
         // User input (any control, MIDI, string targets) reaches the controller through the

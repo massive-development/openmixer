@@ -55,7 +55,7 @@ gh attestation verify <file> --repo massive-development/openmixer
 - Both `tools/package.sh` and `tools/package/checksums.sh` are tracked executable (`100755`), so workflow `run: tools/package.sh` and `collect`'s call to `checksums.sh` have executable bits.
 - `package.yml` calls `tools/package.sh`, reruns `checksums.sh` after copying SignPath-signed Windows installers, attests the final `target/packages/*/*` files, and the release job excludes the intermediate unsigned Windows artifact.
 - `--docker` bundle-argument expansion (`${0:+--bundles "$0"}`) was checked as a shell expression; comma-separated `--bundles deb,rpm` expands as two arguments, and an empty value expands to none.
-- Docker's `APPIMAGE_EXTRACT_AND_RUN=1` covers AppImage creation in a container without FUSE; the GitHub Linux job does not set it. Verify AppImage bundling on the next package workflow run; if the runner lacks FUSE/libfuse2, set the same variable there.
+- Docker's `APPIMAGE_EXTRACT_AND_RUN=1` covers AppImage creation in a container without FUSE. AppImage bundling has since been verified on the GitHub Linux runner (package workflow runs, 2026-12-24), so the runner does not need that variable.
 
 ## Findings and follow-ups
 

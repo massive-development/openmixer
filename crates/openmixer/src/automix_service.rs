@@ -39,6 +39,8 @@ pub struct AutomixShared {
     /// A config the Automix page changed; the runner gives it to the controller on its next step.
     pending_config: Mutex<Option<AutomixConfig>>,
     queue: SharedQueueSettings,
+    /// A next-pick choice the runner has not taken yet (`Some(None)` clears the choice).
+    choice: Mutex<Option<Option<i64>>>,
 }
 
 impl AutomixShared {
@@ -53,12 +55,18 @@ impl AutomixShared {
                 source: crate::automix_queue::QueueSource::Search(String::new()),
                 smart: true,
             })),
+            choice: Mutex::new(None),
         })
     }
 
     /// The queue settings the automix host reads before each pick.
     pub fn queue_settings(&self) -> SharedQueueSettings {
         Arc::clone(&self.queue)
+    }
+
+    /// The track to play next (`None` goes back to the queue's own choice).
+    pub fn choose_next(&self, track_id: Option<i64>) {
+        *lock(&self.choice) = Some(track_id);
     }
 
     /// The `automix.*` target to register with the router.
@@ -156,6 +164,13 @@ impl AutomixRunner {
         if let Some(config) = lock(&self.shared.pending_config).take() {
             self.controller.set_config(config);
         }
+        let choice = lock(&self.shared.choice).take();
+        if let (Some(choice), Some(host)) = (choice, self.host.as_deref_mut()) {
+            host.choose_next(choice);
+            if let Some(id) = choice {
+                self.controller.prefer(id);
+            }
+        }
         if busy {
             let notices: Vec<ParamId> = std::mem::take(&mut *lock(&self.shared.notices));
             for id in &notices {
@@ -166,7 +181,13 @@ impl AutomixRunner {
                 self.controller.tick(now, &snap, self.sink.as_ref(), host);
             }
         }
-        let latest = self.controller.snapshot();
+        let mut latest = self.controller.snapshot();
+        // The controller only reads the queue while it runs: the preview is shown when off too.
+        if !busy {
+            if let Some(host) = self.host.as_deref_mut() {
+                latest.queue = host.queue_report();
+            }
+        }
         let mut published = lock(&self.shared.snapshot);
         if *published != latest {
             *published = latest;

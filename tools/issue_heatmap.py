@@ -18,7 +18,7 @@ import subprocess
 import sys
 from xml.sax.saxutils import escape
 
-MILESTONES = ["foundation", "alpha", "beta", "1.0"]
+MILESTONES = ["foundation", "alpha", "beta", "1.0", "1.x", "lighting"]
 STATES = ["verified", "built-unverified", "partial", "not-started"]
 COLORS = {"verified": "#2da44e", "built-unverified": "#0969da", "partial": "#bf8700", "not-started": "#d0d7de"}
 NAMES = {"verified": "Verified (closed)", "built-unverified": "Built, unverified", "partial": "Partial",
