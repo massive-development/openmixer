@@ -75,7 +75,7 @@ impl DmxHost for AppDmxHost {
     }
 }
 
-/// Where the universes go; a change means saying goodbye to the old place first.
+/// How the universes are sent.
 #[derive(Debug, Clone, PartialEq)]
 struct Route {
     protocol: DmxProtocol,
@@ -94,6 +94,12 @@ impl Route {
             cid: prefs.cid.clone(),
             priority: prefs.priority,
         }
+    }
+
+    /// Whether receivers of `other` also receive this; if not, they are let go first.
+    fn reaches(&self, other: &Self) -> bool {
+        let to = |r: &Self| (r.protocol, r.host.clone(), r.multicast, r.cid.clone());
+        to(self) == to(other)
     }
 
     fn source(&self) -> SacnSource {
@@ -325,10 +331,11 @@ impl Pump for DmxPump {
             return Err(error);
         }
         let route = Route::of(prefs);
-        if self.wire.route.as_ref() != Some(&route) {
+        // A new priority alone keeps the stream: no blackout.
+        if self.wire.route.as_ref().is_some_and(|r| !route.reaches(r)) {
             self.wire.release_all();
-            self.wire.route = Some(route.clone());
         }
+        self.wire.route = Some(route.clone());
         let show = self.show(prefs, frame);
         let universes = render_universes(&prefs.fixtures, &show, prefs.brightness);
         // A universe dropped from the patch must not stay lit.

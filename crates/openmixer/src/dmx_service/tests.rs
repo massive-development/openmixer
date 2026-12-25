@@ -76,6 +76,28 @@ fn sacn_unicast_terminates_its_stream() {
 }
 
 #[test]
+fn a_new_priority_keeps_the_stream() {
+    let (socket, host) = node();
+    let (engine, _audio) = DjEngine::new(2);
+    let mut settings = prefs(DmxProtocol::Sacn, host);
+    let service = DmxService::new(Arc::new(engine), &settings);
+    service.start_if_enabled();
+    assert_eq!(receive(&socket)[108], 100);
+    settings.priority = 150;
+    service.set_prefs(&settings);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < deadline);
+        let packet = receive(&socket);
+        assert_eq!(packet[112], 0, "not terminated");
+        if packet[108] == 150 {
+            break;
+        }
+    }
+    service.shutdown();
+}
+
+#[test]
 fn only_audible_decks_colour_the_show() {
     let channel = |fader, assign| ChannelSnapshot {
         fader,
