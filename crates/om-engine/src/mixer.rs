@@ -13,8 +13,8 @@ mod shared;
 use crate::sampler::SamplerAudio;
 use crate::stage::{ProcessStage, StageChain};
 use channel::{Bus, ChannelStrip};
-use pdc::CompDelay;
 use om_dsp::{Crossfader, CrossfaderCurve};
+use pdc::CompDelay;
 use shared::MixerShared;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -235,8 +235,7 @@ impl Mixer {
             *l *= gain;
             *r *= gain;
         }
-        self.master_inserts
-            .run(bus.master_l, bus.master_r, longest);
+        self.master_inserts.run(bus.master_l, bus.master_r, longest);
 
         let (mut peak_l, mut peak_r) = (0.0_f32, 0.0_f32);
         for (l, r) in bus.master_l[..n].iter().zip(&bus.master_r[..n]) {

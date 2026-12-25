@@ -41,7 +41,11 @@ impl CompDelay {
             *l = self.blend(0, old);
             *r = self.blend(1, old);
             self.fade_left = self.fade_left.saturating_sub(1);
-            self.write = if self.write + 1 == size { 0 } else { self.write + 1 };
+            self.write = if self.write + 1 == size {
+                0
+            } else {
+                self.write + 1
+            };
         }
     }
 
@@ -69,7 +73,11 @@ impl CompDelay {
     fn tap(&self, channel: usize, delay: usize) -> f32 {
         let ring = &self.ring[channel];
         let at = self.write + ring.len() - delay;
-        ring[if at >= ring.len() { at - ring.len() } else { at }]
+        ring[if at >= ring.len() {
+            at - ring.len()
+        } else {
+            at
+        }]
     }
 }
 

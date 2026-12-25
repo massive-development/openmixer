@@ -6,7 +6,9 @@ Accepted
 
 Design note only (issue #225, P7). No code and no Cargo change is part of this ADR. The maintainer signed off on 2026-11-07 (see "Decisions"); implementation follows the migration plan.
 
-Update (2026-11-07): the loader, parameters, the plugin window and a test fixture landed behind the `clap` feature of `om-plugins` (see "Implementation notes"). Since then the first-run prompt and warning, state restore and the latency readout have landed; delay compensation is still deferred (decision 8).
+Update (2026-11-07): the loader, parameters, the plugin window and a test fixture landed behind the `clap` feature of `om-plugins` (see "Implementation notes"). Since then the first-run prompt and warning, state restore and the latency readout have landed; delay compensation was deferred (decision 8).
+
+Update (2026-12-25, issue #392): delay compensation is built; see decision 8 and "Plugin delay compensation".
 
 ## Context
 
@@ -137,7 +139,30 @@ The maintainer answered the open questions on 2026-11-07.
 5. **X11-only plugins on Wayland: generic parameter panel.** No XWayland.
 6. **Discovery: the user's plugin folder plus the standard CLAP paths (`~/.clap`, `/usr/lib/clap`), behind a first-run prompt**, because scanning runs plugin initialisers.
 7. **clack: exact pin `=0.2.0`, our own wrapper types, upgrades bumped by hand.**
-8. **Plugin delay compensation: deferred.** The engine does not compensate for a CLAP plugin's latency, and no delay lines are added. The reported latency (the `latency` extension, read at activation and again when the plugin signals a change) is shown only, as frames and milliseconds at the current sample rate, on the Plugins page rows and in the parameter panel header. Revisit when a plugin needs it.
+8. **Plugin delay compensation: built (was deferred).** See "Plugin delay compensation" below. The reported latency (the `latency` extension, read at activation and again when the plugin signals a change) is still shown as frames and milliseconds on the Plugins page rows and in the parameter panel header.
+
+### Plugin delay compensation
+
+The engine pads every path to the slowest one, so a channel with a slow plugin no longer plays late against the others. `ProcessStage::latency_frames` reports each stage's delay (0 by default; a CLAP stage reports 0 when it is bypassed or not active; C-ABI plugins report nothing). Each audio block the mixer sums it per insert chain; `D` is the largest channel chain and `M` the master chain.
+
+Where the delay lines go (`om-engine/src/mixer/pdc.rs`):
+
+| Path | Delay | Why |
+|---|---|---|
+| Each channel, after its inserts, before PFL and fader | `D` minus its own chain | Channels sum in time. Faders and crossfader are not delayed. |
+| Sampler, before it joins master | `D` | Pads stay in time with decks. |
+| PFL bus, before the headphone mix | `M` | Headphone cue lines up with master in the cue/master blend. |
+| DVS thru | `D + M` | A record on thru lines up with the decks. |
+
+**Cue is compensated.** Beatmatching by ear compares headphones with speakers, so both carry the same delay. The cost: every channel in the headphones is `D + M` later, even one without a plugin.
+
+**Beat sync needs no change.** Sync aligns deck transport positions before the mixer, and every channel is delayed by the same total. Beat-following FX that run on already delayed audio (the master rack, or a stage after a latent one) are told the lag (`ProcessStage::set_input_delay`) and read the grid that far back.
+
+**Real time.** Delay lines are allocated in `prepare`. A latency change, a stage added or removed, or a fault is picked up at the next block and crossfaded over 512 frames from the history the line already holds, so there is no gap or click from the delay line itself. The plugin's own output may still have a discontinuity.
+
+**Bound.** `MAX_COMPENSATION_SECONDS` is 1 s for the channels and 1 s for the master chain (about 8 bytes per frame per line, 0.4 MB at 48 kHz). Latency beyond it is left uncompensated: the slow path plays late by the excess, `MixerControl::uncompensated_frames` reports it, and the control loop logs a warning.
+
+**Consequences.** Total output latency grows by `D + M`. The playheads, waveforms, video and MIDI feedback follow the deck clocks and therefore lead the speakers by `D + M` (`MixerControl::plugin_delay_frames`); they do not correct for device latency either. The recorder, broadcast, connector and lighting taps read the master after compensation.
 
 ### Keeping instruments and sidechain open
 

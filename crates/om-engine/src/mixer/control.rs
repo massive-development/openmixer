@@ -177,13 +177,17 @@ impl MixerControl {
 
     /// Frames plugin latency adds from a deck to the master output, as of the last block.
     pub fn plugin_delay_frames(&self) -> usize {
-        self.shared.plugin_delay.load(std::sync::atomic::Ordering::Relaxed)
+        self.shared
+            .plugin_delay
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Latency beyond [`MAX_COMPENSATION_SECONDS`](super::MAX_COMPENSATION_SECONDS) that the
     /// last block left uncompensated, in frames; 0 when everything is aligned.
     pub fn uncompensated_frames(&self) -> usize {
-        self.shared.uncompensated.load(std::sync::atomic::Ordering::Relaxed)
+        self.shared
+            .uncompensated
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Inserts or clears a stage in a channel chain. Slot 0 belongs to the FX racks.
