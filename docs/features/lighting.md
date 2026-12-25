@@ -1,5 +1,7 @@
 # WLED lighting
 
+Professional rigs are driven by the separate [DMX output](dmx.md) (Art-Net and sACN).
+
 An **optional** output, off by default, that drives a [WLED](https://kno.wled.ge)
 light strip from the master mix over the local network. OpenMixer either sends
 spectrum data for WLED's own audio-reactive effects, or renders the pixels itself

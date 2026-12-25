@@ -52,14 +52,18 @@ anyone: audio pages and video frames are dropped and counted per client when a
 client falls behind, and the tap drops frames (counted, `connector.dropped`)
 rather than stalling the audio thread.
 
+Each deck in `/state` carries `beat` (beats since the first downbeat of its grid), `bar`,
+`beatInBar` (`null` without a grid) and `fader` (0 to 1). The [OSC output](osc.md) is built
+from this same state.
+
 ## Events
 
 The service polls the engine snapshot at ~10 Hz on its own thread and emits
 SSE events only on change (same-type events at most every ~200 ms):
 
 - `hello` — sent on connect, carries the full state of `/state`.
-- `deck` — deck id, track, play state, BPM; not emitted on every position tick
-  (read position from `/state`).
+- `deck` — deck id, track, play state, BPM and channel `fader`; not emitted on every
+  position or beat tick (read `positionSec`, `beat`, `bar` and `beatInBar` from `/state`).
 - `mix` — crossfader, master gain.
 - `broadcast` — live/state changes.
 - `recording` — start/stop and elapsed time.

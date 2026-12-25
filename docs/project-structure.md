@@ -10,7 +10,7 @@ openmixer/
 ├── docs/
 │   ├── adr/                  # Architecture Decision Records
 │   ├── controllers/          # Controller map notes
-│   ├── features/             # Feature notes: automix, broadcasting, DVS, engine-import, lighting, mapping editor, recording, sampler, serato-import, stems, sync, video, web front end
+│   ├── features/             # Feature notes: automix, broadcasting, DVS, engine-import, lighting, DMX, OSC, mapping editor, recording, sampler, serato-import, stems, sync, video, web front end
 │   ├── releases/             # Release notes, one file per tag (v<version>.md), read by package.yml
 │   ├── guidelines/           # Build, control ids, experience bar, extensibility, pull requests, Rust
 │   ├── legal/                # Legal documentation and the asset provenance record
