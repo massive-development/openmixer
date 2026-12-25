@@ -3,8 +3,8 @@
 use super::{set_if_changed, SettingsError};
 use crate::preferences::{default_user_map_file, Preferences};
 use om_core::param_id::{
-    ChannelParam, DeckParam, MixerParam, SamplerParam, StemParam, SyncParam, SAMPLER_PADS,
-    STEMS_PER_DECK,
+    ChannelParam, DeckParam, LightingParam, MixerParam, SamplerParam, StemParam, SyncParam,
+    SAMPLER_PADS, STEMS_PER_DECK,
 };
 use om_core::ParamId;
 use std::path::{Path, PathBuf};
@@ -144,6 +144,13 @@ pub fn learnable_targets(decks: usize) -> Vec<String> {
         ] {
             ids.push(ParamId::Sampler { pad, p });
         }
+    }
+    for p in [
+        LightingParam::Enable,
+        LightingParam::Brightness,
+        LightingParam::Pattern,
+    ] {
+        ids.push(ParamId::Lighting(p));
     }
     ids.iter().map(ParamId::to_string).collect()
 }
@@ -340,7 +347,7 @@ mod tests {
     #[test]
     fn learn_targets_are_full_router_ids_for_each_deck_and_the_mixer() {
         let ids = learnable_targets(2);
-        assert_eq!(ids.len(), 9 * 2 + 2 * 2 + 2 + 4 + 40);
+        assert_eq!(ids.len(), 9 * 2 + 2 * 2 + 2 + 4 + 40 + 3);
         assert!(ids.contains(&"deck.1.play".to_owned()));
         assert!(ids.contains(&"deck.1.cue".to_owned()));
         assert!(ids.contains(&"stem.1.3.mute".to_owned()));
@@ -354,7 +361,7 @@ mod tests {
             }
         }
         assert!(
-            learnable_targets(0).len() == 2 + 4 + 40,
+            learnable_targets(0).len() == 2 + 4 + 40 + 3,
             "no decks: mixer, sync settings and sampler only"
         );
     }
