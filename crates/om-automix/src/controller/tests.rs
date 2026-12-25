@@ -1721,3 +1721,18 @@ fn choosing_another_track_abandons_the_pick_that_was_armed() {
     });
     assert_eq!(sim.host.starts, vec![(1, 7), (1, 8)]);
 }
+
+/// The configured policy reaches the planner, and the snapshot names the recipe it used.
+#[test]
+fn a_configured_policy_reaches_the_plan_in_the_snapshot() {
+    let mut cfg = AutomixConfig::default();
+    cfg.policy.auto.compatible_with_stems = crate::plan::Style::Cut;
+    cfg.policy.auto.otherwise = crate::plan::Style::Cut;
+    let next = info(1, BPM, "8A", false);
+    let mut sim = Sim::with(cfg, 380.0, false, next);
+    sim.control.set_style(AutomixStyle::Auto);
+    sim.run_until("armed", 600, |s| s.state() == AutomixState::Armed);
+    let plan = sim.ctrl.snapshot().plan.expect("a plan");
+    assert_eq!(plan.style, crate::plan::Style::Cut);
+    assert_eq!(plan.fallback, None);
+}
