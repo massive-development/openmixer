@@ -194,3 +194,32 @@ fn a_broken_capture_log_names_the_line() {
     let error = CaptureLog::parse("# openmixer hid capture v1\nreport x 01\n").unwrap_err();
     assert!(error.to_string().contains("line 2"), "{error}");
 }
+
+#[test]
+fn changed_bytes_are_tracked_per_report_id_only_when_the_device_numbers_its_reports() {
+    let log = |descriptor: &[u8]| {
+        let mut text = Vec::new();
+        let mut writer = CaptureWriter::new(&mut text, &device("pad", 1), descriptor).unwrap();
+        for report in [[1, 0], [2, 0], [1, 5]] {
+            writer.report(0, &report).unwrap();
+        }
+        String::from_utf8(text).unwrap()
+    };
+    // Unnumbered: byte 0 is data, so each report is compared with the one before it.
+    let unnumbered = log(&[0x05, 0x01]);
+    assert!(
+        unnumbered.contains("report 0 02 00  # changed bytes: 0"),
+        "{unnumbered}"
+    );
+    assert!(
+        unnumbered.contains("report 0 01 05  # changed bytes: 0 1"),
+        "{unnumbered}"
+    );
+    // Numbered (Report ID item 0x85): report 1 is compared with the last report 1.
+    let numbered = log(&[0x05, 0x01, 0x85, 0x01]);
+    assert!(numbered.contains("report 0 02 00\n"), "{numbered}");
+    assert!(
+        numbered.contains("report 0 01 05  # changed bytes: 1"),
+        "{numbered}"
+    );
+}

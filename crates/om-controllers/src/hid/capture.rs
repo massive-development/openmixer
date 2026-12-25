@@ -79,9 +79,27 @@ fn strip_comment(text: &str) -> &str {
     text.split_once('#').map_or(text, |(data, _)| data).trim()
 }
 
+/// True when the descriptor has a Report ID item (HID 1.11 6.2.2), so reports start with an id.
+fn has_report_ids(mut descriptor: &[u8]) -> bool {
+    while let Some((&prefix, rest)) = descriptor.split_first() {
+        if prefix & 0xFC == 0x84 {
+            return true;
+        }
+        let size = match prefix {
+            // Long item: data size, tag, data.
+            0xFE => 2 + usize::from(rest.first().copied().unwrap_or(0)),
+            _ => [0, 1, 2, 4][usize::from(prefix & 3)],
+        };
+        descriptor = rest.get(size..).unwrap_or_default();
+    }
+    false
+}
+
 /// Writes a log line by line, flushing each, so stopping the capture with Ctrl-C loses nothing.
 pub struct CaptureWriter<W: Write> {
     out: W,
+    /// Whether the first byte of a report is its id.
+    numbered: bool,
     /// Per report id (first byte): the previous report, to name the changed bytes.
     last: HashMap<u8, Vec<u8>>,
 }
@@ -101,6 +119,7 @@ impl<W: Write> CaptureWriter<W> {
         out.flush()?;
         Ok(Self {
             out,
+            numbered: has_report_ids(descriptor),
             last: HashMap::new(),
         })
     }
@@ -111,7 +130,8 @@ impl<W: Write> CaptureWriter<W> {
     }
 
     pub fn report(&mut self, ms: u64, bytes: &[u8]) -> Result<(), HidError> {
-        let id = bytes.first().copied().unwrap_or(0);
+        let first = bytes.first().copied().unwrap_or(0);
+        let id = if self.numbered { first } else { 0 };
         let changed: Vec<_> = self.last.get(&id).map_or_else(Vec::new, |before| {
             (0..bytes.len())
                 .filter(|&i| before.get(i) != bytes.get(i))
