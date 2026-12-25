@@ -140,11 +140,13 @@ fn automatic(displays: &[Display]) -> Option<&Display> {
         .or(Some(primary))
 }
 
-/// The display with this id, else the only one with its name (a moved or re-plugged display).
+/// The display with this id, else the only secondary one with its name (a moved or re-plugged
+/// display). Never the primary by name: alike monitors share a name, and the output must not
+/// jump onto the DJ's screen when its own is unplugged.
 fn find<'a>(displays: &'a [Display], id: &str) -> Option<&'a Display> {
     displays.iter().find(|d| d.id == id).or_else(|| {
         let name = id.rsplit_once('@').map_or(id, |(name, _)| name);
-        let mut named = displays.iter().filter(|d| d.name == name);
+        let mut named = displays.iter().filter(|d| !d.primary && d.name == name);
         named.next().filter(|_| named.next().is_none())
     })
 }
@@ -262,6 +264,19 @@ mod tests {
         assert_eq!(find(&all, &right.id), Some(&right));
         // Neither position matches and the name is ambiguous.
         assert_eq!(find(&all, "DP@5,5"), None);
+    }
+
+    #[test]
+    fn unplugging_one_of_two_alike_monitors_spares_the_primary() {
+        let main = Display::new("U2415", 0, 0, 1920, 1200, true);
+        let other = Display::new("U2415", 1920, 0, 1920, 1200, false);
+        let mut follower = Follower::default();
+        follower.choose(&other.id.clone(), true, &[main.clone(), other]);
+        assert_eq!(
+            follower.displays_changed(std::slice::from_ref(&main)),
+            Some(at(main, false))
+        );
+        assert!(follower.waiting());
     }
 
     #[test]
