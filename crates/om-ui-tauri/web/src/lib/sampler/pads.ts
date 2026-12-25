@@ -1,3 +1,4 @@
+import type { IconName } from '../icons/icons';
 import type { Pad } from '../ipc';
 
 /** The pad a key press names, by the key each pad reports; null for any other key. */
@@ -23,4 +24,22 @@ export function filterText(position: number): string {
   const percent = Math.round(Math.abs(position) * 100);
   if (percent === 0) return 'Off';
   return `${position < 0 ? 'Low-pass' : 'High-pass'} ${percent}%`;
+}
+
+/** What a pad's mode looks like: its word, glyph and theme colour (never a deck's). */
+export interface PadFunction {
+  word: string;
+  icon: IconName;
+  colour: string;
+}
+
+const FUNCTIONS: Record<string, PadFunction> = {
+  'one-shot': { word: 'One-shot', icon: 'oneShot', colour: 'var(--om-pad-one-shot)' },
+  gate: { word: 'Gate', icon: 'gate', colour: 'var(--om-pad-gate)' },
+  loop: { word: 'Loop', icon: 'loop', colour: 'var(--om-pad-loop)' },
+};
+
+/** The look of the pad mode `mode`; null for a mode the shell does not name, which stays plain. */
+export function padFunction(mode: string): PadFunction | null {
+  return Object.hasOwn(FUNCTIONS, mode) ? FUNCTIONS[mode] : null;
 }

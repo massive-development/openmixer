@@ -30,6 +30,13 @@ export const ICONS = {
   /** Lucide `folder-open`: a deck's Load button. */
   load:
     '<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />',
+  /** Lucide `headphones`: a channel's cue button. */
+  headphones:
+    '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" />',
+  /** Lucide `arrow-right`: a one-shot sampler pad, which plays to its end. */
+  oneShot: '<path d="M5 12h14" /><path d="m12 5 7 7-7 7" />',
+  /** Lucide `arrow-down-to-line`: a gate sampler pad, which sounds while held. */
+  gate: '<path d="M12 17V3" /><path d="m6 11 6 6 6-6" /><path d="M19 21H5" />',
 } as const;
 
 /** The name of a glyph in `ICONS`. */

@@ -12,6 +12,7 @@ const CONTROLS: [string, string][] = [
   ['../library/Library.svelte', '.search'],
   ['../settings/shared.css', '.s-btn'],
   ['../settings/shared.css', '.s-field'],
+  ['../settings/QueuePanel.svelte', 'button'],
 ];
 
 test.each(CONTROLS)('%s %s has a strong edge', (file, selector) => {

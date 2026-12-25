@@ -5,7 +5,7 @@ import { formatTime } from '../format';
 import { decodeSnapshot } from '../packet';
 import { barBeatText, effectiveBpmText, remainingSeconds, remainingText } from './deckHeader';
 
-const golden = readFileSync(new URL('../../../../../../fixtures/ui-bridge/snapshot-v3.bin', import.meta.url));
+const golden = readFileSync(new URL('../../../../../../fixtures/ui-bridge/snapshot-v4.bin', import.meta.url));
 const buf = golden.buffer.slice(golden.byteOffset, golden.byteOffset + golden.byteLength) as ArrayBuffer;
 
 test('header BPM follows the effective rate, not the tempo fader', () => {

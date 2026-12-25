@@ -44,6 +44,7 @@ pub use loudness::{
     Loudness, LoudnessAnalyser, LoudnessControl, LoudnessError, LoudnessReading, LoudnessTap,
 };
 pub use mixer::{ChannelInput, Mixer, MixerControl};
+pub use om_dsp::MAX_STEM_GAIN;
 pub use output::{OutputPairs, OutputRouter, NO_PAIR};
 pub use recorder::{
     RecordError, RecordFormat, RecordSettings, RecordState, RecordStatus, RecordSummary, Recorder,

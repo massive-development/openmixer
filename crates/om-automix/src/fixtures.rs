@@ -29,6 +29,8 @@ pub fn info(deck: u8, bpm: f64, camelot: &str, stems: bool) -> DeckInfo {
         vocal_regions: Vec::new(),
         mix_out: Some(400.0),
         mix_in: Some(0.0),
+        user_cue: None,
+        phrase: None,
         has_stems: stems,
         length_beats: LENGTH_BEATS,
         bpm,

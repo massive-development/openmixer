@@ -8,7 +8,7 @@ use crate::devices::{Notice, View};
 use crate::library::LibraryQueue;
 use crate::settings::{with_host, LibraryPrefsChange, LibraryPrefsPage};
 use om_ui::library::hub::LibraryPanel;
-use om_ui::library::{import_summary, scan_summary, ImportStatus, LibraryServices};
+use om_ui::library::{import_summary, scan_summary, GridReanalysis, ImportStatus, LibraryServices};
 use om_ui::settings::{LibraryControl, SettingsResult};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -51,6 +51,8 @@ pub enum LibrarySourcesChange {
     RemoveFolder(PathBuf),
     Rescan,
     Import(PathBuf),
+    /// Re-analyses the tracks with old version 1 beat grids and moves their cues.
+    ReanalyseGrids,
 }
 
 fn import_dto(status: &ImportStatus) -> ImportDto {
@@ -99,13 +101,35 @@ fn sources(services: &LibraryServices) -> SettingsResult<LibrarySourcesPage> {
     })
 }
 
-fn apply(services: &mut LibraryServices, change: LibrarySourcesChange) -> SettingsResult<()> {
+fn grids_notice(done: GridReanalysis) -> String {
+    let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    match (done.queued, done.moved) {
+        (0, 0) => "No tracks have old beat grids.".to_owned(),
+        (0, moved) => format!("Moved {}.", plural(moved, "saved position")),
+        (queued, 0) => format!("Queued {} for re-analysis.", plural(queued, "track")),
+        (queued, moved) => format!(
+            "Queued {} for re-analysis and moved {}.",
+            plural(queued, "track"),
+            plural(moved, "saved position")
+        ),
+    }
+}
+
+/// Makes `change`; the text is what to tell the user when it has a result of its own.
+fn apply(
+    services: &mut LibraryServices,
+    change: LibrarySourcesChange,
+) -> SettingsResult<Option<String>> {
     match change {
         LibrarySourcesChange::AddFolder(folder) => services.add_watch_folder(folder),
         LibrarySourcesChange::RemoveFolder(folder) => services.remove_watch_folder(folder),
         LibrarySourcesChange::Rescan => services.rescan(),
         LibrarySourcesChange::Import(path) => LibraryControl::start_import(services, path),
+        LibrarySourcesChange::ReanalyseGrids => {
+            return Ok(Some(grids_notice(services.reanalyse_old_grids()?)));
+        }
     }
+    .map(|()| None)
 }
 
 /// Makes `change`, then answers with the page; a refused change is its notice.
@@ -114,13 +138,17 @@ fn view(
     change: Option<LibrarySourcesChange>,
 ) -> Result<View<LibrarySourcesPage>, String> {
     let mut hub = panel.hub().borrow_mut();
-    let refused = change.and_then(|change| apply(&mut hub.services, change).err());
-    Ok(View {
-        page: sources(&hub.services).map_err(|e| e.to_string())?,
-        notice: refused.map(|error| Notice {
+    let notice = match change.map(|change| apply(&mut hub.services, change)) {
+        Some(Err(error)) => Some(Notice {
             text: error.to_string(),
             error: true,
         }),
+        Some(Ok(Some(text))) => Some(Notice { text, error: false }),
+        _ => None,
+    };
+    Ok(View {
+        page: sources(&hub.services).map_err(|e| e.to_string())?,
+        notice,
     })
 }
 
@@ -190,6 +218,17 @@ pub fn library_sources_change(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_grid_reanalysis_says_what_it_did() {
+        let said = |queued, moved| grids_notice(GridReanalysis { queued, moved });
+        assert_eq!(said(0, 0), "No tracks have old beat grids.");
+        assert_eq!(said(1, 0), "Queued 1 track for re-analysis.");
+        assert_eq!(
+            said(2, 3),
+            "Queued 2 tracks for re-analysis and moved 3 saved positions."
+        );
+    }
 
     #[test]
     fn import_statuses_are_words_for_the_library_page() {

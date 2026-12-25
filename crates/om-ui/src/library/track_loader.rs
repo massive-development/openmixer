@@ -448,6 +448,10 @@ impl TrackLoader {
         }
         // The deck closed the old track's live window; the worker stops serving it too.
         self.release_live(deck);
+        // Cues still waiting to move off an old grid (analysis finished while the app closed) do now.
+        if let Err(error) = services.follow_old_grid(track.id) {
+            eprintln!("library: could not move cues to the new beat grid: {error}");
+        }
         let saved = restore_cues(engine, services.library(), deck, track.id);
         self.cues.bind(deck, track.id, saved);
         self.plays[deck].reset(Some(track.id));
@@ -574,6 +578,9 @@ impl TrackLoader {
                     self.on_prep_entry(engine, services, &entry);
                 }
                 Ok(LibraryEvent::LibraryChanged) => {}
+                Ok(LibraryEvent::CuesMoved(track_id)) => {
+                    self.reload_cues(engine, services, track_id);
+                }
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
@@ -670,6 +677,23 @@ impl TrackLoader {
             Ok(_) => {}
             Err(LibraryError::Busy) => self.cues.park(deck, cues),
             Err(error) => eprintln!("library: could not save cues: {error}"),
+        }
+    }
+
+    /// The library moved the cues of `track_id`: decks holding it take the new positions.
+    fn reload_cues(&mut self, engine: &DjEngine, services: &LibraryServices, track_id: i64) {
+        for deck in 0..self.slots.len() {
+            if self.slots[deck]
+                .track
+                .as_ref()
+                .is_none_or(|t| t.id != track_id)
+            {
+                continue;
+            }
+            // Pad edits since the last pump are newer than the move, so they are written first.
+            self.save_cue_edits(engine, services.library(), deck);
+            let saved = restore_cues(engine, services.library(), deck, track_id);
+            self.cues.bind(deck, track_id, saved);
         }
     }
 

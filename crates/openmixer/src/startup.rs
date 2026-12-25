@@ -109,6 +109,24 @@ pub fn scope_demo_writes(composition: &mut AppComposition, scratch: &Path, with_
     composition.prefs.midi.map_file = map_path.to_string_lossy().into_owned();
 }
 
+/// `--demo-lighting`: points lighting at a stand-in strip on loopback and turns it on, in memory
+/// and the scratch preferences only.
+pub fn stage_demo_lighting(composition: &mut AppComposition) {
+    match composition.lighting.stage_demo(&composition.prefs.lighting) {
+        Ok(staged) => {
+            composition.lighting.set_prefs(&staged);
+            composition.lighting.set_enabled(true);
+            composition.prefs.lighting = staged;
+        }
+        Err(error) => {
+            // The stored device must not be driven by a demo.
+            composition.prefs.lighting.enabled = false;
+            composition.lighting.set_prefs(&composition.prefs.lighting);
+            eprintln!("openmixer: demo lighting: {error}");
+        }
+    }
+}
+
 /// The file `--demo-scene=track` links in (from [`flags::DEMO_TRACK_ENV`]); `Err` says why that
 /// scene cannot run without it.
 pub fn demo_user_track(scene: Option<DemoScene>) -> Result<Option<PathBuf>, String> {

@@ -687,6 +687,7 @@ impl LibraryBrowser {
         loop {
             match self.events.try_recv() {
                 Ok(LibraryEvent::LibraryChanged) => self.rebuild_sidebar = true,
+                Ok(LibraryEvent::CuesMoved(_)) => {}
                 Ok(LibraryEvent::PrepEntryChanged(entry)) => {
                     if entry.status == PrepStatus::Done {
                         self.analysed.push(entry.track_id);

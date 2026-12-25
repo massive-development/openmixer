@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { lightingChange, lightingSettings, lightingSetupAudioSync, lightingStatus, type LightingChange, type LightingPage } from '../ipc';
+  import { lightingChange, lightingDiscover, lightingSettings, lightingSetupAudioSync, lightingStatus, type LightingChange, type LightingPage } from '../ipc';
   import {
     advancedChips,
     bandCaption,
@@ -21,6 +21,7 @@
     placeOf,
     PLACES,
     SAMPLE,
+    searchText,
     serialQueue,
     setupView,
     stateText,
@@ -170,6 +171,21 @@
 
   function onEnter(event: KeyboardEvent, apply: () => void): void {
     if (event.key === 'Enter') apply();
+  }
+
+  async function findDevices(): Promise<void> {
+    if (!page) return;
+    edits += 1;
+    try {
+      page.status = await lightingDiscover();
+    } catch (e) {
+      errors.host = String(e);
+    }
+  }
+
+  function useDevice(host: string): void {
+    drafts.host = host;
+    applyHost();
   }
 
   function setupAudioSync(): void {
@@ -328,6 +344,22 @@
         {#if pending === 0 && drafts.host.trim() !== '' && drafts.host.trim() !== page.host}<span class="s-note">Press Enter to use it</span>{/if}
       </div>
       {@render refusal('host')}
+
+      <div class="s-row">
+        <button type="button" class="s-btn" disabled={status.discovery.state === 'searching'} onclick={findDevices}>Find devices</button>
+        <span class="s-note" role="status">{searchText(status.discovery)}</span>
+      </div>
+      {#if status.discovery.devices.length > 0}
+        <ul class="found" aria-label="Devices found">
+          {#each status.discovery.devices as device (device.host)}
+            <li>
+              <button type="button" class="s-btn" class:on={device.host === page.host} aria-pressed={device.host === page.host} onclick={() => useDevice(device.host)}>
+                {device.name || 'WLED'} · {device.host}
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
 
       <dl>
         <div>
@@ -496,6 +528,15 @@
 {/if}
 
 <style>
+  .found {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--om-inner-gap);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
   /* The page folds by its own width: the dialog is narrower than the window. */
   .lighting {
     container-type: inline-size;

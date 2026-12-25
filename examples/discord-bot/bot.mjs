@@ -62,7 +62,14 @@ async function readEvents(onEvent) {
 
 function announce(event) {
   // Events are versioned: { v: 1, type, atMs, data }.
-  if (event.type === "deck") {
+  if (event.type === "setStart") {
+    console.log(`[set] started at ${new Date(event.data.startedAtMs).toISOString()}`);
+  } else if (event.type === "setEnd") {
+    const minutes = Math.round((event.data.endedAtMs - event.data.startedAtMs) / 60000);
+    console.log(`[set] ended after ${minutes} min`);
+  } else if (event.type === "hello" && event.data.set.active) {
+    console.log("[set] already running");
+  } else if (event.type === "deck") {
     const d = event.data;
     console.log(`[deck ${d.deck}] ${d.track?.title ?? "(no track)"} — ${d.state} @ ${d.bpm ?? "?"} BPM`);
   } else if (event.type === "broadcast") {

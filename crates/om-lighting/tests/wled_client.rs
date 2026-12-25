@@ -6,7 +6,7 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
 const INFO: &str = r#"{"ver":"0.15.0","name":"Booth","leds":{"count":144},"live":true,
-    "lm":"DDP","lip":"10.0.0.2","mac":"aabbccddeeff","u":{"AudioReactive":["on"]}}"#;
+    "lm":"DDP","lip":"10.0.0.2","mac":"aabbccddeeff","udpport":21325,"u":{"AudioReactive":["on"]}}"#;
 const STATE: &str = r#"{"on":true,"bri":128}"#;
 const CFG: &str = r#"{"um":{"AudioReactive":{"enabled":true,"sync":{"port":11988,"mode":2}}}}"#;
 
@@ -115,6 +115,7 @@ fn a_probe_reads_the_device_without_writing_to_it() {
             live_mode: "DDP".into(),
             live_source: "10.0.0.2".into(),
             mac: "aabbccddeeff".into(),
+            udp_port: 21325,
         }
     );
     assert_eq!(

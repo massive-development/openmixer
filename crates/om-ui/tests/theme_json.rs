@@ -1,5 +1,6 @@
 //! Theme JSON parsing.
 
+use om_ui::style::contrast_ratio;
 use om_ui::theme::{parse_theme, parse_theme_file, Colour, ThemeTokens};
 use std::path::Path;
 
@@ -381,7 +382,7 @@ fn density_sets_hold_the_design_metrics_in_every_built_in_theme() {
 
 #[test]
 fn every_built_in_theme_sets_every_colour_and_faceplate_key() {
-    const COLOURS: [&str; 30] = [
+    const COLOURS: [&str; 33] = [
         "ground",
         "surface",
         "surfaceRaised",
@@ -403,6 +404,9 @@ fn every_built_in_theme_sets_every_colour_and_faceplate_key() {
         "cue",
         "vocalRegion",
         "loopMark",
+        "padOneShot",
+        "padGate",
+        "padLoop",
         "syncOn",
         "warning",
         "danger",
@@ -645,5 +649,19 @@ fn a_hot_meter_is_not_signal_red() {
             t.meter_high, t.playhead,
             "{name}: ADR 0008 keeps red for the playhead and record"
         );
+    }
+}
+
+#[test]
+fn pad_function_colours_are_legible_and_not_deck_or_signal_colours() {
+    for (name, json) in BUILT_INS {
+        let t = parse_theme(json).expect("parses").tokens;
+        let pads = [t.pad_one_shot, t.pad_gate, t.pad_loop];
+        for (i, c) in pads.iter().enumerate() {
+            let ratio = contrast_ratio(*c, t.surface_raised);
+            assert!(ratio >= 3.0, "{name}: pad colour {i} is {ratio}:1");
+            assert!(!pads[i + 1..].contains(c), "{name}: pad colours differ");
+            assert!(!t.accents.contains(c) && *c != t.playhead, "{name}: {i}");
+        }
     }
 }

@@ -1,7 +1,7 @@
 # Built-in Discord bot (issue #261 follow-up)
 
 An **optional** bot, off by default, that joins one Discord voice channel, plays
-the master mix into it and can post "now playing" messages. It runs under **the
+the master mix into it and can post set and "now playing" messages. It runs under **the
 user's own bot application and token**.
 
 Modules: `om-discord` (the protocol), `openmixer::discord_service` (lifecycle,
@@ -29,7 +29,7 @@ remains an example of a separate consumer.
 2. Paste the token into Settings → Discord, then open the invite link the page
    builds from the token's bot id (permissions `3148800`: View Channel, Send
    Messages, Connect, Speak) and add the bot to your server.
-3. Enter the voice channel ID and, for "now playing" messages, a text channel ID
+3. Enter the voice channel ID and, for set and "now playing" messages, a text channel ID
    (Discord: Developer Mode, then right-click a channel → Copy Channel ID).
 4. Accept the music-rights notice and enable the bot.
 
@@ -45,9 +45,12 @@ changed, and it stays on when the bot is switched off.
   OpenMLS).
 - Audio is read from the connector's `/audio.ogg` over loopback, split into
   20 ms Opus packets and sent on; nothing is re-encoded.
-- Announcements come from polling the connector's `/state` once a second: a
-  deck that is playing a track not yet announced for it posts one message.
-  Titles and artists are escaped, cut to Discord's limit and never ping anyone.
+- Announcements come from polling the connector's `/state` once a second:
+  "Set started." and "Set ended after …" at the ends of a
+  [set](connector.md#sets), and during one a message for each deck that is
+  playing a track not yet announced for it. Switching the bot off (or quitting
+  the app) with every deck stopped posts "Set ended." without waiting; while a
+  deck is still playing it posts nothing. Titles and artists are escaped, cut to Discord's limit and never ping anyone.
 - A helper thread does all starting, stopping and keychain work, so the window,
   MIDI and audio threads never wait for Discord. A dropped link is retried; an
   error that retrying cannot fix (bad token, missing channel) stops the bot and
