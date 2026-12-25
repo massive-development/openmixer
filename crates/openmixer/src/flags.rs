@@ -94,15 +94,12 @@ pub enum DemoScene {
     Meters,
     /// Deck A on its STEMS tab (pair with `--mock-stems` so the stems are live).
     Stems,
-    /// Deck A plays with the platter switched on.
-    Platter,
     /// Deck A plays the file named by `OPENMIXER_DEMO_TRACK`, so a real track can be previewed.
     Track,
 }
 
 /// The scene names `--demo-scene=` accepts.
-const SCENES: [(&str, DemoScene); 7] = [
-    ("platter", DemoScene::Platter),
+const SCENES: [(&str, DemoScene); 6] = [
     ("sampler", DemoScene::Sampler),
     ("cues", DemoScene::Cues),
     ("meters", DemoScene::Meters),
@@ -121,9 +118,7 @@ pub fn demo_scene(args: &[String]) -> Result<Option<DemoScene>, String> {
         .find(|(n, _)| n.eq_ignore_ascii_case(name))
         .map(|(_, scene)| Some(*scene))
         .ok_or_else(|| {
-            format!(
-                "unknown demo scene {name:?} (sampler, cues, meters, stems, platter, track, fx)"
-            )
+            format!("unknown demo scene {name:?} (sampler, cues, meters, stems, track, fx)")
         })
 }
 
@@ -225,6 +220,7 @@ mod tests {
             Ok(Some(DemoScene::Cues))
         );
         assert!(demo_scene(&args(&["--demo-scene=turntable"])).is_err());
+        assert!(demo_scene(&args(&["--demo-scene=platter"])).is_err());
         assert!(demo_run(&args(&["--demo-scene=meters"])));
     }
 
