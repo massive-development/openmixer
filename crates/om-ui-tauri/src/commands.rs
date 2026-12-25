@@ -18,7 +18,7 @@ use crate::settings::{
     AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage,
     ConnectorStatus, DiscordChange, DiscordPage, DiscordStatus, DvsChange, DvsPage, DvsStatus,
     LightingChange, LightingPage, LightingStatus, RecordChange, RecordPage, SyncChange, SyncPage,
-    VideoChange, VideoFrameDto, VideoPage, VideoStatus,
+    VideoChange, VideoFeedSlot, VideoFrameDto, VideoPage, VideoStatus,
 };
 use crate::stream::{PacketSink, StreamConfig};
 use crate::stream_slot::StreamSlot;
@@ -581,7 +581,7 @@ pub fn video_settings() -> Result<VideoPage, String> {
 
 /// One edit of the Video page: stored, applied to the running video and saved. A changed
 /// display or fullscreen choice moves the output window.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn video_change(app: AppHandle, change: VideoChange) -> Result<VideoPage, String> {
     let moves_output = matches!(
         change,
@@ -602,8 +602,8 @@ pub fn video_change(app: AppHandle, change: VideoChange) -> Result<VideoPage, St
 /// Opens the video output window on the chosen display, or moves the open one there.
 #[tauri::command(async)]
 pub fn video_output_open(app: AppHandle) -> Result<(), String> {
-    let page = with_host(|host| host.video())?;
-    video_output::open(&app, &page.output_display, page.output_fullscreen)
+    let (display, fullscreen) = app.state::<VideoFeedSlot>().get()?.output_choice();
+    video_output::open(&app, &display, fullscreen)
 }
 
 #[tauri::command(async)]
@@ -622,7 +622,7 @@ pub fn video_output_state(app: AppHandle) -> VideoOutputStatus {
 /// The newest frame for the output window: see [`video_output::video_packet`].
 #[tauri::command(async)]
 pub fn video_output_frame(app: AppHandle, after: u64) -> Result<Response, String> {
-    let packet = with_host(|host| host.video_output_packet(after))?;
+    let packet = app.state::<VideoFeedSlot>().get()?.output_packet(after);
     if packet.len() > video_output::PACKET_HEADER_LEN {
         app.state::<Arc<VideoOutput>>().delivered();
     }
@@ -638,8 +638,8 @@ pub fn video_status() -> Result<VideoStatus, String> {
 /// The latest mixed frame for the preview, if there is one. It runs off the window's thread:
 /// scaling and PNG-encoding a frame takes milliseconds.
 #[tauri::command(async)]
-pub fn video_frame() -> Result<Option<VideoFrameDto>, String> {
-    with_host(|host| host.video_frame())
+pub fn video_frame(app: AppHandle) -> Result<Option<VideoFrameDto>, String> {
+    Ok(app.state::<VideoFeedSlot>().get()?.preview())
 }
 
 /// The Sync settings page as it stands.
@@ -797,5 +797,17 @@ mod tests {
         .unwrap();
         let actual = serde_json::to_value(deck_info::fallback_zoom_plan()).unwrap();
         assert_eq!(actual, expected);
+    }
+
+    /// The settings host is thread-local to the window's thread; an `async` command runs on
+    /// another one and would always be refused.
+    #[test]
+    fn no_async_command_reads_the_settings_host() {
+        let source = include_str!("commands.rs");
+        let commands = source.split("\nmod tests {").next().unwrap_or_default();
+        for block in commands.split("#[tauri::command(async)]").skip(1) {
+            let body = block.split("\n}").next().unwrap_or_default();
+            assert!(!body.contains("with_host"), "{body}");
+        }
     }
 }

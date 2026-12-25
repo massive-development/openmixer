@@ -7,6 +7,33 @@ use om_lighting::{LightingMode, LightingPattern};
 use om_ui::preferences::AutomixPrefs;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
+use std::sync::Arc;
+
+/// Frames and the output window's settings. The [`SettingsHost`] lives on the window's thread
+/// only, so anything an `async` command reads comes through here.
+pub trait VideoFeed: Send + Sync {
+    /// The latest mixed frame for the preview; none while video is off or before the first one.
+    /// Scaling and encoding take milliseconds.
+    fn preview(&self) -> Option<VideoFrameDto>;
+
+    /// The newest full frame for the output window as a [`crate::video_packet`], empty when the
+    /// window already shows frame `after`.
+    fn output_packet(&self, after: u64) -> Vec<u8>;
+
+    /// The chosen output display (empty is automatic) and whether to cover it.
+    fn output_choice(&self) -> (String, bool);
+}
+
+/// The feed of the installed host, as app state; none in a run with no settings.
+pub(crate) struct VideoFeedSlot(pub Option<Arc<dyn VideoFeed>>);
+
+impl VideoFeedSlot {
+    pub(crate) fn get(&self) -> Result<&dyn VideoFeed, String> {
+        self.0
+            .as_deref()
+            .ok_or_else(|| "video is not available here".to_owned())
+    }
+}
 
 thread_local! {
     static HOST: RefCell<Option<Box<dyn SettingsHost>>> = const { RefCell::new(None) };
@@ -753,12 +780,9 @@ pub trait SettingsHost {
     fn change_video(&self, change: VideoChange) -> Result<VideoPage, String>;
     /// The live video status; cheap enough to poll.
     fn video_status(&self) -> VideoStatus;
-    /// The latest mixed frame; none while video is off or before the first one.
-    fn video_frame(&self) -> Option<VideoFrameDto>;
+    /// The thread-safe side of video, for the commands that must not run on the window's thread.
+    fn video_feed(&self) -> Arc<dyn VideoFeed>;
 
-    /// The newest full frame for the output window as a [`crate::video_packet`], empty when the
-    /// window already shows frame `after`.
-    fn video_output_packet(&self, after: u64) -> Vec<u8>;
     /// The Connector page as it stands.
     fn connector(&self) -> ConnectorPage;
     /// Applies one edit (saved; a running server follows it).

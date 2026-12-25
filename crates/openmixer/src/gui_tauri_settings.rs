@@ -33,7 +33,7 @@ use om_ui_tauri::{
     LightingChange, LightingEffectiveMode, LightingLimits, LightingPage, LightingPhase,
     LightingSetup, LightingStatus, QueueSource, RecordChange, RecordPage, SettingsHost,
     StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice,
-    VideoChange, VideoDeckPage, VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
+    VideoChange, VideoDeckPage, VideoDeckStatus, VideoFeed, VideoFrameDto, VideoPage, VideoStatus,
 };
 use openmixer::app_targets::AudioDeviceControl;
 use openmixer::audio_settings::SharedOutput;
@@ -45,10 +45,12 @@ use openmixer::discord_service::{AppDiscordHost, DiscordBotService};
 use openmixer::dvs_service::{self, AppDvsHost};
 use openmixer::lighting_service::{self, AppLightingHost, LightingService};
 use openmixer::record_service::{default_folder, AppRecordHost};
+use openmixer::video_service::VideoService;
 use openmixer::video_service::{self, AppVideoHost};
 use std::cell::{RefCell, RefMut};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Longest the window waits for the keychain before showing the Discord page without it.
@@ -223,6 +225,32 @@ fn density_of(name: &str) -> Result<DensityChoice, String> {
         .into_iter()
         .find(|c| density_name(*c) == name)
         .ok_or_else(|| format!("unknown density '{name}'"))
+}
+
+struct Feed(Arc<VideoService>);
+
+impl VideoFeed for Feed {
+    fn preview(&self) -> Option<VideoFrameDto> {
+        self.0.frame_png().map(|view| VideoFrameDto {
+            width: view.width,
+            height: view.height,
+            frame: view.frame,
+            png_base64: STANDARD.encode(view.png),
+        })
+    }
+
+    fn output_packet(&self, after: u64) -> Vec<u8> {
+        let frame = self.0.frame_raw();
+        let view = frame
+            .as_ref()
+            .map(|(f, n)| (f.width(), f.height(), *n, f.data()));
+        om_ui_tauri::video_packet(view, after)
+    }
+
+    fn output_choice(&self) -> (String, bool) {
+        let prefs = self.0.live_prefs();
+        (prefs.output_display, prefs.output_fullscreen)
+    }
 }
 
 impl SettingsHost for TauriSettings {
@@ -569,23 +597,8 @@ impl SettingsHost for TauriSettings {
         video_status_dto(&self.composition().video.status())
     }
 
-    fn video_frame(&self) -> Option<VideoFrameDto> {
-        let service = self.composition().video.clone();
-        service.frame_png().map(|view| VideoFrameDto {
-            width: view.width,
-            height: view.height,
-            frame: view.frame,
-            png_base64: STANDARD.encode(view.png),
-        })
-    }
-
-    fn video_output_packet(&self, after: u64) -> Vec<u8> {
-        let service = self.composition().video.clone();
-        let frame = service.frame_raw();
-        let view = frame
-            .as_ref()
-            .map(|(f, n)| (f.width(), f.height(), *n, f.data()));
-        om_ui_tauri::video_packet(view, after)
+    fn video_feed(&self) -> Arc<dyn VideoFeed> {
+        Arc::new(Feed(self.composition().video.clone()))
     }
 
     fn library_prefs(&self) -> LibraryPrefsPage {

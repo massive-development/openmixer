@@ -77,7 +77,7 @@ pub use settings::{
     LightingEffectiveMode, LightingLimits, LightingPage, LightingPhase, LightingSetup,
     LightingStatus, QueueSource, RecordChange, RecordPage, SettingsHost, StemsPrefsChange,
     StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckPage,
-    VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
+    VideoDeckStatus, VideoFeed, VideoFrameDto, VideoPage, VideoStatus,
 };
 pub use smoke::{bench_timeout, SMOKE_TIMEOUT};
 pub use stream::{run_stream, spawn_stream, PacketSink, StreamConfig, STREAM_THREAD};
@@ -228,6 +228,7 @@ pub fn run(
     };
     let (bench, bench_wait) = bench_run(&options);
     let (state, ready_wait) = shared.shell_state(theme, &options, smoke_play, bench.clone());
+    let video_feed = settings::VideoFeedSlot(settings.as_ref().map(|s| s.video_feed()));
     settings::install(settings);
     let header = header::take_installed();
     let (host, tick) = match header {
@@ -235,6 +236,7 @@ pub fn run(
         None => (None, None),
     };
     let app = build_app(Arc::clone(&engine), router, state, host, media_worker)?;
+    app.manage(video_feed);
     if options.video_output {
         if let Err(error) = commands::video_output_open(app.handle().clone()) {
             tracing::warn!(%error, "video output");
