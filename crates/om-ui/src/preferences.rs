@@ -1503,14 +1503,14 @@ mod tests {
 
         let hostile = Preferences::from_json(
             r#"{"version":7,"dvs":{"enabled":"yes","mode":"warp","deck":4,"inputDevice":3,
-                "vinylLengthSeconds":5}}"#,
+                "vinylLengthSeconds":5,"latencyOffsetMs":-9999}}"#,
         )
         .unwrap();
         let expected = DvsPrefs {
             vinyl_length_seconds: MIN_DVS_VINYL_SECONDS,
-            latency_offset_ms: MIN_DVS_LATENCY_MS,
             ..DvsPrefs::default()
         };
+        // An out-of-range latency correction falls back to none.
         assert_eq!(hostile.dvs, expected);
         let long = Preferences::from_json(r#"{"version":7,"dvs":{"vinylLengthSeconds":99999}}"#);
         assert_eq!(long.unwrap().dvs.vinyl_length_seconds, 3_600);
