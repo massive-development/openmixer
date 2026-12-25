@@ -1,6 +1,6 @@
 # WLED lighting
 
-Professional rigs are driven by the separate [DMX output](dmx.md) (Art-Net and sACN).
+Professional rigs are driven by a separate output; see [DMX fixtures](#dmx-fixtures-art-net-and-sacn).
 
 An **optional** output, off by default, that drives a [WLED](https://kno.wled.ge)
 light strip from the master mix over the local network. OpenMixer either sends
@@ -141,6 +141,15 @@ Change the AudioReactive settings in WLED's own page instead.
 - Multicast is sent out the default route; with a VPN or multiple network
   adapters, turn multicast off so packets go straight to the device address.
 - No control id or MIDI mapping yet, and no `--demo-lighting` flag.
+
+## DMX fixtures (Art-Net and sACN)
+
+A second, independent output, also off by default, drives DMX fixtures over Art-Net or
+sACN (E1.31, multicast or unicast). It has its own settings page (Settings → DMX), its own
+master tap and the same 16-band analyzer, and follows the level, spectrum, beat and deck
+colours. It shares no settings with WLED, and both can run at once. Universes, fixture
+patching, protocols and limitations are in [DMX output](dmx.md). It has not been tried on a
+real node or fixture.
 
 ## Developer notes
 
