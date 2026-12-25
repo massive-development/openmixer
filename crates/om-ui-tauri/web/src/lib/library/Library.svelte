@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Button from '../controls/Button.svelte';
   import { LibraryBrowser } from './browser.svelte';
+  import { emptyText } from './empty';
   import type { Payload, Target } from './drag';
   import { Drag } from './dragger.svelte';
   import History from './History.svelte';
@@ -84,9 +85,7 @@
   const boxText = $derived(boxFocused ? typed : (naming?.text ?? view?.search ?? ''));
   const showDetail = $derived(detailFits(mainWidth));
   const selectedLine = $derived(view?.sidebar.find((line) => line.selected) ?? null);
-  const emptyText = $derived(
-    selectedLine?.kind === 'folder' ? 'Folders hold playlists; choose a playlist to see its tracks.' : 'No tracks match',
-  );
+  const empty = $derived(emptyText(selectedLine?.kind, view?.search ?? ''));
 
   onMount(() => {
     const stop = browser.start();
@@ -321,7 +320,7 @@
           <TrackTable
             {view}
             {drag}
-            empty={emptyText}
+            empty={empty}
             busy={searching}
             {follow}
             onwindow={(first, count) => browser.show({ first, count })}
@@ -402,7 +401,7 @@
     height: var(--om-density-control-height);
     box-sizing: border-box;
     padding: 0 var(--om-inner-gap);
-    border: var(--om-border-width) solid var(--om-border);
+    border: var(--om-border-width) solid var(--om-border-strong);
     border-radius: var(--om-control-radius);
     background: var(--om-well);
     color: var(--om-text-primary);
