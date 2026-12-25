@@ -2,14 +2,15 @@
 //! audio bytes (renaming or moving a file keeps its results).
 //! Called on a worker thread.
 
-use crate::{AnalysisContext, AudioClip};
+use crate::clip_stream::{BufferStream, FileStream};
+use crate::{AnalysisContext, AudioClip, ClipStream};
 use om_engine::deck::SourceReader;
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Frames decoded per progress report.
+/// Size unit of the hashing buffer.
 const READ_BLOCK: usize = 1 << 16;
 /// Longest clip analysed. Longer files are analysed from their first four hours.
 const MAX_LOAD_SECONDS: f64 = 4.0 * 3600.0;
@@ -38,6 +39,20 @@ pub trait ClipSource: Send {
     fn load_vocal_stem(&mut self, _context: &dyn AnalysisContext) -> Option<AudioClip> {
         None
     }
+    /// The mix block by block, for analysers that stream. The default decodes it whole with
+    /// [`Self::load`]; file-backed sources override it to stay bounded.
+    fn open_mix_stream(&mut self, context: &dyn AnalysisContext) -> Option<Box<dyn ClipStream>> {
+        let clip = self.load(context)?;
+        Some(Box::new(BufferStream::owned(clip)))
+    }
+    /// The vocal stem block by block: the streaming form of [`Self::load_vocal_stem`].
+    fn open_vocal_stem_stream(
+        &mut self,
+        context: &dyn AnalysisContext,
+    ) -> Option<Box<dyn ClipStream>> {
+        let clip = self.load_vocal_stem(context)?;
+        Some(Box::new(BufferStream::owned(clip)))
+    }
     fn describe(&self) -> String;
 }
 
@@ -63,10 +78,9 @@ impl VocalStemFile {
 /// An optional vocal stem is decoded on demand by [`ClipSource::load_vocal_stem`]; it never
 /// changes the content hash, which always describes the main file.
 ///
-/// Memory: decoded clips are mono `f32` (4 bytes per sample), capped at four hours. At 44.1 kHz
-/// four hours is about 635 million samples or 2.54 GB per clip; mix plus stem can therefore reach
-/// about 5 GB at the cap (four times that at 96 kHz). Growth uses `try_reserve`, so a decode that
-/// cannot fit returns `None` instead of aborting.
+/// Memory: [`ClipSource::load`] holds a mono `f32` clip capped at four hours (about 2.54 GB at
+/// 44.1 kHz); growth uses `try_reserve`, so a decode that cannot fit returns `None` instead of
+/// aborting. The `open_*_stream` methods hold one [`crate::STREAM_BLOCK_FRAMES`] block.
 #[derive(Debug, Clone)]
 pub struct FileClipSource {
     path: PathBuf,
@@ -113,46 +127,34 @@ fn cap_frames(sample_rate: f64, seconds: f64) -> Option<usize> {
     Some(frames.min(usize::MAX as f64) as usize)
 }
 
+fn open_capped(path: &Path) -> Option<FileStream> {
+    FileStream::open(path, |rate| cap_frames(rate, MAX_LOAD_SECONDS))
+}
+
 fn decode_file(path: &Path, context: &dyn AnalysisContext) -> Option<AudioClip> {
-    let mut reader = SourceReader::open(path).ok()?;
-    let info = reader.info();
-    let claimed = usize::try_from(info.length_frames)
-        .ok()
-        .filter(|&n| n > 0)?;
-    let cap = cap_frames(info.sample_rate, MAX_LOAD_SECONDS)?;
-    let total = claimed.min(cap);
-    let reserve = total.min(cap_frames(info.sample_rate, RESERVE_SECONDS).unwrap_or(0));
+    let mut stream = open_capped(path)?;
+    let total = stream.expected_frames();
+    let rate = stream.sample_rate();
+    let reserve = total.min(cap_frames(rate, RESERVE_SECONDS).unwrap_or(0));
 
     let mut samples: Vec<f32> = Vec::new();
     if samples.try_reserve(reserve).is_err() {
         return None;
     }
-    let mut block = vec![[0.0f32; 2]; READ_BLOCK];
-    let mut decoded = 0usize;
-    while decoded < total {
+    loop {
         if context.is_cancelled() {
             return None;
         }
-        let frames = READ_BLOCK.min(total - decoded);
-        let got = reader.read_stereo(decoded as i64, &mut block[..frames]);
-        // Only frames the decoder produced are kept: silence past the end never enters the clip.
-        if samples.len().checked_add(got).is_none() || samples.try_reserve(got).is_err() {
+        let Some(block) = stream.next_block().ok()? else {
+            break;
+        };
+        if samples.try_reserve(block.len()).is_err() {
             return None;
         }
-        samples.extend(block[..got].iter().map(|f| (f[0] + f[1]) * 0.5));
-        decoded += got;
-        if got < frames {
-            break;
-        }
-        context.set_progress(decoded as f32 / total as f32);
+        samples.extend_from_slice(block);
+        context.set_progress(samples.len() as f32 / total as f32);
     }
-    // A header that overstates the length is tolerated only for a sliver (1 % or one second);
-    // anything more means the file is damaged or lying, and the job fails.
-    let tolerance = (total / 100).max(info.sample_rate as usize);
-    if total - decoded > tolerance || samples.is_empty() {
-        return None;
-    }
-    Some(AudioClip::new(samples, info.sample_rate))
+    Some(AudioClip::new(samples, rate))
 }
 
 impl ClipSource for FileClipSource {
@@ -172,6 +174,18 @@ impl ClipSource for FileClipSource {
     fn load_vocal_stem(&mut self, context: &dyn AnalysisContext) -> Option<AudioClip> {
         let path = &self.vocal_stem.as_ref()?.path;
         decode_file(path, context)
+    }
+
+    fn open_mix_stream(&mut self, _context: &dyn AnalysisContext) -> Option<Box<dyn ClipStream>> {
+        Some(Box::new(open_capped(&self.path)?))
+    }
+
+    fn open_vocal_stem_stream(
+        &mut self,
+        _context: &dyn AnalysisContext,
+    ) -> Option<Box<dyn ClipStream>> {
+        let path = &self.vocal_stem.as_ref()?.path;
+        Some(Box::new(open_capped(path)?))
     }
 
     fn describe(&self) -> String {
