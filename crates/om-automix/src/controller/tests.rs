@@ -44,6 +44,9 @@ struct FakeHost {
     gates: Vec<Option<f64>>,
     /// How many times the controller asked for a deck's info.
     info_calls: u32,
+    /// Decks whose analysis is still running.
+    analysing: Vec<u8>,
+    report: om_core::AutomixQueueReport,
 }
 
 impl AutomixHost for FakeHost {
@@ -76,6 +79,14 @@ impl AutomixHost for FakeHost {
     fn deck_info(&mut self, deck: u8) -> Option<DeckInfo> {
         self.info_calls += 1;
         self.infos.get(&deck).cloned()
+    }
+
+    fn analysis_pending(&mut self, deck: u8) -> bool {
+        self.analysing.contains(&deck)
+    }
+
+    fn queue_report(&mut self) -> om_core::AutomixQueueReport {
+        self.report.clone()
     }
 
     fn deck_title(&mut self, _deck: u8) -> String {
@@ -1553,4 +1564,175 @@ fn a_leader_change_by_sync_before_the_claim_does_not_cancel() {
     sim.snap.decks[0].sync_master = false;
     sim.run_into_transition();
     assert!(sim.ctrl.snapshot().last_error.is_empty());
+}
+
+// ----- Readiness gates -----
+
+fn gate_of(sim: &Sim, kind: om_core::AutomixGateKind) -> Option<om_core::AutomixGate> {
+    sim.ctrl
+        .snapshot()
+        .gates
+        .into_iter()
+        .find(|g| g.kind == kind)
+}
+
+fn unanalysed(deck: u8) -> DeckInfo {
+    let mut i = info(deck, BPM, "8A", false);
+    i.grid = None;
+    i
+}
+
+/// The track is near its end: nothing can be mixed, so no pick is used up on it.
+#[test]
+fn a_track_with_no_room_left_is_refused_before_a_pick_is_consumed() {
+    let mut sim = Sim::new(LENGTH_BEATS - 1.0, false);
+    sim.run(5);
+    assert_eq!(sim.host.queue.len(), 1, "the pick is still queued");
+    assert!(sim.host.starts.is_empty());
+    let gate = gate_of(&sim, om_core::AutomixGateKind::Room).expect("room gate");
+    assert_eq!(gate.level, om_core::AutomixGateLevel::Blocked);
+    assert!(sim.ctrl.snapshot().last_error.contains("no room"));
+}
+
+/// A pick without a grid waits for its analysis: no failed load, no suppressed turn.
+#[test]
+fn a_pending_incoming_analysis_is_waited_for() {
+    let mut sim = Sim::with(AutomixConfig::default(), 400.0, false, unanalysed(1));
+    sim.host.analysing.push(1);
+    sim.run_until("waiting", 60, |s| {
+        gate_of(s, om_core::AutomixGateKind::PendingAnalysis).is_some()
+    });
+    // Far longer than a load would be allowed and several failures' worth of ticks.
+    sim.run(90);
+    assert_eq!(sim.state(), AutomixState::Loading);
+    assert_eq!(sim.host.starts.len(), 1);
+    assert!(sim.control.is_enabled());
+    assert!(sim.ctrl.snapshot().last_error.is_empty());
+    let gate = gate_of(&sim, om_core::AutomixGateKind::PendingAnalysis).unwrap();
+    assert_eq!(gate.level, om_core::AutomixGateLevel::Waiting);
+
+    // The analysis lands: the plan is made and the gate goes.
+    sim.host.analysing.clear();
+    let mut done = info(1, BPM, "8A", false);
+    done.loaded_track_id = Some(7);
+    sim.host.infos.insert(1, done);
+    sim.run_until("armed", 90, |s| s.state() == AutomixState::Armed);
+    assert!(gate_of(&sim, om_core::AutomixGateKind::PendingAnalysis).is_none());
+}
+
+/// A track the user cued is waited for too, however long, and never turns automix off.
+#[test]
+fn a_user_cued_unanalysed_track_does_not_suppress_the_turn_or_turn_automix_off() {
+    let cfg = AutomixConfig {
+        max_load_failures: 1,
+        ..AutomixConfig::default()
+    };
+    let mut sim = Sim::with(cfg, 400.0, false, info(1, BPM, "8A", false));
+    sim.snap.decks[1].loaded = true;
+    sim.snap.decks[1].length_frames = beat(LENGTH_BEATS);
+    sim.host.infos.insert(1, unanalysed(1));
+    sim.host.analysing.push(1);
+    sim.run(150);
+    assert_eq!(sim.state(), AutomixState::Loading);
+    assert!(sim.control.is_enabled());
+    assert!(sim.host.starts.is_empty(), "the cue is not replaced");
+    sim.host.analysing.clear();
+    sim.host.infos.insert(1, info(1, BPM, "8A", false));
+    sim.run_until("armed", 90, |s| s.state() == AutomixState::Armed);
+}
+
+/// Playing the cued deck while automix waits is the user taking over.
+#[test]
+fn starting_the_waited_for_deck_steps_aside() {
+    let mut sim = Sim::with(AutomixConfig::default(), 400.0, false, unanalysed(1));
+    sim.host.analysing.push(1);
+    sim.run_until("waiting", 60, |s| {
+        gate_of(s, om_core::AutomixGateKind::PendingAnalysis).is_some()
+    });
+    sim.snap.decks[1].playing = true;
+    sim.tick();
+    assert_eq!(sim.state(), AutomixState::Idle);
+    assert!(gate_of(&sim, om_core::AutomixGateKind::Cue).is_some());
+}
+
+/// A cued track that can never be mixed is left alone and counts as no load failure.
+#[test]
+fn a_cued_track_with_no_analysis_coming_counts_no_load_failure() {
+    let cfg = AutomixConfig {
+        max_load_failures: 1,
+        ..AutomixConfig::default()
+    };
+    let mut sim = Sim::with(cfg, 400.0, false, info(1, BPM, "8A", false));
+    sim.snap.decks[1].loaded = true;
+    sim.snap.decks[1].length_frames = beat(LENGTH_BEATS);
+    sim.run(10);
+    assert!(sim.control.is_enabled());
+    assert!(sim.ctrl.snapshot().last_error.contains("no analysis"));
+}
+
+#[test]
+fn a_playing_track_waiting_for_its_analysis_says_so() {
+    let mut sim = Sim::new(400.0, false);
+    sim.host.infos.remove(&0);
+    sim.host.analysing.push(0);
+    sim.run(3);
+    let gate = gate_of(&sim, om_core::AutomixGateKind::Grid).expect("grid gate");
+    assert_eq!(gate.level, om_core::AutomixGateLevel::Waiting);
+    assert_eq!(gate.deck, Some(0));
+}
+
+#[test]
+fn a_style_the_pair_cannot_take_is_reported_as_a_fallback() {
+    let mut sim = Sim::new(400.0, false);
+    sim.control.set_style(AutomixStyle::BassSwap);
+    sim.run_until("armed", 90, |s| s.state() == AutomixState::Armed);
+    let gate = gate_of(&sim, om_core::AutomixGateKind::Style).expect("style gate");
+    assert_eq!(gate.level, om_core::AutomixGateLevel::Fallback);
+}
+
+#[test]
+fn the_queue_report_reaches_the_snapshot() {
+    let mut sim = Sim::new(10.0, false);
+    sim.host.report.error = "database is locked".into();
+    sim.tick();
+    assert_eq!(sim.ctrl.snapshot().queue.error, "database is locked");
+}
+
+#[test]
+fn choosing_another_track_abandons_the_pick_that_was_armed() {
+    let mut sim = Sim::new(380.0, false);
+    sim.host.tracks.insert(8, info(1, BPM, "8A", false));
+    for (id, title) in [(7, "Next One"), (8, "Chosen")] {
+        sim.host.queue.push(NextTrack {
+            id,
+            title: title.into(),
+            bpm: None,
+            key: String::new(),
+        });
+    }
+    sim.run_until("armed", 3000, |s| s.state() == AutomixState::Armed);
+    // Choosing the track already armed changes nothing.
+    sim.ctrl.prefer(7);
+    sim.tick();
+    assert_eq!(sim.state(), AutomixState::Armed);
+    sim.ctrl.prefer(8);
+    sim.run_until("the chosen track is loading", 3000, |s| {
+        s.host.starts.len() == 2
+    });
+    assert_eq!(sim.host.starts, vec![(1, 7), (1, 8)]);
+}
+
+/// The configured policy reaches the planner, and the snapshot names the recipe it used.
+#[test]
+fn a_configured_policy_reaches_the_plan_in_the_snapshot() {
+    let mut cfg = AutomixConfig::default();
+    cfg.policy.auto.compatible_with_stems = crate::plan::Style::Cut;
+    cfg.policy.auto.otherwise = crate::plan::Style::Cut;
+    let next = info(1, BPM, "8A", false);
+    let mut sim = Sim::with(cfg, 380.0, false, next);
+    sim.control.set_style(AutomixStyle::Auto);
+    sim.run_until("armed", 600, |s| s.state() == AutomixState::Armed);
+    let plan = sim.ctrl.snapshot().plan.expect("a plan");
+    assert_eq!(plan.style, crate::plan::Style::Cut);
+    assert_eq!(plan.fallback, None);
 }

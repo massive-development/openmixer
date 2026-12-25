@@ -44,7 +44,7 @@ use openmixer::osc_service::OscService;
 use openmixer::secret_store::KeyringStore;
 use openmixer::startup::{
     demo_user_track, ingest_demo_tracks, load_demo_deck_b, open_output, scope_demo_writes,
-    start_output,
+    stage_demo_lighting, start_output,
 };
 use openmixer::stems_host::StemsHost;
 use openmixer::{demo_scene, library_smoke, wiring, AppError};
@@ -103,6 +103,8 @@ struct Demo {
     map: bool,
     automix: bool,
     record: bool,
+    /// `--demo-lighting`: the stand-in strip.
+    lighting: bool,
 }
 
 pub fn main(args: &[String]) -> ExitCode {
@@ -277,6 +279,7 @@ fn demo_of(args: &[String]) -> Result<Option<Demo>, String> {
         map: openmixer::flags::demo_map(args),
         automix: openmixer::flags::demo_automix(args),
         record: openmixer::flags::demo_record(args),
+        lighting: openmixer::flags::demo_lighting(args),
     }))
 }
 
@@ -303,6 +306,9 @@ fn run_window(
     // through the normal preferences apply, never from or into the user's folder.
     if let (Some(root), Some(demo)) = (scratch, demo.as_ref()) {
         scope_demo_writes(&mut composition, root, demo.map);
+        if demo.lighting {
+            stage_demo_lighting(&mut composition);
+        }
         if demo.automix {
             composition.prefs.automix.enabled = true;
         }

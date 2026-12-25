@@ -1,5 +1,6 @@
 use super::*;
-use om_core::AutomixStyle;
+use om_core::{AutomixGateKind as Kind, AutomixGateLevel as Level, AutomixStyle};
+use readiness::plan_gate;
 
 impl AutomixController {
     // ----- Idle -----
@@ -19,6 +20,7 @@ impl AutomixController {
         // A `automix.start` press is for this tick only: whatever happens below, it is spent.
         let force = std::mem::take(&mut self.force_start);
         let Some(out) = playing_deck(snap) else {
+            self.gates.clear();
             self.remaining_beats = None;
             return;
         };
@@ -36,6 +38,7 @@ impl AutomixController {
         if self.stale_deck.is_some_and(|(d, _, _)| d == out) {
             self.stale_deck = None;
         }
+        self.gates.clear();
         let Some(info) = self.out_info(out, out_len, now, host) else {
             self.no_analysis_yet(out, out_len);
             self.remaining_beats = None;
@@ -50,14 +53,23 @@ impl AutomixController {
         if (remaining > self.cfg.arm_beats || !self.cfg.autostart) && !force {
             return;
         }
+        if !self.outgoing_ready(&info, out_beat) {
+            self.suppressed = Some((out, out_len));
+            return;
+        }
         let Some(inc) = partner_deck(snap, out) else {
-            self.fail_run(out, out_len, "no free deck for the next track");
+            self.fail_run(
+                out,
+                out_len,
+                Kind::FreeDeck,
+                "no free deck for the next track",
+            );
             return;
         };
         let route = match crossfader_route(snap, out, inc) {
             Ok(route) => route,
             Err(error) => {
-                self.fail_run(out, out_len, error);
+                self.fail_run(out, out_len, Kind::Routing, error);
                 return;
             }
         };
@@ -99,7 +111,13 @@ impl AutomixController {
             return;
         }
         let Some(track) = self.next_pick(out, out_len, host) else {
-            self.fail_run(out, out_len, "no track in the queue");
+            let queue = &self.queue.error;
+            let message = if queue.is_empty() {
+                "no track in the queue".to_owned()
+            } else {
+                format!("no track in the queue: {queue}")
+            };
+            self.fail_run(out, out_len, Kind::Queue, &message);
             return;
         };
         match host.start_load(inc, &track) {
@@ -152,13 +170,18 @@ impl AutomixController {
             .filter(|(d, l, _)| *d == out && *l == out_len)
             .map(|(_, _, id)| *id)
             .collect();
+        let mut pick = None;
         for _ in 0..MAX_PICK_TRIES {
-            let track = host.next_track(out, gate)?;
+            let Some(track) = host.next_track(out, gate) else {
+                break;
+            };
             if !skipped.contains(&track.id) {
-                return Some(track);
+                pick = Some(track);
+                break;
             }
         }
-        None
+        self.queue = host.queue_report();
+        pick
     }
 
     /// `automix.skip` while a pick is loading or armed. An automix pick is abandoned: the track
@@ -193,8 +216,14 @@ impl AutomixController {
         self.drop_run(AutomixState::Idle);
     }
 
-    /// Reports a playing track with no analysis, once per track.
+    /// Reports a playing track with no analysis: the gate every tick, `last_error` once a track.
     fn no_analysis_yet(&mut self, deck: u8, len: i64) {
+        let (level, message) = if self.out_pending {
+            (Level::Waiting, "waiting for the playing track's analysis")
+        } else {
+            (Level::Blocked, "no analysis for the playing track yet")
+        };
+        self.gate(Kind::Grid, level, Some(deck), message);
         if self.no_analysis_told != Some((deck, len)) {
             self.no_analysis_told = Some((deck, len));
             self.last_error = "no analysis for the playing track yet".to_owned();
@@ -228,6 +257,7 @@ impl AutomixController {
                 Some(info)
             }
             None => {
+                self.out_pending = host.analysis_pending(deck);
                 self.no_analysis = Some((deck, len, now + NO_ANALYSIS_TTL_S));
                 None
             }
@@ -248,11 +278,33 @@ impl AutomixController {
             return;
         };
         let (out, inc, started) = (run.out, run.inc, run.load_started);
-        if !deck_ok(snap, out, run.out_len, true) {
+        let (auto, out_len) = (run.auto_loaded, run.out_len);
+        if !deck_ok(snap, out, out_len, true) {
             self.drop_run(AutomixState::Idle);
             return;
         }
-        match host.poll_load(inc) {
+        if snap.decks[usize::from(inc)].playing {
+            // The user started the incoming deck while automix waited: it is theirs now.
+            self.hold = Some((out, out_len, now + RETRY_HOLD_S));
+            self.gate(
+                Kind::Cue,
+                Level::Blocked,
+                Some(inc),
+                "the deck was started by hand",
+            );
+            self.drop_run(AutomixState::Idle);
+            return;
+        }
+        if !self.skip_pending && now < self.wait_until {
+            return;
+        }
+        // A cued track is already there: there is no load to poll.
+        let poll = if auto {
+            host.poll_load(inc)
+        } else {
+            LoadPoll::Ready
+        };
+        match poll {
             LoadPoll::Pending => {
                 if now - started > self.cfg.load_timeout_s {
                     let title = self.next_title.clone();
@@ -300,27 +352,57 @@ impl AutomixController {
             self.skip_pick(snap);
             return;
         }
+        self.gates.clear();
         // The routing is made again now: the user may have moved an assignment while loading.
         match crossfader_route(snap, run.out, run.inc) {
             Ok(route) => run.route = route,
             Err(error) => {
-                self.fail_run(run.out, run.out_len, error);
+                self.fail_run(run.out, run.out_len, Kind::Routing, error);
                 self.drop_run(AutomixState::Idle);
                 return;
             }
         }
         let inc_snap = snap.decks[usize::from(run.inc)];
-        let Some(mut inc_info) = host.deck_info(run.inc).filter(|_| inc_snap.loaded) else {
+        let found = host.deck_info(run.inc).filter(|_| inc_snap.loaded);
+        let has_grid = found.as_ref().is_some_and(|i| i.grid.is_some());
+        if inc_snap.loaded && !has_grid && host.analysis_pending(run.inc) {
+            // Not a failure: the grid is on its way, and the deck is waited for.
+            self.gate(
+                Kind::PendingAnalysis,
+                Level::Waiting,
+                Some(run.inc),
+                format!("waiting for the analysis of {}", run.title),
+            );
+            self.force_start = asap;
+            self.wait_until = now + NO_ANALYSIS_TTL_S;
+            self.run = Some(run);
+            self.state = AutomixState::Loading;
+            return;
+        }
+        self.wait_until = 0.0;
+        let Some(mut inc_info) = found else {
             let title = run.title.clone();
             self.run = None;
             self.state = AutomixState::Idle;
-            self.load_failed(&title, "no analysis for the track");
+            if run.auto_loaded {
+                self.load_failed(&title, "no analysis for the track");
+                self.gate(
+                    Kind::Load,
+                    Level::Blocked,
+                    Some(run.inc),
+                    "no analysis for the track",
+                );
+            } else {
+                // The user's cue cannot be mixed: leave it, and count no load failure.
+                let message = format!("no analysis for {title}");
+                self.fail_run(run.out, run.out_len, Kind::Grid, &message);
+            }
             return;
         };
         // A track the user left at a cue point keeps it; a fresh one is cued at its mix-in.
         if inc_snap.position_frames > 0 {
             if let Some(grid) = &inc_info.grid {
-                inc_info.mix_in = Some(grid.beat_at_frame(inc_snap.position_frames));
+                inc_info.user_cue = Some(grid.beat_at_frame(inc_snap.position_frames));
             }
         }
         let out_snap = snap.decks[usize::from(run.out)];
@@ -364,6 +446,8 @@ impl AutomixController {
                             self.next_key = track.key;
                             self.last_error =
                                 format!("no transition: {error}; trying another track");
+                            let (kind, deck) = plan_gate(&error);
+                            self.gate(kind, Level::Waiting, deck, self.last_error.clone());
                             run.load_started = now;
                             self.force_start = asap;
                             self.run = Some(run);
@@ -377,7 +461,8 @@ impl AutomixController {
                     let len = snap.decks[usize::from(run.inc)].length_frames;
                     self.stale_deck = Some((run.inc, len, run.pick));
                 }
-                self.last_error = format!("no transition: {error}");
+                let (kind, deck) = plan_gate(&error);
+                self.block(kind, deck, format!("no transition: {error}"));
                 self.suppressed = Some((run.out, run.out_len));
                 self.state = AutomixState::Idle;
                 self.next_title.clear();
@@ -410,6 +495,15 @@ impl AutomixController {
         run.last_now = now;
         run.armed_at = now;
         self.plan_style = Some(plan.style);
+        let (asked, used) = (self.control.style(), plan.style);
+        if asked != AutomixStyle::Auto && asked != used {
+            let message = format!(
+                "{} is not possible here: using {}",
+                asked.label(),
+                used.label()
+            );
+            self.gate(Kind::Style, Level::Fallback, None, message);
+        }
         run.plan = Some(plan);
         self.load_failures = 0;
         self.last_error.clear();
@@ -449,6 +543,7 @@ impl AutomixController {
             route: run.route.clone(),
             echo_unit: self.cfg.echo_unit,
             snapshot: Some(snap),
+            policy: self.cfg.policy,
         }
     }
 
@@ -480,6 +575,13 @@ impl AutomixController {
             // The user took over one of the decks: step aside, and hold the outgoing track back for a
             // while so the same pair is not armed again on the next tick.
             self.hold = Some((run.out, run.out_len, now + RETRY_HOLD_S));
+            self.gates.clear();
+            self.gate(
+                Kind::Cue,
+                Level::Blocked,
+                Some(run.inc),
+                "a deck was taken over: automix stepped aside",
+            );
             self.next_title.clear();
             self.plan_style = None;
             self.state = AutomixState::Idle;
@@ -503,7 +605,9 @@ impl AutomixController {
                         run.plan = Some(plan);
                     }
                     Err(error) => {
-                        self.last_error = format!("no transition: {error}");
+                        let (kind, deck) = plan_gate(&error);
+                        self.gates.clear();
+                        self.block(kind, deck, format!("no transition: {error}"));
                         self.suppressed = Some((run.out, run.out_len));
                         self.next_title.clear();
                         self.plan_style = None;
