@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use om_midi::{MidiError, MidiMap};
+use om_controllers::midi::{MidiError, MidiMap};
 
 /// The fixture maps merged into the demo, embedded at build time (no working-directory lookup).
 const FIXTURES: [(&str, &str); 3] = [

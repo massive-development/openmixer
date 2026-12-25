@@ -7,7 +7,7 @@ ADR 0006 requires one note per device map, named `<vendor>-<model>.md`, in this 
 ```markdown
 # <Vendor> <Model>
 
-- Map file: `resources/controllers/<file>.json`
+- Map file: `resources/controllers/<file>.json` (HID report maps: `resources/controllers/hid/<file>.json`, copied by hand into the user's `hid-maps` folder for now)
 - Protocol: MIDI | HID | both
 - Firmware / driver mode the captures were taken in:
 
@@ -36,7 +36,8 @@ No value in this map was taken from another application's mapping files or scrip
 
 - Is there a note, and does it name a source for every non-obvious value?
 - Do control names describe the function rather than copy another project's names?
-- Do the capture files in `fixtures/controllers/` replay through the trace harness and give the map's events?
+- Do the capture files in `fixtures/controllers/` replay through the trace harness (MIDI) or `CaptureLog` (HID) and give the map's events?
+- HID: see [HID controllers](../features/hid-controllers.md) for the capture command and the report map format.
 - Does the device need a handshake? If so, stop and see ADR 0006 rule 4.
 
 ## Notes

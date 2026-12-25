@@ -22,6 +22,8 @@ pub mod demo_map;
 pub mod demo_scene;
 pub mod dvs_service;
 pub mod engine_state;
+pub mod hid_service;
+pub mod hid_tool;
 pub mod library_smoke;
 pub mod lighting_service;
 pub mod live_setup;

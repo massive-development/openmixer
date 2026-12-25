@@ -5,12 +5,12 @@
 //! Lock order, to keep the control threads deadlock-free: backend, then feedback, then the output
 //! ports. Input callbacks run on the device threads and take only the mapper's locks.
 
-use om_core::sync::LockExt;
-use om_core::{ParameterTarget, StateReader};
-use om_midi::{
+use om_controllers::midi::{
     system_clock, EchoGuard, LearnRequest, MidiBackend, MidiError, MidiFeedback, MidiInputRouter,
     MidiMapper, MidiOutputRouter, MidiOutputSink,
 };
+use om_core::sync::LockExt;
+use om_core::{ParameterTarget, StateReader};
 use om_ui::settings::{MidiHost, MidiInputs, SettingsError};
 use std::io;
 use std::path::Path;

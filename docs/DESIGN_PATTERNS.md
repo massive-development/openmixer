@@ -15,7 +15,7 @@ Entries describe the Rust design. Entries marked **(planned)** were written as d
 ## Current patterns
 
 ### Trait + mock implementation (Strategy / Adapter)
-- **Where:** `om-audio` (`AudioDevice` trait with a `cpal` backend and a mock device; MIDI uses `MidiBackend` in `om-midi`)
+- **Where:** `om-audio` (`AudioDevice` trait with a `cpal` backend and a mock device; MIDI and HID use `MidiBackend` and `HidBackend` in `om-controllers`)
 - **Why:** swap hardware backends and run headless in CI.
 - **Reuse when:** wrapping any external I/O (MIDI input, file/network, HID) so tests need no hardware.
 - **Notes:** callers depend on the trait only.
@@ -87,7 +87,7 @@ pub trait AudioCallback: Send {
 - **Reuse when:** a unit is made of smaller units with their own state. Store them as fields and give each a `process` method.
 
 ### Data-driven map + trace replay harness
-- **Where:** `om-midi` (`map.rs` JSON mapping, `mapper.rs`, `trace.rs` replay and `writer.rs` recording)
+- **Where:** `om-controllers` (`midi/map.rs` JSON mapping, `mapper.rs`, `trace.rs` replay and `writer.rs` recording; `hid/map.rs` report maps and `hid/capture.rs`; `mapping/` shared by both)
 - **Why:** controller mappings are user files, not code; mappings are tested by replaying recorded MIDI with no hardware.
 - **Reuse when:** any user-editable config or hardware-driven feature (HID, OSC): parse into a plain struct, apply through the command enum, test with recorded input.
 - **Stem ids (Wave 7):** a map may target `stem.<deck>.<stem>.volume` (gain 0..1.5), `stem.<deck>.<stem>.mute` (on from 0.5) and `stem.<deck>.<stem>.filter` (-1..1), with deck 0..3 and stem 0..3 (drums, bass, vocals, other). Example map: `fixtures/controllers/stem_map.json`. **Sampler ids (Wave 7):** `sampler.pad<0..7>.trigger` (velocity 0..1, 0 releases gate voices only; a second trigger stops a loop pad), `.gate` (on from 0.5, off releases), `.volume` (0..1.5), `.pitch` (-12..12), `.mode` (0 one-shot, 1 gate, 2 loop; nearest mode, clamped); example `fixtures/controllers/sampler_map.json`. The learnable list offers the mute of every stem and each sampler pad's trigger, gate, volume, pitch and mode; solo and all-on are UI-only and are not MIDI targets.
@@ -385,7 +385,7 @@ pub trait AudioCallback: Send {
 - **Notes:** the gate uses the same composition root as the binary, so window wiring is never duplicated in the rig. Runs: `cargo test -p openmixer --test ui_gate` (about 8 s), `-- --ignored` (10 minutes), and `openmixer --smoke` for the window.
 
 ### Typed error enums per crate, AppError at the composition root
-- **Where:** each crate's error type, next to the code that fails: `om-core` (`ParamError`, `CommandError`), `om-audio` (`AudioError`), `om-midi` (`MidiError`, `TraceError`), `om-library` (`LibraryError`, `ImportError`), `om-analysis` (`RegistryError`, `CacheError`), `om-engine` (`SourceError`), `om-stretch` (`StretchError`), `om-stems` (`ManifestError`, `WeightError`, `StemError`), `om-plugins` (`PluginError`), `om-ui` (`SettingsError`, `LoadError`, `LayoutError`, `PreferencesError`, `ThemeError`), and `openmixer/src/error.rs` (`AppError`).
+- **Where:** each crate's error type, next to the code that fails: `om-core` (`ParamError`, `CommandError`), `om-audio` (`AudioError`), `om-controllers` (`MidiError`, `TraceError`, `HidError`), `om-library` (`LibraryError`, `ImportError`), `om-analysis` (`RegistryError`, `CacheError`), `om-engine` (`SourceError`), `om-stretch` (`StretchError`), `om-stems` (`ManifestError`, `WeightError`, `StemError`), `om-plugins` (`PluginError`), `om-ui` (`SettingsError`, `LoadError`, `LayoutError`, `PreferencesError`, `ThemeError`), and `openmixer/src/error.rs` (`AppError`).
 - **Why:** callers match on causes instead of strings, and status lines show the `Display` text of the enum. A `String` error loses the cause and cannot be matched.
 - **Reuse when:** a function can fail. Return a `thiserror` enum from the crate, never `Result<_, String>`. The composition root converts subsystem errors into `AppError` with `#[from]`, so `?` works across the composition.
 - **Notes:** subsystem variants use `#[error(transparent)]`, so their text reaches the status line unchanged. `AppError` also carries composition-only failures (for example no audio device open, or a device restore that failed). The binary does not use `anyhow`. A failed lookup is an error, never a "not found" default (see the importer entry).
