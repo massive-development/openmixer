@@ -1373,6 +1373,108 @@ mod tests {
         }
     }
 
+    // `outputs.test.ts` checks the TypeScript interfaces against the same files.
+    #[test]
+    fn the_output_pages_send_the_fields_the_web_reads() {
+        let (engine, _audio) = om_engine::DjEngine::new(2);
+        let engine = Arc::new(engine);
+        let prefs = Preferences::default();
+        let dmx = DmxService::new(Arc::clone(&engine), &prefs.dmx);
+        let osc = OscService::new(engine, Arc::<DeckTracks>::default().lookup(), &prefs.osc);
+        let fixture = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        assert_eq!(
+            serde_json::to_value(dmx_page(&prefs.dmx, &dmx)).unwrap(),
+            fixture(include_str!("../../../fixtures/ui-bridge/dmx-page.json"))
+        );
+        assert_eq!(
+            serde_json::to_value(osc_page(&prefs.osc, &osc)).unwrap(),
+            fixture(include_str!("../../../fixtures/ui-bridge/osc-page.json"))
+        );
+    }
+
+    #[test]
+    fn every_dmx_edit_lands_in_its_own_setting() {
+        use om_lighting::dmx::{DmxProtocol, Fixture};
+        use DmxChange as C;
+        let (engine, _audio) = om_engine::DjEngine::new(2);
+        let mut prefs = Preferences::default();
+        let service = DmxService::new(Arc::new(engine), &prefs.dmx);
+        let mut host = AppDmxHost(service.clone());
+        let mut page = DmxSettingsPage::new(&mut prefs, &mut host);
+        let fixtures = vec![Fixture {
+            universe: 4,
+            ..Fixture::default()
+        }];
+        for change in [
+            C::Protocol {
+                value: DmxProtocol::Sacn,
+            },
+            C::Host {
+                value: "127.0.0.1:1".into(),
+            },
+            C::Multicast { value: false },
+            C::Priority { value: 7 },
+            C::Fps { value: 8 },
+            C::Brightness { value: 9 },
+            C::Sensitivity { value: 50 },
+            C::AutoGain { value: false },
+            C::DeckColor {
+                index: 3,
+                value: "#010203".into(),
+            },
+            C::Fixtures {
+                value: fixtures.clone(),
+            },
+            C::Enable { value: true },
+        ] {
+            assert!(edit_dmx(&mut page, change.clone()).unwrap(), "{change:?}");
+        }
+        let shown = dmx_page(&prefs.dmx, &service);
+        assert!(shown.enabled && shown.status.running);
+        assert_eq!(shown.protocol, DmxProtocol::Sacn);
+        assert_eq!(
+            (shown.host.as_str(), shown.multicast),
+            ("127.0.0.1:1", false)
+        );
+        assert_eq!((shown.priority, shown.fps, shown.brightness), (7, 8, 9));
+        assert_eq!((shown.sensitivity, shown.auto_gain), (50, false));
+        assert_eq!(shown.deck_colors[3], "#010203");
+        assert_eq!(shown.fixtures, fixtures);
+        service.shutdown();
+    }
+
+    #[test]
+    fn every_osc_edit_lands_in_its_own_setting() {
+        use OscChange as C;
+        let (engine, _audio) = om_engine::DjEngine::new(2);
+        let mut prefs = Preferences::default();
+        let tracks = Arc::<DeckTracks>::default();
+        let service = OscService::new(Arc::new(engine), tracks.lookup(), &prefs.osc);
+        let mut host = AppOscHost(service.clone());
+        let mut page = OscSettingsPage::new(&mut prefs, &mut host);
+        for change in [
+            C::Host {
+                value: "localhost".into(),
+            },
+            C::Port { value: 1 },
+            C::Rate { value: 2 },
+            C::Enable { value: true },
+        ] {
+            assert!(edit_osc(&mut page, change.clone()).unwrap(), "{change:?}");
+        }
+        let shown = osc_page(&prefs.osc, &service);
+        assert!(shown.enabled && shown.status.running);
+        assert_eq!(
+            (shown.host.as_str(), shown.port, shown.rate),
+            ("localhost", 1, 2)
+        );
+        let off = C::Enable { value: false };
+        let mut page = OscSettingsPage::new(&mut prefs, &mut host);
+        assert!(edit_osc(&mut page, off).unwrap());
+        assert!(!osc_page(&prefs.osc, &service).status.running);
+        service.shutdown();
+    }
+
     #[test]
     fn the_record_page_offers_every_stored_format_with_its_label() {
         let page = record_page(&om_ui::preferences::RecordPrefs::default());

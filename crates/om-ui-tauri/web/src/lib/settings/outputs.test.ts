@@ -1,6 +1,20 @@
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { dmxChange, dmxSettings, dmxStatus, oscChange, oscSettings, oscStatus, type Fixture } from '../ipc';
+import {
+  dmxChange,
+  dmxSettings,
+  dmxStatus,
+  oscChange,
+  oscSettings,
+  oscStatus,
+  type DmxLimits,
+  type DmxPage,
+  type Fixture,
+  type OscLimits,
+  type OscPage,
+  type OutputStatus,
+} from '../ipc';
 import { lastChannel, nextFixture, outputText, PROFILES, PROTOCOLS } from './outputs';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -46,5 +60,39 @@ describe('patch editing', () => {
     expect(outputText({ running: false, packets: 0, error: null }, 'packets')).toBe('Off');
     expect(outputText({ running: true, packets: 0, error: 'x' }, 'packets')).toBe('Failed');
     expect(outputText({ running: true, packets: 3, error: null }, 'packets')).toBe('Sending: 3 packets');
+  });
+});
+
+// The type check holds each list to its interface; `gui_tauri_settings.rs` holds Rust to the files.
+describe('page fields match what Rust sends', () => {
+  const sent = (name: string) =>
+    JSON.parse(new TextDecoder().decode(readFileSync(new URL(`../../../../../../fixtures/ui-bridge/${name}.json`, import.meta.url))));
+  const names = (value: object) => Object.keys(value).sort();
+  const status: Record<keyof OutputStatus, true> = { running: true, packets: true, error: true };
+
+  it('for DMX', () => {
+    const page: Record<keyof DmxPage, true> = {
+      enabled: true, protocol: true, host: true, multicast: true, priority: true, fps: true, brightness: true,
+      sensitivity: true, autoGain: true, deckColors: true, fixtures: true, limits: true, status: true,
+    };
+    const limits: Record<keyof DmxLimits, true> = {
+      maxFixtures: true, maxUniverse: true, maxCount: true, minFps: true, maxFps: true, maxPriority: true,
+      minSensitivity: true, maxSensitivity: true,
+    };
+    const fixture: Record<keyof Fixture, true> = { universe: true, address: true, count: true, profile: true, follow: true };
+    const json = sent('dmx-page');
+    expect(names(json)).toEqual(names(page));
+    expect(names(json.limits)).toEqual(names(limits));
+    expect(names(json.fixtures[0])).toEqual(names(fixture));
+    expect(names(json.status)).toEqual(names(status));
+  });
+
+  it('for OSC', () => {
+    const page: Record<keyof OscPage, true> = { enabled: true, host: true, port: true, rate: true, limits: true, status: true };
+    const limits: Record<keyof OscLimits, true> = { minRate: true, maxRate: true };
+    const json = sent('osc-page');
+    expect(names(json)).toEqual(names(page));
+    expect(names(json.limits)).toEqual(names(limits));
+    expect(names(json.status)).toEqual(names(status));
   });
 });

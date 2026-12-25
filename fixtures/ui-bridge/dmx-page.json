@@ -1,0 +1,24 @@
+{
+  "enabled": false,
+  "protocol": "artNet",
+  "host": "",
+  "multicast": true,
+  "priority": 100,
+  "fps": 30,
+  "brightness": 255,
+  "sensitivity": 100,
+  "autoGain": true,
+  "deckColors": ["#e3a24f", "#86a9cb", "#9cb585", "#c9705c"],
+  "fixtures": [{ "universe": 1, "address": 1, "count": 1, "profile": "rgb", "follow": "level" }],
+  "limits": {
+    "maxFixtures": 64,
+    "maxUniverse": 32768,
+    "maxCount": 170,
+    "minFps": 1,
+    "maxFps": 44,
+    "maxPriority": 200,
+    "minSensitivity": 25,
+    "maxSensitivity": 200
+  },
+  "status": { "running": false, "packets": 0, "error": null }
+}
