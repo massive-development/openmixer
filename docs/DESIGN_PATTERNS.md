@@ -197,6 +197,11 @@ pub trait AudioCallback: Send {
 - **Why:** an analyser can improve when a separated stem exists, without making every analysis depend on stems or letting a cached full-mix fallback mask the better stem result when it arrives later.
 - **Reuse when:** an analyser has a cheap fallback path and a source-dependent better path whose cache row must upgrade but never downgrade. The source reports a stable stem identity first, the job runner decodes the auxiliary clip only for analysers that ask and enforces its alignment contract, and the analyser compares the identity recorded in its payload with the current one so upgrades happen and a failed stem converges.
 
+### Opt-in streaming analyser
+- **Where:** `om-analysis` (`clip_stream.rs` `ClipStream`, `ClipSource::open_mix_stream`, `Analyzer::begin_stream` -> `StreamingAnalysis`, fed by `job_runner.rs`)
+- **Why:** a long file need not be held in memory by an analyser that only keeps per-frame summaries.
+- **Reuse when:** an analyser's state grows with frames, not samples. Keep whole-clip and streamed paths one implementation so their payloads cannot differ.
+
 ### Pyramid of levels (multi-resolution data)
 - **Where:** `om-analysis` waveform data (`waveform_data.rs`, `WaveformData` with levels built by `WaveformPoint::merge`, the same rule the strip columns use)
 - **Why:** zoomed and overview views read pre-reduced data instead of scanning samples per paint.
