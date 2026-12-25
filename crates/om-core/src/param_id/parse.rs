@@ -1,8 +1,8 @@
 use super::{
     AutomixParam, BroadcastParam, ChannelParam, ConnectorParam, DeckParam, DiscordParam, DvsParam,
-    EqBand, FxParam, FxRack, FxRackParam, MixerParam, ParamError, ParamId, RecordParam,
-    SamplerParam, StemParam, SyncParam, VideoParam, HOTCUES_PER_DECK, MAX_CHANNELS, MAX_DECKS,
-    MAX_FX_UNIT, MAX_LOOP_BEATS, SAMPLER_PADS, STEMS_PER_DECK,
+    EqBand, FxParam, FxRack, FxRackParam, LightingParam, MixerParam, ParamError, ParamId,
+    RecordParam, SamplerParam, StemParam, SyncParam, VideoParam, HOTCUES_PER_DECK, MAX_CHANNELS,
+    MAX_DECKS, MAX_FX_UNIT, MAX_LOOP_BEATS, SAMPLER_PADS, STEMS_PER_DECK,
 };
 use std::str::FromStr;
 
@@ -26,6 +26,7 @@ impl FromStr for ParamId {
             "video" => parse_video(id, rest),
             "connector" => parse_connector(id, rest),
             "discord" => parse_discord(id, rest),
+            "lighting" => parse_lighting(id, rest),
             _ => parse_ext(id, &parts),
         }
     }
@@ -368,6 +369,16 @@ fn parse_discord(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {
         _ => return Err(unknown(id)),
     };
     Ok(ParamId::Discord(p))
+}
+
+fn parse_lighting(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {
+    let p = match rest {
+        ["enable"] => LightingParam::Enable,
+        ["brightness"] => LightingParam::Brightness,
+        ["pattern"] => LightingParam::Pattern,
+        _ => return Err(unknown(id)),
+    };
+    Ok(ParamId::Lighting(p))
 }
 
 fn parse_automix(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {

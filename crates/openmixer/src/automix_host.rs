@@ -11,25 +11,30 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use om_analysis::{arrange, Section as AnalysisSection, VocalActivityResult};
 use om_automix::queue::{AutomixQueue, QueueTrack};
 use om_automix::{
-    AutomixHost, Camelot, DeckInfo, GridView, LoadPoll, NextTrack, Section, SectionKind,
+    AutomixHost, Camelot, DeckInfo, GridView, LoadPoll, NextTrack, Phrase, Section, SectionKind,
     VocalRegion,
 };
+use om_core::AutomixQueueReport;
 use om_engine::grid::BeatGrid;
 use om_engine::DjEngine;
-use om_library::TrackRecord;
+use om_library::{PrepStatus, TrackRecord};
 use om_ui::library::{LibraryServices, TrackLoader};
 
-use crate::automix_queue::{LibraryQueue, SharedQueueSettings};
+use crate::automix_queue::{LibraryQueue, QueueSettings, SharedQueueSettings};
 
 /// What the host needs from the window's library: the services and the loader, borrowed together.
 pub trait AutomixLibrary {
     fn parts(&self) -> (&LibraryServices, &TrackLoader);
     fn parts_mut(&mut self) -> (&mut LibraryServices, &mut TrackLoader);
 }
+
+/// How often a library change may rebuild the queue preview.
+const PREVIEW_PERIOD: Duration = Duration::from_secs(5);
 
 /// The engine's grid as the planner's view (same four methods).
 struct EngineGrid(Arc<dyn BeatGrid>);
@@ -150,6 +155,7 @@ fn deck_info_for<L: AutomixLibrary>(library: &L, engine: &DjEngine, deck: u8) ->
             None,
         ),
     };
+    let has_grid = grid.is_some();
     Some(DeckInfo {
         deck,
         grid: grid.map(|g| Arc::new(EngineGrid(g)) as Arc<dyn GridView>),
@@ -163,6 +169,15 @@ fn deck_info_for<L: AutomixLibrary>(library: &L, engine: &DjEngine, deck: u8) ->
         vocal_regions,
         mix_out,
         mix_in,
+        user_cue: None,
+        phrase: structure
+            .as_ref()
+            .and_then(|s| s.phrase)
+            .filter(|_| has_grid)
+            .map(|p| Phrase {
+                first_beat: p.first_beat,
+                beats: f64::from(p.beats),
+            }),
         has_stems: engine.deck(usize::from(deck)).has_stems(),
         length_beats,
         bpm,
@@ -192,6 +207,10 @@ pub struct AppAutomixHost<L: AutomixLibrary + 'static> {
     shared_queue: Option<SharedQueueSettings>,
     /// Why the last load failed, for the controller's `last_error` (the controller also says it).
     last_load_error: Option<String>,
+    applied_queue: Option<QueueSettings>,
+    preview_due: bool,
+    preview_revision: u64,
+    previewed_at: Instant,
 }
 
 impl<L: AutomixLibrary + 'static> AppAutomixHost<L> {
@@ -200,13 +219,18 @@ impl<L: AutomixLibrary + 'static> AppAutomixHost<L> {
     pub fn new(engine: Arc<DjEngine>, library: Rc<RefCell<L>>, mut queue: LibraryQueue) -> Self {
         let check_library = Rc::clone(&library);
         queue = queue
-            .with_grid_check(move |track| check_library.borrow().parts().0.has_beat_grid(track));
+            .with_grid_check(move |track| check_library.borrow().parts().0.has_beat_grid(track))
+            .with_file_check(|track| std::path::Path::new(&track.path).is_file());
         Self {
             engine,
             library,
             queue,
             shared_queue: None,
             last_load_error: None,
+            applied_queue: None,
+            preview_due: true,
+            preview_revision: 0,
+            previewed_at: Instant::now(),
         }
     }
 
@@ -214,6 +238,19 @@ impl<L: AutomixLibrary + 'static> AppAutomixHost<L> {
     pub fn with_shared_queue(mut self, settings: SharedQueueSettings) -> Self {
         self.shared_queue = Some(settings);
         self
+    }
+
+    /// Takes the page's queue settings; a change makes the preview due.
+    fn apply_shared_queue(&mut self) {
+        let Some(shared) = &self.shared_queue else {
+            return;
+        };
+        let settings = shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if self.applied_queue.as_ref() != Some(&settings) {
+            self.queue.apply(&settings);
+            self.applied_queue = Some(settings);
+            self.preview_due = true;
+        }
     }
 
     /// The queue, for changing its source or reading its skips.
@@ -230,10 +267,7 @@ impl<L: AutomixLibrary + 'static> AppAutomixHost<L> {
 impl<L: AutomixLibrary + 'static> AutomixHost for AppAutomixHost<L> {
     fn next_track(&mut self, playing_deck: u8, tempo_gate: Option<f64>) -> Option<NextTrack> {
         self.queue.set_tempo_gate(tempo_gate);
-        if let Some(shared) = &self.shared_queue {
-            let settings = shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            self.queue.apply(&settings);
-        }
+        self.apply_shared_queue();
         let current = {
             let library = self.library.borrow();
             library
@@ -242,7 +276,10 @@ impl<L: AutomixLibrary + 'static> AutomixHost for AppAutomixHost<L> {
                 .loaded_track(usize::from(playing_deck))
                 .map(current_track)
         };
-        let pick = self.queue.next_track(current.as_ref())?;
+        let pick = self.queue.next_track(current.as_ref());
+        // A pick (or a failed one) moves the position, so the preview is out of date.
+        self.preview_due = true;
+        let pick = pick?;
         Some(NextTrack {
             id: pick.id,
             title: pick.title,
@@ -264,6 +301,39 @@ impl<L: AutomixLibrary + 'static> AutomixHost for AppAutomixHost<L> {
     fn poll_load(&mut self, _deck: u8) -> LoadPoll {
         // Loads are synchronous: `start_load` returned, so the deck holds the track.
         LoadPoll::Ready
+    }
+
+    fn analysis_pending(&mut self, deck: u8) -> bool {
+        let library = self.library.borrow();
+        let (services, loader) = library.parts();
+        let Some(track) = loader.loaded_track(usize::from(deck)) else {
+            return false;
+        };
+        matches!(
+            services.library().prep_queue().find(track.id),
+            Ok(Some(entry)) if matches!(entry.status, PrepStatus::Queued | PrepStatus::Running)
+        )
+    }
+
+    fn choose_next(&mut self, track_id: Option<i64>) {
+        self.queue.choose_next(track_id);
+        self.preview_due = true;
+    }
+
+    fn queue_report(&mut self) -> AutomixQueueReport {
+        self.apply_shared_queue();
+        let revision = self.library.borrow().parts().0.revision();
+        // A library change (a playlist edit, a finished analysis) is picked up at most this often:
+        // an import bumps the revision for every track.
+        let stale =
+            revision != self.preview_revision && self.previewed_at.elapsed() >= PREVIEW_PERIOD;
+        if self.preview_due || stale {
+            self.preview_due = false;
+            self.preview_revision = revision;
+            self.previewed_at = Instant::now();
+            self.queue.refresh_preview();
+        }
+        self.queue.report().clone()
     }
 
     fn deck_info(&mut self, deck: u8) -> Option<DeckInfo> {
