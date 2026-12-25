@@ -30,6 +30,7 @@
 mod artwork_dao;
 mod base64_text;
 mod cue_dao;
+mod cue_follow;
 mod database;
 mod engine_database;
 mod engine_folder;
@@ -96,6 +97,7 @@ mod xml;
 
 pub use artwork_dao::{image_size, ArtworkDao, ArtworkRecord, MAX_ARTWORK_BYTES};
 pub use cue_dao::{CueDao, CuePoint, SavedLoop, MAIN_CUE_SLOT};
+pub use cue_follow::follow_grid;
 pub use database::{Database, LibraryCapabilities, OpenMode, Transaction};
 pub use engine_importer::EngineImporter;
 pub use error::{ImportError, LibraryError, Result};
