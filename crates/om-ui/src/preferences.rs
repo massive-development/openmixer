@@ -1399,6 +1399,7 @@ mod tests {
                 deck: 1,
                 input_device: "Phono".into(),
                 vinyl_length_seconds: 600,
+                latency_offset_ms: 25,
             },
             video: VideoPrefs {
                 enabled: true,
@@ -1520,6 +1521,7 @@ mod tests {
             deck: 3,
             input_device: "USB Phono".into(),
             vinyl_length_seconds: 1_200,
+            latency_offset_ms: -40,
         };
         let p = Preferences {
             dvs: set.clone(),
