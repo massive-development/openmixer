@@ -1,5 +1,7 @@
 use super::*;
 use om_core::{ChannelSnapshot, DeckSnapshot, MixerSnapshot};
+use om_engine::grid::FixedTempoGrid;
+use om_engine::AudioCallback;
 use om_lighting::dmx::{Fixture, FixtureProfile};
 use std::time::Instant;
 
@@ -126,6 +128,41 @@ fn only_audible_decks_colour_the_show() {
     assert_eq!(mix_colors(&colors, &weights), [10, 20, 30]);
     assert_eq!(mix_colors(&colors, &[1.0, 1.0]), [105, 10, 15]);
     assert_eq!(mix_colors(&colors, &[]), [255; 3]);
+}
+
+#[test]
+fn the_beat_and_colour_come_from_the_playing_deck() {
+    let (engine, mut audio) = DjEngine::new(2);
+    audio.prepare(48_000.0, 256);
+    let dir = om_testing::fs::TempDir::new("om_dmx_service");
+    let wav = dir.file("track.wav");
+    om_testing::wav::write_float_wav(&wav, 2, 48_000, &[0.0; 96_000]);
+    engine.deck(0).load(&wav).unwrap();
+    // 22 500 frames a beat, with the first one half a beat behind the start.
+    let grid = FixedTempoGrid::new(128.0, 48_000.0, -11_250);
+    engine.set_grid(0, Some(Arc::new(grid)));
+    let engine = Arc::new(engine);
+    let settings = DmxPrefs::default();
+    let pump = DmxPump::new(Arc::clone(&engine));
+    let stopped = pump.show(&settings, SpectrumFrame::silent());
+    assert_eq!((stopped.beat_phase, stopped.color), (None, [255; 3]));
+
+    engine.deck(0).play();
+    let (mut left, mut right) = ([0.0_f32; 256], [0.0_f32; 256]);
+    let playing = om_testing::wait::wait_until(
+        Duration::from_secs(5),
+        om_testing::wait::DEFAULT_POLL,
+        || {
+            audio.process(&[], &mut [&mut left, &mut right]);
+            engine.snapshot().decks[0].position_frames > 0
+        },
+    );
+    assert!(playing);
+    let position = engine.snapshot().decks[0].position_frames;
+    let show = pump.show(&settings, SpectrumFrame::silent());
+    let expected = ((position as f64 + 11_250.0) / 22_500.0).rem_euclid(1.0);
+    assert!((show.beat_phase.unwrap() - expected).abs() < 1e-6);
+    assert_eq!(show.color, settings.deck_colors[0]);
 }
 
 #[test]
