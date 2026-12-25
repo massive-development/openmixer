@@ -24,6 +24,12 @@
   const stamp = $derived(snapshot?.receivedAt ?? 0);
   const master = $derived(controls['mixer.master']);
   const crossfader = $derived(controls['mixer.crossfader']);
+  const phones = $derived(
+    [
+      { key: 'mixer.cue.mix', value: snapshot?.master.cueMix ?? 0 },
+      { key: 'mixer.cue.level', value: snapshot?.master.cueLevel ?? 0 },
+    ].filter((knob) => controls[knob.key]),
+  );
 
   onMount(() => {
     scale = {
@@ -48,6 +54,20 @@
       </div>
       {#if master}
         <Knob key="mixer.master" spec={master} value={snapshot?.master.gain ?? 0} {stamp} bind:printed={masterText} />
+      {/if}
+      {#if phones.length > 0}
+        <div class="phones" role="group" aria-label="Headphones">
+          <span class="caption" aria-hidden="true">Phones</span>
+          {#each phones as knob (knob.key)}
+            <Knob
+              key={knob.key}
+              spec={controls[knob.key]}
+              value={knob.value}
+              {stamp}
+              label={controls[knob.key].label}
+            />
+          {/each}
+        </div>
       {/if}
     </div>
     <ChannelStrip channel={1} {controls} frame={snapshot?.channels[1]} {stamp} {scale} mirrored />
@@ -82,7 +102,7 @@
 
   .master {
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
     justify-items: center;
     gap: var(--om-inner-gap);
     min-height: 0;
@@ -111,6 +131,22 @@
 
   .meter {
     min-height: 0;
+  }
+
+  .phones {
+    display: grid;
+    justify-items: start;
+    gap: var(--om-inset-large);
+    border-top: var(--om-border-width) solid var(--om-border);
+    padding-top: var(--om-inset-large);
+  }
+
+  .caption {
+    justify-self: center;
+    color: var(--om-text-muted);
+    font-size: var(--om-type-label);
+    font-weight: 500;
+    text-transform: uppercase;
   }
 
   .xf {

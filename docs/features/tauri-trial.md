@@ -42,12 +42,12 @@ The composition (engine, router, theme, demo library) comes from the binary: `cr
 
 `start_stream` starts the thread `om-ui-stream`, which every 1/30 s pulls `DjEngine::snapshot()`, packs it with `pack_snapshot` into one reused buffer and sends the bytes through a Tauri `Channel`. A deadline pacer advances by one period per packet and resets when it falls behind, so a late tick never becomes a burst. The front end decodes each packet (`web/src/lib/packet.ts`), drops bytes that do not decode, and interpolates the playhead between packets (`clock.ts`: position + elapsed × file rate × effective rate, wrapped inside an active loop, clamped to the track). BPM and remaining-time estimates use the effective rate; the tempo fader shows `rate`.
 
-Packet layout (version 3, little-endian; `packet_len(2, 2)` is 232 bytes). Offsets are from the start of each block.
+Packet layout (version 4, little-endian; `packet_len(2, 2)` is 248 bytes). Offsets are from the start of each block.
 
 | Block | Offset | Size | Type | Field |
 |---|---|---|---|---|
 | Header (24) | 0 | 4 | u32 | magic `0x4F4D5331` |
-| | 4 | 2 | u16 | version, `3` |
+| | 4 | 2 | u16 | version, `4` |
 | | 6 | 1 | u8 | deck count (saturates at 255) |
 | | 7 | 1 | u8 | channel count (saturates at 255) |
 | | 8 | 8 | u64 | `EngineSnapshot::ticks` |
@@ -62,10 +62,10 @@ Packet layout (version 3, little-endian; `packet_len(2, 2)` is 232 bytes). Offse
 | | 40 | 8 | i64 | loop start, source frames |
 | | 48 | 8 | i64 | loop end, source frames |
 | | 56 | 8 | f64 | `effective_rate`: fader × temporary sync correction |
-| Channel (32 each, after the decks) | 0 | 4 × 8 | f32 | peak left, peak right, fader, trim, filter, EQ low, EQ mid, EQ high |
-| Master (16, last) | 0 | 4 × 4 | f32 | peak left, peak right, master gain, crossfader |
+| Channel (36 each, after the decks) | 0 | 4 × 9 | f32 | peak left, peak right, fader, trim, filter, EQ low, EQ mid, EQ high, headphone cue (0 or 1) |
+| Master (24, last) | 0 | 4 × 6 | f32 | peak left, peak right, master gain, crossfader, cue level, cue mix |
 
-A wrong magic, a wrong version or a buffer shorter than the counts say is refused. The golden packet `fixtures/ui-bridge/snapshot-v3.bin` is asserted by the Rust tests and decoded by the TypeScript tests; `cargo test -p om-ui-bridge write_golden -- --ignored` rewrites it. Version 3 replaces version 2 with no backward compatibility: version 2 is refused, the shell and web front end ship together, and any layout change bumps `PACKET_VERSION` on both sides and regenerates the golden fixture.
+A wrong magic, a wrong version or a buffer shorter than the counts say is refused. The golden packet `fixtures/ui-bridge/snapshot-v4.bin` is asserted by the Rust tests and decoded by the TypeScript tests; `cargo test -p om-ui-bridge write_golden -- --ignored` rewrites it. Version 4 (which added the headphone cue state) replaces version 3 with no backward compatibility: older versions are refused, the shell and web front end ship together, and any layout change bumps `PACKET_VERSION` on both sides and regenerates the golden fixture.
 
 ### Controls (in)
 
@@ -80,7 +80,7 @@ A wrong magic, a wrong version or a buffer shorter than the counts say is refuse
 
    The front end maps travel through `law` both ways (`lib/controls/range.ts`), so a drag, an arrow key (1% of travel, 10% with Shift or a page key) and the thumb's place for a snapshot value all follow the same taper; the master knob turns through the master taper too, and its detent mark sits at unity's angle on it. `fixtures/ui-bridge/fader-law.txt` holds the knots and 18 travel positions with their gains; `om-ui-bridge`'s `tests/fader_law_table.rs` checks it against the specs and `FaderLaw`, and `range.test.ts` against its interpolation (`cargo test -p om-ui-bridge --test fader_law_table write_table -- --ignored` rewrites it).
    A knob prints its value under its label, as GPUI's mixer did: `om_ui_bridge::caption_text`, the readout's `Readout::text` without the unit the label names (GPUI's `caption_value` in `mixer_view.rs`): `0`, `+6`, `-inf`, `KILL`, `Off`, `LPF 50%`. The front end ports the six readouts its knobs use (`lib/controls/readout.ts`, `captionText`; the knob's `aria-valuetext` is `spokenText`, the same reading with its unit and sign in words); `fixtures/ui-bridge/knob-text.txt` holds 51 (key, readout, value, text) rows that `tests/knob_text_table.rs` regenerates from `caption_text` and `readout.test.ts` checks against the port (`cargo test -p om-ui-bridge --test knob_text_table write_table -- --ignored` rewrites it). The value sits under the label in the mono face at the label size, `--om-text-secondary`; the master's sits under the master heading. While dragged it shows the local value. The label alone sets the knob column's width: the filter's `LPF 5%` to `HPF 100%` (33 to 44 px at 11 px) are wider than `FILTER` (32 px) and run out into the gap towards the fader, on the side away from the knob.
-2. Keys: per deck `deck<d>.play`, `.cue`, `.sync`, `.tempo`, `.seek`, `.hotcue<0..7>`, `.hotcue<k>.clear`, `.loop.<beats>` (0.25, 0.5, 1, 2, 4, 8, 16, 32) and `.loop.exit`; per channel `ch<c>.fader`, `.trim`, `.filter`, `.eq.low`, `.eq.mid`, `.eq.high`; and `mixer.crossfader`, `mixer.master`. For example `deck1.tempo` is `deck.1.rate` and `deck1.loop.0.25` is `deck.1.loop.quantized.0.25`. `deck<d>.cue` is a trigger: stopped it sets the main cue at the playhead, playing it jumps to the main cue (or the start when unset) and pauses; the label is `TransportButton::Cue`'s.
+2. Keys: per deck `deck<d>.play`, `.cue`, `.sync`, `.tempo`, `.seek`, `.hotcue<0..7>`, `.hotcue<k>.clear`, `.loop.<beats>` (0.25, 0.5, 1, 2, 4, 8, 16, 32) and `.loop.exit`; per channel `ch<c>.fader`, `.trim`, `.filter`, `.eq.low`, `.eq.mid`, `.eq.high`, `.pfl` (headphone cue); and `mixer.crossfader`, `mixer.master`, `mixer.cue.level`, `mixer.cue.mix`. For example `deck1.tempo` is `deck.1.rate` and `deck1.loop.0.25` is `deck.1.loop.quantized.0.25`. `deck<d>.cue` is a trigger: stopped it sets the main cue at the playhead, playing it jumps to the main cue (or the start when unset) and pauses; the label is `TransportButton::Cue`'s.
 3. A control writes with `control(key, value)` in `ipc.ts`: an unknown key is refused in the front end without calling the shell; otherwise the `control` command receives the spec's id and the value. Toggles send the opposite of the state the snapshot reports, triggers send 1, continuous controls send engine units.
 4. `dispatch_control` rejects a non-finite value, parses the id with `ParamId::from_str`, validates it, and dispatches it once through the `ParameterRouter`; any failure returns an error string and dispatches nothing. It runs in the `control` command, which Tauri runs on the main thread, never on the audio thread. The command accepts any valid id, not only the slice's.
 
@@ -242,14 +242,32 @@ Deck B is deck A's mirror image, as in GPUI, by layout only (a `mirrored` prop t
 | Cue, Play, Sync | `button`, "Deck A cue", "Deck A play" or "Deck A pause", "Deck A sync"; Sync has `aria-pressed`; Cue never stays lit | | Space or Enter |
 | Hot cue pads | `button` in the group "Hot cues", "Deck A hot cue 3, set at 0:01.0" or "Deck A hot cue 3 \"Drop\", set at 0:01.0" when named, or "..., empty"; an empty pad never shows or speaks a stale stored label or colour | | Space or Enter sets or jumps; Delete or Backspace clears; Shift, Alt or Ctrl click clears |
 | Loop sizes | `button` with `aria-pressed` in the group "Loop", "Deck A loop 1/4 beat" | | Space or Enter; a lit size ends its loop |
+| Channel cue | `button` with `aria-pressed`, "Channel A headphone cue" | | Space or Enter toggles |
+| Phones knobs | `slider` in the group "Headphones", "Headphone mix, cue to master" and "Headphone level" | the mix in percent, the level as gain | As every knob |
 | Meters | `meter`, "Channel A level", "Master level" | whole dB or `silent`, paced to 250 ms | |
 | Regions | `section`s "Deck A track", "Deck A controls", "Mixer", "Waveforms"; channel strips and master are labelled groups | | Tab follows source order |
 
 The zoomed lanes' canvas carries a text summary ("Scrolling waveforms of Deck A and Deck B, top to bottom, zoom 1 phrase"); bar numbers, cue flags, section labels, deck letters and the frame counter are hidden from assistive technology. Cover tiles: a loaded cover is an `img` with alt `Cover art for <title>`; an empty placeholder tile is hidden. Focus uses the theme's ring (`--om-focus-ring`, `--om-focus-border-width`). With `prefers-reduced-motion` the hover and press transitions are off; meters and waveforms keep moving. The mock-device notice is a `status`.
 
+## Mixer strip and pads
+
+**Headphone cue (#379).** Each channel strip ends in a wide `Cue` button (headphones glyph, lit in the deck's hue with a bar along its foot when on). The master column carries the `Phones` pair under the master knob: `MIX` (0 = cued channels only, 1 = master only) and `VOL` (unity detent). The ids are `mixer.ch<c>.pfl`, `mixer.cue.mix` and `mixer.cue.level`, with ranges from the `om-ui` `CueSection` model. Whether the cue is audible depends on the cue output chosen in Settings > Audio.
+
+**Level meter (#154, product bar "a level meter beside them").** The channel meter stands directly beside the knob column (knobs, meter, fader on A; mirrored on B), so the level is read in the same glance as trim and EQ. It replaces the earlier knobs, fader, meter order. The fader's dB marks print towards the meter, so the fader keeps to the far side of its column.
+
+**Pads: colour by identity or function (#155).** Every pad says what it is in words and glyph; colour only repeats that.
+
+| Pad | Colour means | Label |
+|---|---|---|
+| Hot cue | the cue's stored colour (its identity), else the palette slot | number, stored name, time, flag |
+| Loop size | the loop function (`padLoop` rule over the size); lit, the deck's hue says which deck | "Loop" heading and glyph, size in beats |
+| Sampler | the pad's mode: `padOneShot`, `padGate`, `padLoop` (side bar, glyph; the playing bar) | key, sample name, mode word and glyph |
+
+Function colours are theme tokens (`--om-pad-one-shot`, `--om-pad-gate`, `--om-pad-loop`), never a deck hue or signal red; a theme test holds each at 3:1 on the pad face. An empty sampler pad has no colour. None of this has been judged on a live display or with real sound; those checks are in the [hardware checklist](../testing/hardware-checklist.md).
+
 ## Icons
 
-- Control glyphs: five Lucide icons (ISC; `web/src/lib/icons/LICENSE-LUCIDE`), the same set the GPUI window drew from: `play`, `pause`, `refresh-cw` (Sync), `repeat` (Loop) and `flag` (a set hot cue). `icons.ts` holds each SVG's inner markup unchanged (24 px grid, 2 px stroke), taken from `gpui-kit-assets` 0.8.1 and recorded in `docs/legal/asset-provenance.csv`; `Icon.svelte` draws them in `currentColor`, hidden from assistive technology.
+- Control glyphs: eight Lucide icons (ISC; `web/src/lib/icons/LICENSE-LUCIDE`), the same set the GPUI window drew from: `play`, `pause`, `refresh-cw` (Sync), `repeat` (Loop and loop-mode sampler pads), `flag` (a set hot cue), `headphones` (channel cue), `arrow-right` (one-shot pad) and `arrow-down-to-line` (gate pad). `icons.ts` holds each SVG's inner markup unchanged (24 px grid, 2 px stroke), taken from `gpui-kit-assets` 0.8.1 and recorded in `docs/legal/asset-provenance.csv`; `Icon.svelte` draws them in `currentColor`, hidden from assistive technology.
 - App icon: `icons/openmixer-icon.svg` (48 px and up) and `icons/openmixer-icon-small.svg` (32 px and below), the OpenMixer DJ mark from the App Icon design comp (tile 15a) in the colours of the project website's favicon. `icons/render.sh` renders the `.png`, `.ico` and `.icns` files (librsvg, ImageMagick for the `.ico`, Python with Pillow for the `.icns`); do not edit the rasters by hand. The first `.png` in `tauri.conf.json`'s `bundle.icon` is the Linux window icon. The `.icns` has not been checked on macOS.
 
 ## Settings
