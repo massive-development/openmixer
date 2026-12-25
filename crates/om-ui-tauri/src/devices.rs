@@ -34,6 +34,9 @@ impl Notice {
 pub struct Choice {
     pub id: String,
     pub label: String,
+    /// The heading a long list files it under; empty for short lists.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub group: String,
 }
 
 impl Choice {
@@ -41,7 +44,13 @@ impl Choice {
         Self {
             id: id.into(),
             label: label.into(),
+            group: String::new(),
         }
+    }
+
+    pub fn under(mut self, group: impl Into<String>) -> Self {
+        self.group = group.into();
+        self
     }
 }
 
