@@ -30,7 +30,7 @@ use om_engine::grid::{BeatGrid, PhraseGrid};
 use om_library::{
     core_migrations, Database, ImportReport, IngestSummary, Library, LibraryError,
     LibraryImporterRegistry, MetadataReaderRegistry, OpenMode, PrepEntry, PrepOptions, PrepQueue,
-    SearchEngine, TrackRecord, WatchFolderOptions, WatchFolders,
+    PrepStatus, SearchEngine, TrackRecord, WatchFolderOptions, WatchFolders,
 };
 use om_stems::{StemCache, StemKey};
 
@@ -52,6 +52,8 @@ pub enum LibraryEvent {
     LibraryChanged,
     /// The prep queue changed a track's status or progress.
     PrepEntryChanged(PrepEntry),
+    /// A track's saved cues or loops moved to a new beat grid; a deck holding it must reload them.
+    CuesMoved(i64),
 }
 
 /// What the result cache already knows about a track. `analysed` once waveform and tempo are both
@@ -692,6 +694,10 @@ impl LibraryServices {
             self.report(&message);
         }
         for entry in prep_events {
+            if entry.status == PrepStatus::Done {
+                let followed = self.follow_old_grid(entry.track_id).map(drop);
+                self.report_failure("could not move cues to the new beat grid", followed);
+            }
             self.broadcast(&LibraryEvent::PrepEntryChanged(entry));
         }
         worked
@@ -912,6 +918,9 @@ fn stored_grid(track: &TrackRecord) -> Option<BeatGridModel> {
         .filter(|grid| grid.is_valid())
         .cloned()
 }
+
+mod grid_reanalysis;
+pub use grid_reanalysis::GridReanalysis;
 
 #[cfg(test)]
 mod tests {

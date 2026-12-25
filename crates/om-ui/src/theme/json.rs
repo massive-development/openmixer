@@ -286,6 +286,9 @@ colour_keys! {
     "mainCue" => main_cue;
     "vocalRegion" => vocal_region;
     "loopMark" => loop_mark;
+    "padOneShot" => pad_one_shot;
+    "padGate" => pad_gate;
+    "padLoop" => pad_loop;
     "syncOn" => sync_on;
     "warning" => warning;
     "danger" => danger;

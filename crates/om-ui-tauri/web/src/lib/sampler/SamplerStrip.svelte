@@ -13,7 +13,8 @@
     samplerStopAll,
     type SamplerState,
   } from '../ipc';
-  import { gainText, padForKey, pitchText, isTyping } from './pads';
+  import Icon from '../icons/Icon.svelte';
+  import { gainText, padForKey, padFunction, pitchText, isTyping } from './pads';
 
   interface Props {
     sampler: SamplerState | null;
@@ -85,12 +86,15 @@
   {#if sampler && sampler.available}
     <div class="grid" role="group" aria-label="Pads">
       {#each pads as pad (pad.pad)}
+        {@const fn = pad.loaded ? padFunction(pad.mode) : null}
         <button
           type="button"
           class="pad"
           class:playing={pad.playing}
           class:selected={pad.selected}
           class:empty={!pad.loaded}
+          class:coded={fn !== null}
+          style:--fn={fn?.colour}
           aria-label="Pad {pad.pad + 1}, {pad.loaded ? pad.name : 'empty'}, {pad.mode}"
           aria-pressed={pad.playing}
           title={pad.loaded ? `${pad.name}: ${pad.mode}` : 'Empty: select it, then Load'}
@@ -111,7 +115,13 @@
         >
           <span class="key num">{pad.key}</span>
           <span class="name">{pad.loading ? 'Loading…' : pad.name}</span>
-          <span class="mode">{pad.missing ? 'file missing' : pad.loaded ? pad.mode : ''}</span>
+          <span class="mode">
+            {#if pad.missing}
+              file missing
+            {:else if fn}
+              <Icon name={fn.icon} />{fn.word}
+            {/if}
+          </span>
         </button>
       {/each}
     </div>
@@ -208,19 +218,33 @@
     background: var(--om-surface-hover);
   }
 
+  /* The glyph takes the function colour; the words stay in the text colour for contrast. */
+  .mode :global(svg) {
+    color: var(--fn);
+  }
+
   .pad.empty {
     color: var(--om-text-muted);
+  }
+
+  /* The pad's function, told by its colour, its glyph and its word: a bar down the side. */
+  .pad.coded {
+    border-left: var(--om-inset-large) solid var(--fn);
   }
 
   .pad.selected {
     border-color: var(--om-border-strong);
   }
 
+  .pad.coded.selected {
+    border-left-color: var(--fn);
+  }
+
   /* Playing: a bar along the foot as well as the fill, so the state does not rest on colour. */
   .pad.playing {
     background: var(--om-surface-hover);
-    border-color: var(--om-accent-0);
-    box-shadow: inset 0 calc(-1 * var(--om-inset-small)) 0 var(--om-accent-0);
+    border-color: var(--fn, var(--om-text-primary));
+    box-shadow: inset 0 calc(-1 * var(--om-inset-large)) 0 var(--fn, var(--om-text-primary));
   }
 
   .key {
@@ -235,6 +259,9 @@
   }
 
   .mode {
+    display: flex;
+    align-items: center;
+    gap: var(--om-density-space-2);
     min-height: 1em;
     color: var(--om-text-muted);
     text-transform: uppercase;

@@ -1,6 +1,6 @@
 //! User settings of the connector.
 
-use crate::ConnectorError;
+use crate::{ConnectorError, SetTiming};
 use om_broadcast::{DEFAULT_BITRATE_KBPS, MAX_BITRATE_KBPS, MIN_BITRATE_KBPS};
 use std::fmt;
 use std::net::IpAddr;
@@ -20,6 +20,8 @@ pub struct ConnectorConfig {
     /// Concurrent connections, streams included.
     pub max_clients: usize,
     pub bitrate_kbps: u32,
+    /// What counts as the start and end of a set.
+    pub set_timing: SetTiming,
 }
 
 impl ConnectorConfig {
@@ -31,6 +33,7 @@ impl ConnectorConfig {
             token: token.into(),
             max_clients: DEFAULT_MAX_CLIENTS,
             bitrate_kbps: DEFAULT_BITRATE_KBPS,
+            set_timing: SetTiming::default(),
         }
     }
 
@@ -83,6 +86,7 @@ impl fmt::Debug for ConnectorConfig {
             .field("token", &"<redacted>")
             .field("max_clients", &self.max_clients)
             .field("bitrate_kbps", &self.bitrate_kbps)
+            .field("set_timing", &self.set_timing)
             .finish()
     }
 }

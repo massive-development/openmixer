@@ -4,6 +4,7 @@
   import { mappingChange, mappingPage, usesLsb, type MappingChange, type MappingFilter, type MappingForm } from './devices';
   import { Pager } from './pager.svelte';
   import './shared.css';
+  import TargetPicker from './TargetPicker.svelte';
 
   // The monitor and a finished learn follow the controller this often.
   const POLL_MS = 500;
@@ -184,9 +185,7 @@
     {/if}
 
     <div class="s-row">
-      <select class="s-field" aria-label="Learn a new binding for" bind:value={learnTarget} disabled={page.learning}>
-        {#each page.targets as t (t.id)}<option value={t.id}>{t.label}</option>{/each}
-      </select>
+      <TargetPicker targets={page.targets} bind:value={learnTarget} label="Learn a new binding for" disabled={page.learning} onpick={(value) => void replace({ field: 'learnNew', value })} />
       <button type="button" class="s-btn" disabled={page.learning || !learnTarget} onclick={() => void replace({ field: 'learnNew', value: learnTarget })}>Learn new binding</button>
     </div>
 

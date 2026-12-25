@@ -37,6 +37,11 @@ fn follow(service: &Service, stream: &mut TcpStream, mut tracker: Tracker) -> io
             quiet_since = now;
         }
     }
+    if service.stopping() {
+        if let Some(event) = tracker.set_ended(service.close_set(), Instant::now()) {
+            send(stream, event.kind, event.data)?;
+        }
+    }
     Ok(())
 }
 

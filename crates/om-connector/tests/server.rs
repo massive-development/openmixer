@@ -2,12 +2,13 @@
 
 mod support;
 
-use om_connector::{ConnectorError, ConnectorServer};
+use om_connector::{ConnectorError, ConnectorServer, SetTiming};
 use om_testing::wait::{wait_until, DEFAULT_POLL};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use support::*;
 
 fn free_port() -> u16 {
@@ -180,4 +181,71 @@ fn stopping_ends_open_streams() {
     server.handle.stop();
     let mut rest = Vec::new();
     events.read_to_end(&mut rest).unwrap();
+}
+
+/// The next event of this type, as its JSON envelope.
+fn event(stream: &mut TcpStream, bytes: &mut Vec<u8>, kind: &str) -> Value {
+    let head = format!("event: {kind}\ndata: ");
+    read_until(stream, bytes, |b| {
+        let text = String::from_utf8_lossy(b);
+        text.split_once(&head)
+            .is_some_and(|(_, rest)| rest.contains("\n\n"))
+    });
+    let text = String::from_utf8_lossy(bytes).into_owned();
+    let (_, rest) = text.split_once(&head).unwrap();
+    serde_json::from_str(rest.split_once("\n\n").unwrap().0).unwrap()
+}
+
+fn set_playing(server: &Server, playing: bool) {
+    if let Some(state) = server.mixer.lock().unwrap().as_mut() {
+        state.engine.decks[0].playing = playing;
+    }
+}
+
+fn quick_sets(end_after: Duration) -> Server {
+    let mut config = config();
+    config.set_timing = SetTiming {
+        start_after: Duration::from_millis(100),
+        end_after,
+    };
+    start(config)
+}
+
+#[test]
+fn a_set_starts_and_ends_on_the_event_stream_and_in_state() {
+    let server = quick_sets(Duration::from_millis(300));
+    let addr = server.handle.local_addr();
+    let mut stream = open(addr, "/events", Some(TOKEN));
+    let mut bytes = Vec::new();
+    let hello = event(&mut stream, &mut bytes, "hello");
+    assert_eq!(hello["data"]["set"]["active"], false);
+    assert!(hello["data"]["set"]["startedAtMs"].is_null());
+
+    set_playing(&server, true);
+    let started = event(&mut stream, &mut bytes, "setStart");
+    assert_eq!(started["type"], "setStart");
+    let since = started["data"]["startedAtMs"].as_u64().unwrap();
+    assert!(started["data"]["endedAtMs"].is_null());
+    let state: Value = serde_json::from_str(&get(addr, "/state", Some(TOKEN)).1).unwrap();
+    assert_eq!(state["set"]["active"], true);
+
+    set_playing(&server, false);
+    let ended = event(&mut stream, &mut bytes, "setEnd");
+    assert_eq!(ended["data"]["active"], false);
+    assert_eq!(ended["data"]["startedAtMs"], since);
+    assert!(ended["data"]["endedAtMs"].as_u64().unwrap() >= since);
+}
+
+#[test]
+fn stopping_the_connector_ends_the_running_set() {
+    let server = quick_sets(Duration::from_secs(600));
+    let mut stream = open(server.handle.local_addr(), "/events", Some(TOKEN));
+    let mut bytes = Vec::new();
+    event(&mut stream, &mut bytes, "hello");
+    set_playing(&server, true);
+    event(&mut stream, &mut bytes, "setStart");
+    server.handle.stop();
+    stream.read_to_end(&mut bytes).unwrap();
+    let text = String::from_utf8(bytes).unwrap();
+    assert_eq!(text.matches("event: setEnd\n").count(), 1, "{text}");
 }

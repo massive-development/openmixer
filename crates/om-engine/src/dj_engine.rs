@@ -25,10 +25,11 @@ use crate::video::VideoLink;
 use om_broadcast::{BroadcastControl, BroadcastState, BroadcastTap, Broadcaster};
 use om_connector::{AudioFeed, ConnectorTap};
 use om_core::param_id::Namespace;
+use om_core::state_id::MixerState;
 use om_core::sync::LockExt;
 use om_core::{
     AutomixSnapshot, BroadcastSnapshot, ChannelSnapshot, CommandSink, DeckSnapshot, EngineSnapshot,
-    MixerSnapshot, ParameterRouter, SampleId, StemSetRef, StemSnapshot, XfaderAssign,
+    MixerSnapshot, ParameterRouter, SampleId, StateId, StemSetRef, StemSnapshot, XfaderAssign,
 };
 use om_lighting::{LightingFeed, LightingTap};
 use std::path::Path;
@@ -428,6 +429,51 @@ impl DjEngine {
         Some(snapshot_stems(&deck.stem_control()))
     }
 
+    /// One state value, read straight from its source: what [`Self::snapshot`] would report for
+    /// `id`, without building a snapshot. For single reads at message rate. Control thread only.
+    pub fn read_state(&self, id: &StateId) -> Option<f64> {
+        match id {
+            StateId::Deck { deck, p } => self.deck_snapshot(*deck).map(|d| d.read(p)),
+            StateId::Mixer(p) => self.read_mixer(p),
+            StateId::Stem { deck, stem, p } => self
+                .stem_snapshot(*deck)
+                .and_then(|stems| stems.get(*stem).map(|s| s.read(p))),
+            StateId::Sampler { pad, p } => {
+                self.sampler.snapshot().pads.get(*pad).map(|s| s.read(p))
+            }
+            StateId::Record(p) => Some(self.recorder.snapshot().read(*p)),
+            StateId::Broadcast(p) => Some(broadcast_snapshot(&self.broadcast).read(*p)),
+            StateId::Dvs(p) => Some(self.dvs.status().read(*p)),
+            StateId::Video(p) => Some(self.video.status().read(*p)),
+        }
+    }
+
+    fn read_mixer(&self, p: &MixerState) -> Option<f64> {
+        let mixer = &self.mixer;
+        let value = match p {
+            MixerState::Channel { ch, p } => {
+                return (*ch < mixer.num_channels()).then(|| self.channel_snapshot(*ch).read(*p))
+            }
+            MixerState::Crossfader => mixer.crossfader(),
+            MixerState::Master => mixer.master_gain(),
+            MixerState::MasterLevel => mixer.master_peak_left().max(mixer.master_peak_right()),
+        };
+        Some(f64::from(value))
+    }
+
+    fn channel_snapshot(&self, ch: usize) -> ChannelSnapshot {
+        ChannelSnapshot {
+            trim: self.mixer.trim(ch),
+            fader: self.mixer.fader(ch),
+            filter: self.mixer.filter(ch),
+            eq: std::array::from_fn(|band| self.mixer.eq(ch, band)),
+            pfl: self.mixer.pfl(ch),
+            assign: xfader_assign(self.mixer.crossfader_assign(ch)),
+            peak_left: self.mixer.channel_peak_left(ch),
+            peak_right: self.mixer.channel_peak_right(ch),
+        }
+    }
+
     /// How many snapshots this engine has built. A diagnostic hook: tests use it to count the
     /// captures a read path takes.
     pub fn snapshots_built(&self) -> u64 {
@@ -452,16 +498,7 @@ impl DjEngine {
             .collect();
         let mixer = MixerSnapshot {
             channels: (0..self.mixer.num_channels())
-                .map(|ch| ChannelSnapshot {
-                    trim: self.mixer.trim(ch),
-                    fader: self.mixer.fader(ch),
-                    filter: self.mixer.filter(ch),
-                    eq: std::array::from_fn(|band| self.mixer.eq(ch, band)),
-                    pfl: self.mixer.pfl(ch),
-                    assign: xfader_assign(self.mixer.crossfader_assign(ch)),
-                    peak_left: self.mixer.channel_peak_left(ch),
-                    peak_right: self.mixer.channel_peak_right(ch),
-                })
+                .map(|ch| self.channel_snapshot(ch))
                 .collect(),
             crossfader: self.mixer.crossfader(),
             master_gain: self.mixer.master_gain(),
