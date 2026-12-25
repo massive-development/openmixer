@@ -403,6 +403,11 @@ pub trait AudioCallback: Send {
 - **Reuse when:** something on the control side must move several controls over musical time (macros, scripted fades). Keep the schedule in the plan, take the position from the snapshot, and detect the user by comparing the snapshot with the value last sent (plus an explicit notice from the binding layer), never by owning the control.
 - **Notes:** the user always wins: a moved control cancels the plan and is never set back. The watch keeps the last two sent values, but forgives the older one for one tick only, so a user returning a control to its previous value is still seen. The host (library, track loader) is not `Send`, so the control thread builds it from a factory.
 
+### Recipe table with declared needs and fallbacks (automix)
+- **Where:** `om-automix/src/recipe.rs` (table and `select`), `moves.rs` (one arm per `MoveSpec`).
+- **Why:** a hand-over is data: what it needs, its moves in order and what it falls back to, so choosing one is separate from building it and every fallback has a reason.
+- **Reuse when:** adding a strategy. Add a recipe (and a `MoveSpec` only for a new move); do not branch on the style in the planner.
+
 ### Settings page model with an apply callback (automix)
 - **Where:** `om-ui::settings::automix` (`AutomixSettingsPage` over `Preferences`, `AutomixControl` trait), implemented by `openmixer::automix_settings::AppAutomixSettings`
 - **Why:** each edit is stored, saved once and pushed into the running service, and the page's logic runs headless.

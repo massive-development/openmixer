@@ -20,8 +20,22 @@ See also [timecode output](timecode.md) (MTC and LTC) and [laser output](laser.m
 Lighting is opt-in. OpenMixer sends no lighting traffic until it is enabled, and
 writes to the device's configuration only when **Set up WLED audio sync** is
 pressed. Unattended, bench, smoke, drive and demo runs do not auto-start lighting;
-switching it on from the Settings page still sends to the configured device. It
-is set from the Settings page only: there is no control id and no MIDI mapping.
+switching it on from the Settings page still sends to the configured device. A
+few things can also be changed from a controller; see
+[Control ids and MIDI](#control-ids-and-midi).
+
+### Control ids and MIDI
+
+| Id | Value | MIDI learn |
+|---|---|---|
+| `lighting.enable` | 0.5 or more starts the output, below stops it | toggle button |
+| `lighting.brightness` | 0..1 of full strip brightness (pixel mode) | knob or fader |
+| `lighting.pattern` | 0 Spectrum, 1 VU meter, 2 Pulse (rounded and clamped) | knob or fader |
+
+All three are in MIDI learn and work for plugins. They last for the session and
+are never stored: the Settings page keeps showing the stored values, and the
+next change of the same setting there wins. There are no read-only `lighting.*`
+ids, so no controller LED feedback.
 
 ### Modes
 
@@ -72,6 +86,12 @@ Both apply in either mode.
 
 ### Device and status
 
+- **Find devices** searches the local network with mDNS (`_wled._tcp`) for three
+  seconds and lists what answered; picking one fills in the address. It runs only
+  when pressed, also while lighting is off. Typing an address still works, and is
+  the way where multicast is blocked. IPv4 only.
+- The port that ends realtime mode is the one the device reports (`udpport` in
+  `/json/info`), or 21324 until it has been read.
 - The host is an IP address or host name, with an optional `:port` for WLED's web
   server. Schemes, slashes and spaces are refused.
 - The LED count comes from the setting; `0` means automatic: the count the device
@@ -83,6 +103,13 @@ Both apply in either mode.
   last error and live band meters.
 - Settings are stored under `lighting` in the preferences file. They contain no
   secret.
+
+## Demo
+
+`--demo-lighting` (with `--settings=lighting` for screenshots) streams to a
+stand-in "Demo strip" on loopback, with staged manual levels, and lists it under
+**Find devices**. It is a demo run: mock audio device, scratch preferences, and
+no traffic leaves the computer unless you enter another address.
 
 ## Setup
 
@@ -114,7 +141,8 @@ multicast off to send them straight to the device's address instead.
 WLED's UDP protocols have no authentication: anyone on the network can drive the
 strip. Use it on a trusted LAN only, and never port-forward WLED or these ports
 to the internet. OpenMixer sends to the device only while lighting is enabled,
-apart from the setup button.
+apart from the setup button and **Find devices**
+(one mDNS query, answered by whatever is on the network).
 
 If a settings PIN protects WLED, the setup request can be refused (HTTP 401).
 Change the AudioReactive settings in WLED's own page instead.
@@ -123,6 +151,7 @@ Change the AudioReactive settings in WLED's own page instead.
 
 | Problem | Check |
 |---|---|
+| Find devices lists nothing | mDNS needs multicast on the same network (guest Wi-Fi, client isolation, a VPN or a firewall block UDP 5353); type the address |
 | Device not reachable | The address and `:port`; that WLED's web page opens from this computer; that both are on the same network (guest Wi-Fi and client isolation block it) |
 | WLED effects mode, but nothing reacts | The usermod is enabled and in Receive mode, the ports match, WLED was rebooted and an audio-reactive effect is selected |
 | Sync stutters or never arrives over Wi-Fi | Multicast is often lossy or filtered on Wi-Fi: turn multicast off. Multicast also follows the default route, so a VPN or second network adapter can send it to the wrong interface |
@@ -134,13 +163,12 @@ Change the AudioReactive settings in WLED's own page instead.
 
 - **Not tried on real WLED hardware.** Unicast sound sync, the setup request
   (including whether a reboot is needed) and the DDP exit and timeout behaviour
-  in particular need a check on a device. The exit always targets UDP port
-  21324; a non-default WLED notifier port will fall back to DDP's own timeout.
-- No mDNS discovery yet: type the host or IP address.
+  in particular need a check on a device, as do mDNS discovery and reading the
+  notifier port.
 - UDP is lossy and unacknowledged; multicast on Wi-Fi especially so.
 - Multicast is sent out the default route; with a VPN or multiple network
   adapters, turn multicast off so packets go straight to the device address.
-- No control id or MIDI mapping yet, and no `--demo-lighting` flag.
+- No controller LED feedback: there are no read-only `lighting.*` ids.
 
 ## Developer notes
 
@@ -189,7 +217,7 @@ threads.
 | 10– | RGB bytes |
 
 The exit packet is the two bytes `02 00`, sent to WLED's UDP notifier port
-(21324 by default, not DDP's 4048). Multicast sound sync uses a TTL of 1
+(the reported `udpport`, else 21324; not DDP's 4048). Multicast sound sync uses a TTL of 1
 with loopback off.
 
 ### Tests

@@ -9,6 +9,7 @@ use crate::error::{LibraryError, Result};
 use crate::migrations::{migrate_with, Migration};
 use crate::playlist_dao::PlaylistDao;
 use crate::prep_queue_dao::PrepQueueDao;
+use crate::queue_position_dao::QueuePositionDao;
 use crate::track_dao::TrackDao;
 use crate::track_file_dao::TrackFileDao;
 use crate::track_stems_dao::TrackStemsDao;
@@ -89,6 +90,10 @@ impl Library {
 
     pub fn watch_folders(&self) -> WatchFolderDao<'_> {
         WatchFolderDao::new(&self.db)
+    }
+
+    pub fn queue_positions(&self) -> QueuePositionDao<'_> {
+        QueuePositionDao::new(&self.db)
     }
 
     pub fn prep_queue(&self) -> PrepQueueDao<'_> {

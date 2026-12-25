@@ -11,4 +11,6 @@ pub enum LightingError {
     Rejected(String),
     #[error("unreadable reply from WLED: {0}")]
     Reply(String),
+    #[error("could not search the network: {0}")]
+    Discovery(String),
 }

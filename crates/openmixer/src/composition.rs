@@ -175,7 +175,7 @@ pub struct AppComposition {
     /// The built-in Discord bot: the `discord.*` target. It keeps its token in memory until the
     /// window gives it the OS keychain, and connects nowhere until asked.
     pub discord: Arc<DiscordBotService>,
-    /// WLED lighting output. No control id; nothing is sent until the window starts it or the
+    /// WLED lighting output: the `lighting.*` target. Nothing is sent until the window starts it or the
     /// settings page turns it on.
     pub lighting: Arc<LightingService>,
     /// MTC and LTC output. Idle until the window attaches the outputs and a setting turns it on.
@@ -250,6 +250,7 @@ impl AppComposition {
         let discord = DiscordBotService::in_memory(connector.clone(), &prefs.discord);
         router.register_typed(Namespace::Discord, discord.clone());
         let lighting = LightingService::new(engine.lighting_audio(), &prefs.lighting);
+        router.register_typed(Namespace::Lighting, lighting.clone());
         let timecode = TimecodeService::new(
             engine.timecode(),
             deck_tracks.lookup(),

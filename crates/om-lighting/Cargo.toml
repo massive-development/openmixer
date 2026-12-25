@@ -11,6 +11,8 @@ publish = false
 workspace = true
 
 [dependencies]
+# mDNS browsing for WLED devices; the blocking API, so no async runtime.
+mdns-sd = { version = "0.23", default-features = false }
 realfft = "3.5"
 rtrb.workspace = true
 serde = { version = "1", features = ["derive"] }

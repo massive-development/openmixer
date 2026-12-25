@@ -38,7 +38,7 @@ pub(super) fn run(shared: &Shared, stop: &Receiver<()>) {
     shared.feed.drain_into(&mut frames.samples);
     let mut next = Instant::now();
     loop {
-        let prefs = shared.prefs.lock_unpoisoned().clone();
+        let prefs = shared.live_prefs();
         next += frames.tick(&prefs);
         // A late frame is skipped, never made up for in a burst.
         let now = Instant::now();
@@ -158,7 +158,7 @@ impl Frames<'_> {
                 None => Sent::nothing(mode, None),
             };
         };
-        if let Err(error) = self.output.aim(Some(target)) {
+        if let Err(error) = self.output.aim(Some(target), self.reported_port()) {
             return Sent::stuck(mode, error);
         }
         let sent = match mode {
@@ -174,6 +174,13 @@ impl Frames<'_> {
             stuck: false,
             error: sent.err().or_else(|| self.watch.probe_error.clone()),
         }
+    }
+
+    fn reported_port(&self) -> u16 {
+        self.watch
+            .known
+            .as_ref()
+            .map_or(0, |probe| probe.info.udp_port)
     }
 
     fn look(&mut self, host: &str, sync_port: u16) {

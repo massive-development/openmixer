@@ -73,10 +73,10 @@ pub use settings::{
     AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage, ConnectorStatus,
     DiscordChange, DiscordPage, DiscordStatus, DvsChange, DvsIssue, DvsPage, DvsStatus,
     FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage, LightingChange,
-    LightingEffectiveMode, LightingLimits, LightingPage, LightingPhase, LightingSetup,
-    LightingStatus, QueueSource, RecordChange, RecordPage, SettingsHost, StemsPrefsChange,
-    StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice, VideoChange,
-    VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
+    LightingDiscovery, LightingEffectiveMode, LightingFound, LightingLimits, LightingPage,
+    LightingPhase, LightingSearch, LightingSetup, LightingStatus, QueueSource, RecordChange,
+    RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice,
+    SyncPage, ThemeChoice, VideoChange, VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
 };
 pub use settings::{LaserChange, LaserPage, LaserPhaseDto, LaserStatusDto};
 pub use settings::{TimecodeChange, TimecodeDeck, TimecodePage, TimecodePort, TimecodeStatusDto};
@@ -541,6 +541,8 @@ fn build_app(
             header::automix_enable,
             header::automix_length,
             header::automix_press,
+            header::automix_queue,
+            header::automix_choose_next,
             header::record_toggle,
             header::broadcast_toggle,
             header::loudness_reset,
@@ -560,6 +562,7 @@ fn build_app(
             commands::lighting_change,
             commands::lighting_status,
             commands::lighting_setup_audio_sync,
+            commands::lighting_discover,
             commands::timecode_settings,
             commands::timecode_change,
             commands::timecode_status,

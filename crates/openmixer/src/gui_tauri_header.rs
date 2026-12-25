@@ -62,6 +62,10 @@ impl HeaderHost for TauriHeader {
         let _ = self.router.set_parameter(action.id(), 1.0);
     }
 
+    fn choose_next(&self, track_id: Option<i64>) {
+        self.automix.choose_next(track_id);
+    }
+
     fn toggle_record(&self) {
         let _ = self.router.set_parameter("record.toggle", 1.0);
     }

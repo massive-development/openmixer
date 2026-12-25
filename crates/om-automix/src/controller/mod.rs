@@ -39,6 +39,7 @@
 
 mod cancel;
 mod host;
+mod readiness;
 mod state;
 mod steps;
 #[cfg(test)]
@@ -54,8 +55,8 @@ use crate::stem_fade::StemFadeRunner;
 use crate::types::DeckInfo;
 use om_core::param_id::{ChannelParam, DeckParam, MixerParam};
 use om_core::{
-    AutomixSnapshot, AutomixState, Command, CommandError, CommandSink, DeckSnapshot,
-    EngineSnapshot, ParamId, XfaderAssign,
+    AutomixGate, AutomixQueueReport, AutomixSnapshot, AutomixState, Command, CommandError,
+    CommandSink, DeckSnapshot, EngineSnapshot, ParamId, XfaderAssign,
 };
 use std::sync::Arc;
 
@@ -138,6 +139,12 @@ pub struct AutomixController {
     load_failures: u32,
     cleanup_left: u32,
     last_error: String,
+    gates: Vec<AutomixGate>,
+    /// Whether the last missing lookup of the playing track found its analysis still running.
+    out_pending: bool,
+    /// While the incoming deck's analysis is pending: when to look again (control seconds).
+    wait_until: f64,
+    queue: AutomixQueueReport,
     next_title: String,
     next_bpm: Option<f64>,
     next_key: String,
@@ -176,6 +183,10 @@ impl AutomixController {
             load_failures: 0,
             cleanup_left: 0,
             last_error: String::new(),
+            gates: Vec::new(),
+            out_pending: false,
+            wait_until: 0.0,
+            queue: AutomixQueueReport::default(),
             next_title: String::new(),
             next_bpm: None,
             next_key: String::new(),
@@ -193,6 +204,19 @@ impl AutomixController {
     /// the next plan reads the new ones.
     pub fn set_config(&mut self, cfg: AutomixConfig) {
         self.cfg = cfg;
+    }
+
+    /// The user chose `track_id` to play next: it is offered again even if skipped before, and
+    /// a different pick that is loading or armed is abandoned for it.
+    pub fn prefer(&mut self, track_id: i64) {
+        self.skipped.retain(|(_, _, id)| *id != track_id);
+        let other_pick = self
+            .run
+            .as_ref()
+            .is_some_and(|r| r.auto_loaded && r.pick != Some(track_id));
+        if other_pick && matches!(self.state, AutomixState::Loading | AutomixState::Armed) {
+            self.control.request_skip();
+        }
     }
 
     /// The plan in flight or armed.
@@ -213,6 +237,9 @@ impl AutomixController {
             next_track_key: self.next_key.clone(),
             remaining_beats: self.remaining_beats,
             last_error: self.last_error.clone(),
+            gates: self.gates.clone(),
+            queue: self.queue.clone(),
+            plan: self.plan().map(|p| p.info),
         }
     }
 
@@ -253,6 +280,7 @@ impl AutomixController {
             self.remaining_beats = None;
             return;
         }
+        self.queue = host.queue_report();
         if skip {
             match self.state {
                 AutomixState::Transitioning => self.skip_requested = true,
