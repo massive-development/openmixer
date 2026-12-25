@@ -158,7 +158,7 @@ Where the delay lines go (`om-engine/src/mixer/pdc.rs`):
 
 **Beat sync needs no change.** Sync aligns deck transport positions before the mixer, and every channel is delayed by the same total. Beat-following FX that run on already delayed audio (the master rack, or a stage after a latent one) are told the lag (`ProcessStage::set_input_delay`) and read the grid that far back.
 
-**Real time.** Delay lines are allocated in `prepare`. A latency change, a stage added or removed, or a fault is picked up at the next block and crossfaded over 512 frames from the history the line already holds, so there is no gap or click from the delay line itself. The plugin's own output may still have a discontinuity.
+**Real time.** Delay lines are allocated in `prepare`. A latency change, a stage added or removed, or a fault is picked up at the next block and crossfaded over 512 frames from the history the line already holds, so there is no gap or click from the delay line itself. The plugin's own output may still have a discontinuity. CLAP lets latency change only during activation, and the host does not yet act on a plugin's `request_restart`, so a change that needs reactivation applies when the stage is loaded again; until then the plugin keeps processing, and is compensated, at its old latency.
 
 **Bound.** `MAX_COMPENSATION_SECONDS` is 1 s for the channels and 1 s for the master chain (about 8 bytes per frame per line, 0.4 MB at 48 kHz). Latency beyond it is left uncompensated: the slow path plays late by the excess, `MixerControl::uncompensated_frames` reports it, and the control loop logs a warning.
 

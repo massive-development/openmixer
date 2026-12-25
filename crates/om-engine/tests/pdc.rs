@@ -189,22 +189,24 @@ fn a_channel_without_input_still_plays_out_its_delayed_audio() {
     assert_eq!(hits(&ml), [8]);
 }
 
-#[test]
-fn sampler_voices_are_delayed_with_the_decks() {
+/// The master frame where a click on a sampler pad first sounds, with `frames` of channel latency.
+fn pad_onset(frames: usize) -> usize {
     let (mut mixer, control) = mixer();
     let (audio, sampler): (SamplerAudio, SamplerControl) = SamplerAudio::new();
     mixer.attach_sampler(audio);
     mixer.prepare(SR, BLOCK);
-    let mut frames = vec![0.0; 2_048];
-    frames[0] = 1.0;
-    frames[1] = 1.0;
-    let sample = Sample::from_interleaved("click", SR, frames).expect("a sample");
+    let mut click = vec![0.0; 2_048];
+    click[..2].fill(1.0);
+    let sample = Sample::from_interleaved("click", SR, click).expect("a sample");
     sampler.assign(0, Arc::new(sample)).expect("assigned");
-    assert!(control.set_channel_insert(1, 1, Some(Latent::new(&latency(400)))));
+    assert!(control.set_channel_insert(1, 1, Some(Latent::new(&latency(frames)))));
     render(&mut mixer, [false; 2]);
-
     sampler.trigger(0, 1.0);
-    let plain = hits(&render(&mut mixer, [false; 2]).master);
-    // The voice has its own start ramp, so compare the onset rather than one frame.
-    assert!(plain.first().is_some_and(|&n| n >= 400), "{plain:?}");
+    let heard = hits(&render(&mut mixer, [false; 2]).master);
+    *heard.first().expect("the pad sounds")
+}
+
+#[test]
+fn sampler_voices_are_delayed_with_the_decks() {
+    assert_eq!(pad_onset(400), pad_onset(0) + 400);
 }

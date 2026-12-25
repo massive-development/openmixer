@@ -150,6 +150,7 @@ impl ChannelStrip {
 
     /// Renders one chunk of `n` frames. `None` means silence; a missing side copies the other.
     /// The output is delayed to match `longest` frames of insert latency.
+    // The arguments are one chunk's shared state from the mixer; a struct would only rename them.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
