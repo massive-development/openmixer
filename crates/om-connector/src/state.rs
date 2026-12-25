@@ -1,5 +1,6 @@
 //! The versioned JSON form of the mixer state.
 
+use crate::set::SetInfo;
 use crate::source::{SourceState, TrackMeta};
 use om_core::{BroadcastSnapshot, DeckSnapshot, EngineSnapshot};
 use serde::Serialize;
@@ -73,6 +74,8 @@ pub(crate) struct Recording {
 /// The mixer part of `/state`; the connector's own health is added when it is served.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct MixerView {
+    /// Filled in by the server, which follows the decks over time.
+    pub set: SetInfo,
     pub decks: Vec<Deck>,
     pub mix: Mix,
     pub video: Video,
@@ -89,6 +92,7 @@ impl From<&SourceState> for MixerView {
             deck(i, d, meta, fader)
         });
         Self {
+            set: SetInfo::default(),
             decks: decks.collect(),
             mix: mix(engine),
             video: video(engine),
@@ -98,6 +102,12 @@ impl From<&SourceState> for MixerView {
                 elapsed_sec: round(engine.record.elapsed_s, 1),
             },
         }
+    }
+}
+
+impl MixerView {
+    pub fn playing(&self) -> bool {
+        self.decks.iter().any(|d| d.state == DeckStatus::Playing)
     }
 }
 

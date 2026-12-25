@@ -1,4 +1,4 @@
-//! "Now playing" text from the connector's `/state` JSON. Pure: no I/O.
+//! Set and "now playing" text from the connector's `/state` JSON. Pure: no I/O.
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -8,15 +8,62 @@ const MAX_CHARS: usize = 2000;
 /// Room for one title or artist; long tags must not push the rest out.
 const MAX_FIELD_CHARS: usize = 300;
 
-/// The last track announced for each deck.
+/// What the channel has been told.
 #[derive(Debug, Default)]
-pub struct Announced(HashMap<String, String>);
+pub struct Announced {
+    /// The last track announced for each deck.
+    decks: HashMap<String, String>,
+    /// `startedAtMs` of a set announced as started and not yet as ended.
+    set: Option<u64>,
+}
 
-/// The message for the first playing deck whose track was not announced yet; it counts as
-/// announced from now on. Another deck that changed at the same moment comes on the next call.
+/// The next message to post, which counts as said from now on: a set boundary, else the first
+/// playing deck whose track was not announced yet. Anything else comes on the next call.
 pub fn announcement(announced: &mut Announced, state: &Value) -> Option<String> {
+    let active = state.pointer("/set/active").and_then(Value::as_bool);
+    let started = state.pointer("/set/startedAtMs").and_then(Value::as_u64);
+    match (active, announced.set) {
+        (Some(true), told) if started.is_some() && told != started => {
+            announced.set = started;
+            return Some("Set started.".to_owned());
+        }
+        (Some(false), Some(told)) => return Some(ended(announced, state, told)),
+        // Tracks wait for the set, so a cue stab is not announced and "started" comes first.
+        (Some(false), None) => return None,
+        _ => {}
+    }
     let decks = state.get("decks")?.as_array()?;
     decks.iter().find_map(|deck| announce_deck(announced, deck))
+}
+
+/// Owed when the bot stops: ends an announced set unless a deck is still playing. Without a
+/// `state` the connector is gone, and the set with it.
+pub fn farewell(announced: &mut Announced, state: Option<&Value>) -> Option<String> {
+    let told = announced.set?;
+    let decks = state.and_then(|s| s.get("decks")?.as_array());
+    let playing = decks.is_some_and(|d| d.iter().any(|deck| deck["state"] == "playing"));
+    (!playing).then(|| ended(announced, state.unwrap_or(&Value::Null), told))
+}
+
+/// Forgets the set, and its tracks so the next set announces them again.
+fn ended(announced: &mut Announced, state: &Value, told: u64) -> String {
+    *announced = Announced::default();
+    let started = state.pointer("/set/startedAtMs").and_then(Value::as_u64);
+    let ended = state.pointer("/set/endedAtMs").and_then(Value::as_u64);
+    // The length is only known if the state still describes the set that was announced.
+    match ended.filter(|_| started == Some(told)) {
+        Some(ended) => format!("Set ended after {}.", length(ended.saturating_sub(told))),
+        None => "Set ended.".to_owned(),
+    }
+}
+
+fn length(ms: u64) -> String {
+    let minutes = ms / 60_000;
+    match (minutes / 60, minutes % 60) {
+        (0, 0) => "less than a minute".to_owned(),
+        (0, m) => format!("{m} min"),
+        (h, m) => format!("{h} h {m} min"),
+    }
 }
 
 fn announce_deck(announced: &mut Announced, deck: &Value) -> Option<String> {
@@ -34,10 +81,10 @@ fn announce_deck(announced: &mut Announced, deck: &Value) -> Option<String> {
         Some(id) => id.to_string(),
         None => format!("{title}\u{1f}{artist}"),
     };
-    if announced.0.get(name) == Some(&key) {
+    if announced.decks.get(name) == Some(&key) {
         return None;
     }
-    announced.0.insert(name.to_owned(), key);
+    announced.decks.insert(name.to_owned(), key);
     Some(message(name, &title, &artist, tempo(deck)))
 }
 
@@ -130,6 +177,52 @@ mod tests {
         assert!(announcement(&mut seen, &both).unwrap().contains("deck A"));
         assert!(announcement(&mut seen, &both).unwrap().contains("deck B"));
         assert_eq!(announcement(&mut seen, &both), None);
+    }
+
+    fn set(active: bool, started: u64, ended: Option<u64>, decks: &str) -> Value {
+        json!({
+            "set": { "active": active, "startedAtMs": started, "endedAtMs": ended },
+            "decks": [deck("A", decks, 1, "One")],
+        })
+    }
+
+    #[test]
+    fn a_set_is_announced_at_both_ends_and_its_tracks_again_next_time() {
+        let mut seen = Announced::default();
+        let mut say = |state: Value| announcement(&mut seen, &state);
+        let idle = json!({
+            "set": { "active": false, "startedAtMs": null, "endedAtMs": null },
+            "decks": [deck("A", "playing", 1, "One")],
+        });
+        assert_eq!(say(idle), None, "not a set yet");
+        let on = set(true, 1_000, None, "playing");
+        assert_eq!(say(on.clone()).as_deref(), Some("Set started."));
+        assert!(say(on.clone()).unwrap().starts_with("Now playing"));
+        assert_eq!(say(on), None);
+        let off = set(false, 1_000, Some(1_000 + 83 * 60_000), "paused");
+        assert_eq!(
+            say(off.clone()).as_deref(),
+            Some("Set ended after 1 h 23 min.")
+        );
+        assert_eq!(say(off), None);
+        let next = set(true, 9_000_000, None, "playing");
+        assert_eq!(say(next.clone()).as_deref(), Some("Set started."));
+        assert!(say(next).unwrap().contains("One"));
+    }
+
+    #[test]
+    fn a_stopping_bot_ends_the_set_only_once_the_music_has() {
+        let mut seen = Announced::default();
+        assert_eq!(farewell(&mut seen, None), None, "nothing was announced");
+        announcement(&mut seen, &set(true, 1_000, None, "playing"));
+        let playing = set(true, 1_000, None, "playing");
+        assert_eq!(farewell(&mut seen, Some(&playing)), None);
+        let paused = set(true, 1_000, None, "paused");
+        assert_eq!(
+            farewell(&mut seen, Some(&paused)).as_deref(),
+            Some("Set ended.")
+        );
+        assert_eq!(farewell(&mut seen, None), None);
     }
 
     #[test]

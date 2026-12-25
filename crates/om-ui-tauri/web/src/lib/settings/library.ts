@@ -37,7 +37,8 @@ export type LibrarySourcesChange =
   | { field: 'addFolder'; value: string }
   | { field: 'removeFolder'; value: string }
   | { field: 'rescan' }
-  | { field: 'import'; value: string };
+  | { field: 'import'; value: string }
+  | { field: 'reanalyseGrids' };
 
 export const libraryPrefs = (): Promise<LibraryPrefs> => invoke('library_prefs');
 

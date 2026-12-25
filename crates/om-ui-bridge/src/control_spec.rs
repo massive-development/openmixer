@@ -12,6 +12,7 @@ use om_ui::fader_law::FaderLaw;
 use om_ui::meter::MeterParams;
 use om_ui::widgets::channel::ChannelStrip;
 use om_ui::widgets::crossfader::CrossfaderSection;
+use om_ui::widgets::cue::CueSection;
 use om_ui::widgets::loops::{SIZES, SIZE_NAMES};
 use om_ui::widgets::master::MasterSection;
 use om_ui::widgets::pitch::RANGES;
@@ -102,6 +103,7 @@ struct Models {
     strips: Vec<ChannelStrip>,
     master: MasterSection,
     crossfader: CrossfaderSection,
+    cue: CueSection,
 }
 
 impl Models {
@@ -112,6 +114,7 @@ impl Models {
             strips: (0..channels).map(strip).collect(),
             master: MasterSection::new(mixer.clone(), meter),
             crossfader: CrossfaderSection::new(mixer.clone()),
+            cue: CueSection::new(mixer.clone()),
         }
     }
 
@@ -126,6 +129,8 @@ impl Models {
                 Some(tapered(knob(&self.master.fader), FaderLaw::Master))
             }
             ParamId::Mixer(MixerParam::Crossfader) => Some(ranged(&self.crossfader.slider, "")),
+            ParamId::Mixer(MixerParam::CueMix) => Some(knob(&self.cue.mix)),
+            ParamId::Mixer(MixerParam::CueLevel) => Some(snapping(&self.cue.level)),
             _ => None,
         }
     }
@@ -135,6 +140,7 @@ impl Models {
 // the channel and master faders (`drag.rs`, `fader_law`); every other control is plain.
 fn channel_shape(strip: &ChannelStrip, p: &ChannelParam) -> Shape {
     match p {
+        ChannelParam::Pfl => switch("Cue"),
         ChannelParam::Trim => snapping(&strip.trim),
         ChannelParam::Filter => snapping(&strip.filter),
         ChannelParam::Eq(band) => snapping(&strip.eq[band_index(*band)]),
@@ -391,11 +397,26 @@ mod tests {
         assert_eq!(find("ch1.filter").readout, Some(strip.filter.readout));
         assert_eq!(find("ch1.eq.high").readout, Some(strip.eq[2].readout));
         assert_eq!(find("mixer.master").readout, Some(Readout::Gain));
-        let knobs = ["trim", "filter", ".eq.", "mixer.master"];
+        let knobs = ["trim", "filter", ".eq.", "mixer.master", "mixer.cue."];
         for spec in controls() {
             let is_knob = knobs.iter().any(|k| spec.key.contains(k));
             assert_eq!(spec.readout.is_some(), is_knob, "{}", spec.key);
         }
+    }
+
+    #[test]
+    fn the_headphone_cue_controls_come_from_the_gpui_models() {
+        let pfl = find("ch1.pfl");
+        assert_eq!((pfl.kind, pfl.label.as_str()), (ControlKind::Toggle, "Cue"));
+        let mix = find("mixer.cue.mix");
+        assert_eq!((mix.min, mix.max, mix.default), (0.0, 1.0, 0.0));
+        assert_eq!(
+            (mix.label.as_str(), mix.readout),
+            ("MIX", Some(Readout::Percent))
+        );
+        let level = find("mixer.cue.level");
+        assert_eq!((level.min, level.max, level.default), (0.0, 2.0, 1.0));
+        assert_eq!((level.label.as_str(), level.detent), ("VOL", Some(1.0)));
     }
 
     #[test]

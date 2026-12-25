@@ -24,9 +24,30 @@ pub struct AnalysisInput<'a> {
 
 /// Whether `stem` is aligned to `mix`: finite equal sample rate and within the frame tolerance.
 pub fn stem_is_aligned(mix: &AudioClip, stem: &AudioClip) -> bool {
-    stem.sample_rate.is_finite()
-        && stem.sample_rate == mix.sample_rate
-        && mix.samples.len().abs_diff(stem.samples.len()) <= MAX_STEM_FRAME_DIFF
+    rates_match(mix.sample_rate, stem.sample_rate)
+        && lengths_match(mix.samples.len(), stem.samples.len())
+}
+
+pub(crate) fn rates_match(mix: f64, stem: f64) -> bool {
+    stem.is_finite() && stem == mix
+}
+
+pub(crate) fn lengths_match(mix: usize, stem: usize) -> bool {
+    mix.abs_diff(stem) <= MAX_STEM_FRAME_DIFF
+}
+
+/// One analyser's run over streamed audio. Mix and stem blocks arrive in order from frame 0, in
+/// any interleaving.
+pub trait StreamingAnalysis {
+    fn push_mix(&mut self, block: &[f32]);
+
+    fn push_stem(&mut self, _block: &[f32]) {}
+
+    /// The payload; `None` when cancelled. `stem_aligned` is the runner's verdict on the
+    /// [`AnalysisInput`] alignment contract: when false, anything pushed to `push_stem` must be
+    /// ignored (no stem, another rate or length, or a stem that failed to decode).
+    fn finish(self: Box<Self>, stem_aligned: bool, context: &dyn AnalysisContext)
+        -> Option<String>;
 }
 
 pub trait Analyzer: Send + Sync {
@@ -56,6 +77,23 @@ pub trait Analyzer: Send + Sync {
         context: &dyn AnalysisContext,
     ) -> Option<String> {
         self.analyze(input.mix, context)
+    }
+
+    /// True when [`Self::begin_stream`] works, so the runner need not decode whole clips for
+    /// this analyser.
+    fn supports_streaming(&self) -> bool {
+        false
+    }
+
+    /// Starts a block-by-block run over a mix at `sample_rate`; `vocal_stem_id` is as in
+    /// [`AnalysisInput::vocal_stem_id`]. It must give the same payload as
+    /// [`Self::analyze_with_input`] on the same audio.
+    fn begin_stream(
+        &self,
+        _sample_rate: f64,
+        _vocal_stem_id: Option<&str>,
+    ) -> Option<Box<dyn StreamingAnalysis>> {
+        None
     }
 
     /// Whether a cached payload is still valid for this run. Default is always usable; an

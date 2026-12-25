@@ -9,7 +9,7 @@
 //! |---|---|
 //! | `GET /healthz` | `{"ok":true,"v":1}` |
 //! | `GET /state` | the full state |
-//! | `GET /events` | SSE: `hello` with the full state, then `deck`, `mix`, `broadcast`, `recording` |
+//! | `GET /events` | SSE: `hello` with the full state, then `setStart`, `setEnd`, `deck`, `mix`, `broadcast`, `recording` |
 //! | `GET /audio.ogg` | the live master as Ogg Opus |
 //! | `GET /video.mjpg` | the mixed video, `multipart/x-mixed-replace` of `image/png` parts |
 //! | `GET /video.png` | the latest mixed frame, `image/png` |
@@ -30,6 +30,7 @@ mod pump;
 mod request;
 mod response;
 mod server;
+mod set;
 mod source;
 mod sse;
 mod state;
@@ -43,6 +44,7 @@ pub use config::{ConnectorConfig, DEFAULT_HOST, DEFAULT_MAX_CLIENTS, DEFAULT_POR
 pub use error::ConnectorError;
 pub use osc::OscEncoder;
 pub use server::{ConnectorHandle, ConnectorServer, ConnectorStatus};
+pub use set::SetTiming;
 pub use source::{BeatPosition, SnapshotSource, SourceState, TrackMeta};
 pub use tap::{AudioFeed, ConnectorTap};
 pub use token::generate_token;

@@ -1,5 +1,6 @@
 //! Turns successive states into change events, per subscriber.
 
+use crate::set::SetInfo;
 use crate::state::MixerView;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -10,6 +11,8 @@ const MIN_GAP: Duration = Duration::from_millis(200);
 
 /// One thing that can change: its event type, the data sent and the part that counts as a change.
 struct Topic {
+    /// What is followed; with `id` it names the thing, whatever the event is called.
+    key: &'static str,
     kind: &'static str,
     id: char,
     identity: Value,
@@ -39,7 +42,7 @@ impl Tracker {
                 identity: t.identity,
                 sent: None,
             };
-            ((t.kind, t.id), seen)
+            ((t.key, t.id), seen)
         });
         Self {
             seen: seen.collect(),
@@ -53,8 +56,20 @@ impl Tracker {
             .collect()
     }
 
+    /// The `setEnd` owed to a subscriber that still believes a set is running.
+    pub fn set_ended(&mut self, set: SetInfo, now: Instant) -> Option<Event> {
+        let topic = set_topic(set);
+        let seen = self.seen.get(&(topic.key, topic.id));
+        let told_active = seen.is_some_and(|s| s.identity["active"] == true);
+        (told_active && !set.active).then(|| {
+            // Not held back by `MIN_GAP`: there is no later chance.
+            self.seen.remove(&(topic.key, topic.id));
+            self.accept(topic, now)
+        })?
+    }
+
     fn accept(&mut self, topic: Topic, now: Instant) -> Option<Event> {
-        let key = (topic.kind, topic.id);
+        let key = (topic.key, topic.id);
         if let Some(seen) = self.seen.get(&key) {
             let too_soon = seen.sent.is_some_and(|at| now - at < MIN_GAP);
             if seen.identity == topic.identity || too_soon {
@@ -73,20 +88,27 @@ impl Tracker {
     }
 }
 
+fn set_topic(set: SetInfo) -> Topic {
+    let data = json!(set);
+    let kind = if set.active { "setStart" } else { "setEnd" };
+    Topic {
+        key: "set",
+        ..topic(kind, ' ', data.clone(), data)
+    }
+}
+
 fn topics(view: &MixerView) -> Vec<Topic> {
-    let mut topics: Vec<Topic> = view
-        .decks
-        .iter()
-        .map(|d| {
-            let data = json!(d);
-            // Moving on their own, or (rate) already covered by the rounded tempo.
-            let identity = without(
-                &data,
-                &["positionSec", "effectiveRate", "beat", "bar", "beatInBar"],
-            );
-            topic("deck", d.deck, identity, data)
-        })
-        .collect();
+    // First, so a new set is announced before the deck that started it.
+    let mut topics = vec![set_topic(view.set)];
+    topics.extend(view.decks.iter().map(|d| {
+        let data = json!(d);
+        // Moving on their own, or (rate) already covered by the rounded tempo.
+        let identity = without(
+            &data,
+            &["positionSec", "effectiveRate", "beat", "bar", "beatInBar"],
+        );
+        topic("deck", d.deck, identity, data)
+    }));
     let mix = json!(view.mix);
     topics.push(topic("mix", ' ', mix.clone(), mix));
     let broadcast = json!(view.broadcast);
@@ -99,6 +121,7 @@ fn topics(view: &MixerView) -> Vec<Topic> {
 
 fn topic(kind: &'static str, id: char, identity: Value, data: Value) -> Topic {
     Topic {
+        key: kind,
         kind,
         id,
         identity,
@@ -152,6 +175,37 @@ mod tests {
         assert_eq!(kinds(&events), ["deck", "mix", "broadcast", "recording"]);
         assert_eq!(events[0].data["deck"], "A");
         assert!(tracker.changes(&view, now + MIN_GAP).is_empty());
+    }
+
+    #[test]
+    fn a_set_boundary_is_one_event_each_way() {
+        let source = source();
+        let mut view = MixerView::from(&source);
+        let mut tracker = Tracker::new(&view);
+        let now = Instant::now();
+        view.set.active = true;
+        view.set.started_at_ms = Some(5);
+        let events = tracker.changes(&view, now);
+        assert_eq!(kinds(&events), ["setStart"]);
+        assert_eq!(events[0].data["startedAtMs"], 5);
+        view.set.active = false;
+        view.set.ended_at_ms = Some(9);
+        let events = tracker.changes(&view, now + MIN_GAP);
+        assert_eq!(kinds(&events), ["setEnd"]);
+        assert_eq!(events[0].data["endedAtMs"], 9);
+    }
+
+    #[test]
+    fn a_closing_set_is_owed_only_to_those_told_of_it() {
+        let mut view = MixerView::from(&source());
+        let mut idle = Tracker::new(&view);
+        view.set.active = true;
+        let mut told = Tracker::new(&view);
+        let ended = SetInfo::default();
+        assert!(idle.set_ended(ended, Instant::now()).is_none());
+        let event = told.set_ended(ended, Instant::now()).unwrap();
+        assert_eq!(event.kind, "setEnd");
+        assert!(told.set_ended(ended, Instant::now()).is_none());
     }
 
     #[test]

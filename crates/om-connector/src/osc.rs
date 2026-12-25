@@ -63,6 +63,10 @@ fn leaves(view: &MixerView) -> Vec<(String, Arg)> {
         return out;
     };
     for (name, section) in sections {
+        // Sets are followed by the connector server, so here `set` would always read as idle.
+        if name == "set" {
+            continue;
+        }
         if name == "decks" {
             for deck in section.as_array().into_iter().flatten() {
                 let letter = deck["deck"].as_str().unwrap_or("?").to_ascii_lowercase();
@@ -236,6 +240,7 @@ mod tests {
         // An empty deck has no track, so nothing is sent for it.
         assert!(find(&m, "/openmixer/deck/b/track/title").is_none());
         assert!(find(&m, "/openmixer/deck/a/deck").is_none());
+        assert!(!m.iter().any(|x| x.0.starts_with("/openmixer/set")));
     }
 
     #[test]

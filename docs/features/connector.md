@@ -62,6 +62,8 @@ The service polls the engine snapshot at ~10 Hz on its own thread and emits
 SSE events only on change (same-type events at most every ~200 ms):
 
 - `hello` — sent on connect, carries the full state of `/state`.
+- `setStart`, `setEnd` — a DJ set began or finished (see [Sets](#sets)); `data`
+  is the `set` object of `/state`.
 - `deck` — deck id, track, play state, BPM and channel `fader`; not emitted on every
   position or beat tick (read `positionSec`, `beat`, `bar` and `beatInBar` from `/state`).
 - `mix` — crossfader, master gain.
@@ -70,6 +72,26 @@ SSE events only on change (same-type events at most every ~200 ms):
 
 Envelope: `{"v":1,"type":"…","atMs":<unix ms>,"data":{…}}`. The connector is
 read-only; control commands (skip, load, …) are a deliberate follow-up.
+
+## Sets
+
+There is no "set" button, so the connector reads sets off the decks:
+
+- A set **starts** once a deck has been playing for 2 seconds, so a cue stab
+  starts nothing.
+- A set **ends** once no deck has played for 60 seconds, so a restart or a short
+  break ends nothing. Stopping the connector (or quitting the app) ends a
+  running set at once.
+
+Only deck playback counts (not the sampler or a live input), whatever the faders
+are doing. `/state`, and so `hello`, carries the current or last set:
+`"set":{"active":true,"startedAtMs":1766650000000,"endedAtMs":null}`.
+`startedAtMs` is when playback began and identifies the set; `endedAtMs` is when
+playback stopped, not when the 60 seconds ran out, so both can be a little older
+than the event's `atMs`. All clients see the same boundaries. Sets are followed
+only while the connector runs: restarting it forgets the last set, and music
+already playing then starts a new one. A client that is not connected when a set
+ends learns it from `/state`.
 
 ## Audio
 
@@ -119,4 +141,4 @@ changing the stored setting.
 - No outbound connections, no reconnection logic needed on the app side.
 - HTTP/1.1 GET only; no TLS (loopback by default — use an SSH tunnel if another
   host must reach it, and treat the token as a secret).
-- Set start/end events and control commands are follow-ups.
+- Control commands are a follow-up.

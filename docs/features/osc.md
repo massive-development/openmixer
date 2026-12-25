@@ -28,6 +28,9 @@ is the address, with decks named by letter. The connector does not have to be en
 Booleans are `i` 0 or 1. A `null` sends nothing: when a deck's `state` is `empty`, ignore its
 other values. Beat, bar and tempo from a grid need a track with a beat grid.
 
+The connector's `set` object (and its `setStart`/`setEnd` events) is not sent: sets are followed
+by the connector server while it runs, and OSC does not need it to run.
+
 ## Sending
 
 Messages travel in `#bundle`s (time tag "immediately") of at most 1400 bytes. At most
