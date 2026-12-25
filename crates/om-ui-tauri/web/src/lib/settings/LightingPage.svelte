@@ -703,7 +703,7 @@
     position: absolute;
     inset: calc(var(--cap) / 2) 30%;
     background: var(--om-surface);
-    box-shadow: 0 0 0 var(--om-border-width) var(--om-border);
+    box-shadow: 0 0 0 var(--om-border-width) var(--om-border-strong);
   }
 
   .fill {
@@ -810,7 +810,7 @@
   .face {
     display: block;
     box-sizing: border-box;
-    border: var(--om-border-width) solid var(--om-border);
+    border: var(--om-border-width) solid var(--om-border-strong);
     border-radius: var(--om-control-radius);
     background: var(--om-surface);
     color: var(--om-text-secondary);

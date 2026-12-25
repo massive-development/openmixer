@@ -55,7 +55,7 @@
     gap: var(--om-density-space-1);
     min-height: var(--om-min-pointer-target);
     padding: 0 var(--om-density-space-2);
-    border: var(--om-border-width) solid var(--om-border);
+    border: var(--om-border-width) solid var(--om-border-strong);
     border-radius: var(--om-control-radius);
     background: var(--om-surface-raised);
     color: var(--om-text-primary);

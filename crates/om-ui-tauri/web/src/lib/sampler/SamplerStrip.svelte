@@ -192,7 +192,7 @@
     justify-content: space-between;
     min-height: var(--om-min-pointer-target);
     padding: var(--om-inset-large);
-    border: var(--om-border-width) solid var(--om-border);
+    border: var(--om-border-width) solid var(--om-border-strong);
     border-radius: var(--om-control-radius);
     background: var(--om-surface-raised);
     color: var(--om-text-primary);
@@ -213,7 +213,7 @@
   }
 
   .pad.selected {
-    border-color: var(--om-border-strong);
+    border-color: var(--om-text-muted);
   }
 
   /* Playing: a bar along the foot as well as the fill, so the state does not rest on colour. */
@@ -271,7 +271,7 @@
     min-width: var(--om-min-pointer-target);
     min-height: var(--om-min-pointer-target);
     padding: 0 var(--om-inner-gap);
-    border: var(--om-border-width) solid var(--om-border);
+    border: var(--om-border-width) solid var(--om-border-strong);
     border-radius: var(--om-control-radius);
     background: var(--om-surface-raised);
     color: var(--om-text-secondary);

@@ -222,7 +222,7 @@
   .tab {
     min-height: var(--om-min-pointer-target);
     padding: 0 var(--om-inner-gap);
-    border: var(--om-border-width) solid var(--om-border);
+    border: var(--om-border-width) solid var(--om-border-strong);
     border-radius: var(--om-control-radius);
     background: var(--om-surface-raised);
     color: var(--om-text-secondary);
@@ -235,7 +235,7 @@
 
   .tab.on {
     color: var(--om-text-primary);
-    border-color: var(--om-border-strong);
+    border-color: var(--om-text-muted);
     background: var(--om-surface-hover);
     box-shadow: inset 0 calc(-1 * var(--om-inset-small)) 0 currentColor;
   }

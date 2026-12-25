@@ -123,7 +123,7 @@
 
   button {
     padding: var(--om-density-space-1) var(--om-inner-gap);
-    border: 1px solid var(--om-border);
+    border: 1px solid var(--om-border-strong);
     border-radius: var(--om-control-radius);
     background: var(--om-surface-raised);
     color: var(--om-text-secondary);

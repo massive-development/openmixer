@@ -188,7 +188,7 @@
     min-height: var(--om-min-pointer-target);
     padding: 0 var(--om-inner-gap);
     overflow: hidden;
-    border: var(--om-border-width) solid var(--om-border);
+    border: var(--om-border-width) solid var(--om-border-strong);
     border-radius: var(--om-control-radius);
     background: var(--om-surface-raised);
     color: var(--om-text-secondary);
@@ -217,14 +217,14 @@
 
   .lit {
     color: var(--om-text-primary);
-    border-color: var(--om-border-strong);
+    border-color: var(--om-text-muted);
     box-shadow: inset 0 calc(-1 * var(--om-inset-small)) 0 currentColor;
   }
 
   /* A change waits for the live stems: a dashed edge, and the words say what waits. */
   .queued {
     border-style: dashed;
-    border-color: var(--om-border-strong);
+    border-color: var(--om-text-muted);
   }
 
   /* The activity fill sits under the word, at the deck's tint. */
@@ -261,7 +261,7 @@
   }
 
   .idle .slider {
-    border-color: var(--om-border-strong);
+    border-color: var(--om-text-muted);
   }
 
   .label {
@@ -287,7 +287,7 @@
     align-items: center;
     min-height: var(--om-min-pointer-target);
     padding: 0 var(--om-inner-gap);
-    border: var(--om-border-width) solid var(--om-border);
+    border: var(--om-border-width) solid var(--om-border-strong);
     border-radius: var(--om-control-radius);
     background: var(--om-surface-raised);
     color: var(--om-text-secondary);
