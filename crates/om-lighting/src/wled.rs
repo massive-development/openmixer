@@ -26,6 +26,8 @@ pub struct WledInfo {
     pub live_mode: String,
     pub live_source: String,
     pub mac: String,
+    /// The UDP notifier port, where realtime mode is ended; 0 when not said.
+    pub udp_port: u16,
 }
 
 /// The parts of `/json/state` that matter here.
@@ -266,6 +268,11 @@ fn parse_info(info: &Value) -> WledInfo {
         live_mode: text(info, "lm"),
         live_source: text(info, "lip"),
         mac: text(info, "mac"),
+        udp_port: info
+            .get("udpport")
+            .and_then(Value::as_u64)
+            .and_then(|port| u16::try_from(port).ok())
+            .unwrap_or(0),
     }
 }
 

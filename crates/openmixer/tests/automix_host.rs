@@ -215,3 +215,24 @@ fn reading_state_and_stepping_idle_automix_are_not_user_input() {
     rig.set("deck.0.rate", 1.0);
     assert_eq!(heard.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+#[test]
+fn the_planner_gets_the_phrase_lines_the_music_shows() {
+    // 120 BPM: a change every 16 s is one every 32 beats.
+    let changes: Vec<String> = (1..15)
+        .map(|i| format!(r#"{{"at":{},"strength":1.0}}"#, i * 16))
+        .collect();
+    let structure = format!(
+        r#"{{"version":2,"onsets":[],"energyHop":0.5,"energy":[],"changes":[{}],
+        "sections":[{{"start":0,"end":16,"energy":0.3,"label":"intro"}},
+                    {{"start":16,"end":224,"energy":0.9,"label":"drop"}},
+                    {{"start":224,"end":256,"energy":0.3,"label":"outro"}}],
+        "mixIn":16,"mixOut":224}}"#,
+        changes.join(",")
+    );
+    let mut rig = Rig::with_structure(1, 256.0, structure);
+    rig.load(0, 0);
+    let info = rig.host().deck_info(0).expect("deck info");
+    let phrase = info.phrase.expect("a phrase estimate");
+    assert_eq!(phrase.floor(95.0), Some(64.0), "{phrase:?}");
+}

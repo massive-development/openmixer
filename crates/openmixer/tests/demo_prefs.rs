@@ -6,7 +6,7 @@ use om_ui::preferences::Preferences;
 use om_ui::settings::PluginHost;
 use openmixer::composition::{prefs_save_target, AppComposition};
 use openmixer::plugin_state::state_file_for;
-use openmixer::startup::scope_demo_writes;
+use openmixer::startup::{scope_demo_writes, stage_demo_lighting};
 use std::path::PathBuf;
 
 /// A plugin with state, so unloading writes `plugin-state.json`.
@@ -135,4 +135,22 @@ fn a_normal_run_saves_to_the_user_file() {
     let scratch = tempfile::tempdir().expect("tempdir");
     let real = home.path().join("preferences.json");
     assert_eq!(prefs_save_target(false, real.clone(), scratch.path()), real);
+}
+
+#[test]
+fn demo_lighting_drives_only_the_stand_in_and_leaves_the_user_file_alone() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let user_prefs = home.path().join("preferences.json");
+    let mut prefs = Preferences::default();
+    prefs.lighting.host = "192.168.1.99".into();
+    prefs.save(&user_prefs).expect("seed user prefs");
+    let before = std::fs::read(&user_prefs).expect("read seeded file");
+
+    let mut composition = AppComposition::new(&user_prefs, None);
+    stage_demo_lighting(&mut composition);
+
+    assert!(composition.prefs.lighting.host.starts_with("127.0.0.1:"));
+    assert!(composition.lighting.is_enabled());
+    composition.lighting.shutdown();
+    assert_eq!(std::fs::read(&user_prefs).expect("read user file"), before);
 }

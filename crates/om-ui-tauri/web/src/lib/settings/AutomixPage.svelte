@@ -8,6 +8,7 @@
     type AutomixPage,
     type PlaylistChoice,
   } from '../ipc';
+  import QueuePanel from './QueuePanel.svelte';
 
   let page: AutomixPage | null = $state(null);
   let playlists: PlaylistChoice[] = $state([]);
@@ -103,6 +104,7 @@
     </label>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </form>
+  <QueuePanel />
 {:else if error}
   <p class="error" role="alert">{error}</p>
 {:else}

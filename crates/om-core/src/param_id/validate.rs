@@ -28,7 +28,8 @@ impl ParamId {
             | Self::Dvs(_)
             | Self::Video(_)
             | Self::Connector(_)
-            | Self::Discord(_) => Ok(()),
+            | Self::Discord(_)
+            | Self::Lighting(_) => Ok(()),
             Self::Stem { deck, stem, .. } => {
                 index(self, u16::from(*deck), "deck", MAX_DECKS)?;
                 index(self, u16::from(*stem), "stem", STEMS_PER_DECK)

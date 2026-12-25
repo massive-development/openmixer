@@ -65,17 +65,23 @@ pub fn demo_record(args: &[String]) -> bool {
     has(args, "--demo-record")
 }
 
+/// `--demo-lighting`: lighting streaming to a stand-in strip on loopback.
+pub fn demo_lighting(args: &[String]) -> bool {
+    has(args, "--demo-lighting")
+}
+
 fn has(args: &[String], flag: &str) -> bool {
     args.iter().any(|a| a == flag)
 }
 
 /// The `--demo-*` flags. Each points some state at a temporary folder (the map file, the library,
 /// the recording folder) and saves preferences there too, never into the user's preferences file.
-pub const DEMO_FLAGS: [&str; 4] = [
+pub const DEMO_FLAGS: [&str; 5] = [
     "--demo-map",
     "--demo-library",
     "--demo-automix",
     "--demo-record",
+    "--demo-lighting",
 ];
 
 /// True when any demo flag is on the command line.
@@ -216,6 +222,13 @@ mod tests {
         assert!(demo_run(&args(&["--demo-map"])));
         assert!(!demo_run(&args(&["--demo-map-extra", "--mock-device"])));
         assert!(!demo_run(&args(&["--demo-scene-extra"])));
+    }
+
+    #[test]
+    fn demo_lighting_is_a_demo_run() {
+        assert!(demo_lighting(&args(&["--demo-lighting"])));
+        assert!(!demo_lighting(&args(&["--mock-device"])));
+        assert!(demo_run(&args(&["--demo-lighting"])));
     }
 
     #[test]

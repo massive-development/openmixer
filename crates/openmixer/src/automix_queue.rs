@@ -12,7 +12,8 @@ use om_automix::queue::{
     in_tempo_gate, select_next, AutomixQueue, Order, QueueConfig, QueueRng, QueueTrack, SkipReason,
     SplitMix64,
 };
-use om_library::{Library, PrepStatus, SearchEngine, TrackRecord};
+use om_core::{AutomixCandidate, AutomixQueueReport, AutomixSkip};
+use om_library::{Library, PrepStatus, QueuePosition, SearchEngine, TrackRecord};
 use om_ui::library::SearchFeed;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -52,6 +53,11 @@ pub const MAX_SUBMISSIONS_PER_PICK: usize = 8;
 /// Most track ids the give-up notice names.
 const NOTICE_IDS: usize = 3;
 type Clock = Box<dyn Fn() -> i64>;
+type FileCheck = Box<dyn Fn(&TrackRecord) -> bool>;
+/// Most skipped tracks the report names.
+pub const MAX_REPORTED_SKIPS: usize = 20;
+/// Most upcoming tracks the report lists.
+pub const MAX_UPCOMING: usize = 8;
 
 pub struct LibraryQueue {
     library: Arc<Library>,
@@ -60,10 +66,15 @@ pub struct LibraryQueue {
     rng: Box<dyn QueueRng>,
     clock: Clock,
     grid_check: GridCheck,
+    /// Whether the track's file can be loaded. Everything passes unless the app sets it.
+    file_check: FileCheck,
+    report: AutomixQueueReport,
     /// The browser's search text, read by [`QueueSource::CurrentSearch`]. Empty when unset.
     search_feed: SearchFeed,
-    /// Position in the playlist of the last pick.
-    cursor: usize,
+    /// The track the user chose to play next.
+    chosen: Option<i64>,
+    /// The playing track of the last pick, for the preview.
+    current: Option<i64>,
     skips: Vec<(i64, SkipReason)>,
     last_error: Option<String>,
     /// How often each unanalysed track went onto the prep queue this session.
@@ -95,8 +106,11 @@ impl LibraryQueue {
             rng: Box::new(SplitMix64(seed)),
             clock: Box::new(system_now_ms),
             grid_check: Box::new(|t| t.bpm.is_some()),
+            file_check: Box::new(|_| true),
+            report: AutomixQueueReport::default(),
             search_feed: SearchFeed::default(),
-            cursor: 0,
+            chosen: None,
+            current: None,
             skips: Vec::new(),
             last_error: None,
             submissions: HashMap::new(),
@@ -120,6 +134,17 @@ impl LibraryQueue {
         self
     }
 
+    /// Passes over tracks `check` refuses (a missing file), before they are loaded.
+    pub fn with_file_check(mut self, check: impl Fn(&TrackRecord) -> bool + 'static) -> Self {
+        self.file_check = Box::new(check);
+        self
+    }
+
+    /// What the last pick passed over and why, for the snapshot.
+    pub fn report(&self) -> &AutomixQueueReport {
+        &self.report
+    }
+
     /// Reads [`QueueSource::CurrentSearch`] from `feed` (the library browser publishes there).
     pub fn with_search_feed(mut self, feed: SearchFeed) -> Self {
         self.search_feed = feed;
@@ -127,9 +152,46 @@ impl LibraryQueue {
     }
 
     pub fn set_source(&mut self, source: QueueSource) {
+        // Each playlist keeps its own place in the library, so changing source loses nothing.
         if self.source != source {
             self.source = source;
-            self.cursor = 0;
+        }
+    }
+
+    /// The user's choice for the next pick (`None` clears it). It wins over order, the tempo gate
+    /// and the recent filter, as long as it is still playable.
+    pub fn choose_next(&mut self, track_id: Option<i64>) {
+        self.chosen = track_id;
+    }
+
+    /// Where the playlist `id` stands: the first entry to consider among `entries`.
+    fn playlist_start(&self, id: i64, records: &[TrackRecord]) -> usize {
+        if records.is_empty() {
+            return 0;
+        }
+        let Ok(Some(at)) = self.library.queue_positions().find(id) else {
+            return 0;
+        };
+        match records.iter().position(|t| t.id == at.last_track_id) {
+            Some(i) => (i + 1) % records.len(),
+            None => usize::try_from(at.next_index).unwrap_or(0) % records.len(),
+        }
+    }
+
+    /// Remembers `picked` as the last track taken from the playlist, if it is on it.
+    fn save_position(&mut self, picked: i64, records: &[TrackRecord]) {
+        let QueueSource::Playlist(id) = self.source else {
+            return;
+        };
+        let Some(i) = records.iter().position(|t| t.id == picked) else {
+            return;
+        };
+        let at = QueuePosition {
+            last_track_id: picked,
+            next_index: (i + 1) as i64,
+        };
+        if let Err(error) = self.library.queue_positions().save(id, at) {
+            self.last_error = Some(format!("could not save the playlist position: {error}"));
         }
     }
 
@@ -204,6 +266,70 @@ impl LibraryQueue {
                 self.submissions.insert(id, count + 1);
             }
         }
+    }
+
+    /// Rebuilds the source, position and upcoming list of the report. Cheap enough to run on a
+    /// change, not per tick: it lists the source and checks at most [`GRID_CHECK_CAP`] tracks.
+    pub fn refresh_preview(&mut self) {
+        self.report.source = self.source_label();
+        self.report.in_order = matches!(self.source, QueueSource::Playlist(_));
+        let records = match self.candidates() {
+            Ok(records) => records,
+            Err(error) => {
+                self.report.upcoming.clear();
+                self.report.error = error;
+                return;
+            }
+        };
+        let window = self.cfg.recent_count.min(records.len() / 2);
+        let recent = self.recent_plays(window).unwrap_or_default();
+        let (start, total) = match self.source {
+            QueueSource::Playlist(id) => (self.playlist_start(id, &records), records.len()),
+            _ => (0, 0),
+        };
+        self.report.cursor = start;
+        self.report.total = total;
+        let chosen = self
+            .chosen
+            .and_then(|id| self.library.tracks().find_by_id(id).ok().flatten());
+        let mut upcoming: Vec<AutomixCandidate> =
+            chosen.iter().map(|t| candidate(t, true)).collect();
+        let mut checks = 0;
+        for t in records.iter().cycle().skip(start).take(records.len()) {
+            if upcoming.len() >= MAX_UPCOMING || checks >= GRID_CHECK_CAP {
+                break;
+            }
+            if recent.contains_key(&t.id) || Some(t.id) == self.current || Some(t.id) == self.chosen
+            {
+                continue;
+            }
+            checks += 1;
+            if (self.file_check)(t) && self.queue_track(t).analysed() {
+                upcoming.push(candidate(t, false));
+            }
+        }
+        self.report.upcoming = upcoming;
+    }
+
+    fn source_label(&self) -> String {
+        match &self.source {
+            QueueSource::Playlist(id) => {
+                let name = self.library.playlists().find(*id);
+                match name {
+                    Ok(Some(node)) => format!("Playlist: {}", node.name),
+                    _ => format!("Playlist {id}"),
+                }
+            }
+            QueueSource::Search(text) if text.is_empty() => "Whole library".to_owned(),
+            QueueSource::Search(text) => format!("Search: {text}"),
+            QueueSource::CurrentSearch => "Current search".to_owned(),
+        }
+    }
+
+    fn finish_report(&mut self) {
+        self.report.pending_analysis = self.pending.len();
+        self.report.given_up = self.given_up.len();
+        self.report.error = self.last_error.clone().unwrap_or_default();
     }
 
     fn candidates(&self) -> Result<Vec<TrackRecord>, String> {
@@ -302,22 +428,60 @@ impl LibraryQueue {
         out
     }
 
+    /// The user's chosen track, when it can still be played. A choice that cannot is dropped and
+    /// reported as a skip.
+    fn take_chosen(&mut self, skips: &mut Vec<(i64, String, SkipReason)>) -> Option<QueueTrack> {
+        let id = self.chosen.take()?;
+        let record = self.library.tracks().find_by_id(id).ok().flatten()?;
+        let track = self.queue_track(&record);
+        if !(self.file_check)(&record) {
+            skips.push((id, record.title, SkipReason::MissingFile));
+        } else if !track.analysed() {
+            skips.push((id, record.title, SkipReason::NotAnalysed));
+        } else {
+            return Some(track);
+        }
+        None
+    }
+
     fn pick(&mut self, current: Option<&QueueTrack>) -> Result<Option<QueueTrack>, String> {
-        let records = self.candidates()?;
+        self.current = current.map(|c| c.id);
+        // (id, title, reason) of what is passed over before the selection rules run.
+        let mut early = Vec::new();
+        let chosen = self.take_chosen(&mut early);
+        let mut records = self.candidates()?;
+        let all = records.clone();
+        if let Some(pick) = chosen {
+            self.save_position(pick.id, &all);
+            self.skips.clear();
+            self.report.skips.clear();
+            return Ok(Some(pick));
+        }
+        let in_order = match self.source {
+            QueueSource::Playlist(id) => {
+                let start = self.playlist_start(id, &records);
+                records.rotate_left(start);
+                true
+            }
+            _ => false,
+        };
+        // A missing file would be a failed load: leave it out before anything is consumed.
+        records.retain(|t| {
+            let present = (self.file_check)(t);
+            if !present {
+                early.push((t.id, t.title.clone(), SkipReason::MissingFile));
+            }
+            present
+        });
+        let titles: HashMap<i64, String> =
+            records.iter().map(|t| (t.id, t.title.clone())).collect();
         // The recent window never covers more than half the pool, so a short pool still has tracks
         // to choose from.
         let window = self.cfg.recent_count.min(records.len() / 2);
         let last_played = self.recent_plays(window)?;
         let recent: HashSet<i64> = last_played.keys().copied().collect();
-        let in_order = matches!(self.source, QueueSource::Playlist(_));
         let tracks: Vec<QueueTrack> = if in_order {
-            let mut tracks: Vec<QueueTrack> = records.iter().map(|t| self.queue_track(t)).collect();
-            if !tracks.is_empty() {
-                // Start after the last pick and wrap.
-                let start = self.cursor % tracks.len();
-                tracks.rotate_left(start);
-            }
-            tracks
+            records.iter().map(|t| self.queue_track(t)).collect()
         } else {
             let smart = self.cfg.smart;
             self.shuffled_candidates(records, current, &recent, smart)
@@ -350,14 +514,26 @@ impl LibraryQueue {
                 selection = select_next(&tracks, current, &relaxed, &cfg, self.rng.as_mut());
             }
         }
-        self.skips = selection.skipped;
+        let skipped: Vec<(i64, String, SkipReason)> =
+            early
+                .into_iter()
+                .chain(selection.skipped.iter().map(|&(id, reason)| {
+                    (id, titles.get(&id).cloned().unwrap_or_default(), reason)
+                }))
+                .collect();
+        self.skips = skipped.iter().map(|(id, _, r)| (*id, *r)).collect();
+        self.report.skips = skipped
+            .into_iter()
+            .take(MAX_REPORTED_SKIPS)
+            .map(|(track_id, title, reason)| AutomixSkip {
+                track_id,
+                title,
+                reason,
+            })
+            .collect();
         self.request_analysis(&selection.needs_analysis);
-        if in_order {
-            if let Some(pick) = &selection.pick {
-                if let Some(at) = tracks.iter().position(|t| t.id == pick.id) {
-                    self.cursor = (self.cursor % tracks.len() + at + 1) % tracks.len();
-                }
-            }
+        if let Some(pick) = &selection.pick {
+            self.save_position(pick.id, &all);
         }
         Ok(selection.pick)
     }
@@ -382,11 +558,14 @@ impl AutomixQueue for LibraryQueue {
                         ids.join(", #")
                     )
                 });
+                self.finish_report();
                 pick
             }
             Err(error) => {
                 self.skips.clear();
+                self.report.skips.clear();
                 self.last_error = Some(error);
+                self.finish_report();
                 None
             }
         }
@@ -394,6 +573,17 @@ impl AutomixQueue for LibraryQueue {
 
     fn last_skips(&self) -> Vec<(i64, SkipReason)> {
         self.skips.clone()
+    }
+}
+
+fn candidate(t: &TrackRecord, chosen: bool) -> AutomixCandidate {
+    AutomixCandidate {
+        track_id: t.id,
+        title: t.title.clone(),
+        artist: t.artist.clone(),
+        bpm: t.bpm,
+        key: t.camelot.clone(),
+        chosen,
     }
 }
 

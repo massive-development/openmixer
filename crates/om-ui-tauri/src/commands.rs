@@ -549,6 +549,12 @@ pub fn lighting_setup_audio_sync() -> Result<LightingStatus, String> {
     with_host(|host| host.setup_lighting_audio_sync())?
 }
 
+/// Searches the network for devices and returns at once; the page polls for what answered.
+#[tauri::command]
+pub fn lighting_discover() -> Result<LightingStatus, String> {
+    with_host(|host| host.discover_lighting())
+}
+
 /// The DVS settings page as it stands.
 #[tauri::command]
 pub fn dvs_settings() -> Result<DvsPage, String> {

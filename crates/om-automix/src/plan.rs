@@ -7,8 +7,9 @@
 //!
 //! Threads: pure data; any thread.
 
+use crate::recipe::Policy;
 use crate::stem_fade::{Curve, StemFadePlan};
-use om_core::{EngineSnapshot, ParamId};
+use om_core::{AutomixPlanInfo, EngineSnapshot, ParamId};
 
 pub use om_core::AutomixStyle as Style;
 
@@ -107,6 +108,8 @@ pub struct TransitionPlan {
     /// Stem moves (bass swap, bridge); run by `StemFadeRunner`.
     pub stem_plan: Option<StemFadePlan>,
     pub tempo_plan: TempoPlan,
+    /// The entry, exit and cue windows the start, cue and length were chosen in, and why.
+    pub info: AutomixPlanInfo,
     /// Applied once at the end: the outgoing deck stops, the incoming one leads sync, and the
     /// controls the plan moved on the outgoing side go back.
     pub cleanup: Vec<(ParamId, f64)>,
@@ -216,6 +219,8 @@ pub struct PlanOptions<'a> {
     /// The engine now. Start values (crossfader, EQ, filter, stem gains and mutes) are read from
     /// it so a cancel puts back what the user had; without it the neutral values are used.
     pub snapshot: Option<&'a EngineSnapshot>,
+    /// What `Auto` picks and the numbers of the moves.
+    pub policy: Policy,
 }
 
 impl Default for PlanOptions<'_> {
@@ -231,6 +236,7 @@ impl Default for PlanOptions<'_> {
             route: Route::default(),
             echo_unit: 0,
             snapshot: None,
+            policy: Policy::default(),
         }
     }
 }

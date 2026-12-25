@@ -4,7 +4,7 @@
 use crate::stem_fade::CancelMode;
 use crate::types::DeckInfo;
 use om_core::param_id::AutomixParam;
-use om_core::{AutomixStyle, ParamId, ParamTarget};
+use om_core::{AutomixQueueReport, AutomixStyle, ParamId, ParamTarget};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// The track the queue chose to play next.
@@ -42,6 +42,21 @@ pub trait AutomixHost {
 
     fn poll_load(&mut self, deck: u8) -> LoadPoll;
 
+    /// Whether the analysis of the track on `deck` is still queued or running, so a missing grid
+    /// may yet arrive.
+    fn analysis_pending(&mut self, _deck: u8) -> bool {
+        false
+    }
+
+    /// The user's choice for the next pick (`None` clears it).
+    fn choose_next(&mut self, _track_id: Option<i64>) {}
+
+    /// What the queue has lined up and left out. Called every tick: it must be cheap unless
+    /// something changed.
+    fn queue_report(&mut self) -> AutomixQueueReport {
+        AutomixQueueReport::default()
+    }
+
     /// Grid, key, sections and stems of the track now on `deck`, from the analysis cache. `None`
     /// when the deck is empty or nothing is known about the track.
     fn deck_info(&mut self, deck: u8) -> Option<DeckInfo>;
@@ -61,6 +76,8 @@ pub trait AutomixHost {
 /// Settings of the controller. `Default` is what the app starts with.
 #[derive(Debug, Clone)]
 pub struct AutomixConfig {
+    /// What `Auto` picks and the numbers of the moves (experiments; see `recipe.rs`).
+    pub policy: crate::recipe::Policy,
     /// Start loading the next track when the playing deck has this many beats left.
     pub arm_beats: f64,
     /// Largest tempo gap a beat-matched style accepts (fraction).
@@ -100,6 +117,7 @@ pub struct AutomixConfig {
 impl Default for AutomixConfig {
     fn default() -> Self {
         Self {
+            policy: Default::default(),
             arm_beats: 96.0,
             max_bpm_ratio: 0.06,
             min_length_beats: 8.0,
@@ -151,6 +169,10 @@ impl AutomixControl {
 
     pub fn set_style(&self, style: AutomixStyle) {
         self.style.store(style.as_u8(), Ordering::Relaxed);
+    }
+
+    pub(crate) fn request_skip(&self) {
+        self.skip.store(true, Ordering::Release);
     }
 
     /// Takes a pending `automix.start` press.
