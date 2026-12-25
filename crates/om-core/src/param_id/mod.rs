@@ -21,10 +21,13 @@
 //! video.enable | reload              enable: >= 0.5 on, below off; reload: >= 0.5 reopens the clips
 //! connector.enable                   >= 0.5 on, below off
 //! discord.enable                     >= 0.5 on, below off
+//! lighting.enable                    >= 0.5 on, below off
+//! lighting.brightness                0..1 (strip brightness, pixel mode)
+//! lighting.pattern                   0 spectrum, 1 VU meter, 2 pulse
 //! <prefix>.<rest>                                     any other id: Ext, routed by prefix
 //! ```
 //! `<d>` < [`MAX_DECKS`]. Namespaces `deck`, `mixer`, `fx`, `sync`, `stem`, `sampler`, `automix`, `record`,
-//! `broadcast`, `dvs`, `video`, `connector`, `discord` are reserved: a malformed id in them is an error, never an `Ext`. Plugin prefixes must avoid them.
+//! `broadcast`, `dvs`, `video`, `connector`, `discord`, `lighting` are reserved: a malformed id in them is an error, never an `Ext`. Plugin prefixes must avoid them.
 //!
 //! Threads: pure data and parsing; usable from any thread.
 
@@ -81,6 +84,7 @@ pub enum ParamId {
     Video(VideoParam),
     Connector(ConnectorParam),
     Discord(DiscordParam),
+    Lighting(LightingParam),
     /// An id outside the engine namespaces, routed to a registered prefix with `rest` as its id.
     Ext {
         prefix: String,
@@ -105,10 +109,11 @@ pub enum Namespace {
     Video,
     Connector,
     Discord,
+    Lighting,
 }
 
 impl Namespace {
-    pub const ALL: [Namespace; 13] = [
+    pub const ALL: [Namespace; 14] = [
         Namespace::Deck,
         Namespace::Mixer,
         Namespace::Fx,
@@ -122,6 +127,7 @@ impl Namespace {
         Namespace::Video,
         Namespace::Connector,
         Namespace::Discord,
+        Namespace::Lighting,
     ];
 
     /// The root segment of this namespace's ids.
@@ -140,6 +146,7 @@ impl Namespace {
             Self::Video => "video",
             Self::Connector => "connector",
             Self::Discord => "discord",
+            Self::Lighting => "lighting",
         }
     }
 
@@ -301,6 +308,16 @@ pub enum DiscordParam {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LightingParam {
+    /// A value of 0.5 or more starts the lighting output; below stops it.
+    Enable,
+    /// 0..1 of full strip brightness.
+    Brightness,
+    /// 0 spectrum, 1 VU meter, 2 pulse.
+    Pattern,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoParam {
     /// A value of 0.5 or more enables video mixing; below disables it.
     Enable,
@@ -334,6 +351,7 @@ impl ParamId {
             Self::Video(_) => Some(Namespace::Video),
             Self::Connector(_) => Some(Namespace::Connector),
             Self::Discord(_) => Some(Namespace::Discord),
+            Self::Lighting(_) => Some(Namespace::Lighting),
             Self::Ext { .. } => None,
         }
     }
@@ -360,6 +378,7 @@ impl fmt::Display for ParamId {
             Self::Video(p) => write!(f, "video.{p}"),
             Self::Connector(p) => write!(f, "connector.{p}"),
             Self::Discord(p) => write!(f, "discord.{p}"),
+            Self::Lighting(p) => write!(f, "lighting.{p}"),
             Self::Ext { prefix, rest } => write!(f, "{prefix}.{rest}"),
         }
     }
@@ -542,6 +561,16 @@ impl fmt::Display for AutomixParam {
             Self::Cancel => "cancel",
             Self::Skip => "skip",
             Self::Style => "style",
+        })
+    }
+}
+
+impl fmt::Display for LightingParam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Enable => "enable",
+            Self::Brightness => "brightness",
+            Self::Pattern => "pattern",
         })
     }
 }

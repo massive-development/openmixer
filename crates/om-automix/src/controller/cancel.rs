@@ -101,6 +101,15 @@ impl AutomixController {
         // The crossfader routing is not a musical move: it goes back whatever `restore_on_cancel` says.
         self.put_back(run, &plan.route_restore, &reason, snap, sink);
         self.last_error = reason.to_string();
+        self.gates.clear();
+        if reason == CancelReason::Underrun {
+            self.gate(
+                om_core::AutomixGateKind::Underrun,
+                om_core::AutomixGateLevel::Blocked,
+                None,
+                reason.to_string(),
+            );
+        }
         self.suppressed = Some((run.out, run.out_len));
         self.progress = 0.0;
         self.plan_style = None;
@@ -142,6 +151,7 @@ impl AutomixController {
     pub(super) fn drop_run(&mut self, state: AutomixState) {
         self.run = None;
         self.skip_pending = false;
+        self.wait_until = 0.0;
         self.state = state;
         self.progress = 0.0;
         self.plan_style = None;
@@ -149,8 +159,14 @@ impl AutomixController {
     }
 
     /// The current track on `out` had its turn (failed or skipped): do not try it again.
-    pub(super) fn fail_run(&mut self, out: u8, out_len: i64, message: &str) {
-        self.last_error = message.to_owned();
+    pub(super) fn fail_run(
+        &mut self,
+        out: u8,
+        out_len: i64,
+        kind: om_core::AutomixGateKind,
+        message: &str,
+    ) {
+        self.block(kind, None, message);
         self.suppressed = Some((out, out_len));
         self.force_start = false;
     }

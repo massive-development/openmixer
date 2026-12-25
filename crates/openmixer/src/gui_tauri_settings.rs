@@ -30,10 +30,11 @@ use om_ui_tauri::{
     AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage, ConnectorStatus,
     DevicesHost, DiscordChange, DiscordPage, DiscordStatus, DvsChange, DvsIssue, DvsPage,
     DvsStatus, FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage,
-    LightingChange, LightingEffectiveMode, LightingLimits, LightingPage, LightingPhase,
-    LightingSetup, LightingStatus, QueueSource, RecordChange, RecordPage, SettingsHost,
-    StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice,
-    VideoChange, VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
+    LightingChange, LightingDiscovery, LightingEffectiveMode, LightingFound, LightingLimits,
+    LightingPage, LightingPhase, LightingSearch, LightingSetup, LightingStatus, QueueSource,
+    RecordChange, RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange,
+    SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckStatus, VideoFrameDto, VideoPage,
+    VideoStatus,
 };
 use openmixer::app_targets::AudioDeviceControl;
 use openmixer::audio_settings::SharedOutput;
@@ -475,6 +476,12 @@ impl SettingsHost for TauriSettings {
         let service = self.composition().lighting.clone();
         service.start_setup_audio_sync()?;
         Ok(lighting_status_dto(service.status()))
+    }
+
+    fn discover_lighting(&self) -> LightingStatus {
+        let service = self.composition().lighting.clone();
+        service.start_discovery();
+        lighting_status_dto(service.status())
     }
 
     fn dvs(&self) -> DvsPage {
@@ -1033,6 +1040,28 @@ fn lighting_status_dto(s: lighting_service::LightingStatus) -> LightingStatus {
         },
         band_levels: s.band_levels.to_vec(),
         level: s.level,
+        discovery: lighting_discovery_dto(s.discovery),
+    }
+}
+
+fn lighting_discovery_dto(d: lighting_service::LightingDiscovery) -> LightingDiscovery {
+    use lighting_service::DiscoveryState as State;
+    LightingDiscovery {
+        state: match d.state {
+            State::Idle => LightingSearch::Idle,
+            State::Searching => LightingSearch::Searching,
+            State::Done => LightingSearch::Done,
+            State::Failed => LightingSearch::Failed,
+        },
+        devices: d
+            .devices
+            .into_iter()
+            .map(|d| LightingFound {
+                name: d.name,
+                host: d.host,
+            })
+            .collect(),
+        error: d.error,
     }
 }
 
