@@ -104,7 +104,7 @@ Each deck reports `empty` (no clip), `idle` (clip open, no track), `waiting` (be
 
 - No output to other software (NDI, Spout, virtual camera).
 - The output window has not been tried on real hardware: no second display, projector, unplugging, fullscreen or Windows/macOS run. It was checked on a single virtual X display with no window manager, and the display logic with unit tests.
-- Output frame rate, measured there with software rendering: a release build delivered about 30 fps (the configured rate) at 1280×720; a debug build about 10 fps at 640×360 and 3 fps at 720p. 1080p was not measured.
+- Measured there with software rendering, release build, one deck playing, on a shared 12-core machine at load average 6 to 8 (noisy, so ranges): the main window drew 57 to 59 fps with the output closed, 53 to 57 fps with a 640×360 output and 43 to 59 fps with a 1280×720 output; the output got 28 to 30 fps at 360p and 17 to 30 fps at 720p. 1080p was not measured, and a debug build manages only about 3 fps at 720p. Check this on real hardware before relying on a large output.
 - No audio from video files.
 - A real `ffmpeg` has not been run against this: the ffmpeg path is tested with fake programs only.
 - Large output sizes are costly: mixing and scaling run on the CPU. Measured on an x86-64 container in a release build: encoding a textured 1920×1080 frame as PNG takes about 16 ms and 4 MB (the reason the preview is encoded off the window's thread at 640×360), scaling a 4K still to 1080p about 37 ms (once per still; a 4K PNG sequence cannot keep a high frame rate) and 1080p to 720p about 11 ms. Re-measure with `cargo test --release -p om-video --test frames -- --ignored --nocapture`.
