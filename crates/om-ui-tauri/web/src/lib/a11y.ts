@@ -29,7 +29,12 @@ export function controlName(key: string, label: string): string {
 }
 
 const DECK_PARTS: Record<string, string> = { tempo: 'tempo', seek: 'position' };
-const MIXER_NAMES: Record<string, string> = { 'mixer.master': 'Master gain', 'mixer.crossfader': 'Crossfader' };
+const MIXER_NAMES: Record<string, string> = {
+  'mixer.master': 'Master gain',
+  'mixer.crossfader': 'Crossfader',
+  'mixer.cue.mix': 'Headphone mix, cue to master',
+  'mixer.cue.level': 'Headphone level',
+};
 
 function channelPart(part: string, word: string): string {
   if (part.startsWith('eq.')) return `${word || part.slice(3)} EQ`;
