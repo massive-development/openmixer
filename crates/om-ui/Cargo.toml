@@ -21,6 +21,7 @@ om-engine.workspace = true
 om-analysis.workspace = true
 om-library.workspace = true
 om-lighting.workspace = true
+om-timecode.workspace = true
 om-midi.workspace = true
 om-stems.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }

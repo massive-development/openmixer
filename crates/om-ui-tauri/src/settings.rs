@@ -2,6 +2,9 @@
 //! the preferences, the output device and the subsystems, so it implements [`SettingsHost`]; this
 //! crate only carries the page's data to the front end and one change back.
 
+mod timecode;
+pub use timecode::{TimecodeChange, TimecodeDeck, TimecodePage, TimecodePort, TimecodeStatusDto};
+
 use crate::devices::DevicesHost;
 use om_lighting::{LightingMode, LightingPattern};
 use om_ui::preferences::AutomixPrefs;
@@ -766,6 +769,9 @@ pub trait SettingsHost {
     /// Starts writing the device's audio sync config without waiting for it; the status
     /// reports how it went.
     fn setup_lighting_audio_sync(&self) -> Result<LightingStatus, String>;
+    fn timecode(&self) -> TimecodePage;
+    fn change_timecode(&self, change: TimecodeChange) -> Result<TimecodePage, String>;
+    fn timecode_status(&self) -> TimecodeStatusDto;
     /// The library's scan preferences as they stand.
     fn library_prefs(&self) -> LibraryPrefsPage;
     /// Applies one edit (saved, clamped to what the page allows); the preferences afterwards.

@@ -20,6 +20,7 @@ use crate::settings::{
     LightingChange, LightingPage, LightingStatus, RecordChange, RecordPage, SyncChange, SyncPage,
     VideoChange, VideoFrameDto, VideoPage, VideoStatus,
 };
+use crate::settings::{TimecodeChange, TimecodePage, TimecodeStatusDto};
 use crate::stream::{PacketSink, StreamConfig};
 use crate::stream_slot::StreamSlot;
 use crate::strip_ink::StripInkDto;
@@ -545,6 +546,24 @@ pub fn lighting_status() -> Result<LightingStatus, String> {
 #[tauri::command]
 pub fn lighting_setup_audio_sync() -> Result<LightingStatus, String> {
     with_host(|host| host.setup_lighting_audio_sync())?
+}
+
+/// The Timecode settings page as it stands.
+#[tauri::command]
+pub fn timecode_settings() -> Result<TimecodePage, String> {
+    with_host(|host| host.timecode())
+}
+
+/// One edit of the Timecode page: stored, followed by the output and saved.
+#[tauri::command]
+pub fn timecode_change(change: TimecodeChange) -> Result<TimecodePage, String> {
+    with_host(|host| host.change_timecode(change))?
+}
+
+/// The live timecode status, for the page's polling.
+#[tauri::command]
+pub fn timecode_status() -> Result<TimecodeStatusDto, String> {
+    with_host(|host| host.timecode_status())
 }
 
 /// The DVS settings page as it stands.

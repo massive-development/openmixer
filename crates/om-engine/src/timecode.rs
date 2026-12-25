@@ -122,7 +122,8 @@ impl TimecodeLink {
         }
     }
 
-    fn publish(&self, clock: TimecodeClock) {
+    /// Publishes a block's clock: the tap's single writer, or a test standing in for it.
+    pub fn publish(&self, clock: TimecodeClock) {
         let seq = self.seq.load(RELAXED);
         self.seq.store(seq.wrapping_add(1), RELAXED);
         fence(Ordering::Release);

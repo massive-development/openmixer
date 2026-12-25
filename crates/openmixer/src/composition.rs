@@ -21,6 +21,7 @@ use crate::dvs_service::DvsService;
 use crate::engine_state::EngineStateReader;
 use crate::error::AppError;
 use crate::lighting_service::LightingService;
+use crate::timecode_service::TimecodeService;
 use crate::live_setup::{LiveSettings, RateSource};
 use crate::midi::{FeedbackThread, MidiService};
 use crate::plugin_state::{state_file_for, PluginStateStore};
@@ -165,6 +166,8 @@ pub struct AppComposition {
     /// WLED lighting output. No control id; nothing is sent until the window starts it or the
     /// settings page turns it on.
     pub lighting: Arc<LightingService>,
+    /// MTC and LTC output. Idle until the window attaches the outputs and a setting turns it on.
+    pub timecode: Arc<TimecodeService>,
     /// Each deck's track text for the connector; the window's control thread refreshes it.
     pub deck_tracks: Arc<DeckTracks>,
     /// DVS: the `dvs.*` target is registered with the router. The window attaches the input.
@@ -233,6 +236,12 @@ impl AppComposition {
         let discord = DiscordBotService::in_memory(connector.clone(), &prefs.discord);
         router.register_typed(Namespace::Discord, discord.clone());
         let lighting = LightingService::new(engine.lighting_audio(), &prefs.lighting);
+        let timecode = TimecodeService::new(
+            engine.timecode(),
+            deck_tracks.lookup(),
+            engine.num_decks(),
+            &prefs.timecode,
+        );
         let automix = AutomixShared::new();
         router.register_typed(Namespace::Automix, automix.control());
         // User input (any control, MIDI, string targets) reaches the controller through the
@@ -262,6 +271,7 @@ impl AppComposition {
             connector,
             discord,
             lighting,
+            timecode,
             deck_tracks,
             dvs,
             video,

@@ -1184,3 +1184,43 @@ export const lightingStatus = (): Promise<LightingStatus> => invoke<LightingStat
 
 /** Starts writing WLED's AudioReactive config (explicit user action only); `status.setup` tells how it ended. */
 export const lightingSetupAudioSync = (): Promise<LightingStatus> => invoke<LightingStatus>('lighting_setup_audio_sync');
+
+export type TimecodeRate = '24' | '25' | '29.97df' | '30';
+
+export interface TimecodeStatus {
+  lead: number | null;
+  time: string;
+  running: boolean;
+  mtcError: string | null;
+  ltcProblem: string | null;
+}
+
+/** The Timecode settings page; mirrors `TimecodePage` in Rust. */
+export interface TimecodePage {
+  mtcEnabled: boolean;
+  midiPort: string;
+  ports: { id: string; name: string }[];
+  ltcEnabled: boolean;
+  ltcChannel: number;
+  maxLtcChannel: number;
+  ltcLevel: number;
+  rate: TimecodeRate;
+  rates: TimecodeRate[];
+  lead: number;
+  decks: { deck: number; title: string; offsetSeconds: number }[];
+  maxOffsetSeconds: number;
+  status: TimecodeStatus;
+}
+
+export type TimecodeChange =
+  | { field: 'mtcEnable' | 'ltcEnable'; value: boolean }
+  | { field: 'midiPort'; value: string }
+  | { field: 'ltcChannel' | 'ltcLevel' | 'lead'; value: number }
+  | { field: 'rate'; value: TimecodeRate }
+  | { field: 'offset'; deck: number; value: number };
+
+export const timecodeSettings = (): Promise<TimecodePage> => invoke<TimecodePage>('timecode_settings');
+
+export const timecodeChange = (change: TimecodeChange): Promise<TimecodePage> => invoke<TimecodePage>('timecode_change', { change });
+
+export const timecodeStatus = (): Promise<TimecodeStatus> => invoke<TimecodeStatus>('timecode_status');

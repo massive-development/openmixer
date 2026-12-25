@@ -1,7 +1,7 @@
 //! Start-up flags that need parsing beyond a plain match: `--settings[=TAB]` and `--demo-*`.
 
 /// The tabs `--settings=TAB` accepts, in the Tauri settings overlay's nav order (page ids).
-const TABS: [&str; 16] = [
+const TABS: [&str; 17] = [
     "audio",
     "appearance",
     "library",
@@ -14,6 +14,7 @@ const TABS: [&str; 16] = [
     "connector",
     "discord",
     "lighting",
+    "timecode",
     "midi",
     "mapping",
     "plugins",

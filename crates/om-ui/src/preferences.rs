@@ -19,6 +19,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use thiserror::Error;
 
+mod timecode;
+pub use timecode::{
+    TimecodePrefs, MAX_LTC_CHANNEL, MAX_TIMECODE_LEAD, MAX_TIMECODE_OFFSET_SECONDS,
+};
+
 /// Schema version written to disk. Files with a higher version are refused.
 ///
 /// History: 1 = audio, midi, library, plugins. 2 adds `stems` (cache cap and auto-prepare). 3 adds
@@ -31,7 +36,8 @@ use thiserror::Error;
 /// `broadcast` (live broadcast). 7 adds `dvs` (digital vinyl system). 8 adds `video` (video
 /// mixing). 9 adds `connector` (the local connector service). 10 adds `discord` (the built-in bot;
 /// its token is not stored here). 11 adds `lighting` (WLED lighting output).
-pub const PREFERENCES_VERSION: i64 = 11;
+/// 12 is the DMX and OSC outputs. 13 adds `timecode` (MTC and LTC).
+pub const PREFERENCES_VERSION: i64 = 13;
 
 /// Longest clip offset, in seconds of deck position.
 pub const MAX_VIDEO_OFFSET_SECONDS: f64 = 86_400.0;
@@ -601,6 +607,7 @@ pub struct Preferences {
     pub connector: ConnectorPrefs,
     pub discord: DiscordPrefs,
     pub lighting: LightingPrefs,
+    pub timecode: TimecodePrefs,
 }
 
 impl Default for Preferences {
@@ -623,6 +630,7 @@ impl Default for Preferences {
             connector: ConnectorPrefs::default(),
             discord: DiscordPrefs::default(),
             lighting: LightingPrefs::default(),
+            timecode: TimecodePrefs::default(),
         }
     }
 }
@@ -791,6 +799,10 @@ impl Preferences {
             "lighting".into(),
             Value::Object(write_lighting(&self.lighting)),
         );
+        root.insert(
+            "timecode".into(),
+            Value::Object(timecode::write(&self.timecode)),
+        );
         Value::Object(root).to_string()
     }
 
@@ -837,6 +849,7 @@ impl Preferences {
         read_connector(section(root, "connector"), &mut p.connector);
         read_discord(section(root, "discord"), &mut p.discord);
         read_lighting(section(root, "lighting"), &mut p.lighting);
+        timecode::read(section(root, "timecode"), &mut p.timecode);
         Ok(p)
     }
 
@@ -1406,6 +1419,12 @@ mod tests {
                 token: "stored-token-0123456789".into(),
                 max_clients: 2,
             },
+            timecode: TimecodePrefs {
+                mtc_enabled: true,
+                midi_port: "desk".into(),
+                offsets: [(3, 2.5)].into(),
+                ..TimecodePrefs::default()
+            },
             lighting: LightingPrefs {
                 enabled: true,
                 host: "wled.local".into(),
@@ -1970,7 +1989,7 @@ mod tests {
             "[]",
             "{}",
             r#"{"version":0}"#,
-            r#"{"version":12}"#,
+            r#"{"version":14}"#,
             r#"{"version":"1"}"#,
         ] {
             assert!(Preferences::from_json(bad).is_err(), "{bad}");

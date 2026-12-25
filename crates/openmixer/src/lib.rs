@@ -36,6 +36,7 @@ pub mod sampler_demo;
 pub mod secret_store;
 pub mod startup;
 pub mod stems_host;
+pub mod timecode_service;
 pub mod stems_smoke;
 pub mod video_service;
 pub mod wiring;

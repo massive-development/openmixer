@@ -39,6 +39,7 @@ use openmixer::discord_service::DiscordBotService;
 use openmixer::dvs_service;
 use openmixer::flags::DemoScene;
 use openmixer::lighting_service::LightingService;
+use openmixer::timecode_service::{MidiFactory, TimecodeService};
 use openmixer::secret_store::KeyringStore;
 use openmixer::startup::{
     demo_user_track, ingest_demo_tracks, load_demo_deck_b, open_output, scope_demo_writes,
@@ -383,6 +384,7 @@ fn run_window(
     let connector = start_connector(&composition, &prefs_file, unattended);
     let discord = start_discord(&composition, unattended);
     let lighting = start_lighting(&composition, unattended);
+    let timecode = start_timecode(&composition, &output, device.mock, unattended);
     let store = Rc::new(PrefsStore::new(
         Rc::new(RefCell::new(composition)),
         output.clone(),
@@ -413,6 +415,7 @@ fn run_window(
     connector.shutdown();
     // While the output still runs, so the strip is released before the audio stops.
     lighting.shutdown();
+    timecode.shutdown();
     output.lock().stop();
     if result.is_ok() && window.frames.bench_seconds.is_some() {
         println!("openmixer tauri bench written to {}", window.out.display());
@@ -561,6 +564,29 @@ fn start_lighting(composition: &AppComposition, unattended: bool) -> Arc<Lightin
         lighting.start_if_enabled();
     }
     lighting
+}
+
+/// Gives timecode the output routing and MIDI, and starts it when a setting is on. Mock runs get a
+/// mock MIDI backend; checks and demos send nothing.
+fn start_timecode(
+    composition: &AppComposition,
+    output: &SharedOutput,
+    mock: bool,
+    unattended: bool,
+) -> Arc<TimecodeService> {
+    let timecode = Arc::clone(&composition.timecode);
+    let midi: MidiFactory = if mock {
+        let backend = om_midi::MockBackend::new();
+        backend.add_output("Mock timecode desk");
+        Arc::new(move || Ok(Box::new(backend.clone()) as Box<dyn om_midi::MidiBackend>))
+    } else {
+        Arc::new(om_midi::system_backend)
+    };
+    timecode.attach(output.lock().pairs(), midi);
+    if !unattended {
+        timecode.apply();
+    }
+    timecode
 }
 
 /// The control thread's step: automix, then the track text the connector serves.

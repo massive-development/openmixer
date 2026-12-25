@@ -35,6 +35,8 @@ use om_ui_tauri::{
     StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice,
     VideoChange, VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
 };
+use crate::gui_tauri_timecode::{edit_timecode, timecode_page, timecode_status_dto};
+use om_ui_tauri::{TimecodeChange, TimecodePage, TimecodeStatusDto};
 use openmixer::app_targets::AudioDeviceControl;
 use openmixer::audio_settings::SharedOutput;
 use openmixer::automix_settings::AppAutomixSettings;
@@ -475,6 +477,22 @@ impl SettingsHost for TauriSettings {
         let service = self.composition().lighting.clone();
         service.start_setup_audio_sync()?;
         Ok(lighting_status_dto(service.status()))
+    }
+
+    fn timecode(&self) -> TimecodePage {
+        timecode_page(&self.composition(), self.decks)
+    }
+
+    fn change_timecode(&self, change: TimecodeChange) -> Result<TimecodePage, String> {
+        let mut composition = self.composition();
+        if edit_timecode(&mut composition, change)? {
+            self.store.save_and_apply(&mut composition);
+        }
+        Ok(timecode_page(&composition, self.decks))
+    }
+
+    fn timecode_status(&self) -> TimecodeStatusDto {
+        timecode_status_dto(self.composition().timecode.status())
     }
 
     fn dvs(&self) -> DvsPage {

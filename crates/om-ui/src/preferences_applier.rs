@@ -104,6 +104,7 @@ mod tests {
             connector: Default::default(),
             discord: Default::default(),
             lighting: Default::default(),
+            timecode: Default::default(),
             sync: Default::default(),
         }
     }
