@@ -10,9 +10,11 @@ use om_core::BroadcastSnapshot;
 pub struct BroadcastBar {
     pub live: bool,
     pub connecting: bool,
+    /// The connection dropped and is being set up again.
+    pub reconnecting: bool,
     /// The sender stopped itself.
     pub failed: bool,
-    /// `Go live`, `Connecting`, `Live 01:15` or `Failed`.
+    /// `Go live`, `Connecting`, `Reconnecting`, `Live 01:15` or `Failed`.
     pub label: String,
     /// `12.3 MB` sent to the server.
     pub sent: String,
@@ -30,6 +32,8 @@ impl BroadcastBar {
             "Failed".to_owned()
         } else if snapshot.live {
             format!("Live {}", elapsed_text(snapshot.elapsed_s))
+        } else if snapshot.reconnecting {
+            "Reconnecting".to_owned()
         } else if snapshot.connecting {
             "Connecting".to_owned()
         } else {
@@ -38,6 +42,7 @@ impl BroadcastBar {
         Self {
             live: snapshot.live,
             connecting: snapshot.connecting,
+            reconnecting: snapshot.reconnecting,
             failed: snapshot.failed,
             label,
             sent: size_text(snapshot.bytes),
@@ -64,6 +69,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(BroadcastBar::new(&connecting, "").label, "Connecting");
+        let dropped = BroadcastSnapshot {
+            connecting: true,
+            reconnecting: true,
+            ..Default::default()
+        };
+        assert_eq!(BroadcastBar::new(&dropped, "").label, "Reconnecting");
         let live = BroadcastSnapshot {
             live: true,
             elapsed_s: 75.4,

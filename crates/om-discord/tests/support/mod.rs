@@ -39,6 +39,7 @@ pub enum Seen {
     Heartbeat,
     Join(Option<String>),
     VoiceIdentify(Value),
+    VoiceResume(Value),
     SelectProtocol(Value),
     Speaking(Value),
     VoiceHeartbeat(Value),
@@ -133,7 +134,12 @@ pub enum Voice {
     DaveWelcome,
     /// DAVE: the bot holds the group and is asked to add the other member.
     DaveCommit,
+    /// Close with 4006 instead of resuming.
+    RefusesResume,
 }
+
+/// Something a test makes a mock do once: a value waiting to be taken.
+pub type Once<T> = Arc<Mutex<Option<T>>>;
 
 /// The second member of a DAVE call, and the hold on the server's execute message.
 #[derive(Clone, Default)]
@@ -148,6 +154,10 @@ pub struct Discord {
     pub call: Call,
     /// Set it to make the gateway drop its current connection once.
     pub drop_gateway: Arc<AtomicBool>,
+    /// Ends the voice link: without a close frame, or with this close code.
+    pub fail_voice: Once<Option<u16>>,
+    /// Puts the bot in this voice channel, or out of voice.
+    pub move_bot: Once<Option<String>>,
     log: Receiver<Seen>,
     kept: Vec<Seen>,
 }
@@ -157,9 +167,13 @@ impl Discord {
         let (seen, log) = mpsc::channel();
         let udp_port = udp_server(seen.clone());
         let call = Call::default();
-        let voice_url = voice_server(voice, udp_port, call.clone(), seen.clone());
+        let fail_voice: Once<Option<u16>> = Arc::default();
+        let move_bot: Once<Option<String>> = Arc::default();
+        let fail = fail_voice.clone();
+        let voice_url = voice_server(voice, udp_port, call.clone(), fail, seen.clone());
         let drop_gateway = Arc::new(AtomicBool::new(false));
-        let gateway_url = gateway_server(voice_url.clone(), drop_gateway.clone(), seen.clone());
+        let (drop, moves) = (drop_gateway.clone(), move_bot.clone());
+        let gateway_url = gateway_server(voice_url.clone(), drop, moves, seen.clone());
         let api_base = format!("{}/api", http_server(route, seen));
         Self {
             endpoints: BotEndpoints {
@@ -170,6 +184,8 @@ impl Discord {
             voice_url,
             call,
             drop_gateway,
+            fail_voice,
+            move_bot,
             log,
             kept: Vec::new(),
         }
@@ -295,7 +311,12 @@ fn receive(socket: &mut WebSocket<TcpStream>) -> Result<Option<Incoming>, ()> {
     }
 }
 
-fn gateway_server(voice_url: String, drop_once: Arc<AtomicBool>, seen: Sender<Seen>) -> String {
+fn gateway_server(
+    voice_url: String,
+    drop_once: Arc<AtomicBool>,
+    move_bot: Once<Option<String>>,
+    seen: Sender<Seen>,
+) -> String {
     let (listener, url) = listen();
     let own = url.clone();
     thread::spawn(move || {
@@ -303,7 +324,7 @@ fn gateway_server(voice_url: String, drop_once: Arc<AtomicBool>, seen: Sender<Se
             let Some(socket) = accept(stream) else {
                 continue;
             };
-            gateway_connection(socket, &own, &voice_url, &drop_once, &seen);
+            gateway_connection(socket, &own, &voice_url, &drop_once, &move_bot, &seen);
         }
     });
     url
@@ -314,6 +335,7 @@ fn gateway_connection(
     own_url: &str,
     voice_url: &str,
     drop_once: &AtomicBool,
+    move_bot: &Mutex<Option<Option<String>>>,
     seen: &Sender<Seen>,
 ) {
     send(
@@ -321,18 +343,30 @@ fn gateway_connection(
         json!({ "op": 10, "d": { "heartbeat_interval": HEARTBEAT_MS } }),
     );
     let mut seq = 0;
+    let mut dispatch = |socket: &mut WebSocket<TcpStream>, kind: &str, d: Value| {
+        seq += 1;
+        send(socket, json!({ "op": 0, "s": seq, "t": kind, "d": d }));
+    };
+    let state = |channel: Option<&str>| {
+        json!({ "guild_id": GUILD, "channel_id": channel, "user_id": BOT_USER,
+            "session_id": "voice-session" })
+    };
+    let server = json!({ "guild_id": GUILD, "token": "voice-token", "endpoint": voice_url });
     // Returning drops the TCP stream without a close frame.
     while !drop_once.swap(false, Ordering::Relaxed) {
+        let moved = move_bot.lock().unwrap().take();
+        if let Some(channel) = moved {
+            dispatch(&mut socket, "VOICE_STATE_UPDATE", state(channel.as_deref()));
+            if channel.is_some() {
+                dispatch(&mut socket, "VOICE_SERVER_UPDATE", server.clone());
+            }
+        }
         let message = match receive(&mut socket) {
             Ok(Some(Incoming::Json(message))) => message,
             Ok(_) => continue,
             Err(()) => return,
         };
         let data = message["d"].clone();
-        let mut dispatch = |socket: &mut WebSocket<TcpStream>, kind: &str, d: Value| {
-            seq += 1;
-            send(socket, json!({ "op": 0, "s": seq, "t": kind, "d": d }));
-        };
         match message["op"].as_u64() {
             Some(1) => {
                 let _ = seen.send(Seen::Heartbeat);
@@ -351,13 +385,9 @@ fn gateway_connection(
             Some(4) => {
                 let channel = data["channel_id"].as_str().map(str::to_string);
                 let _ = seen.send(Seen::Join(channel.clone()));
-                if channel.is_some() {
-                    let state = json!({ "guild_id": GUILD, "channel_id": CHANNEL,
-                        "user_id": BOT_USER, "session_id": "voice-session" });
-                    dispatch(&mut socket, "VOICE_STATE_UPDATE", state);
-                    let server = json!({ "guild_id": GUILD, "token": "voice-token",
-                        "endpoint": voice_url });
-                    dispatch(&mut socket, "VOICE_SERVER_UPDATE", server);
+                if let Some(channel) = channel {
+                    dispatch(&mut socket, "VOICE_STATE_UPDATE", state(Some(&channel)));
+                    dispatch(&mut socket, "VOICE_SERVER_UPDATE", server.clone());
                 }
             }
             _ => {}
@@ -365,7 +395,13 @@ fn gateway_connection(
     }
 }
 
-fn voice_server(behaviour: Voice, udp_port: u16, call: Call, seen: Sender<Seen>) -> String {
+fn voice_server(
+    behaviour: Voice,
+    udp_port: u16,
+    call: Call,
+    fail: Once<Option<u16>>,
+    seen: Sender<Seen>,
+) -> String {
     let (listener, url) = listen();
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -377,6 +413,7 @@ fn voice_server(behaviour: Voice, udp_port: u16, call: Call, seen: Sender<Seen>)
                 behaviour,
                 udp_port,
                 call: call.clone(),
+                fail: fail.clone(),
                 seen: seen.clone(),
                 mls: Gateway::new(CHANNEL.parse().unwrap()),
                 ready_to_execute: None,
@@ -392,6 +429,7 @@ struct VoiceConnection {
     behaviour: Voice,
     udp_port: u16,
     call: Call,
+    fail: Once<Option<u16>>,
     seen: Sender<Seen>,
     mls: Gateway,
     ready_to_execute: Option<Value>,
@@ -402,6 +440,13 @@ impl VoiceConnection {
         let hello = json!({ "op": 8, "d": { "v": 9, "heartbeat_interval": HEARTBEAT_MS } });
         send(&mut self.socket, hello);
         loop {
+            let fail = self.fail.lock().unwrap().take();
+            match fail {
+                // Dropping the stream without a close frame.
+                Some(None) => return,
+                Some(Some(code)) => return self.close(code, "gone"),
+                None => {}
+            }
             match receive(&mut self.socket) {
                 Ok(Some(Incoming::Json(message))) => self.on_json(&message),
                 Ok(Some(Incoming::Binary(data))) => self.on_binary(&data),
@@ -420,6 +465,7 @@ impl VoiceConnection {
         match message["op"].as_u64() {
             Some(0) => self.on_identify(data),
             Some(1) => self.on_select_protocol(data),
+            Some(7) => self.on_resume(data),
             Some(3) => {
                 let _ = self.seen.send(Seen::VoiceHeartbeat(data.clone()));
                 send(
@@ -436,6 +482,24 @@ impl VoiceConnection {
             }
             _ => {}
         }
+    }
+
+    // The close handshake has to be read through, or the bot may only see a reset.
+    fn close(&mut self, code: u16, reason: &'static str) {
+        let _ = self.socket.close(Some(CloseFrame {
+            code: CloseCode::from(code),
+            reason: reason.into(),
+        }));
+        let end = Instant::now() + WAIT;
+        while Instant::now() < end && receive(&mut self.socket).is_ok() {}
+    }
+
+    fn on_resume(&mut self, data: Value) {
+        let _ = self.seen.send(Seen::VoiceResume(data));
+        if self.behaviour == Voice::RefusesResume {
+            return self.close(4006, "session no longer valid");
+        }
+        send(&mut self.socket, json!({ "op": 9, "d": null }));
     }
 
     fn on_identify(&mut self, data: Value) {

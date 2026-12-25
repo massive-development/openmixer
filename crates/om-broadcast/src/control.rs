@@ -4,14 +4,21 @@ use crate::cancel::Cancel;
 use crate::status::Shared;
 use crate::tap::BroadcastTap;
 use crate::worker::{self, Job};
-use crate::{BroadcastConfig, BroadcastError, BroadcastState, BroadcastStatus, BroadcastSummary};
+use crate::{
+    BroadcastConfig, BroadcastError, BroadcastState, BroadcastStatus, BroadcastSummary, TrackTags,
+};
 use om_core::sync::LockExt;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 /// Ring size in samples: two seconds of stereo at 96 kHz.
 const RING_SAMPLES: usize = 2 * 96_000 * 2;
+/// How long a stop lets a healthy stream send its tail before the socket is cut.
+const TAIL_GRACE: Duration = Duration::from_millis(750);
+/// Connecting and reconnecting have no tail, so they are not worth waiting for.
+const IDLE_GRACE: Duration = Duration::from_millis(50);
 const RATES: std::ops::RangeInclusive<f64> = 8_000.0..=384_000.0;
 
 struct Running {
@@ -77,18 +84,40 @@ impl BroadcastControl {
         Ok(())
     }
 
-    /// Sends the queued audio, ends the stream and joins the worker. Harmless when idle.
+    /// Sends the queued audio and ends the stream. Never waits for a network timeout: a worker
+    /// that does not finish promptly has its socket cut and is left to exit. Harmless when idle.
     pub fn stop(&self) -> BroadcastSummary {
         let mut running = self.running.lock_unpoisoned();
         match running.take() {
             Some(worker) => {
-                self.shared.enabled.store(false, Relaxed);
+                let grace = match self.shared.state() {
+                    BroadcastState::Streaming => TAIL_GRACE,
+                    _ => IDLE_GRACE,
+                };
                 worker.cancel.cancel();
-                self.join(worker);
+                self.shared.enabled.store(false, Relaxed);
+                self.finish(worker, grace);
                 self.shared.take_summary()
             }
             None if self.shared.state() == BroadcastState::Error => self.shared.take_summary(),
             None => BroadcastSummary::default(),
+        }
+    }
+
+    /// The track on air. Kept between broadcasts; cheap to call with the same value.
+    pub fn set_track(&self, tags: TrackTags) {
+        self.shared.set_tags(tags);
+    }
+
+    fn finish(&self, worker: Running, grace: Duration) {
+        let deadline = Instant::now() + grace;
+        while !worker.handle.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if worker.handle.is_finished() {
+            self.join(worker);
+        } else {
+            worker.cancel.abandon();
         }
     }
 
