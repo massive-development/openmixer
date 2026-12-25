@@ -4,12 +4,15 @@
 pub const MAX_COMPENSATION_SECONDS: f64 = 1.0;
 /// Crossfade length when the delay changes, about 10 ms.
 const FADE_FRAMES: usize = 512;
+/// Ring frames beyond the longest delay, so a block is copied in large pieces even at the bound.
+const SPARE_FRAMES: usize = 4_096;
 
 /// A stereo integer delay. Sized on the control thread; `process` never allocates.
 #[derive(Debug, Default)]
 pub(crate) struct CompDelay {
     ring: [Vec<f32>; 2],
     write: usize,
+    max_delay: usize,
     delay: usize,
     previous: usize,
     fade_left: usize,
@@ -20,7 +23,9 @@ pub(crate) struct CompDelay {
 impl CompDelay {
     /// Control thread: allocates for delays up to `max_delay` frames and clears.
     pub fn prepare(&mut self, max_delay: usize) {
-        self.ring = [vec![0.0; max_delay + 1], vec![0.0; max_delay + 1]];
+        let size = max_delay + SPARE_FRAMES;
+        self.ring = [vec![0.0; size], vec![0.0; size]];
+        self.max_delay = max_delay;
         self.write = 0;
         self.fade_left = 0;
         self.primed = false;
@@ -29,23 +34,46 @@ impl CompDelay {
     /// Audio thread. Delays the block by `target` frames, clamped to the prepared maximum. The
     /// history is kept even at zero delay, so a delay can grow without a gap.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32], target: usize) {
-        let size = self.ring[0].len();
-        if size == 0 {
+        if self.ring[0].is_empty() {
             return;
         }
-        self.retarget(target.min(size - 1));
+        self.retarget(target.min(self.max_delay));
+        let fading = self.fade_left.min(left.len()).min(right.len());
+        let (fade_l, left) = left.split_at_mut(fading);
+        let (fade_r, right) = right.split_at_mut(fading);
+        self.crossfade(fade_l, fade_r);
+        self.steady(left, right);
+    }
+
+    /// Per frame, while a delay change fades in.
+    fn crossfade(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let size = self.ring[0].len();
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             self.ring[0][self.write] = *l;
             self.ring[1][self.write] = *r;
             let old = self.fade_left as f32 / FADE_FRAMES as f32;
             *l = self.blend(0, old);
             *r = self.blend(1, old);
-            self.fade_left = self.fade_left.saturating_sub(1);
-            self.write = if self.write + 1 == size {
-                0
-            } else {
-                self.write + 1
-            };
+            self.fade_left -= 1;
+            self.write = (self.write + 1) % size;
+        }
+    }
+
+    /// The usual case: whole pieces copied in and, when there is a delay, back out.
+    fn steady(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let size = self.ring[0].len();
+        // A longer piece would overwrite history it has yet to read.
+        let step = size - self.delay;
+        for (l, r) in left.chunks_mut(step).zip(right.chunks_mut(step)) {
+            let frames = l.len();
+            let read = (self.write + size - self.delay) % size;
+            for (ring, block) in self.ring.iter_mut().zip([l, r]) {
+                copy_in(ring, self.write, block);
+                if self.delay > 0 {
+                    copy_out(ring, read, block);
+                }
+            }
+            self.write = (self.write + frames) % size;
         }
     }
 
@@ -79,6 +107,21 @@ impl CompDelay {
             at
         }]
     }
+}
+
+/// Writes `block` into the ring from `at`, wrapping once.
+fn copy_in(ring: &mut [f32], at: usize, block: &[f32]) {
+    let head = block.len().min(ring.len() - at);
+    ring[at..at + head].copy_from_slice(&block[..head]);
+    ring[..block.len() - head].copy_from_slice(&block[head..]);
+}
+
+/// Reads `block` out of the ring from `at`, wrapping once.
+fn copy_out(ring: &[f32], at: usize, block: &mut [f32]) {
+    let head = block.len().min(ring.len() - at);
+    let (first, rest) = block.split_at_mut(head);
+    first.copy_from_slice(&ring[at..at + head]);
+    rest.copy_from_slice(&ring[..rest.len()]);
 }
 
 /// The compensation bound in frames at `sample_rate`.
@@ -126,6 +169,22 @@ mod tests {
         assert_eq!(out[0], 2000.0, "starts on the old delay");
         assert!(out.windows(2).all(|w| (w[1] - w[0]).abs() < 2.0), "no step");
         assert_eq!(out[FADE_FRAMES], (2000 + FADE_FRAMES - 100) as f32);
+    }
+
+    #[test]
+    fn blocks_of_any_size_keep_the_delay_across_ring_wraps() {
+        let mut delay = CompDelay::default();
+        delay.prepare(64);
+        let mut fed = 0;
+        for block in [1, 63, 500, SPARE_FRAMES + 200, 7, 3 * SPARE_FRAMES, 64] {
+            let out = run(&mut delay, &ramp(fed + 1, block), 64);
+            let want = |n: usize| (fed + n + 1).saturating_sub(64) as f32;
+            assert!(
+                out.iter().enumerate().all(|(n, &v)| v == want(n)),
+                "{block}"
+            );
+            fed += block;
+        }
     }
 
     #[test]
