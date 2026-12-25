@@ -59,7 +59,7 @@ The preview is scaled to fit 640×360 and PNG-encoded only when the page asks, o
 
 ## Output window
 
-**Settings > Video > Open output window** (or start with `--video-output`) opens a second window that shows only the mixed picture, letterboxed. **Output display** picks where it goes; **Automatic** takes the first display that is not the primary one, and moves to one that is plugged in later. With **Fullscreen** on it covers that display. In the window, `F` or a double click switches fullscreen and `Escape` leaves it. Closing the main window closes it too.
+**Settings > Video > Open output window** (or start with `--video-output`) opens a second window that shows only the mixed picture, letterboxed. **Output display** picks where it goes; **Automatic** takes the first display that is not the primary one, and moves to one that is plugged in later. With **Fullscreen** on it covers that display. In the window, `F` or a double click switches fullscreen and `Escape` leaves it. Closing the main window closes it too. The window opens without taking the keyboard from the main window, so on a single display a fullscreen output can open behind it: switch to it with Alt-Tab, after which its keys work.
 
 - **Unplugging:** when its display goes, the window becomes a normal (not fullscreen) window on the primary display, so it does not cover the DJ's screen, and returns when the display does. A chosen display that is absent at opening is waited for the same way. Displays are checked once a second.
 - **Display identity:** name and position. A display that comes back elsewhere is matched by name when only one secondary display has it; the primary is never matched by name, because alike monitors share one.
@@ -103,7 +103,7 @@ Each deck reports `empty` (no clip), `idle` (clip open, no track), `waiting` (be
 ## Limits
 
 - No output to other software (NDI, Spout, virtual camera).
-- The output window has not been tried on real hardware: no second display or projector, cable unplugging, window-manager fullscreen or Windows/macOS run. On a virtual X server with no window manager, the running app opened on a chosen RandR monitor, parked on the primary when that monitor was removed, returned when it came back, and exited cleanly; only one monitor existed at a time, so two displays side by side are covered by unit tests only.
+- The output window has not been tried on real hardware: no second display or projector, cable unplugging, or Windows/macOS run. On a virtual X server with `openbox`, the running app opened fullscreen on a chosen RandR monitor, parked in a window on the primary when that monitor was removed, returned fullscreen when it came back, answered `Escape`, `F` and double click, and exited cleanly. Only one monitor existed at a time, so two displays side by side are covered by unit tests only.
 - Measured there with software rendering, release build, one deck playing, on a shared 12-core machine at load average 6 to 8 (noisy, so ranges): the main window drew 57 to 59 fps with the output closed, 53 to 57 fps with a 640×360 output and 43 to 59 fps with a 1280×720 output; the output got 28 to 30 fps at 360p and 17 to 30 fps at 720p. 1080p was not measured, and a debug build manages only about 3 fps at 720p. Check this on real hardware before relying on a large output.
 - No audio from video files.
 - A real `ffmpeg` has not been run against this: the ffmpeg path is tested with fake programs only.

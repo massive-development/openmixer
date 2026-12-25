@@ -596,12 +596,22 @@ fn build_app(
     Ok(app)
 }
 
-/// The output window never outlives the main one, and closing it by hand is noted.
+/// The output window never outlives the main one, closing it by hand is noted, and its keys
+/// work once it is focused.
 fn on_window_event<R: tauri::Runtime>(window: &tauri::Window<R>, event: &tauri::WindowEvent) {
+    let app = window.app_handle();
+    // Opened without focus, its webview never takes the keyboard by itself.
+    if matches!(event, tauri::WindowEvent::Focused(true)) && window.label() == OUTPUT_LABEL {
+        if let Some(output) = app.get_webview_window(OUTPUT_LABEL) {
+            let webview: &tauri::Webview<R> = output.as_ref();
+            if let Err(error) = webview.set_focus() {
+                tracing::debug!(%error, "video output keyboard focus");
+            }
+        }
+    }
     if !matches!(event, tauri::WindowEvent::Destroyed) {
         return;
     }
-    let app = window.app_handle();
     if window.label() == OUTPUT_LABEL {
         app.state::<Arc<video_output::VideoOutput>>().closed();
     } else if window.label() == "main" {
