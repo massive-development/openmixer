@@ -34,7 +34,7 @@ impl Default for VideoInputs {
 
 /// Decks 1 and 3 sit left and 2 and 4 right, as on a four-deck mixer.
 pub fn natural_side(deck: usize) -> FadeSide {
-    if deck % 2 == 0 {
+    if deck.is_multiple_of(2) {
         FadeSide::Left
     } else {
         FadeSide::Right

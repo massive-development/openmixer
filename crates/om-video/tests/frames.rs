@@ -80,7 +80,7 @@ fn fit_pillarboxes_and_downscales() {
 #[test]
 fn shrinking_fine_detail_averages_instead_of_aliasing() {
     // Alternate black and white columns, which nearest-neighbour would turn solid.
-    let pixel = |x: u32| if x % 2 == 0 { BLACK } else { [255; 4] };
+    let pixel = |x: u32| if x.is_multiple_of(2) { BLACK } else { [255; 4] };
     let data = (0..64 * 4).flat_map(|i| pixel(i % 64)).collect();
     let stripes = VideoFrame::from_rgba(64, 4, data).unwrap();
     let small = stripes.fit(16, 1).unwrap();
