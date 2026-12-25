@@ -100,3 +100,6 @@ pub use waveform_demo::{breakdown_bars, demo_loop};
 pub(crate) fn jlimit(lo: f64, hi: f64, value: f64) -> f64 {
     value.max(lo).min(hi)
 }
+
+#[cfg(test)]
+mod streaming_tests;
