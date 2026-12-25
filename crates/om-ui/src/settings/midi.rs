@@ -2,11 +2,6 @@
 
 use super::{set_if_changed, SettingsError};
 use crate::preferences::{default_user_map_file, Preferences};
-use om_core::param_id::{
-    ChannelParam, DeckParam, LightingParam, MixerParam, SamplerParam, StemParam, SyncParam,
-    SAMPLER_PADS, STEMS_PER_DECK,
-};
-use om_core::ParamId;
 use std::path::{Path, PathBuf};
 
 /// What the MIDI page needs: the input devices the host can see.
@@ -86,74 +81,6 @@ pub trait MidiHost {
 pub trait MidiPage: MidiInputs + MidiHost {}
 
 impl<T: MidiInputs + MidiHost + ?Sized> MidiPage for T {}
-
-/// The parameter ids the MIDI page offers for MIDI learn: the decks' transport and rate, each
-/// stem's mute on every deck, sync and its leader, the channel faders and trims, the crossfader,
-/// the master, the sync settings and every sampler pad's trigger, gate, volume, pitch and mode.
-/// Ids are the router's full ids.
-pub fn learnable_targets(decks: usize) -> Vec<String> {
-    let mut ids: Vec<ParamId> = Vec::new();
-    for deck in 0..decks {
-        let deck = deck as u8;
-        ids.push(ParamId::Deck {
-            deck,
-            p: DeckParam::Play,
-        });
-        for p in [DeckParam::Cue, DeckParam::Rate] {
-            ids.push(ParamId::Deck { deck, p });
-        }
-        for p in [DeckParam::Sync, DeckParam::SyncMaster] {
-            ids.push(ParamId::Deck { deck, p });
-        }
-        for stem in 0..STEMS_PER_DECK {
-            ids.push(ParamId::Stem {
-                deck,
-                stem,
-                p: StemParam::Mute,
-            });
-        }
-    }
-    for channel in 0..decks {
-        let ch = channel as u8;
-        ids.push(ParamId::Mixer(MixerParam::Channel {
-            ch,
-            p: ChannelParam::Fader,
-        }));
-        ids.push(ParamId::Mixer(MixerParam::Channel {
-            ch,
-            p: ChannelParam::Trim,
-        }));
-    }
-    ids.push(ParamId::Mixer(MixerParam::Crossfader));
-    ids.push(ParamId::Mixer(MixerParam::Master));
-    for p in [
-        SyncParam::Mode,
-        SyncParam::KeepOnPause,
-        SyncParam::KeepOnJump,
-        SyncParam::KeepOnLoad,
-    ] {
-        ids.push(ParamId::Sync(p));
-    }
-    for pad in 0..SAMPLER_PADS {
-        for p in [
-            SamplerParam::Trigger,
-            SamplerParam::Gate,
-            SamplerParam::Volume,
-            SamplerParam::Pitch,
-            SamplerParam::Mode,
-        ] {
-            ids.push(ParamId::Sampler { pad, p });
-        }
-    }
-    for p in [
-        LightingParam::Enable,
-        LightingParam::Brightness,
-        LightingParam::Pattern,
-    ] {
-        ids.push(ParamId::Lighting(p));
-    }
-    ids.iter().map(ParamId::to_string).collect()
-}
 
 impl MidiSettingsPage<'_> {
     /// Loads the effective map file (the preference, or the default one) into the running service.
@@ -342,36 +269,5 @@ mod tests {
         assert!(page.set_enable_all(true));
         assert!(!page.set_enable_all(true));
         assert!(prefs.midi.enable_all);
-    }
-
-    #[test]
-    fn learn_targets_are_full_router_ids_for_each_deck_and_the_mixer() {
-        let ids = learnable_targets(2);
-        assert_eq!(ids.len(), 9 * 2 + 2 * 2 + 2 + 4 + 40 + 3);
-        assert!(ids.contains(&"deck.1.play".to_owned()));
-        assert!(ids.contains(&"deck.1.cue".to_owned()));
-        assert!(ids.contains(&"stem.1.3.mute".to_owned()));
-        assert!(!ids.contains(&"stem.1.3.volume".to_owned()));
-        assert!(ids.contains(&"mixer.ch0.fader".to_owned()));
-        assert!(ids.contains(&"mixer.crossfader".to_owned()));
-        for pad in 0..SAMPLER_PADS {
-            for setting in ["trigger", "gate", "volume", "pitch", "mode"] {
-                let id = format!("sampler.pad{pad}.{setting}");
-                assert!(ids.contains(&id), "missing learn target {id}");
-            }
-        }
-        assert!(
-            learnable_targets(0).len() == 2 + 4 + 40 + 3,
-            "no decks: mixer, sync settings and sampler only"
-        );
-    }
-
-    #[test]
-    fn every_learn_target_parses_back_to_a_typed_id() {
-        for id in learnable_targets(4) {
-            let parsed: ParamId = id.parse().unwrap_or_else(|e| panic!("{id}: {e}"));
-            assert_eq!(parsed.to_string(), id);
-            assert!(parsed.namespace().is_some(), "{id} is an engine id");
-        }
     }
 }

@@ -94,3 +94,27 @@ fn mixer_4ch(bencher: Bencher) {
         mixer.process(black_box(&inputs), &mut ml, &mut mr, &mut cl, &mut cr);
     });
 }
+
+/// What one relative MIDI message costs when the current value comes from a whole snapshot.
+#[divan::bench]
+fn midi_state_read_snapshot(bencher: Bencher) {
+    let (engine, _audio) = om_engine::DjEngine::new(4);
+    let id: om_core::StateId = "deck.0.rate".parse().expect("state id");
+    bencher.bench_local(|| engine.snapshot().read(black_box(&id)));
+}
+
+/// The same value through the single-value read the MIDI mapper uses.
+#[divan::bench]
+fn midi_state_read_direct(bencher: Bencher) {
+    let (engine, _audio) = om_engine::DjEngine::new(4);
+    let id: om_core::StateId = "deck.0.rate".parse().expect("state id");
+    bencher.bench_local(|| engine.read_state(black_box(&id)));
+}
+
+/// The crossfader read: the value a relative encoder on a mixer control asks for.
+#[divan::bench]
+fn midi_state_read_direct_mixer(bencher: Bencher) {
+    let (engine, _audio) = om_engine::DjEngine::new(4);
+    let id: om_core::StateId = "mixer.crossfader".parse().expect("state id");
+    bencher.bench_local(|| engine.read_state(black_box(&id)));
+}

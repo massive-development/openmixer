@@ -13,6 +13,7 @@ mod broadcast;
 mod connector;
 mod discord;
 mod dvs;
+mod learn_targets;
 mod library;
 mod lighting;
 mod midi;
@@ -35,9 +36,10 @@ pub use discord::{
     DISCORD_NEEDS_VOICE,
 };
 pub use dvs::{DvsHost, DvsSettingsPage};
+pub use learn_targets::{learn_group, learnable_targets};
 pub use library::{LibraryControl, LibrarySettingsPage};
 pub use lighting::{LightingHost, LightingSettingsPage};
-pub use midi::{learnable_targets, MidiHost, MidiInputs, MidiPage, MidiSettingsPage};
+pub use midi::{MidiHost, MidiInputs, MidiPage, MidiSettingsPage};
 pub use panel::{PageKind, SettingsPanel};
 pub use plugins::{
     ClapStatus, PluginHost, PluginLatency, PluginParam, PluginSession, PluginWindow,

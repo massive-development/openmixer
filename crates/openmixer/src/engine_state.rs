@@ -1,6 +1,7 @@
-//! The engine as a [`StateReader`]: the ids a controller map's feedback rules can read. A read
-//! parses the id into a [`StateId`] and looks it up in a fresh [`EngineSnapshot`], so the values
-//! are the same ones the UI reads. Snapshots are built on the control thread, never the audio one.
+//! The engine as a [`StateReader`]: the ids a controller map's feedback rules can read. A single
+//! read (what each toggle or relative MIDI message does) takes that one value from the engine; a
+//! pass over many keys shares one [`EngineSnapshot`]. Both report what the UI reads, on a control
+//! thread, never the audio one.
 //!
 //! ```text
 //! deck.<N>.play | loaded | keylock | loop | cue (loaded and stopped) | sync | sync.master
@@ -27,7 +28,7 @@ impl EngineStateReader {
 impl StateReader for EngineStateReader {
     fn read_state(&self, id: &str) -> Option<f64> {
         let id: StateId = id.parse().ok()?;
-        self.engine.snapshot().read(&id)
+        self.engine.read_state(&id)
     }
 
     /// One snapshot for the whole pass: every rule reads the same capture, and the ids were parsed
@@ -46,7 +47,38 @@ impl StateReader for EngineStateReader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_core::StateId;
+    use om_controllers::midi::{MapMode, Mapping, MidiEvent, MidiKind, MidiMapper};
+    use om_core::{ParameterTarget, StateId};
+
+    struct ToMixer(Arc<DjEngine>);
+
+    impl ParameterTarget for ToMixer {
+        fn set_parameter(&self, id: &str, value: f64) -> bool {
+            assert_eq!(id, "mixer.crossfader");
+            self.0.mixer().set_crossfader(value as f32);
+            true
+        }
+    }
+
+    fn every_state_id() -> Vec<String> {
+        const DECK: &str = "play loaded keylock loop cue sync sync.master sync.state slip quantize rate position hotcue0.set hotcue2.set hotcue9.set";
+        let mut ids: Vec<String> = Vec::new();
+        for d in 0..5 {
+            ids.extend(DECK.split(' ').map(|p| format!("deck.{d}.{p}")));
+            for s in 0..5 {
+                ids.extend(["volume", "mute", "filter"].map(|p| format!("stem.{d}.{s}.{p}")));
+            }
+            let channel = ["pfl", "fader", "trim", "filter", "level", "xfader"];
+            ids.extend(channel.map(|p| format!("mixer.ch{d}.{p}")));
+        }
+        for pad in 0..9 {
+            let pads = ["loaded", "playing", "volume", "pitch", "mode"];
+            ids.extend(pads.map(|p| format!("sampler.pad{pad}.{p}")));
+        }
+        let rest = "mixer.crossfader mixer.master mixer.master.level record.recording record.elapsed record.dropped record.peak.l record.peak.r broadcast.live broadcast.state broadcast.elapsed broadcast.bytes broadcast.dropped dvs.enabled dvs.locked dvs.position dvs.speed dvs.remaining video.enabled video.frames video.ready.a video.ready.b";
+        ids.extend(rest.split(' ').map(str::to_owned));
+        ids
+    }
 
     /// The same read through the string adapter and through a snapshot; unknown ids read `None`.
     #[test]
@@ -92,6 +124,56 @@ mod tests {
             "deck.0.hotcuex.set",
         ] {
             assert_eq!(reader.read_state(id), None, "{id}");
+        }
+    }
+
+    /// A fast jog trace through the mapper: every relative message reads the current value, none
+    /// builds a snapshot, and the steps add up to what the engine ends on.
+    #[test]
+    fn a_jog_trace_reads_single_values_without_building_snapshots() {
+        let (engine, _audio) = DjEngine::new(4);
+        let engine = Arc::new(engine);
+        let mapper = MidiMapper::new();
+        mapper.set_state_reader(Arc::new(EngineStateReader::new(Arc::clone(&engine))));
+        mapper.set_target(Arc::new(ToMixer(Arc::clone(&engine))));
+        mapper
+            .add_binding(Mapping {
+                kind: MidiKind::Cc,
+                number: 10,
+                target: "mixer.crossfader".into(),
+                mode: MapMode::Relative,
+                min: -1.0,
+                max: 1.0,
+                step: 0.001,
+                ..Mapping::default()
+            })
+            .expect("binding");
+        let start = f64::from(engine.mixer().crossfader());
+
+        let before = engine.snapshots_built();
+        for _ in 0..500 {
+            mapper.handle_event(&MidiEvent::from_bytes(&[0xB0, 10, 65]).expect("cc"));
+        }
+        assert_eq!(engine.snapshots_built(), before);
+        let moved = f64::from(engine.mixer().crossfader()) - start;
+        assert!((moved - 0.5).abs() < 1e-3, "moved {moved}");
+    }
+
+    /// Every id the grammar can name reads the same value directly as from a snapshot.
+    #[test]
+    fn single_reads_match_a_snapshot_for_every_state_id() {
+        let (engine, _audio) = DjEngine::new(4);
+        engine.deck(0).play();
+        engine.deck(1).set_hotcue(2, 1000);
+        engine.mixer().set_pfl(1, true);
+        engine.mixer().set_fader(2, 0.25);
+        engine.sync().set_leader(Some(1));
+        let snap = engine.snapshot();
+        let ids = every_state_id();
+        assert!(ids.len() > 100);
+        for id in ids {
+            let parsed: StateId = id.parse().unwrap_or_else(|e| panic!("{id}: {e}"));
+            assert_eq!(engine.read_state(&parsed), snap.read(&parsed), "{id}");
         }
     }
 

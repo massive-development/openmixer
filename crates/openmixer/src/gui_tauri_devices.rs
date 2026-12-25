@@ -7,7 +7,9 @@ use om_controllers::midi::{BindingDraft, Conflict, Keep, MapMode, MidiKind};
 use om_ui::labels::param_label;
 use om_ui::mapping_editor::{mode_label, MappingEditorPage, MappingFilter as UiFilter};
 use om_ui::preferences::{ClapScan, Preferences};
-use om_ui::settings::{learnable_targets, MidiHost, MidiInputs, MidiSettingsPage, PluginHost};
+use om_ui::settings::{
+    learn_group, learnable_targets, MidiHost, MidiInputs, MidiSettingsPage, PluginHost,
+};
 use om_ui::theme::Source;
 use om_ui_tauri::{
     Choice, ClapSection, DevicesHost, MappingChange, MappingConflict, MappingFilter, MappingForm,
@@ -86,10 +88,7 @@ impl Devices {
             enable_all: prefs.midi.enable_all,
             enabled_inputs: prefs.midi.enabled_inputs.clone(),
             map_file: prefs.effective_map_file().display().to_string(),
-            targets: learnable_targets(decks)
-                .into_iter()
-                .map(|id| Choice::new(id.clone(), param_label(&id)))
-                .collect(),
+            targets: learn_choices(&learnable_targets(decks)),
             learning: self.learning.borrow().as_ref().map(|(t, _)| t.clone()),
         }
     }
@@ -385,6 +384,12 @@ impl DevicesHost for Devices {
 
 // ---- Page data ----
 
+fn learn_choices(ids: &[String]) -> Vec<Choice> {
+    ids.iter()
+        .map(|id| Choice::new(id.clone(), param_label(id)).under(learn_group(id)))
+        .collect()
+}
+
 fn describe_mapping(
     page: &MappingEditorPage,
     map_file: String,
@@ -432,10 +437,7 @@ fn describe_mapping(
             .iter()
             .map(|m| Choice::new(m.as_str(), mode_label(*m)))
             .collect(),
-        targets: learnable
-            .iter()
-            .map(|id| Choice::new(id.clone(), param_label(id)))
-            .collect(),
+        targets: learn_choices(learnable),
     }
 }
 
@@ -597,6 +599,7 @@ fn clap_section(composition: &AppComposition) -> Option<ClapSection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use om_core::ParameterTarget;
     use om_ui_tauri::DevicesHost;
     use openmixer::startup::mock_output;
     use tempfile::TempDir;
@@ -629,6 +632,46 @@ mod tests {
             min: "0".into(),
             max: "1".into(),
             ..MappingForm::default()
+        }
+    }
+
+    /// Each offered target learns into a binding the map checker accepts, over a range the app's
+    /// router takes at both ends.
+    #[test]
+    fn every_learn_target_learns_a_valid_binding_the_router_takes() {
+        let dir = TempDir::new().unwrap();
+        let d = devices(&dir);
+        let composition = d.composition().borrow();
+        let router = composition.router.clone();
+        let mapper = om_controllers::midi::MidiMapper::new();
+        let note = om_controllers::midi::MidiEvent::from_bytes(&[0x90, 1, 127]).unwrap();
+        for id in learnable_targets(composition.engine.num_decks()) {
+            let request = om_controllers::midi::LearnRequest::for_target(&id);
+            assert!(
+                request.min <= request.initial && request.initial <= request.max,
+                "{id}: {request:?}"
+            );
+            mapper.arm_learn(request.clone());
+            mapper.handle_event(&note);
+            let learned = mapper.bindings().pop().expect("a binding");
+            assert_eq!(learned.target, id);
+            let map = om_controllers::midi::MidiMap {
+                name: "test".into(),
+                mappings: vec![learned],
+                ..om_controllers::midi::MidiMap::default()
+            };
+            assert_eq!(
+                om_controllers::midi::check_map(&map),
+                Vec::<String>::new(),
+                "{id}"
+            );
+            // Services without a configuration, and a loop with no beat grid, may refuse.
+            let may_refuse = ["loop.quantized", "broadcast.", "video.", "discord.", "dvs."];
+            if !may_refuse.iter().any(|part| id.contains(part)) {
+                for value in [request.min, request.max] {
+                    assert!(router.set_parameter(&id, value), "{id} = {value}");
+                }
+            }
         }
     }
 

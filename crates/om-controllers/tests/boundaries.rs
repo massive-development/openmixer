@@ -7,12 +7,20 @@ use std::fs;
 use std::path::Path;
 
 fn sources(module: &str) -> String {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src")
-        .join(module);
-    fs::read_dir(dir)
+    read_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join(module),
+    )
+}
+
+fn read_tree(path: &Path) -> String {
+    if path.is_file() {
+        return fs::read_to_string(path).unwrap();
+    }
+    fs::read_dir(path)
         .unwrap()
-        .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+        .map(|entry| read_tree(&entry.unwrap().path()))
         .collect()
 }
 

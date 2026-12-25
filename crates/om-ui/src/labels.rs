@@ -4,7 +4,10 @@
 //! zero-based indices and are shown one-based.
 
 use crate::settings::AudioStats;
+use crate::stem_binding::STEM_NAMES;
+use om_core::param_id::{DeckParam, FxParam, FxRack};
 use om_core::ParamId;
+use om_engine::fx::FxFactory;
 use std::str::FromStr;
 
 /// A notice the window shows in the header chip.
@@ -31,8 +34,11 @@ pub fn param_label(id: &str) -> String {
         return "Unrouted messages".to_owned();
     }
     let normal = normalise(id);
-    if ParamId::from_str(&normal).is_err() {
+    let Ok(parsed) = ParamId::from_str(&normal) else {
         return id.to_owned();
+    };
+    if let Some(label) = indexed_label(&parsed) {
+        return label;
     }
     match normal.as_str() {
         "mixer.cue.level" => return "Headphone Volume".to_owned(),
@@ -56,6 +62,58 @@ pub fn param_label(id: &str) -> String {
         words.push(word(segment));
     }
     words.join(" ")
+}
+
+/// Names for ids whose words do not come from their segments: hot cues, loops, stems and FX.
+fn indexed_label(id: &ParamId) -> Option<String> {
+    match id {
+        ParamId::Deck { deck, p } => {
+            let deck = u32::from(*deck) + 1;
+            match *p {
+                DeckParam::Hotcue { index, clear } => {
+                    let verb = if clear { "Clear hot cue" } else { "Hot cue" };
+                    Some(format!("Deck {deck} {verb} {}", index + 1))
+                }
+                DeckParam::LoopQuantized(beats) => Some(format!(
+                    "Deck {deck} Loop {} beats",
+                    loop_label(beats as f32)
+                )),
+                _ => None,
+            }
+        }
+        ParamId::Stem { deck, stem, p } => {
+            let name = STEM_NAMES.get(usize::from(*stem))?;
+            Some(format!(
+                "Deck {} {name} {}",
+                deck + 1,
+                capitalize(&p.to_string())
+            ))
+        }
+        ParamId::Fx { rack, unit, p } => Some(fx_label(*rack, *unit, p)),
+        _ => None,
+    }
+}
+
+fn fx_label(rack: FxRack, unit: Option<u16>, p: &FxParam) -> String {
+    let rack = match rack {
+        FxRack::Master => "Master".to_owned(),
+        FxRack::Channel(ch) => format!("Channel {}", ch + 1),
+    };
+    let effect = unit.map_or_else(
+        || "FX".to_owned(),
+        |u| match FxFactory::builtin_names().get(usize::from(u)) {
+            Some(&"tapestop") => "Tape stop".to_owned(),
+            Some(name) => capitalize(name),
+            None => format!("FX {}", u + 1),
+        },
+    );
+    let param = match p {
+        FxParam::Enable => "On".to_owned(),
+        FxParam::Mix => "Mix".to_owned(),
+        FxParam::Bpm => "Tempo".to_owned(),
+        FxParam::Effect(name) => capitalize(name),
+    };
+    format!("{rack} {effect} {param}")
 }
 
 /// Alternative spellings of the same id: a numbered EQ band (0 high, 1 mid, 2 low, as the strip
@@ -233,6 +291,12 @@ mod tests {
             ("sync.0.sync", "Deck 1 Sync"),
             ("deck.0.rate", "Deck 1 Tempo"),
             ("sync.mode", "Sync Mode"),
+            ("deck.0.hotcue2", "Deck 1 Hot cue 3"),
+            ("deck.0.hotcue2.clear", "Deck 1 Clear hot cue 3"),
+            ("deck.1.loop.quantized.0.25", "Deck 2 Loop 1/4 beats"),
+            ("stem.0.1.filter", "Deck 1 Bass Filter"),
+            ("fx.ch0.fx7.time", "Channel 1 Tape stop Time"),
+            ("fx.master.bpm", "Master FX Tempo"),
             ("sync.keep.jump", "Keep Sync on Jump"),
             ("deck.0.sync.master", "Deck 1 Sync Master"),
             ("router.unknown", "Unrouted messages"),

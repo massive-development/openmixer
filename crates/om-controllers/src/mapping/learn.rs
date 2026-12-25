@@ -2,7 +2,10 @@
 //! control thread, capture from the device thread. An atomic flag keeps the not-armed path
 //! lock-free.
 
+mod defaults;
+
 use crate::lock;
+use om_core::ParamId;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
@@ -119,8 +122,12 @@ impl LearnRequest {
         {
             r.learn_type = LearnType::Button;
         }
+        if let Ok(parsed) = id.parse::<ParamId>() {
+            defaults::apply(&mut r, &parsed);
+        }
         r
     }
+
     /// The requested step, or `(max - min) / 127`.
     pub fn step_or_default(&self) -> f64 {
         if self.step >= 0.0 {
