@@ -3,12 +3,12 @@
 
 mod support;
 
-use om_core::{ParameterRouter, ParameterTarget};
-use om_engine::DjEngine;
-use om_midi::{
+use om_controllers::midi::{
     control_change, note_off, note_on, pitch_bend, program_change, replay_trace, MidiEvent,
     MidiMapper, MidiTrace,
 };
+use om_core::{ParameterRouter, ParameterTarget};
+use om_engine::DjEngine;
 use std::sync::Arc;
 use support::{assert_near, data_dir, FakeState, RecordingTarget};
 

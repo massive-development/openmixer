@@ -3,7 +3,7 @@
 
 mod support;
 
-use om_midi::{
+use om_controllers::midi::{
     MidiFeedback, MidiInputRouter, MidiMapper, MidiOutputRouter, MidiOutputSink, MockBackend,
 };
 use std::sync::Arc;
@@ -151,7 +151,7 @@ fn outputs_pair_with_enabled_inputs_and_carry_feedback() {
 #[test]
 fn mock_backend_reports_refresh_changes_once() {
     let mut backend = MockBackend::new();
-    use om_midi::MidiBackend;
+    use om_controllers::midi::MidiBackend;
     assert!(
         backend.refresh().unwrap(),
         "the first refresh reports the list"
@@ -166,7 +166,7 @@ const ECHO_MAP: &str = r#"{"version":2,"mappings":[
 
 #[test]
 fn feedback_echo_on_a_paired_input_is_ignored_only_inside_the_window() {
-    use om_midi::{EchoGuard, ECHO_WINDOW};
+    use om_controllers::midi::{EchoGuard, ECHO_WINDOW};
     use std::time::Duration;
 
     let target = Arc::new(RecordingTarget::default());

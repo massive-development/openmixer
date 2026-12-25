@@ -1,9 +1,9 @@
 //! Recorded MIDI stream: `{"name": ..., "events": [{"time": seconds, "bytes": "B0 07 64"}, ...]}`.
 //! Replayed headlessly through a [`MidiMapper`] to test mappings without hardware.
 
-use crate::error::MidiError;
-use crate::mapper::MidiMapper;
-use crate::message::message_length;
+use crate::midi::error::MidiError;
+use crate::midi::mapper::MidiMapper;
+use crate::midi::message::message_length;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;

@@ -2,8 +2,8 @@
 //! smoke checks can fail with. Display texts are the ones the status lines show.
 
 use om_audio::AudioError;
+use om_controllers::midi::MidiError;
 use om_library::LibraryError;
-use om_midi::MidiError;
 use om_plugins::PluginError;
 
 #[derive(Debug, thiserror::Error)]

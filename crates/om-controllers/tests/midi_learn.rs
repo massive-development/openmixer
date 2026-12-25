@@ -8,7 +8,7 @@
 
 mod support;
 
-use om_midi::{
+use om_controllers::midi::{
     control_change, parse_hex, replay_trace, Blink, LearnRequest, LearnType, MapMode, Mapping,
     MidiKind, MidiMap, MidiMapper, MidiTrace, OutputKind, OutputMode, OutputRule,
 };

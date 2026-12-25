@@ -3,7 +3,7 @@
 
 mod support;
 
-use om_midi::{control_change, note_on, LearnRequest, Mapping, MidiMapper};
+use om_controllers::midi::{control_change, note_on, LearnRequest, Mapping, MidiMapper};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use support::RecordingTarget;

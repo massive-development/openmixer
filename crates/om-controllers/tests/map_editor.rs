@@ -3,7 +3,7 @@
 
 mod support;
 
-use om_midi::{
+use om_controllers::midi::{
     control_change, find_conflicts, note_on, pitch_bend, BindingDraft, Keep, MapEditor, MapMode,
     Mapping, MidiKind, MidiMap, MidiMapper, HISTORY_LIMIT, MAX_MAP_BYTES, MONITOR_CAPACITY,
 };

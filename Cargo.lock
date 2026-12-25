@@ -2060,9 +2060,9 @@ dependencies = [
 name = "gain-plugin"
 version = "0.1.0-alpha.2"
 dependencies = [
+ "om-controllers",
  "om-core",
  "om-engine",
- "om-midi",
  "om-plugins",
 ]
 
@@ -4318,6 +4318,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-controllers"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "midir",
+ "om-core",
+ "om-engine",
+ "om-testing",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "om-core"
 version = "0.1.0-alpha.2"
 dependencies = [
@@ -4426,19 +4439,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "om-midi"
-version = "0.1.0-alpha.2"
-dependencies = [
- "midir",
- "om-core",
- "om-engine",
- "om-testing",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "om-plugins"
 version = "0.1.0-alpha.2"
 dependencies = [
@@ -4446,9 +4446,9 @@ dependencies = [
  "clack-extensions",
  "clack-host",
  "libloading 0.8.9",
+ "om-controllers",
  "om-core",
  "om-engine",
- "om-midi",
  "om-plugins",
  "raw-window-handle",
  "rtrb",
@@ -4505,6 +4505,7 @@ dependencies = [
  "om-analysis",
  "om-broadcast",
  "om-connector",
+ "om-controllers",
  "om-core",
  "om-discord",
  "om-dsp",
@@ -4512,7 +4513,6 @@ dependencies = [
  "om-engine",
  "om-library",
  "om-lighting",
- "om-midi",
  "om-stems",
  "om-testing",
  "serde_json",
@@ -4591,13 +4591,13 @@ dependencies = [
  "om-automix",
  "om-broadcast",
  "om-connector",
+ "om-controllers",
  "om-core",
  "om-discord",
  "om-dvs",
  "om-engine",
  "om-library",
  "om-lighting",
- "om-midi",
  "om-plugins",
  "om-stems",
  "om-testing",

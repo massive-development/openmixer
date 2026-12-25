@@ -2,7 +2,7 @@
 //!
 //! Pages edit the shared [`Preferences`] and report whether an edit changed anything; the caller
 //! saves and applies (see `openmixer::composition`). The MIDI, library and plugin pages talk to
-//! traits that the app implements over `om-midi`, `om-library` and `om-plugins`. Drawing lives in `om-ui-gpui`.
+//! traits that the app implements over `om-controllers`, `om-library` and `om-plugins`. Drawing lives in `om-ui-gpui`.
 
 use om_library::LibraryError;
 

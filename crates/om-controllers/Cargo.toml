@@ -1,5 +1,5 @@
 [package]
-name = "om-midi"
+name = "om-controllers"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 //! MIDI input, controller maps, MIDI learn and controller feedback. Maps translate normalised
 //! events into string-id parameter targets (`mixer.ch0.fader`, `deck.0.play`) through the shared
 //! `ParameterRouter`, and feedback rules light controller LEDs from engine state.
@@ -24,9 +22,6 @@ mod output_router;
 mod output_rule;
 mod trace;
 mod writer;
-
-use om_core::sync::LockExt;
-use std::sync::{Mutex, MutexGuard};
 
 pub use backend::{
     system_backend, MidiBackend, MidiCallback, MidiInputConnection, MidiOutputPort, MidiPortInfo,
@@ -53,9 +48,3 @@ pub use mock::MockBackend;
 pub use output_router::{pair_outputs, MidiOutputRouter, MidiOutputSink};
 pub use output_rule::{Blink, OutputKind, OutputMode, OutputRule};
 pub use trace::{parse_hex, replay_trace, MidiTrace, TimedMidi};
-
-/// Locks a control-thread mutex, recovering from poisoning: every guarded value here is left
-/// consistent by each critical section, so a panicked holder never leaves a half-written state.
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock_unpoisoned()
-}

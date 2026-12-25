@@ -16,9 +16,9 @@
 //! newer than [`MAP_VERSION`] is rejected. The `outputs` array holds the feedback rules
 //! ([`OutputRule`]); each one is validated when the map is parsed.
 
-use crate::error::MidiError;
-use crate::event::MidiKind;
-use crate::output_rule::OutputRule;
+use crate::midi::error::MidiError;
+use crate::midi::event::MidiKind;
+use crate::midi::output_rule::OutputRule;
 use serde_json::Value;
 
 /// Schema version written by [`MidiMap::to_json`].

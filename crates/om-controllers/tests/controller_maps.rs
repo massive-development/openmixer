@@ -4,11 +4,11 @@
 
 mod support;
 
-use om_core::{Command, ParamId};
-use om_midi::{
+use om_controllers::midi::{
     check_map, check_map_json, replay_trace, select_map, MapCandidate, MapChoice, MidiMap,
     MidiMapper, MidiTrace,
 };
+use om_core::{Command, ParamId};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;

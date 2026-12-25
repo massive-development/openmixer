@@ -3,9 +3,9 @@
 //!
 //! Threads: pure data; usable from any thread.
 
-use crate::editor::find_conflicts;
-use crate::map::{MapMode, Mapping, MidiMap};
-use crate::output_rule::OutputRule;
+use crate::midi::editor::find_conflicts;
+use crate::midi::map::{MapMode, Mapping, MidiMap};
+use crate::midi::output_rule::OutputRule;
 use om_core::{ParamId, StateId};
 use std::str::FromStr;
 

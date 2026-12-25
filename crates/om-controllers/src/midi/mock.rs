@@ -1,10 +1,10 @@
 //! In-memory [`MidiBackend`] for tests and headless runs: a fixed device list, injected input bytes
 //! and recorded output bytes. It never touches the host's MIDI system.
 
-use crate::backend::{
+use crate::midi::backend::{
     MidiBackend, MidiCallback, MidiInputConnection, MidiOutputPort, MidiPortInfo, PortSnapshot,
 };
-use crate::error::MidiError;
+use crate::midi::error::MidiError;
 use om_core::sync::LockExt;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

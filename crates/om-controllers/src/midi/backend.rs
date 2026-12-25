@@ -4,7 +4,7 @@
 //! The concrete backends are [`crate::MidirBackend`] (all platforms, on `midir`: the ALSA
 //! sequencer, CoreMIDI or WinMM) and [`crate::MockBackend`] (tests); see `openmixer-workbench/docs/spikes/DECISIONS.md`.
 
-use crate::error::MidiError;
+use crate::midi::error::MidiError;
 
 /// One MIDI port as the host names it. `id` is stable across restarts (it is what a preference
 /// stores); `name` is what the user sees.
@@ -69,5 +69,5 @@ impl PortSnapshot {
 /// The backend for this platform: midir. It fails when the host's MIDI system is not present (on
 /// Linux, no `/dev/snd/seq`), and the app then runs without MIDI.
 pub fn system_backend() -> Result<Box<dyn MidiBackend>, MidiError> {
-    Ok(Box::new(crate::midir_backend::MidirBackend::open()?))
+    Ok(Box::new(crate::midi::midir_backend::MidirBackend::open()?))
 }

@@ -8,12 +8,12 @@
 //! Control-thread only. Learn captures happen on the MIDI thread; the editor settles them when
 //! the UI calls [`MapEditor::poll_learn`] or before the next edit.
 
-use crate::error::MidiError;
-use crate::event::MidiKind;
-use crate::learn::{LearnRequest, LearnType};
-use crate::map::{MapMode, Mapping, MidiMap};
-use crate::mapper::MidiMapper;
-use crate::output_rule::OutputRule;
+use crate::midi::error::MidiError;
+use crate::midi::event::MidiKind;
+use crate::midi::learn::{LearnRequest, LearnType};
+use crate::midi::map::{MapMode, Mapping, MidiMap};
+use crate::midi::mapper::MidiMapper;
+use crate::midi::output_rule::OutputRule;
 use om_core::ParamId;
 use std::collections::VecDeque;
 use std::fs::{self, File};

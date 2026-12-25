@@ -13,9 +13,9 @@
 //! [min, max] maps linearly onto off..on). `on`/`off`: 0-127 (defaults 127/0). `blink` (bool mode):
 //! "on" blinks while the state is on, "off" while it is off; `blinkMs` is the half period.
 
-use crate::error::MidiError;
-use crate::map::{invalid, number_of, text_of};
-use crate::message::{control_change, note_off, note_on};
+use crate::midi::error::MidiError;
+use crate::midi::map::{invalid, number_of, text_of};
+use crate::midi::message::{control_change, note_off, note_on};
 use serde_json::{json, Map, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

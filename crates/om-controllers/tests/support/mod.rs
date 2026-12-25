@@ -91,7 +91,7 @@ impl RecordingOutputSink {
     }
 }
 
-impl om_midi::MidiOutputSink for RecordingOutputSink {
+impl om_controllers::midi::MidiOutputSink for RecordingOutputSink {
     fn send(&self, bytes: &[u8]) {
         self.sent.lock().unwrap().push(bytes.to_vec());
     }

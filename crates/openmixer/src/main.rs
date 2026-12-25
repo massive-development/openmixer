@@ -16,7 +16,7 @@ mod gui_tauri_header;
 mod gui_tauri_settings;
 
 use om_audio::{AudioDevice, MockAudioDevice, OutputRouter};
-use om_midi::MockBackend;
+use om_controllers::midi::MockBackend;
 use openmixer::composition::{self, AppComposition};
 use openmixer::AppError;
 use std::process::ExitCode;

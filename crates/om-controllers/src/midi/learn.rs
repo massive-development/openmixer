@@ -3,9 +3,9 @@
 //! are tiny and an atomic flag keeps the not-armed path lock-free. The mapper owns one and installs
 //! the result.
 
-use crate::event::{MidiEvent, MidiKind};
 use crate::lock;
-use crate::map::{MapMode, Mapping};
+use crate::midi::event::{MidiEvent, MidiKind};
+use crate::midi::map::{MapMode, Mapping};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 

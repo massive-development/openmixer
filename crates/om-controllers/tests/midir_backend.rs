@@ -2,7 +2,7 @@
 //! (CI, WSL) each test skips. Nothing here opens a port that is not already there, and nothing
 //! sends.
 
-use om_midi::{MidiBackend, MidirBackend};
+use om_controllers::midi::{MidiBackend, MidirBackend};
 
 fn midi_system_present() -> bool {
     if cfg!(target_os = "linux") {

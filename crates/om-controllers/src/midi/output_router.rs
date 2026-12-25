@@ -1,10 +1,10 @@
 //! Output side of the device layer: the open controller output ports and the rule that pairs
 //! them with the enabled inputs. Feedback reaches controllers through [`MidiOutputSink`].
 
-use crate::backend::{MidiBackend, MidiOutputPort, MidiPortInfo};
-use crate::echo::EchoGuard;
-use crate::error::MidiError;
 use crate::lock;
+use crate::midi::backend::{MidiBackend, MidiOutputPort, MidiPortInfo};
+use crate::midi::echo::EchoGuard;
+use crate::midi::error::MidiError;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 

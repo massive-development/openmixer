@@ -3,7 +3,7 @@
 //! composition), turned into the page data the front end draws.
 
 use crate::gui_tauri_settings::PrefsStore;
-use om_midi::{BindingDraft, Conflict, Keep, MapMode, MidiKind};
+use om_controllers::midi::{BindingDraft, Conflict, Keep, MapMode, MidiKind};
 use om_ui::labels::param_label;
 use om_ui::mapping_editor::{mode_label, MappingEditorPage, MappingFilter as UiFilter};
 use om_ui::preferences::{ClapScan, Preferences};
@@ -606,7 +606,7 @@ mod tests {
     fn devices(dir: &TempDir) -> Devices {
         let prefs_file = dir.path().join("prefs.json");
         let mut composition = AppComposition::with_defaults();
-        let midi = om_midi::MockBackend::new();
+        let midi = om_controllers::midi::MockBackend::new();
         midi.add_input("Mock controller");
         composition.attach_midi(Box::new(midi));
         composition.prefs.midi.map_file =
@@ -705,7 +705,7 @@ mod tests {
 
     #[test]
     fn the_form_round_trips_through_a_draft() {
-        let mut draft = BindingDraft::from_mapping(&om_midi::Mapping {
+        let mut draft = BindingDraft::from_mapping(&om_controllers::midi::Mapping {
             kind: MidiKind::Note,
             channel: 2,
             number: 36,

@@ -6,10 +6,10 @@
 //! address stripped (`Launchpad Mini:Launchpad Mini MIDI 1`), so a saved preference survives a
 //! replug. Two identical devices therefore share an id, and the first one wins on open.
 
-use crate::backend::{
+use crate::midi::backend::{
     MidiBackend, MidiCallback, MidiInputConnection, MidiOutputPort, MidiPortInfo, PortSnapshot,
 };
-use crate::error::MidiError;
+use crate::midi::error::MidiError;
 use midir::{Ignore, MidiIO, MidiInput, MidiOutput};
 
 /// The client name every midir client of this app uses. Enumeration skips the ports it owns.

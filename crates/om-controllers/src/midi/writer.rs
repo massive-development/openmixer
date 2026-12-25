@@ -1,8 +1,8 @@
 //! Map writer: the inverse of [`MidiMap::parse`], always at the current schema version.
 
-use crate::event::MidiKind;
-use crate::map::{MapMode, Mapping, MidiMap, MAP_VERSION};
-use crate::output_rule::OutputRule;
+use crate::midi::event::MidiKind;
+use crate::midi::map::{MapMode, Mapping, MidiMap, MAP_VERSION};
+use crate::midi::output_rule::OutputRule;
 use serde_json::{json, Map, Value};
 
 impl MidiMap {

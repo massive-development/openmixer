@@ -2,9 +2,9 @@
 //! CC only when its value changes. Blinking rules change on a half-period clock. Control thread only; reads state through a [`StateReader`],
 //! never touches the audio thread.
 
-use crate::mapper::MidiMapper;
-use crate::output_router::MidiOutputSink;
-use crate::output_rule::OutputRule;
+use crate::midi::mapper::MidiMapper;
+use crate::midi::output_router::MidiOutputSink;
+use crate::midi::output_rule::OutputRule;
 use om_core::{StateKey, StateReader};
 use std::sync::Arc;
 use std::time::Instant;

@@ -3,11 +3,11 @@
 
 mod support;
 
-use om_core::{StateKey, StateReader};
-use om_midi::{
+use om_controllers::midi::{
     pair_outputs, MidiEvent, MidiFeedback, MidiKind, MidiMapper, MidiOutputSink, MidiPortInfo,
     OutputRule,
 };
+use om_core::{StateKey, StateReader};
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -219,7 +219,7 @@ fn output_rule_parse_rejects_bad_rules_and_round_trips() {
     .expect("valid rule");
     let again = OutputRule::parse(&rule.to_value()).expect("round trip");
     assert_eq!(again.on_value, 90);
-    assert_eq!(again.blink, om_midi::Blink::WhenOn);
+    assert_eq!(again.blink, om_controllers::midi::Blink::WhenOn);
     assert_eq!(again.number, 5);
     assert_eq!(again, rule);
 }

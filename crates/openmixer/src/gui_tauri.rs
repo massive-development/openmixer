@@ -593,11 +593,11 @@ fn deck_a_playing(engine: &DjEngine) -> bool {
 /// (`--mock-device`, checks and demos), so none of them opens a device.
 fn attach_midi(composition: &mut AppComposition, device: &Device) {
     if device.mock {
-        let midi = om_midi::MockBackend::new();
+        let midi = om_controllers::midi::MockBackend::new();
         midi.add_input("Mock controller");
         composition.attach_midi(Box::new(midi));
     } else {
-        match om_midi::system_backend() {
+        match om_controllers::midi::system_backend() {
             Ok(backend) => composition.attach_midi(backend),
             Err(error) => eprintln!("openmixer: MIDI unavailable: {error}"),
         }

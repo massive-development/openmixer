@@ -3,7 +3,7 @@
 
 mod support;
 
-use om_midi::{control_change, MidiMapper};
+use om_controllers::midi::{control_change, MidiMapper};
 use om_testing::wait::{wait_until, DEFAULT_POLL};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;

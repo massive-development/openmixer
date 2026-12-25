@@ -5,12 +5,12 @@
 //! thread. The state lock is held across the target call, so the target must not call back into
 //! this mapper on the same thread. Never call from the audio thread.
 
-use crate::error::MidiError;
-use crate::event::{MidiEvent, MidiKind};
-use crate::learn::{LearnRequest, MidiLearn};
 use crate::lock;
-use crate::map::{MapMode, Mapping, MidiMap};
-use crate::output_rule::OutputRule;
+use crate::midi::error::MidiError;
+use crate::midi::event::{MidiEvent, MidiKind};
+use crate::midi::learn::{LearnRequest, MidiLearn};
+use crate::midi::map::{MapMode, Mapping, MidiMap};
+use crate::midi::output_rule::OutputRule;
 use om_core::{ParameterTarget, StateReader};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;

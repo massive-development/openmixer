@@ -1,12 +1,12 @@
 //! Routes live MIDI bytes into a [`MidiMapper`], with optional recording. Opening the inputs goes
 //! through a [`MidiBackend`]; the routing itself runs on injected bytes too, so tests need no device.
 
-use crate::backend::{MidiBackend, MidiInputConnection, MidiPortInfo};
-use crate::echo::EchoGuard;
-use crate::error::MidiError;
 use crate::lock;
-use crate::mapper::MidiMapper;
-use crate::trace::MidiTrace;
+use crate::midi::backend::{MidiBackend, MidiInputConnection, MidiPortInfo};
+use crate::midi::echo::EchoGuard;
+use crate::midi::error::MidiError;
+use crate::midi::mapper::MidiMapper;
+use crate::midi::trace::MidiTrace;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
