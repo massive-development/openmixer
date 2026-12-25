@@ -29,7 +29,7 @@ pub use cycle::{BeatCycle, Relock};
 pub use delay_line::DelayLine;
 pub use echo::EchoFx;
 pub use effect::{Effect, FxContext, ParamControl, ParamSet, ParamSpec, MAX_BPM, MIN_BPM};
-pub use factory::FxFactory;
+pub use factory::{builtin_params, FxFactory};
 pub use flanger::FlangerFx;
 pub use gate::GateFx;
 pub use phaser::PhaserFx;
