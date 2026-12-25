@@ -170,6 +170,30 @@ fn a_backspin_past_the_kept_audio_re_reads_it() {
 }
 
 #[test]
+fn reversing_straight_after_a_needle_drop_reads_the_audio_before_it() {
+    let mut rig = rig();
+    // Nothing is kept yet: the drop lands and the record is pulled back without playing.
+    rig.seek(500_000);
+    rig.deck.play();
+    rig.deck.set_reverse(true);
+    let mut block = Vec::new();
+    for _ in 0..200 {
+        block = rig.block();
+        std::thread::sleep(Duration::from_millis(1));
+        if rig.deck.position_frames() < 490_000 {
+            break;
+        }
+    }
+    assert!(rig.deck.position_frames() < 490_000);
+    assert_steps(&block, -1.0);
+    let heard = frame_of(*block.last().unwrap());
+    assert!(
+        (heard - rig.deck.position_frames() as f64).abs() < 4.0,
+        "{heard}"
+    );
+}
+
+#[test]
 fn reverse_stops_at_the_start_and_a_new_track_plays_forward() {
     let mut rig = rig();
     rig.play_until(2_000);

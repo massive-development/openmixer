@@ -85,14 +85,21 @@ impl History {
     }
 }
 
+/// A block being re-read: it joins the history once `next` reaches the old lower end.
+#[derive(Clone, Copy)]
+struct Backfill {
+    start: i64,
+    next: i64,
+}
+
 /// Reverse state of one deck.
 #[derive(Default)]
 pub(super) struct Reverse {
     pub(super) history: Option<History>,
     /// Source position of the next reversed output frame; `None` when playing forward.
     pos: Option<f64>,
-    /// First frame of the block being re-read below the history.
-    backfill: Option<i64>,
+    /// The block being re-read below the history.
+    backfill: Option<Backfill>,
     /// Source step of the last reversed block, ramped from to avoid zipper noise.
     step: f64,
 }
@@ -216,39 +223,32 @@ impl Playback {
         let Some(history) = &mut self.rev.history else {
             return;
         };
-        let target = match self.rev.backfill {
-            Some(start) => start,
-            None => {
-                if history.lo <= 0 || pos - (history.lo as f64) > BACKFILL_MARGIN as f64 {
-                    return;
-                }
-                let start = (history.lo - BACKFILL_FRAMES).max(0);
-                history.prepare_prepend(start);
-                self.rev.backfill = Some(start);
-                self.request_ring(sh, start);
+        let Some(backfill) = self.rev.backfill else {
+            if history.lo <= 0 || pos - (history.lo as f64) > BACKFILL_MARGIN as f64 {
                 return;
             }
+            let start = (history.lo - BACKFILL_FRAMES).max(0);
+            history.prepare_prepend(start);
+            self.rev.backfill = Some(Backfill { start, next: start });
+            self.request_ring(sh, start);
+            return;
         };
         // Until the decoder answers, the ring still holds frames from elsewhere.
-        if self.ring_idx < target || self.ring_idx > self.rev_floor() {
-            self.request_ring(sh, target);
+        if self.ring_idx != backfill.next {
+            self.request_ring(sh, backfill.next);
             return;
         }
-        self.drain_backfill(sh, target);
-    }
-
-    fn rev_floor(&self) -> i64 {
-        self.rev.history.as_ref().map_or(0, |h| h.lo)
+        self.drain_backfill(sh, backfill.start);
     }
 
     fn drain_backfill(&mut self, sh: &Shared, start: i64) {
-        let floor = self.rev_floor();
+        let floor = self.rev.history.as_ref().map_or(0, |h| h.lo);
         let mut moved = 0;
         while self.ring_idx < floor && moved < BACKFILL_PER_BLOCK {
             let mut raw = [0.0_f32; STEM_FRAME_FLOATS];
             let (got, _) = self.ring.pop_partial_slice(&mut raw[..self.stride]);
             if got.len() < self.stride {
-                return;
+                break;
             }
             self.consume(sh, self.stride);
             let frame = self.fold(raw);
@@ -259,12 +259,17 @@ impl Playback {
             self.ring_wanted = self.ring_idx;
             moved += 1;
         }
-        if self.ring_idx >= floor {
-            if let Some(history) = &mut self.rev.history {
-                history.extend_down(start);
-            }
-            self.rev.backfill = None;
+        if self.ring_idx < floor {
+            self.rev.backfill = Some(Backfill {
+                start,
+                next: self.ring_idx,
+            });
+            return;
         }
+        if let Some(history) = &mut self.rev.history {
+            history.extend_down(start);
+        }
+        self.rev.backfill = None;
     }
 
     /// Returns to forward play at the reversed playhead. Frames up to the history's end come from
