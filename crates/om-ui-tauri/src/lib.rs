@@ -71,12 +71,13 @@ pub use live_dto::{reason_id, ChoiceDto, LiveDeckDto, LiveFactsDto, LiveReadyDto
 pub use settings::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
     AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage, ConnectorStatus,
-    DiscordChange, DiscordPage, DiscordStatus, DvsChange, DvsIssue, DvsPage, DvsStatus,
-    FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage, LightingChange,
-    LightingEffectiveMode, LightingLimits, LightingPage, LightingPhase, LightingSetup,
-    LightingStatus, QueueSource, RecordChange, RecordPage, SettingsHost, StemsPrefsChange,
-    StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice, VideoChange,
-    VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
+    DiscordChange, DiscordPage, DiscordStatus, DmxChange, DmxLimits, DmxPage, DvsChange, DvsIssue,
+    DvsPage, DvsStatus, FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange,
+    LibraryPrefsPage, LightingChange, LightingEffectiveMode, LightingLimits, LightingPage,
+    LightingPhase, LightingSetup, LightingStatus, OscChange, OscLimits, OscPage, OutputStatus,
+    QueueSource, RecordChange, RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage,
+    SyncChange, SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckStatus, VideoFrameDto,
+    VideoPage, VideoStatus,
 };
 pub use smoke::{bench_timeout, SMOKE_TIMEOUT};
 pub use stream::{run_stream, spawn_stream, PacketSink, StreamConfig, STREAM_THREAD};
@@ -554,6 +555,12 @@ fn build_app(
             commands::discord_settings,
             commands::discord_change,
             commands::discord_status,
+            commands::dmx_settings,
+            commands::dmx_change,
+            commands::dmx_status,
+            commands::osc_settings,
+            commands::osc_change,
+            commands::osc_status,
             commands::lighting_settings,
             commands::lighting_change,
             commands::lighting_status,

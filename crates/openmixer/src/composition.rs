@@ -17,12 +17,14 @@ use crate::broadcast_service::BroadcastService;
 use crate::connector_service::{ConnectorService, DeckTracks};
 use crate::control_timer::ControlTimer;
 use crate::discord_service::DiscordBotService;
+use crate::dmx_service::DmxService;
 use crate::dvs_service::DvsService;
 use crate::engine_state::EngineStateReader;
 use crate::error::AppError;
 use crate::lighting_service::LightingService;
 use crate::live_setup::{LiveSettings, RateSource};
 use crate::midi::{FeedbackThread, MidiService};
+use crate::osc_service::OscService;
 use crate::plugin_state::{state_file_for, PluginStateStore};
 use crate::record_service::RecordService;
 use crate::stems_host::StemsHost;
@@ -165,6 +167,10 @@ pub struct AppComposition {
     /// WLED lighting output. No control id; nothing is sent until the window starts it or the
     /// settings page turns it on.
     pub lighting: Arc<LightingService>,
+    /// DMX over Art-Net or sACN. Nothing is sent until the window starts it or the page does.
+    pub dmx: Arc<DmxService>,
+    /// OSC state output, likewise.
+    pub osc: Arc<OscService>,
     /// Each deck's track text for the connector; the window's control thread refreshes it.
     pub deck_tracks: Arc<DeckTracks>,
     /// DVS: the `dvs.*` target is registered with the router. The window attaches the input.
@@ -233,6 +239,8 @@ impl AppComposition {
         let discord = DiscordBotService::in_memory(connector.clone(), &prefs.discord);
         router.register_typed(Namespace::Discord, discord.clone());
         let lighting = LightingService::new(engine.lighting_audio(), &prefs.lighting);
+        let dmx = DmxService::new(Arc::clone(&engine), &prefs.dmx);
+        let osc = OscService::new(Arc::clone(&engine), deck_tracks.lookup(), &prefs.osc);
         let automix = AutomixShared::new();
         router.register_typed(Namespace::Automix, automix.control());
         // User input (any control, MIDI, string targets) reaches the controller through the
@@ -262,6 +270,8 @@ impl AppComposition {
             connector,
             discord,
             lighting,
+            dmx,
+            osc,
             deck_tracks,
             dvs,
             video,
