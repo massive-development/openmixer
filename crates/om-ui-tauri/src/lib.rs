@@ -73,10 +73,10 @@ pub use settings::{
     AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage, ConnectorStatus,
     DiscordChange, DiscordPage, DiscordStatus, DvsChange, DvsIssue, DvsPage, DvsStatus,
     FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage, LightingChange,
-    LightingEffectiveMode, LightingLimits, LightingPage, LightingPhase, LightingSetup,
-    LightingStatus, QueueSource, RecordChange, RecordPage, SettingsHost, StemsPrefsChange,
-    StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage, ThemeChoice, VideoChange,
-    VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
+    LightingDiscovery, LightingEffectiveMode, LightingFound, LightingLimits, LightingPage,
+    LightingPhase, LightingSearch, LightingSetup, LightingStatus, QueueSource, RecordChange,
+    RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice,
+    SyncPage, ThemeChoice, VideoChange, VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
 };
 pub use smoke::{bench_timeout, SMOKE_TIMEOUT};
 pub use stream::{run_stream, spawn_stream, PacketSink, StreamConfig, STREAM_THREAD};
@@ -558,6 +558,7 @@ fn build_app(
             commands::lighting_change,
             commands::lighting_status,
             commands::lighting_setup_audio_sync,
+            commands::lighting_discover,
             commands::dvs_settings,
             commands::dvs_change,
             commands::dvs_status,

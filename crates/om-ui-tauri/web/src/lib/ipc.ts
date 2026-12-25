@@ -1115,6 +1115,19 @@ export interface LightingLimits {
 /** How far the last audio sync setup got. */
 export type LightingSetup = 'idle' | 'running' | 'succeeded' | 'failed';
 
+/** A device that answered the search; `host` is what the address setting takes. */
+export interface LightingFound {
+  name: string;
+  host: string;
+}
+
+/** The last search for devices. */
+export interface LightingDiscovery {
+  state: 'idle' | 'searching' | 'done' | 'failed';
+  devices: LightingFound[];
+  error: string | null;
+}
+
 /** What lighting is doing; polled while its page is open. */
 export interface LightingStatus {
   phase: 'stopped' | 'starting' | 'streaming' | 'failed';
@@ -1135,6 +1148,7 @@ export interface LightingStatus {
   /** 16 levels, 0 to 255. */
   bandLevels: number[];
   level: number;
+  discovery: LightingDiscovery;
 }
 
 /** The Lighting settings page. */
@@ -1181,6 +1195,9 @@ export const lightingSettings = (): Promise<LightingPage> => invoke<LightingPage
 export const lightingChange = (change: LightingChange): Promise<LightingPage> => invoke<LightingPage>('lighting_change', { change });
 
 export const lightingStatus = (): Promise<LightingStatus> => invoke<LightingStatus>('lighting_status');
+
+/** Searches the local network for WLED devices (explicit user action only); the status reports them. */
+export const lightingDiscover = (): Promise<LightingStatus> => invoke<LightingStatus>('lighting_discover');
 
 /** Starts writing WLED's AudioReactive config (explicit user action only); `status.setup` tells how it ended. */
 export const lightingSetupAudioSync = (): Promise<LightingStatus> => invoke<LightingStatus>('lighting_setup_audio_sync');
