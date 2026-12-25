@@ -13,6 +13,7 @@ mod change_points;
 mod chromagram;
 mod clip;
 mod clip_source;
+mod clip_stream;
 mod context;
 mod job;
 mod job_runner;
@@ -42,7 +43,8 @@ mod waveform_demo;
 mod test_signals;
 
 pub use analyzer::{
-    stem_is_aligned, AnalysisInput, Analyzer, INTERFACE_VERSION, MAX_STEM_FRAME_DIFF,
+    stem_is_aligned, AnalysisInput, Analyzer, StreamingAnalysis, INTERFACE_VERSION,
+    MAX_STEM_FRAME_DIFF,
 };
 pub use arrangement::{arrange, Arrangement};
 pub use beat_grid::{
@@ -55,6 +57,7 @@ pub use clip::AudioClip;
 pub use clip_source::{
     hash_clip, hash_file_content, ClipSource, FileClipSource, MemoryClipSource, VocalStemFile,
 };
+pub use clip_stream::{ClipStream, TruncatedClip, STREAM_BLOCK_FRAMES};
 pub use context::{AnalysisContext, NullAnalysisContext, SubProgressContext};
 pub use job::{AnalysisJob, JobStatus};
 pub use job_runner::run_analysis_job;
