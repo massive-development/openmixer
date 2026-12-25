@@ -125,6 +125,11 @@ pub struct ThemeTokens {
     pub vocal_region: Colour,
     /// Loop chrome.
     pub loop_mark: Colour,
+    /// Pad function colours (#155): a one-shot, a gate and a loop, beside each pad's icon and word.
+    /// They name a function, never a deck.
+    pub pad_one_shot: Colour,
+    pub pad_gate: Colour,
+    pub pad_loop: Colour,
     /// Sync engaged.
     pub sync_on: Colour,
     pub warning: Colour,
@@ -321,6 +326,9 @@ impl ThemeTokens {
             main_cue: Colour::from_argb(0xFFFF_9C78),
             vocal_region: Colour::from_argb(0xFFB6_9CFF),
             loop_mark: Colour::from_argb(0xFF9D_978B),
+            pad_one_shot: Colour::from_argb(0xFFD9_8FD0),
+            pad_gate: Colour::from_argb(0xFFD6_D265),
+            pad_loop: Colour::from_argb(0xFF4F_C4B8),
             sync_on: Colour::from_argb(0xFFEC_E8DF),
             warning: Colour::from_argb(0xFFEC_E8DF),
             danger: Colour::from_argb(0xFFEF_5A3F),

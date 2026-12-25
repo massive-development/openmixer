@@ -214,7 +214,7 @@
             onblur={() => applyChannel('announceChannel', announce)}
             onkeydown={(e) => onEnter(e, () => applyChannel('announceChannel', announce))}
           />
-          <p class="s-note">Optional. A text channel for "now playing" messages.</p>
+          <p class="s-note">Optional. A text channel for set and "now playing" messages.</p>
           {@render refusal('announce')}
         </div>
       </div>

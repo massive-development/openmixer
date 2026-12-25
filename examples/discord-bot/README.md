@@ -29,8 +29,9 @@ node bot.mjs --voice-channel-id 123 --announce-channel-id 456
 ```
 
 The bot joins the given voice channel, streams OpenMixer's master output
-(`GET /audio.ogg`, Ogg Opus) into it via ffmpeg, and posts now-playing
-announcements to the announce channel from the `deck` SSE events.
+(`GET /audio.ogg`, Ogg Opus) into it via ffmpeg, and logs the `setStart`,
+`setEnd`, `deck` and `broadcast` SSE events (posting them to the announce
+channel is left to you).
 
 ## What the example covers
 
