@@ -1,6 +1,6 @@
 # Video mixing
 
-One clip for each of decks A to D, following the decks' positions and faded by the mixer's crossfader, with a live preview in **Settings > Video**. Off until you turn it on. There is no output window yet: the preview is the only place the picture shows, and video has no sound.
+One clip for each of decks A to D, following the decks' positions and faded by the mixer's crossfader, with a live preview in **Settings > Video** and an output window for a projector or second screen. Off until you turn it on; video has no sound.
 
 ## Parts
 
@@ -10,7 +10,9 @@ One clip for each of decks A to D, following the decks' positions and faded by t
 | `openmixer/src/video_service.rs` | The `video.*` target, the `om-video` worker thread, status and the latest frame. `video_service/renderer.rs` owns the engine. |
 | `om-engine/src/video.rs` | `VideoLink`: status atomics copied into `EngineSnapshot::video`. |
 | `om-ui/src/settings/video.rs` | `VideoSettingsPage` over the `video` preferences section. |
-| `web/src/lib/settings/VideoPage.svelte` | The page and its preview. |
+| `web/src/lib/settings/VideoPage.svelte` | The page, its preview and the output window controls. |
+| `om-ui-tauri/src/video_output.rs` | The output window: create, place, watch displays, close. `video_output/follow.rs` decides where it goes (pure, tested without hardware). |
+| `web/src/VideoOutput.svelte` | What the output window shows: the picture on a canvas. |
 
 ## Clips
 
@@ -55,6 +57,15 @@ The `om-video` worker owns the engine and renders at the output rate. A decode c
 
 The preview is scaled to fit 640×360 and PNG-encoded only when the page asks, on a worker thread of the window shell, never on the thread that draws the window.
 
+## Output window
+
+**Settings > Video > Open output window** (or start with `--video-output`) opens a second window that shows only the mixed picture, letterboxed. **Output display** picks where it goes; **Automatic** takes the first display that is not the primary one, and moves to one that is plugged in later. With **Fullscreen** on it covers that display. In the window, `F` or a double click switches fullscreen and `Escape` leaves it. Closing the main window closes it too.
+
+- **Unplugging:** when its display goes, the window becomes a normal (not fullscreen) window on the primary display, so it does not cover the DJ's screen, and returns when the display does. A chosen display that is absent at opening is waited for the same way. Displays are checked once a second.
+- **Display identity:** name and position. A display that comes back elsewhere is matched by name when only one has it.
+- **Frames:** the window pulls raw RGBA frames from the video worker, at most one per screen refresh and only when there is a new one. Nothing is encoded, and nothing runs on the audio or control threads.
+- **Threads:** the `SettingsHost` is thread-local to the window's thread, so `async` commands read frames and the output choice from the `VideoFeed` app state instead.
+
 ## Settings
 
 The `video` section of `preferences.json` (version 8):
@@ -68,6 +79,8 @@ The `video` section of `preferences.json` (version 8):
 | `width` | 640 | 160 to 1920 |
 | `height` | 360 | 120 to 1080 |
 | `fps` | 30 | 1 to 60 |
+| `outputDisplay` | empty (automatic) | a display id, `name@x,y` |
+| `outputFullscreen` | false | |
 
 Edits apply live. A new path or output size reopens the clips; a new start time or loop setting only re-times them.
 
@@ -89,7 +102,9 @@ Each deck reports `empty` (no clip), `idle` (clip open, no track), `waiting` (be
 
 ## Limits
 
-- No fullscreen or projector window, and no output to other software.
+- No output to other software (NDI, Spout, virtual camera).
+- The output window has not been tried on real hardware: no second display, projector, unplugging, fullscreen or Windows/macOS run. It was checked on a single virtual X display with no window manager, and the display logic with unit tests.
+- Output frame rate, measured there with software rendering: a release build delivered about 30 fps (the configured rate) at 1280×720; a debug build about 10 fps at 640×360 and 3 fps at 720p. 1080p was not measured.
 - No audio from video files.
 - A real `ffmpeg` has not been run against this: the ffmpeg path is tested with fake programs only.
 - Large output sizes are costly: mixing and scaling run on the CPU. Measured on an x86-64 container in a release build: encoding a textured 1920×1080 frame as PNG takes about 16 ms and 4 MB (the reason the preview is encoded off the window's thread at 640×360), scaling a 4K still to 1080p about 37 ms (once per still; a 4K PNG sequence cannot keep a high frame rate) and 1080p to 720p about 11 ms. Re-measure with `cargo test --release -p om-video --test frames -- --ignored --nocapture`.
