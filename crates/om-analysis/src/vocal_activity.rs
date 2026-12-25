@@ -8,15 +8,20 @@
 //! explicitly marked as a lower-confidence approximation because instruments share that band.
 //!
 //! Stateless and deterministic; runs on analysis worker threads, never on the audio thread. Input
-//! longer than four hours is analysed up to the same cap as the clip decoder. The estimator's own
-//! memory is linear in the number of 20 ms frames of that capped prefix (about 29 MB of `f64`
-//! vectors at four hours); decoded mono `f32` mix and stem clips are the larger cost (about 2.54 GB
-//! each at four hours and 44.1 kHz, more at higher rates). [`VocalActivityAnalyzer`] is the
-//! job-service wrapper (id `"vocal-activity"`).
+//! longer than four hours is analysed up to the same cap as the clip decoder. Audio is consumed
+//! block by block: only per-20 ms-frame energies are kept (about 17 MB of `f64` vectors at four
+//! hours, plus smoothed copies while regions are found), never the decoded mix or stem.
+//! [`VocalActivityAnalyzer`] is the job-service wrapper (id `"vocal-activity"`).
 
-use crate::{stem_is_aligned, AnalysisContext, AnalysisInput, Analyzer, AudioClip};
+use crate::{
+    stem_is_aligned, AnalysisContext, AnalysisInput, Analyzer, AudioClip, StreamingAnalysis,
+    STREAM_BLOCK_FRAMES,
+};
 use om_dsp::{design_high_pass, design_low_pass, Biquad};
 use serde_json::{json, Value};
+use stream::VocalStream;
+
+mod stream;
 
 /// Analyzer id in the registry and result cache.
 pub const VOCAL_ACTIVITY_ANALYZER_ID: &str = "vocal-activity";
@@ -236,29 +241,6 @@ fn sanitised_sample(sample: f32) -> f32 {
     }
 }
 
-/// Mean square of one frame, treating non-finite samples as zero and clamping to [-1, 1].
-fn block_power(samples: &[f32], start: usize, end: usize) -> f64 {
-    let Some(slice) = samples.get(start..end.min(samples.len())) else {
-        return 0.0;
-    };
-    if slice.is_empty() {
-        return 0.0;
-    }
-    let sum: f64 = slice
-        .iter()
-        .map(|&s| {
-            let x = sanitised_sample(s);
-            f64::from(x) * f64::from(x)
-        })
-        .sum();
-    let power = sum / slice.len() as f64;
-    if power.is_finite() {
-        power
-    } else {
-        0.0
-    }
-}
-
 /// Three-frame smoothing with edges held to the nearest frame.
 fn smooth(powers: &[f64]) -> Vec<f64> {
     powers
@@ -274,45 +256,6 @@ fn smooth(powers: &[f64]) -> Vec<f64> {
             ((prev + 2.0 * p + next) / 4.0).max(0.0)
         })
         .collect()
-}
-
-fn stem_evidence(
-    mix: &AudioClip,
-    stem: &AudioClip,
-    hop: usize,
-    frames: usize,
-    context: &dyn AnalysisContext,
-) -> Option<Vec<f64>> {
-    let mut stem_powers = Vec::with_capacity(frames);
-    let mut mix_powers = Vec::with_capacity(frames);
-    for i in 0..frames {
-        if i % CHECK_EVERY == 0 {
-            if context.is_cancelled() {
-                return None;
-            }
-            context.set_progress(0.85 * i as f32 / frames.max(1) as f32);
-        }
-        let start = i * hop;
-        let end = start.saturating_add(hop);
-        stem_powers.push(block_power(&stem.samples, start, end));
-        mix_powers.push(block_power(&mix.samples, start, end));
-    }
-    let stem_smoothed = smooth(&stem_powers);
-    let mix_smoothed = smooth(&mix_powers);
-    Some(
-        stem_smoothed
-            .iter()
-            .zip(&mix_smoothed)
-            .map(|(&s, &m)| {
-                let present = m > MIX_PRESENCE_FLOOR;
-                if present && s >= m * STEM_MIN_MIX_SHARE {
-                    s
-                } else {
-                    0.0
-                }
-            })
-            .collect(),
-    )
 }
 
 fn band_filters(sample_rate: f64) -> [Biquad; 4] {
@@ -331,71 +274,6 @@ fn band_filters(sample_rate: f64) -> [Biquad; 4] {
         section(design_low_pass(sr, high_hz, qs[0])),
         section(design_low_pass(sr, high_hz, qs[1])),
     ]
-}
-
-fn fallback_evidence(
-    mix: &AudioClip,
-    hop: usize,
-    frames: usize,
-    context: &dyn AnalysisContext,
-) -> Option<Vec<f64>> {
-    let mut filters = band_filters(mix.sample_rate);
-    let mut band_powers = Vec::with_capacity(frames);
-    let mut full_powers = Vec::with_capacity(frames);
-    for i in 0..frames {
-        if i % CHECK_EVERY == 0 {
-            if context.is_cancelled() {
-                return None;
-            }
-            context.set_progress(0.85 * i as f32 / frames.max(1) as f32);
-        }
-        let start = i * hop;
-        let end = start.saturating_add(hop).min(mix.samples.len());
-        let Some(slice) = mix.samples.get(start..end) else {
-            band_powers.push(0.0);
-            full_powers.push(0.0);
-            continue;
-        };
-        let mut band_sum = 0.0f64;
-        let mut full_sum = 0.0f64;
-        for &sample in slice {
-            let x = sanitised_sample(sample);
-            let filtered = filters
-                .iter_mut()
-                .fold(x, |value, filter| filter.process_sample(0, value));
-            let filtered = if filtered.is_finite() {
-                filtered
-            } else {
-                for filter in &mut filters {
-                    filter.reset();
-                }
-                0.0
-            };
-            band_sum += f64::from(filtered) * f64::from(filtered);
-            full_sum += f64::from(x) * f64::from(x);
-        }
-        let n = slice.len().max(1) as f64;
-        let band = band_sum / n;
-        let full = full_sum / n;
-        band_powers.push(if band.is_finite() { band } else { 0.0 });
-        full_powers.push(if full.is_finite() { full } else { 0.0 });
-    }
-    let band_smoothed = smooth(&band_powers);
-    let full_smoothed = smooth(&full_powers);
-    Some(
-        band_smoothed
-            .iter()
-            .zip(&full_smoothed)
-            .map(|(&band, &full)| {
-                let present = full > MIX_PRESENCE_FLOOR;
-                if present && band >= full * FALLBACK_MIN_MIX_SHARE {
-                    band
-                } else {
-                    0.0
-                }
-            })
-            .collect(),
-    )
 }
 
 struct RawRegion {
@@ -533,60 +411,54 @@ impl VocalActivityEstimator {
             return None;
         }
         let stem = usable_stem(mix, vocals);
-        let source = if stem.is_some() {
-            VocalActivitySource::SeparatedVocals
-        } else {
-            VocalActivitySource::FullMix
-        };
-        let rate = mix.sample_rate;
-        if !rate.is_finite() || !(MIN_RATE..=MAX_RATE).contains(&rate) {
-            context.set_progress(1.0);
-            return Some(VocalActivityResult::empty(source));
+        let mut stream = VocalStream::new(mix.sample_rate);
+        let total = mix.samples.len().max(1) as f32;
+        let mut done = 0;
+        for block in mix.samples.chunks(STREAM_BLOCK_FRAMES) {
+            if context.is_cancelled() {
+                return None;
+            }
+            stream.push_mix(block);
+            done += block.len();
+            context.set_progress(0.85 * done as f32 / total);
         }
-        let max_samples = capped_sample_count(rate, mix.samples.len());
-        if max_samples == 0 {
-            context.set_progress(1.0);
-            return Some(VocalActivityResult::empty(source));
+        for block in stem
+            .iter()
+            .flat_map(|s| s.samples.chunks(STREAM_BLOCK_FRAMES))
+        {
+            if context.is_cancelled() {
+                return None;
+            }
+            stream.push_stem(block);
         }
-        let hop = hop_samples(rate);
-        let frames = max_samples.div_ceil(hop).max(1);
-        let hop_seconds = hop as f64 / rate;
-        let duration = max_samples as f64 / rate;
-        let (evidence, abs_floor, range_db, confidence_cap) = match stem {
-            Some(stem) => (
-                stem_evidence(mix, stem, hop, frames, context)?,
-                ABS_FLOOR_POWER,
-                STEM_RANGE_DB,
-                STEM_CONFIDENCE_CAP,
-            ),
-            None => (
-                fallback_evidence(mix, hop, frames, context)?,
-                FALLBACK_ABS_FLOOR_POWER,
-                FALLBACK_RANGE_DB,
-                FALLBACK_CONFIDENCE_CAP,
-            ),
-        };
-        if context.is_cancelled() {
-            return None;
-        }
-        let regions = extract_regions(
-            &evidence,
-            hop_seconds,
-            duration,
-            abs_floor,
-            range_db,
-            confidence_cap,
-            context,
-        )?;
-        if context.is_cancelled() {
-            return None;
-        }
-        context.set_progress(1.0);
-        Some(VocalActivityResult {
-            source,
-            regions,
-            stem_id: None,
-        })
+        stream.finish(stem.is_some(), context)
+    }
+}
+
+/// The analyser's block-by-block run for the job service.
+struct StreamingRun {
+    stream: VocalStream,
+    stem_id: Option<String>,
+}
+
+impl StreamingAnalysis for StreamingRun {
+    fn push_mix(&mut self, block: &[f32]) {
+        self.stream.push_mix(block);
+    }
+
+    fn push_stem(&mut self, block: &[f32]) {
+        self.stream.push_stem(block);
+    }
+
+    fn finish(
+        self: Box<Self>,
+        stem_aligned: bool,
+        context: &dyn AnalysisContext,
+    ) -> Option<String> {
+        let mut result = self.stream.finish(stem_aligned, context)?;
+        // The stem used, or attempted when it was unusable.
+        result.stem_id = self.stem_id;
+        (!context.is_cancelled()).then(|| result.to_json())
     }
 }
 
@@ -618,6 +490,21 @@ impl Analyzer for VocalActivityAnalyzer {
 
     fn uses_vocal_stem(&self) -> bool {
         true
+    }
+
+    fn supports_streaming(&self) -> bool {
+        true
+    }
+
+    fn begin_stream(
+        &self,
+        sample_rate: f64,
+        vocal_stem_id: Option<&str>,
+    ) -> Option<Box<dyn StreamingAnalysis>> {
+        Some(Box::new(StreamingRun {
+            stream: VocalStream::new(sample_rate),
+            stem_id: vocal_stem_id.map(str::to_owned),
+        }))
     }
 
     fn analyze_with_input(

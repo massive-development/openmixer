@@ -4,6 +4,7 @@
   import { midiChange, midiPage, type MidiChange } from './devices';
   import { Pager } from './pager.svelte';
   import './shared.css';
+  import TargetPicker from './TargetPicker.svelte';
 
   // A controller plugged in with the page open shows up within this many milliseconds.
   const POLL_MS = 1000;
@@ -69,9 +70,7 @@
     <section class="s-stack" aria-label="MIDI learn">
       <h3 class="s-title">MIDI learn: pick a target, then move a control</h3>
       <div class="s-row">
-        <select class="s-field" aria-label="Learn target" bind:value={target} disabled={learning !== null}>
-          {#each page.targets as t (t.id)}<option value={t.id}>{t.label}</option>{/each}
-        </select>
+        <TargetPicker targets={page.targets} bind:value={target} label="Learn target" disabled={learning !== null} onpick={(value) => void change({ field: 'learn', value })} />
         {#if learning !== null}
           <button type="button" class="s-btn on" onclick={() => void change({ field: 'cancelLearn' })}>Cancel learn</button>
           <span class="s-note" role="status">Learning {labelOf(learning)}…</span>

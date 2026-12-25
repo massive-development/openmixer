@@ -1,9 +1,11 @@
 <script lang="ts">
   import { letter } from '../a11y';
+  import Button from '../controls/Button.svelte';
   import Fader from '../controls/Fader.svelte';
   import Knob from '../controls/Knob.svelte';
   import Meter from '../controls/Meter.svelte';
-  import type { Controls } from '../ipc';
+  import Icon from '../icons/Icon.svelte';
+  import { control, type Controls } from '../ipc';
   import type { MeterScale } from '../meter';
   import type { ChannelFrame } from '../packet';
 
@@ -30,6 +32,13 @@
   const faderKey = $derived(`ch${channel}.fader`);
   const name = $derived(`Channel ${letter(channel)}`);
   const titleId = $derived(`mixer-ch${channel}`);
+  const cueKey = $derived(`ch${channel}.pfl`);
+  const cued = $derived(frame?.pfl ?? false);
+
+  // The snapshot says whether the cue is on; a press asks for the other state.
+  function pressCue(): void {
+    control(cueKey, cued ? 0 : 1).catch((error: unknown) => console.error(`openmixer: ${cueKey}`, error));
+  }
 </script>
 
 <div class="strip" class:mirrored role="group" aria-labelledby={titleId} style:--hue="var(--om-accent-{channel})">
@@ -56,25 +65,44 @@
   <div class="meter">
     <Meter left={frame?.left ?? 0} right={frame?.right ?? 0} {scale} label="{name} level" />
   </div>
+  {#if controls[cueKey]}
+    <div class="cue">
+      <Button
+        on={cued}
+        pressed={cued}
+        tint="var(--om-accent-{channel})"
+        label="{name} headphone cue"
+        title="Listen to {name} in the headphones"
+        control={cueKey}
+        onpress={pressCue}
+      >
+        <span class="cue-face"><Icon name="headphones" />{controls[cueKey].label}</span>
+      </Button>
+    </div>
+  {/if}
 </div>
 
 <style>
   .strip {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-rows: var(--om-mixer-title-height) minmax(0, 1fr);
+    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-rows: var(--om-mixer-title-height) minmax(0, 1fr) auto;
     grid-template-areas:
       'title title title'
-      'knobs fader meter';
+      'knobs meter fader'
+      'cue cue cue';
+    row-gap: var(--om-inset-large);
     column-gap: var(--om-inner-gap);
     min-width: 0;
     min-height: 0;
   }
 
   .mirrored {
+    grid-template-columns: minmax(0, 1fr) auto auto;
     grid-template-areas:
       'title title title'
-      'meter fader knobs';
+      'fader meter knobs'
+      'cue cue cue';
   }
 
   h2 {
@@ -108,21 +136,42 @@
     min-height: 0;
   }
 
+  /* The longest reading under a knob (LPF 100%) fits its column, so it never runs into the meter. */
+  .knobs :global(.caption) {
+    min-width: 8ch;
+  }
+
   .mirrored .knobs {
     justify-items: end;
   }
 
-  /* The slack of the strip is shared either side of the fader, so it stands midway between the
-     knob labels and the meter. */
+  /* The meter stands beside the knob column; the fader keeps to the far side, so the dB labels it
+     prints towards the meter have the strip's slack to themselves. */
   .fader {
     grid-area: fader;
-    justify-self: center;
+    justify-self: end;
     min-height: 0;
+  }
+
+  .mirrored .fader {
+    justify-self: start;
   }
 
   .meter {
     grid-area: meter;
     min-height: 0;
     padding: var(--om-inset-large) 0;
+  }
+
+  .cue {
+    grid-area: cue;
+    display: grid;
+  }
+
+  .cue-face {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--om-density-space-2);
   }
 </style>

@@ -16,6 +16,8 @@ export interface View<P> {
 export interface Choice {
   id: string;
   label: string;
+  /** The heading a long list files it under. */
+  group?: string;
 }
 
 // ---- MIDI ----

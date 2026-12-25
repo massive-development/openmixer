@@ -216,21 +216,25 @@ impl XfaderAssign {
     }
 }
 
+impl ChannelSnapshot {
+    /// Value of one channel strip state.
+    pub fn read(&self, p: ChannelState) -> f64 {
+        match p {
+            ChannelState::Pfl => flag(self.pfl),
+            ChannelState::Fader => f64::from(self.fader),
+            ChannelState::Trim => f64::from(self.trim),
+            ChannelState::Filter => f64::from(self.filter),
+            ChannelState::Level => f64::from(self.peak_left.max(self.peak_right)),
+            ChannelState::Xfader => f64::from(self.assign.index()),
+        }
+    }
+}
+
 impl MixerSnapshot {
     /// Value of one mixer state; `None` for a channel the mixer does not have.
     pub fn read(&self, p: &MixerState) -> Option<f64> {
         match p {
-            MixerState::Channel { ch, p } => {
-                let channel = self.channels.get(*ch)?;
-                Some(match p {
-                    ChannelState::Pfl => flag(channel.pfl),
-                    ChannelState::Fader => f64::from(channel.fader),
-                    ChannelState::Trim => f64::from(channel.trim),
-                    ChannelState::Filter => f64::from(channel.filter),
-                    ChannelState::Level => f64::from(channel.peak_left.max(channel.peak_right)),
-                    ChannelState::Xfader => f64::from(channel.assign.index()),
-                })
-            }
+            MixerState::Channel { ch, p } => self.channels.get(*ch).map(|channel| channel.read(*p)),
             MixerState::Crossfader => Some(f64::from(self.crossfader)),
             MixerState::Master => Some(f64::from(self.master_gain)),
             MixerState::MasterLevel => {
@@ -518,7 +522,7 @@ pub struct RecordSnapshot {
 }
 
 impl RecordSnapshot {
-    fn read(&self, p: RecordState) -> f64 {
+    pub fn read(&self, p: RecordState) -> f64 {
         match p {
             RecordState::Recording => flag(self.recording),
             RecordState::Elapsed => self.elapsed_s,
@@ -545,7 +549,7 @@ pub struct DvsSnapshot {
 }
 
 impl DvsSnapshot {
-    fn read(&self, p: DvsState) -> f64 {
+    pub fn read(&self, p: DvsState) -> f64 {
         match p {
             DvsState::Enabled => flag(self.enabled),
             DvsState::Locked => flag(self.locked),
@@ -571,7 +575,7 @@ pub struct VideoSnapshot {
 }
 
 impl VideoSnapshot {
-    fn read(&self, p: VideoState) -> f64 {
+    pub fn read(&self, p: VideoState) -> f64 {
         match p {
             VideoState::Enabled => flag(self.enabled),
             VideoState::Frames => self.frames as f64,
@@ -600,7 +604,7 @@ pub struct BroadcastSnapshot {
 }
 
 impl BroadcastSnapshot {
-    fn read(&self, p: BroadcastState) -> f64 {
+    pub fn read(&self, p: BroadcastState) -> f64 {
         match p {
             BroadcastState::Live => flag(self.live),
             BroadcastState::State => self.code(),

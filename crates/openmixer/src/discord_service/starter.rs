@@ -1,7 +1,7 @@
 //! The threads of a running bot: connector audio reader, the Discord client and the "now playing"
 //! poster. [`BotStarter`] is the seam that lets the service be tested without them.
 
-use super::announce::{announcement, Announced};
+use super::announce::{announcement, farewell, Announced};
 use om_core::sync::LockExt;
 use om_discord::{BotEndpoints, BotStatus, DiscordConfig, DiscordError, OggPacketReader};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -186,14 +186,19 @@ fn announce(
 ) {
     let client = om_discord::rest::Client::new(&config.token, api_base);
     let mut announced = Announced::default();
-    while pause(stop, ANNOUNCE_EVERY) {
-        let state = om_discord::connector::open_state(&connector.base_url, &connector.token);
-        let Some(text) = state.ok().and_then(|s| announcement(&mut announced, &s)) else {
-            continue;
-        };
+    let read = || om_discord::connector::open_state(&connector.base_url, &connector.token).ok();
+    let post = |text: String| {
         if let Err(error) = client.create_message(&config.announce_channel_id, &text) {
             tracing::warn!(%error, "discord announcement not sent");
         }
+    };
+    while pause(stop, ANNOUNCE_EVERY) {
+        if let Some(text) = read().and_then(|s| announcement(&mut announced, &s)) {
+            post(text);
+        }
+    }
+    if let Some(text) = farewell(&mut announced, read().as_ref()) {
+        post(text);
     }
 }
 

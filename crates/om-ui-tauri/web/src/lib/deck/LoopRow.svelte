@@ -49,7 +49,7 @@
         control={size.key}
         onpress={() => press(size.key, size.beats)}
       >
-        <span class="num">{size.label}</span>
+        <span class="num loop-face">{size.label}</span>
       </Button>
     {/each}
   </div>
@@ -91,6 +91,21 @@
   .num {
     font-size: var(--om-type-numeral);
     text-transform: none;
+  }
+
+  /* A loop pad carries the loop function's colour, the one a looping sampler pad has. */
+  .loop-face {
+    display: block;
+    padding-top: var(--om-inset-small);
+    border-top: var(--om-inset-small) solid var(--om-pad-loop);
+  }
+
+  .loops :global(.btn:disabled .loop-face) {
+    border-top-color: var(--om-border-strong);
+  }
+
+  .label :global(svg) {
+    color: var(--om-pad-loop);
   }
 
   .loops :global(.btn) {
