@@ -419,7 +419,7 @@ impl PluginRegistry {
         self.find(id)?.clap_gui()
     }
 
-    /// The latency plugin `id` reports, for display (no delay compensation exists).
+    /// The latency plugin `id` reports, for display.
     pub fn plugin_latency(&self, id: &str) -> Option<crate::LatencyReport> {
         self.find(id)?.latency()
     }

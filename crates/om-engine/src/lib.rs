@@ -43,7 +43,7 @@ pub use latency::{LatencyMonitor, LatencyStats};
 pub use loudness::{
     Loudness, LoudnessAnalyser, LoudnessControl, LoudnessError, LoudnessReading, LoudnessTap,
 };
-pub use mixer::{ChannelInput, Mixer, MixerControl};
+pub use mixer::{ChannelInput, Mixer, MixerControl, MAX_COMPENSATION_SECONDS};
 pub use output::{OutputPairs, OutputRouter, NO_PAIR};
 pub use recorder::{
     RecordError, RecordFormat, RecordSettings, RecordState, RecordStatus, RecordSummary, Recorder,

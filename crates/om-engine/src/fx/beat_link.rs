@@ -142,11 +142,21 @@ fn from_fields(fields: [f64; FIELDS]) -> GridSegment {
 pub(crate) struct BeatFollower {
     link: Arc<BeatLink>,
     piece: Option<GridPiece>,
+    /// Frames the block's audio lags the deck clocks (plugin delay compensation).
+    lag: usize,
 }
 
 impl BeatFollower {
     pub fn new(link: Arc<BeatLink>) -> Self {
-        Self { link, piece: None }
+        Self {
+            link,
+            piece: None,
+            lag: 0,
+        }
+    }
+
+    pub fn set_lag(&mut self, frames: usize) {
+        self.lag = frames;
     }
 
     /// The beats under a block of `frames` samples the followed deck has just rendered. `None` when
@@ -160,6 +170,7 @@ impl BeatFollower {
             segments: piece.segments,
             heard: self.link.clocks.get(piece.deck)?.heard()?,
             frames,
+            lag: self.lag,
             min_per_sample: MIN_FOLLOWED_BPM / (60.0 * sample_rate),
         })
     }
@@ -171,6 +182,7 @@ pub(crate) struct BlockBeats {
     segments: [GridSegment; SEGMENTS],
     heard: Heard,
     frames: usize,
+    lag: usize,
     min_per_sample: f64,
 }
 
@@ -178,7 +190,7 @@ impl BlockBeats {
     /// The beat under sample `offset`. `None` off the known piece of the grid (for one control tick
     /// after a jump to another tempo) and when the deck is all but standing still.
     pub fn at(&self, offset: usize) -> Option<BeatPosition> {
-        let back = self.frames as f64 - 1.0 - offset as f64;
+        let back = (self.frames + self.lag) as f64 - 1.0 - offset as f64;
         let frame = self.heard.frame - back * self.heard.step;
         let segment = self.segments.iter().find(|s| s.contains(frame))?;
         let position = BeatPosition {

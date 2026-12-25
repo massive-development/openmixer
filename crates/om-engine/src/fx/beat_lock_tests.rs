@@ -793,3 +793,31 @@ fn following_the_beat_does_not_allocate() {
         }
     }
 }
+
+/// Audio that lags the deck by compensated plugin latency reads the beat it was rendered on.
+#[test]
+fn a_lagging_block_reads_the_beat_behind_the_playhead() {
+    use super::beat_link::BeatFollower;
+    let clock = Arc::new(DeckClock::default());
+    clock.publish(Some(Heard {
+        frame: 1_000.0,
+        step: 2.0,
+    }));
+    let link = Arc::new(BeatLink::new(vec![clock]));
+    let segment = GridSegment {
+        start_frame: f64::NEG_INFINITY,
+        end_frame: f64::INFINITY,
+        anchor_frame: 0.0,
+        anchor_beat: 0.0,
+        beats_per_frame: 0.001,
+    };
+    link.publish(Some(&GridPiece {
+        deck: 0,
+        segments: [segment; 2],
+    }));
+    let mut follower = BeatFollower::new(link);
+    let last_beat = |f: &mut BeatFollower| f.block(8, SR).and_then(|b| b.at(7)).map(|p| p.beat);
+    assert_eq!(last_beat(&mut follower), Some(1.0));
+    follower.set_lag(100);
+    assert_eq!(last_beat(&mut follower), Some(0.8));
+}
