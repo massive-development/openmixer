@@ -39,6 +39,7 @@ use om_core::{ParamId, ParamTarget, ParameterTarget};
 use playback::Playback;
 use shared::Shared;
 use std::panic::AssertUnwindSafe;
+use crate::timecode::DeckTime;
 use std::path::Path;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::Arc;
@@ -725,6 +726,25 @@ impl Drop for Deck {
 }
 
 impl DeckAudio {
+    /// What timecode needs of this deck after it rendered a block. Audio thread.
+    pub(crate) fn timecode_state(&self) -> DeckTime {
+        let file_rate = self.shared.file_sample_rate.load();
+        let heard = self.shared.clock.heard();
+        let frame = match heard {
+            Some(h) => h.frame,
+            None => self.shared.position_frames.load(Relaxed) as f64,
+        };
+        DeckTime {
+            loaded: self.shared.loaded.load(Relaxed) && file_rate > 0.0,
+            playing: heard.is_some(),
+            seconds: frame / file_rate.max(1.0),
+            // Media seconds per second of output.
+            speed: heard.map_or(0.0, |h| {
+                h.step * self.shared.device_sample_rate.load() / file_rate.max(1.0)
+            }),
+        }
+    }
+
     /// Renders one stereo block. Both slices have the same length.
     pub fn render_stereo(&mut self, left: &mut [f32], right: &mut [f32]) {
         self.playback.render(&self.shared, left, right);

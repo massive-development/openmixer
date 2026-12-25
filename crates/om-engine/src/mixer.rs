@@ -13,7 +13,7 @@ use crate::sampler::SamplerAudio;
 use crate::stage::{ProcessStage, StageChain};
 use channel::{Bus, ChannelStrip};
 use om_dsp::{Crossfader, CrossfaderCurve};
-use shared::MixerShared;
+use shared::{assign_from_u8, MixerShared};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -76,6 +76,15 @@ impl Mixer {
 
     pub fn num_channels(&self) -> usize {
         self.channels.len()
+    }
+
+    /// How much of channel `ch` the fader and crossfader let through. Audio thread.
+    pub(crate) fn channel_gain(&self, ch: usize) -> f32 {
+        let Some(strip) = self.shared.channels.get(ch) else {
+            return 0.0;
+        };
+        let assign = assign_from_u8(strip.assign.load(Ordering::Relaxed));
+        strip.fader.load() * Crossfader::gain_for(self.crossfader.gains(), assign)
     }
 
     /// Gives the mixer the sampler to mix into the master bus: after the channels are summed and

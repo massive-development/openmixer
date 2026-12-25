@@ -1,5 +1,6 @@
 //! Maps the engine's fixed outputs (0/1 master, 2/3 headphone cue) onto chosen stereo pairs of the
-//! device. Pair `p` is device channels `2p` and `2p + 1`.
+//! device. Pair `p` is device channels `2p` and `2p + 1`. Engine channel 4 is LTC timecode audio,
+//! written to one chosen device channel and never into the master or cue pair.
 //!
 //! Threads: [`OutputPairs`] setters are atomics for the control thread. [`OutputRouter::process`]
 //! runs on the audio thread after `prepare`.
@@ -10,12 +11,17 @@ use std::sync::Arc;
 
 /// Pair value meaning "no output".
 pub const NO_PAIR: i32 = -1;
-const ENGINE_CHANNELS: usize = 4;
+const ENGINE_CHANNELS: usize = 5;
+const LTC: usize = 4;
 
 #[derive(Debug)]
 struct PairCells {
     master: AtomicI32,
     cue: AtomicI32,
+    /// Device channel for LTC, or [`NO_PAIR`] for none.
+    ltc: AtomicI32,
+    /// Channels of the device last rendered to; 0 before the first block.
+    device_channels: AtomicI32,
 }
 
 /// Control-thread handle to the pair selection.
@@ -31,6 +37,17 @@ impl OutputPairs {
 
     pub fn set_cue_pair(&self, pair: i32) {
         self.cells.cue.store(pair, Ordering::Relaxed);
+    }
+
+    /// Sends LTC to device channel `channel` (0-based), or nowhere.
+    pub fn set_ltc_channel(&self, channel: Option<usize>) {
+        let value = channel.and_then(|c| i32::try_from(c).ok()).unwrap_or(NO_PAIR);
+        self.cells.ltc.store(value, Ordering::Relaxed);
+    }
+
+    /// Channels of the running device; 0 before it has rendered.
+    pub fn device_channels(&self) -> usize {
+        usize::try_from(self.cells.device_channels.load(Ordering::Relaxed)).unwrap_or(0)
     }
 
     pub fn master_pair(&self) -> i32 {
@@ -53,6 +70,8 @@ impl OutputRouter {
         let cells = Arc::new(PairCells {
             master: AtomicI32::new(0),
             cue: AtomicI32::new(1),
+            ltc: AtomicI32::new(NO_PAIR),
+            device_channels: AtomicI32::new(0),
         });
         let router = Self {
             cells: Arc::clone(&cells),
@@ -87,6 +106,8 @@ impl OutputRouter {
         device_out: &mut [&mut [f32]],
         num_samples: usize,
     ) {
+        let channels = i32::try_from(device_out.len()).unwrap_or(i32::MAX);
+        self.cells.device_channels.store(channels, Ordering::Relaxed);
         if device_out.len() < 2 {
             match device_out {
                 [] => source.process(&[], &mut []),
@@ -105,16 +126,26 @@ impl OutputRouter {
         // One read per block so the pair cannot change between chunks.
         let master = self.cells.master.load(Ordering::Relaxed);
         let cue = self.cells.cue.load(Ordering::Relaxed);
+        let ltc = self.cells.ltc.load(Ordering::Relaxed);
         let mut done = 0;
         while done < num_samples {
             let n = chunk.min(num_samples - done);
             {
-                let [a, b, c, d] = &mut self.scratch;
+                let [a, b, c, d, e] = &mut self.scratch;
                 let mut engine: [&mut [f32]; ENGINE_CHANNELS] =
-                    [&mut a[..n], &mut b[..n], &mut c[..n], &mut d[..n]];
+                    [
+                    &mut a[..n],
+                    &mut b[..n],
+                    &mut c[..n],
+                    &mut d[..n],
+                    &mut e[..n],
+                ];
                 source.process(&[], &mut engine);
             }
             route(device_out, &self.scratch, done, n, master, cue);
+            if let Some(channel) = ltc_target(ltc, device_out.len(), master, cue) {
+                device_out[channel][done..done + n].copy_from_slice(&self.scratch[LTC][..n]);
+            }
             done += n;
         }
     }
@@ -137,6 +168,15 @@ fn route(
     }
 }
 
+/// The device channel LTC may use: it must exist and carry neither the master nor the cue.
+pub fn ltc_target(ltc: i32, channels: usize, master: i32, cue: i32) -> Option<usize> {
+    let channel = usize::try_from(ltc).ok().filter(|&c| c < channels)?;
+    let pair = i32::try_from(channel / 2).ok()?;
+    // A pair that does not fit the device is silent, so its channel is free.
+    let occupied = (pair == master || pair == cue) && (channel | 1) < channels;
+    (!occupied).then_some(channel)
+}
+
 /// Copies engine channels `first` and `first + 1` onto device pair `pair`. An out-of-range pair is
 /// ignored so a stale preference cannot write past the device.
 fn copy_pair(
@@ -156,5 +196,20 @@ fn copy_pair(
     for side in 0..2 {
         device_out[pair * 2 + side][offset..offset + n]
             .copy_from_slice(&scratch[first + side][..n]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ltc_never_lands_on_music_or_headphones() {
+        assert_eq!(ltc_target(4, 6, 0, 1), Some(4));
+        assert_eq!(ltc_target(1, 6, 0, 1), None);
+        assert_eq!(ltc_target(2, 6, 0, 1), None);
+        assert_eq!(ltc_target(2, 4, 0, NO_PAIR), Some(2));
+        assert_eq!(ltc_target(6, 6, 0, 1), None);
+        assert_eq!(ltc_target(NO_PAIR, 6, 0, 1), None);
     }
 }

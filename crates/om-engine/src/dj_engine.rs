@@ -29,6 +29,7 @@ use om_core::{
     AutomixSnapshot, BroadcastSnapshot, ChannelSnapshot, CommandSink, DeckSnapshot, EngineSnapshot,
     MixerSnapshot, ParameterRouter, SampleId, StemSetRef, StemSnapshot, XfaderAssign,
 };
+use crate::timecode::{DeckTime, TimecodeLink, TimecodeTap};
 use om_lighting::{LightingFeed, LightingTap};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -58,6 +59,8 @@ pub struct DjEngine {
     connector_audio: AudioFeed,
     /// The reading end of the lighting tap, for the app's lighting service.
     lighting_audio: LightingFeed,
+    /// Timecode switches and the published lead clock, for the app's timecode service.
+    timecode: Arc<TimecodeLink>,
     /// DVS status and the thru switch.
     dvs: Arc<DvsLink>,
     /// The one thru producer, until the DVS service takes it.
@@ -87,6 +90,8 @@ pub struct DjEngineAudio {
     connector: ConnectorTap,
     /// Taps it for WLED lighting (off until enabled).
     lighting: LightingTap,
+    /// Lead-deck clock and LTC (off until enabled).
+    timecode: TimecodeTap,
     /// Mixes the DVS input into master while thru is on.
     dvs: DvsThruAudio,
     max_block: usize,
@@ -142,6 +147,7 @@ impl DjEngine {
         let (broadcast_tap, broadcast) = Broadcaster::create();
         let (connector_tap, connector_audio) = ConnectorTap::channel();
         let (lighting_tap, lighting_audio) = LightingTap::channel();
+        let timecode = Arc::new(TimecodeLink::default());
         let (dvs_tap, dvs_audio, dvs) = crate::dvs::create();
         let engine = Self {
             decks,
@@ -157,6 +163,7 @@ impl DjEngine {
             broadcast: Arc::new(broadcast),
             connector_audio,
             lighting_audio,
+            timecode: Arc::clone(&timecode),
             dvs,
             dvs_tap: Mutex::new(Some(dvs_tap)),
             video: Arc::default(),
@@ -174,6 +181,7 @@ impl DjEngine {
             broadcast: broadcast_tap,
             connector: connector_tap,
             lighting: lighting_tap,
+            timecode: TimecodeTap::new(Arc::clone(&timecode)),
             dvs: dvs_audio,
             max_block: 0,
         };
@@ -277,6 +285,11 @@ impl DjEngine {
     /// The master output for the local connector; only one server at a time may read it.
     pub fn connector_audio(&self) -> AudioFeed {
         self.connector_audio.clone()
+    }
+
+    /// MTC/LTC timecode; inactive until the app turns an output on.
+    pub fn timecode(&self) -> Arc<TimecodeLink> {
+        Arc::clone(&self.timecode)
     }
 
     /// The master output for WLED lighting; off until the reader enables it.
@@ -530,6 +543,14 @@ impl DjEngineAudio {
         self.lighting
             .process(&self.master.left[..n], &self.master.right[..n]);
 
+        let mut decks = [(DeckTime::default(), 0.0); MAX_CHANNELS];
+        if self.timecode.active() {
+            for (ch, (slot, deck)) in decks.iter_mut().zip(&self.decks).enumerate() {
+                *slot = (deck.timecode_state(), self.mixer.channel_gain(ch));
+            }
+        }
+        let ltc = self.timecode.process(&decks[..count], n);
+
         let channels = outputs.len();
         for (c, out) in outputs.iter_mut().enumerate() {
             let source: Option<&[f32]> = match c {
@@ -537,6 +558,7 @@ impl DjEngineAudio {
                 1 if channels >= 2 => Some(&self.master.right[..n]),
                 2 if channels >= 4 => Some(&self.cue.left[..n]),
                 3 if channels >= 4 => Some(&self.cue.right[..n]),
+                4 => Some(ltc),
                 _ => None,
             };
             let dst = &mut out[offset..offset + n];
@@ -570,6 +592,7 @@ impl AudioCallback for DjEngineAudio {
         self.broadcast.prepare(sample_rate);
         self.connector.prepare(sample_rate);
         self.lighting.prepare(sample_rate);
+        self.timecode.prepare(sample_rate, max_block_size);
         self.dvs.prepare(sample_rate);
         for buf in &mut self.deck_buffers {
             buf.resize(self.max_block);

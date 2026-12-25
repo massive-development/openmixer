@@ -16,6 +16,7 @@ om-connector.workspace = true
 om-core.workspace = true
 om-dsp.workspace = true
 om-lighting.workspace = true
+om-timecode.workspace = true
 om-stretch.workspace = true
 ebur128.workspace = true
 rtrb.workspace = true
