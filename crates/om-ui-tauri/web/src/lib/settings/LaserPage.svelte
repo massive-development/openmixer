@@ -149,10 +149,6 @@
     color: var(--om-text-primary);
   }
 
-  input[type='range'] {
-    accent-color: var(--om-text-secondary);
-  }
-
   input[type='color'] {
     justify-self: start;
   }
