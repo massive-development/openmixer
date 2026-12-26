@@ -3,41 +3,66 @@
 //!
 //! Threads: everything here may block (file reads, ffmpeg) and belongs on the video worker.
 
-use om_core::EngineSnapshot;
+use om_core::{EngineSnapshot, XfaderAssign};
 use om_ui::preferences::VideoPrefs;
 use om_video::{
-    ClipConfig, DeckSide, DeckStatus, OutputConfig, VideoEngine, VideoError, VideoFrame,
+    ClipConfig, DeckInput, DeckSlot, DeckStatus, FadeSide, OutputConfig, VideoEngine, VideoError,
+    VideoFrame, DECKS,
 };
 use std::ffi::OsString;
 
 const FFMPEG_HINT: &str = "Video files need the ffmpeg program: install it or set \
                            OPENMIXER_FFMPEG to its path. PNG clips work without it.";
 
-/// Where the two video decks and the mix stand.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// Where the four video decks and the mix stand.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VideoInputs {
-    /// Track time of deck 1 (video deck A); `None` while it has no track.
-    pub deck_a_seconds: Option<f64>,
-    pub deck_b_seconds: Option<f64>,
-    /// The mixer crossfader: 0 is all A, 1 all B.
+    /// Video decks A to D, following audio decks 1 to 4.
+    pub decks: [DeckInput; DECKS],
+    /// The mixer crossfader: 0 is all left, 1 all right.
     pub crossfader: f32,
 }
 
+impl Default for VideoInputs {
+    fn default() -> Self {
+        Self {
+            decks: std::array::from_fn(|i| DeckInput::at(None, natural_side(i))),
+            crossfader: 0.0,
+        }
+    }
+}
+
+/// Decks 1 and 3 sit left and 2 and 4 right, as on a four-deck mixer.
+pub fn natural_side(deck: usize) -> FadeSide {
+    if deck.is_multiple_of(2) {
+        FadeSide::Left
+    } else {
+        FadeSide::Right
+    }
+}
+
 impl VideoInputs {
-    /// Deck A follows `decks[0]` and deck B `decks[1]`, in seconds of track time
-    /// (`position_frames / file_sample_rate`). The crossfader is the mixer's own `0..=1`
-    /// position, taken linearly: the audio curve and channel assignments do not shape the picture.
+    /// Video deck N follows audio deck N, in seconds of track time
+    /// (`position_frames / file_sample_rate`). A channel assigned to a crossfader side shows on
+    /// that side; one set to thru (the default) shows on its natural side, so the crossfader
+    /// still fades the picture. The crossfader is its `0..=1` position, taken linearly: the
+    /// audio curve and the channel faders do not shape the picture.
     pub fn from_snapshot(snapshot: &EngineSnapshot) -> Self {
-        let seconds = |index: usize| {
-            snapshot
+        let input = |index: usize| {
+            let position = snapshot
                 .decks
                 .get(index)
                 .filter(|d| d.loaded && d.file_sample_rate > 0.0)
-                .map(|d| d.position_frames as f64 / d.file_sample_rate)
+                .map(|d| d.position_frames as f64 / d.file_sample_rate);
+            let side = match snapshot.mixer.channels.get(index).map(|c| c.assign) {
+                Some(XfaderAssign::Left) => FadeSide::Left,
+                Some(XfaderAssign::Right) => FadeSide::Right,
+                _ => natural_side(index),
+            };
+            DeckInput::at(position, side)
         };
         Self {
-            deck_a_seconds: seconds(0),
-            deck_b_seconds: seconds(1),
+            decks: std::array::from_fn(input),
             crossfader: snapshot.mixer.crossfader,
         }
     }
@@ -122,22 +147,22 @@ impl Renderer {
         let Some(engine) = self.engine.as_mut() else {
             return;
         };
-        for side in [DeckSide::A, DeckSide::B] {
-            let (path, offset) = clip_of(prefs, side);
+        for slot in DeckSlot::ALL {
+            let (path, offset) = clip_of(prefs, slot);
             let reopen = rebuild
                 || previous
                     .as_ref()
-                    .is_none_or(|(old, n)| *n != reload || clip_of(old, side).0 != path);
+                    .is_none_or(|(old, n)| *n != reload || clip_of(old, slot).0 != path);
             if !reopen {
-                engine.set_timing(side, offset, prefs.loop_clips);
+                engine.set_timing(slot, offset, prefs.loop_clips);
             } else if path.is_empty() {
-                engine.unload(side);
+                engine.unload(slot);
             } else {
                 let mut clip = ClipConfig::new(path);
                 clip.offset_seconds = offset;
                 clip.loop_clip = prefs.loop_clips;
                 // The failure is also the deck's status, which is what the page shows.
-                if let Err(error) = engine.load(side, &clip) {
+                if let Err(error) = engine.load(slot, &clip) {
                     tracing::warn!(path, %error, "video clip");
                 }
             }
@@ -159,23 +184,19 @@ impl Renderer {
     /// The mixed frame for these positions; `None` while disabled.
     pub fn render(&mut self, inputs: VideoInputs) -> Option<VideoFrame> {
         let engine = self.engine.as_mut()?;
-        let frame = engine.tick(
-            inputs.deck_a_seconds,
-            inputs.deck_b_seconds,
-            inputs.crossfader,
-        );
+        let frame = engine.tick(&inputs.decks, inputs.crossfader);
         Some(frame.clone())
     }
 
-    pub fn deck_status(&self, prefs: &VideoPrefs, side: DeckSide) -> VideoDeckStatus {
-        let path = clip_of(prefs, side).0.to_owned();
+    pub fn deck_status(&self, prefs: &VideoPrefs, slot: DeckSlot) -> VideoDeckStatus {
+        let path = clip_of(prefs, slot).0.to_owned();
         let Some(engine) = &self.engine else {
             return VideoDeckStatus {
                 path,
                 ..VideoDeckStatus::default()
             };
         };
-        let (state, error) = match engine.status(side) {
+        let (state, error) = match engine.status(slot) {
             DeckStatus::Empty => (VideoDeckState::Empty, String::new()),
             DeckStatus::Idle => (VideoDeckState::Idle, String::new()),
             DeckStatus::Waiting => (VideoDeckState::Waiting, String::new()),
@@ -194,9 +215,9 @@ impl Renderer {
     /// What to tell the user beyond the deck errors; empty when there is nothing.
     pub fn hint(&self) -> &'static str {
         let missing = self.engine.as_ref().is_some_and(|engine| {
-            [DeckSide::A, DeckSide::B]
+            DeckSlot::ALL
                 .into_iter()
-                .any(|side| *engine.status(side) == DeckStatus::Failed(VideoError::FfmpegMissing))
+                .any(|slot| *engine.status(slot) == DeckStatus::Failed(VideoError::FfmpegMissing))
         });
         if missing {
             FFMPEG_HINT
@@ -206,9 +227,7 @@ impl Renderer {
     }
 }
 
-fn clip_of(prefs: &VideoPrefs, side: DeckSide) -> (&str, f64) {
-    match side {
-        DeckSide::A => (&prefs.deck_a_path, prefs.deck_a_offset_seconds),
-        DeckSide::B => (&prefs.deck_b_path, prefs.deck_b_offset_seconds),
-    }
+fn clip_of(prefs: &VideoPrefs, slot: DeckSlot) -> (&str, f64) {
+    let deck = &prefs.decks[slot.index()];
+    (&deck.path, deck.offset_seconds)
 }

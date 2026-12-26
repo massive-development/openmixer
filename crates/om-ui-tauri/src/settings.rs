@@ -7,6 +7,34 @@ use om_lighting::{LightingMode, LightingPattern};
 use om_ui::preferences::AutomixPrefs;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
+use std::sync::Arc;
+
+/// Frames and the output window's settings. The [`SettingsHost`] lives on the window's thread
+/// only, so anything an `async` command reads comes through here.
+pub trait VideoFeed: Send + Sync {
+    /// The latest mixed frame for the preview; none while video is off or before the first one.
+    /// Scaling and encoding take milliseconds.
+    fn preview(&self) -> Option<VideoFrameDto>;
+
+    /// The newest full frame for the output window as a [`crate::video_packet`], empty when the
+    /// window already shows frame `after`. With `planar` the window can draw I420, so a large
+    /// frame may be sent that way.
+    fn output_packet(&self, after: u64, planar: bool) -> Vec<u8>;
+
+    /// The chosen output display (empty is automatic) and whether to cover it.
+    fn output_choice(&self) -> (String, bool);
+}
+
+/// The feed of the installed host, as app state; none in a run with no settings.
+pub(crate) struct VideoFeedSlot(pub Option<Arc<dyn VideoFeed>>);
+
+impl VideoFeedSlot {
+    pub(crate) fn get(&self) -> Result<&dyn VideoFeed, String> {
+        self.0
+            .as_deref()
+            .ok_or_else(|| "video is not available here".to_owned())
+    }
+}
 
 thread_local! {
     static HOST: RefCell<Option<Box<dyn SettingsHost>>> = const { RefCell::new(None) };
@@ -326,15 +354,15 @@ pub struct DvsStatus {
 #[serde(rename_all = "camelCase")]
 pub struct VideoPage {
     pub enabled: bool,
-    /// Empty is no clip.
-    pub deck_a_path: String,
-    pub deck_b_path: String,
-    pub deck_a_offset_seconds: f64,
-    pub deck_b_offset_seconds: f64,
+    /// Decks A to D.
+    pub decks: Vec<VideoDeckPage>,
     pub loop_clips: bool,
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    /// The output window's display id; empty is automatic.
+    pub output_display: String,
+    pub output_fullscreen: bool,
     pub max_offset_seconds: f64,
     pub min_width: u32,
     pub max_width: u32,
@@ -344,19 +372,29 @@ pub struct VideoPage {
     pub max_fps: u32,
 }
 
-/// One edit of the Video page. `Reload` reopens the clips and stores nothing.
+/// One video deck's clip.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoDeckPage {
+    /// Empty is no clip.
+    pub path: String,
+    pub offset_seconds: f64,
+}
+
+/// One edit of the Video page; `deck` counts from 0 (deck A). `Reload` reopens the clips and
+/// stores nothing.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "field", content = "value", rename_all = "camelCase")]
 pub enum VideoChange {
     Enabled(bool),
-    DeckAPath(String),
-    DeckBPath(String),
-    DeckAOffsetSeconds(f64),
-    DeckBOffsetSeconds(f64),
+    DeckPath { deck: usize, path: String },
+    DeckOffsetSeconds { deck: usize, seconds: f64 },
     LoopClips(bool),
     Width(u32),
     Height(u32),
     Fps(u32),
+    OutputDisplay(String),
+    OutputFullscreen(bool),
     Reload,
 }
 
@@ -382,8 +420,8 @@ pub struct VideoStatus {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
-    pub deck_a: VideoDeckStatus,
-    pub deck_b: VideoDeckStatus,
+    /// Decks A to D.
+    pub decks: Vec<VideoDeckStatus>,
     /// Extra help, such as that ffmpeg is missing; empty when there is none.
     pub hint: String,
 }
@@ -776,8 +814,9 @@ pub trait SettingsHost {
     fn change_video(&self, change: VideoChange) -> Result<VideoPage, String>;
     /// The live video status; cheap enough to poll.
     fn video_status(&self) -> VideoStatus;
-    /// The latest mixed frame; none while video is off or before the first one.
-    fn video_frame(&self) -> Option<VideoFrameDto>;
+    /// The thread-safe side of video, for the commands that must not run on the window's thread.
+    fn video_feed(&self) -> Arc<dyn VideoFeed>;
+
     /// The Connector page as it stands.
     fn connector(&self) -> ConnectorPage;
     /// Applies one edit (saved; a running server follows it).
@@ -1032,21 +1071,37 @@ mod tests {
     fn a_video_change_reads_its_field_and_the_dtos_are_camel_case() {
         let read = |json: &str| serde_json::from_str::<VideoChange>(json);
         assert_eq!(
-            read(r#"{"field":"deckAOffsetSeconds","value":1.5}"#).unwrap(),
-            VideoChange::DeckAOffsetSeconds(1.5)
+            read(r#"{"field":"deckOffsetSeconds","value":{"deck":2,"seconds":1.5}}"#).unwrap(),
+            VideoChange::DeckOffsetSeconds {
+                deck: 2,
+                seconds: 1.5
+            }
         );
         assert_eq!(
-            read(r#"{"field":"deckBPath","value":"/clips/b"}"#).unwrap(),
-            VideoChange::DeckBPath("/clips/b".into())
+            read(r#"{"field":"deckPath","value":{"deck":1,"path":"/clips/b"}}"#).unwrap(),
+            VideoChange::DeckPath {
+                deck: 1,
+                path: "/clips/b".into()
+            }
         );
         assert_eq!(read(r#"{"field":"reload"}"#).unwrap(), VideoChange::Reload);
         assert!(read(r#"{"field":"width","value":-1}"#).is_err());
         let page = serde_json::to_value(VideoPage::default()).unwrap();
-        for key in ["deckAPath", "deckBOffsetSeconds", "loopClips", "maxFps"] {
+        assert_eq!(
+            read(r#"{"field":"outputFullscreen","value":true}"#).unwrap(),
+            VideoChange::OutputFullscreen(true)
+        );
+        for key in ["decks", "loopClips", "maxFps", "outputDisplay"] {
             assert!(page.get(key).is_some(), "{key}");
         }
-        let status = serde_json::to_value(VideoStatus::default()).unwrap();
-        assert!(status["framesRendered"].is_number() && status["deckA"]["state"].is_string());
+        let deck = serde_json::to_value(VideoDeckPage::default()).unwrap();
+        assert!(deck["offsetSeconds"].is_number() && deck["path"].is_string());
+        let status = serde_json::to_value(VideoStatus {
+            decks: vec![VideoDeckStatus::default()],
+            ..VideoStatus::default()
+        })
+        .unwrap();
+        assert!(status["framesRendered"].is_number() && status["decks"][0]["state"].is_string());
         let frame = VideoFrameDto {
             width: 1,
             height: 1,

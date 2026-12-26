@@ -1,11 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { deckText, frameBlob, outputText, singleFlight, typedNumber } from './video';
+import { deckLetter, deckText, outputWindowText, frameBlob, outputText, singleFlight, typedNumber } from './video';
 
 describe('video page helpers', () => {
   it('words every deck state', () => {
     for (const state of ['empty', 'idle', 'waiting', 'showing', 'ended', 'failed'] as const) {
       expect(deckText(state)).not.toBe('');
     }
+  });
+
+  it('says where the output window is', () => {
+    const at = { open: true, displays: [], display: 'HDMI-1 (1280×720)', fullscreen: true, waiting: false };
+    expect(outputWindowText(at)).toBe('Open on HDMI-1 (1280×720), fullscreen.');
+    expect(outputWindowText({ ...at, fullscreen: false })).toBe('Open on HDMI-1 (1280×720).');
+    expect(outputWindowText({ ...at, waiting: true })).toContain('not connected');
+    expect(outputWindowText({ ...at, open: false })).toBe('The output window is closed.');
+  });
+
+  it('letters the decks', () => {
+    expect([0, 1, 2, 3].map(deckLetter)).toEqual(['A', 'B', 'C', 'D']);
   });
 
   it('says off, starting or what is rendered', () => {

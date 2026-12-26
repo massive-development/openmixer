@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use om_video::{
-    ClipConfig, ClipLength, DeckSide, DeckStatus, FfmpegSource, OutputConfig, VideoEngine,
-    VideoError, VideoSource,
+    ClipConfig, ClipLength, DeckInput, DeckSlot, DeckStatus, FadeSide, FfmpegSource, OutputConfig,
+    VideoEngine, VideoError, VideoSource,
 };
 use support::{fake_ffmpeg, runs, streaming_body};
 
@@ -161,10 +161,21 @@ fn the_engine_plays_loops_and_seeks_a_video_file() {
     let mut engine = VideoEngine::new(output).with_ffmpeg_binary(bin);
     let mut config = ClipConfig::new(clip(dir.path(), 3));
     config.loop_clip = true;
-    engine.load(DeckSide::A, &config).unwrap();
+    engine.load(DeckSlot::A, &config).unwrap();
     let mut shown = |position: f64| {
-        let pixel = engine.tick(Some(position), None, 0.0).pixel(0, 0).unwrap();
-        (pixel[0], engine.status(DeckSide::A).clone())
+        let pixel = engine
+            .tick(
+                &[
+                    DeckInput::at(Some(position), FadeSide::Left),
+                    DeckInput::default(),
+                    DeckInput::default(),
+                    DeckInput::default(),
+                ],
+                0.0,
+            )
+            .pixel(0, 0)
+            .unwrap();
+        (pixel[0], engine.status(DeckSlot::A).clone())
     };
     let at = |frame| DeckStatus::Showing { frame };
     // Far past the end before the length is known, then ordinary wrapping.

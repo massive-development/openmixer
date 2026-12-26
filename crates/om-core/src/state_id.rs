@@ -100,6 +100,8 @@ pub enum VideoState {
     /// 1 while deck A has a clip that opened and has not failed.
     ReadyA,
     ReadyB,
+    ReadyC,
+    ReadyD,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,6 +216,8 @@ impl FromStr for StateId {
             ["video", "frames"] => Some(Self::Video(VideoState::Frames)),
             ["video", "ready", "a"] => Some(Self::Video(VideoState::ReadyA)),
             ["video", "ready", "b"] => Some(Self::Video(VideoState::ReadyB)),
+            ["video", "ready", "c"] => Some(Self::Video(VideoState::ReadyC)),
+            ["video", "ready", "d"] => Some(Self::Video(VideoState::ReadyD)),
             ["record", "peak", side] => match *side {
                 "l" => Some(Self::Record(RecordState::PeakLeft)),
                 "r" => Some(Self::Record(RecordState::PeakRight)),
@@ -423,10 +427,12 @@ mod tests {
             ("video.frames", VideoState::Frames),
             ("video.ready.a", VideoState::ReadyA),
             ("video.ready.b", VideoState::ReadyB),
+            ("video.ready.c", VideoState::ReadyC),
+            ("video.ready.d", VideoState::ReadyD),
         ] {
             assert_eq!(id.parse::<StateId>(), Ok(StateId::Video(p)), "{id}");
         }
-        for bad in ["video", "video.ready", "video.ready.c", "video.bogus"] {
+        for bad in ["video", "video.ready", "video.ready.e", "video.bogus"] {
             assert!(bad.parse::<StateId>().is_err(), "{bad}");
         }
     }

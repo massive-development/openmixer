@@ -1,4 +1,4 @@
-//! Two video decks and the mixer. Owned by one control or worker thread.
+//! Four video decks and the mixer. Owned by one control or worker thread.
 
 mod deck;
 
@@ -9,17 +9,54 @@ use std::ffi::OsString;
 use self::deck::Deck;
 use crate::{OutputConfig, VideoError, VideoFrame, VideoMixer, VideoSource};
 
+/// Video decks, one per audio deck.
+pub const DECKS: usize = 4;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeckSide {
+pub enum DeckSlot {
     A,
     B,
+    C,
+    D,
 }
 
-/// Follows two deck positions and keeps the latest mixed frame.
+impl DeckSlot {
+    pub const ALL: [Self; DECKS] = [Self::A, Self::B, Self::C, Self::D];
+
+    #[must_use]
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Which end of the crossfader a deck's picture sits on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FadeSide {
+    #[default]
+    Left,
+    Right,
+}
+
+/// What one video deck follows on a tick.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct DeckInput {
+    /// Track time in seconds; `None` while the deck has no position.
+    pub position: Option<f64>,
+    pub side: FadeSide,
+}
+
+impl DeckInput {
+    #[must_use]
+    pub fn at(position: Option<f64>, side: FadeSide) -> Self {
+        Self { position, side }
+    }
+}
+
+/// Follows the deck positions and keeps the latest mixed frame.
 pub struct VideoEngine {
     mixer: VideoMixer,
     ffmpeg: Option<OsString>,
-    decks: [Deck; 2],
+    decks: [Deck; DECKS],
     last: VideoFrame,
 }
 
@@ -49,9 +86,9 @@ impl VideoEngine {
 
     /// Loads a clip: a folder or `.png` file as images, anything else through ffmpeg.
     /// On error the deck is left empty with the error as its status.
-    pub fn load(&mut self, side: DeckSide, clip: &ClipConfig) -> Result<(), VideoError> {
+    pub fn load(&mut self, slot: DeckSlot, clip: &ClipConfig) -> Result<(), VideoError> {
         let opened = deck::open(clip, self.mixer.config(), self.ffmpeg.as_ref());
-        let deck = self.deck_mut(side);
+        let deck = self.deck_mut(slot);
         match opened {
             Ok(source) => {
                 *deck = Deck::new(source, clip.offset_seconds, clip.loop_clip);
@@ -67,35 +104,37 @@ impl VideoEngine {
     /// Puts any source on a deck.
     pub fn load_source(
         &mut self,
-        side: DeckSide,
+        slot: DeckSlot,
         source: Box<dyn VideoSource>,
         offset_seconds: f64,
         loop_clip: bool,
     ) {
-        *self.deck_mut(side) = Deck::new(source, offset_seconds, loop_clip);
+        *self.deck_mut(slot) = Deck::new(source, offset_seconds, loop_clip);
     }
 
-    pub fn unload(&mut self, side: DeckSide) {
-        *self.deck_mut(side) = Deck::default();
+    pub fn unload(&mut self, slot: DeckSlot) {
+        *self.deck_mut(slot) = Deck::default();
     }
 
     /// Re-times a loaded clip without reopening it.
-    pub fn set_timing(&mut self, side: DeckSide, offset_seconds: f64, loop_clip: bool) {
-        self.deck_mut(side).set_timing(offset_seconds, loop_clip);
+    pub fn set_timing(&mut self, slot: DeckSlot, offset_seconds: f64, loop_clip: bool) {
+        self.deck_mut(slot).set_timing(offset_seconds, loop_clip);
     }
 
-    /// Renders the frame for these deck positions; `None` means the deck has no position.
-    /// Failures show in [`VideoEngine::status`] and drop that deck from the picture.
-    pub fn tick(
-        &mut self,
-        deck_a_position_seconds: Option<f64>,
-        deck_b_position_seconds: Option<f64>,
-        crossfader: f32,
-    ) -> &VideoFrame {
-        let [a, b] = &mut self.decks;
-        let a = a.frame(deck_a_position_seconds);
-        let b = b.frame(deck_b_position_seconds);
-        self.last = self.mixer.mix(a.as_ref(), b.as_ref(), crossfader);
+    /// Renders the frame for these inputs. Failures show in [`VideoEngine::status`] and drop
+    /// that deck from the picture.
+    pub fn tick(&mut self, inputs: &[DeckInput; DECKS], crossfader: f32) -> &VideoFrame {
+        let config = self.mixer.config();
+        let mut sides: [Vec<VideoFrame>; 2] = Default::default();
+        for (deck, input) in self.decks.iter_mut().zip(inputs) {
+            if let Some(frame) = deck.fitted_frame(input.position, config) {
+                sides[input.side as usize].push(frame);
+            }
+        }
+        let [left, right] = sides;
+        let left = self.mixer.group(&left);
+        let right = self.mixer.group(&right);
+        self.last = self.mixer.mix(left.as_ref(), right.as_ref(), crossfader);
         &self.last
     }
 
@@ -106,11 +145,11 @@ impl VideoEngine {
     }
 
     #[must_use]
-    pub fn status(&self, side: DeckSide) -> &DeckStatus {
-        self.decks[side as usize].status()
+    pub fn status(&self, slot: DeckSlot) -> &DeckStatus {
+        self.decks[slot.index()].status()
     }
 
-    fn deck_mut(&mut self, side: DeckSide) -> &mut Deck {
-        &mut self.decks[side as usize]
+    fn deck_mut(&mut self, slot: DeckSlot) -> &mut Deck {
+        &mut self.decks[slot.index()]
     }
 }
