@@ -384,6 +384,124 @@ fn very_deep_playlists_are_cut_off() {
     assert!(!noted(&report, "no usable parent"), "{report:?}");
 }
 
+// ---- Play history ----
+
+/// `hm.db` with its own copy of each played track, spelled as the descriptions spell it.
+const HISTORY_TABLES: &str = "
+    CREATE TABLE Track (id INTEGER PRIMARY KEY, title TEXT, originDatabaseUuid TEXT,
+        originTrackId INTEGER);
+    CREATE TABLE Historylist (id INTEGER PRIMARY KEY, startTime INTEGER);
+    CREATE TABLE HistorylistEntity (id INTEGER PRIMARY KEY, listId INTEGER, trackId INTEGER,
+        startTime INTEGER);";
+
+impl Drive {
+    fn history(&self, sql: &str) {
+        let path = self.folder().join("Database2/hm.db");
+        let connection = Connection::open(path).unwrap();
+        connection.execute_batch(sql).unwrap();
+    }
+
+    /// Tracks `a` and `b`, copied here from the desktop library where they were 11 and 12.
+    fn played() -> Self {
+        let drive = Self::new();
+        drive.add_tracks(&["a.mp3", "b.mp3"]);
+        drive.sql(&format!(
+            "UPDATE Track SET originDatabaseUuid = '{DESKTOP}', originTrackId = id + 10"
+        ));
+        drive.history(HISTORY_TABLES);
+        drive
+    }
+}
+
+fn plays(data: &ImportedLibrary) -> Vec<(i32, Option<i64>)> {
+    let records = data.tracks.iter().map(|t| &t.record);
+    records.map(|r| (r.play_count, r.last_played_ms)).collect()
+}
+
+#[test]
+fn history_entries_become_play_counts_and_last_played() {
+    let drive = Drive::played();
+    // History ids are its own; only the origin links them.
+    drive.history(&format!(
+        "INSERT INTO Track VALUES (1, 'b', '{DESKTOP}', 12), (2, 'a', '{DESKTOP}', 11),
+             (3, 'gone', '{DESKTOP}', 99), (4, 'junk', '0', 1), (5, 'own', '{OWN}', 1);
+         INSERT INTO HistorylistEntity VALUES (1, 1, 2, 1700000000), (2, 1, 2, 1600000000),
+             (3, 2, 1, 0), (4, 2, 3, 1700000000), (5, 2, 4, 1700000000), (6, 2, 9, 1),
+             (7, 3, 5, 'soon');"
+    ));
+    let (data, report) = drive.parse();
+    // `a`: two plays and one by its own id; `b`: one play on an unset clock.
+    assert_eq!(
+        plays(&data),
+        [(3, Some(1_700_000_000_000)), (1, None)],
+        "{report:?}"
+    );
+    assert!(noted(&report, "3 plays are of tracks"), "{report:?}");
+    assert_eq!(report.errors, 0);
+}
+
+#[test]
+fn imported_plays_reach_the_library_and_nothing_is_written() {
+    let drive = Drive::played();
+    drive.history(&format!(
+        "INSERT INTO Track VALUES (1, 'a', '{DESKTOP}', 11);
+         INSERT INTO HistorylistEntity VALUES (1, 1, 1, 1700000000);"
+    ));
+    let before = drive.files();
+    let lib = memory_library();
+    import(&lib, &drive.folder()).unwrap();
+    let r = stored(&lib, &drive.music("a.mp3"));
+    assert_eq!(
+        (r.play_count, r.last_played_ms),
+        (1, Some(1_700_000_000_000))
+    );
+    assert_eq!(drive.files(), before);
+}
+
+#[test]
+fn a_known_path_is_merged_and_keeps_its_own_values() {
+    let drive = Drive::played();
+    drive.history(&format!(
+        "INSERT INTO Track VALUES (1, 'a', '{DESKTOP}', 11);
+         INSERT INTO HistorylistEntity VALUES (1, 1, 1, 1700000000);"
+    ));
+    let lib = memory_library();
+    let path = drive.music("a.mp3");
+    let mine = TrackRecord {
+        path: path.to_string_lossy().into_owned(),
+        title: "Mine".to_owned(),
+        play_count: 7,
+        ..TrackRecord::default()
+    };
+    lib.tracks().insert(&mine).unwrap();
+    for expected in [(1, 1), (0, 2)] {
+        let report = import(&lib, &drive.folder()).unwrap();
+        assert_eq!((report.tracks_added, report.tracks_merged), expected);
+    }
+    let r = stored(&lib, &path);
+    assert_eq!((r.title.as_str(), r.play_count), ("Mine", 7));
+    assert_eq!(r.last_played_ms, Some(1_700_000_000_000));
+}
+
+#[test]
+fn an_unreadable_history_is_reported_and_the_tracks_still_import() {
+    for sql in [
+        "DROP TABLE Track; CREATE TABLE Track (id INTEGER PRIMARY KEY)",
+        "DROP TABLE HistorylistEntity",
+    ] {
+        let drive = Drive::played();
+        drive.history(sql);
+        let (data, report) = drive.parse();
+        assert_eq!(plays(&data), [(0, None), (0, None)]);
+        assert_eq!(report.errors, 1, "{report:?}");
+        assert!(noted(&report, "play history was not read"), "{report:?}");
+    }
+    let drive = Drive::played();
+    fs::write(drive.folder().join("Database2/hm.db"), "not a database").unwrap();
+    let (data, report) = drive.parse();
+    assert_eq!((data.tracks.len(), report.errors), (2, 1), "{report:?}");
+}
+
 // ---- What is left out ----
 
 #[test]

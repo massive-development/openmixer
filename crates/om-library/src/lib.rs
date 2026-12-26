@@ -34,6 +34,7 @@ mod cue_follow;
 mod database;
 mod engine_database;
 mod engine_folder;
+mod engine_history;
 mod engine_importer;
 mod engine_paths;
 mod engine_playlists;
