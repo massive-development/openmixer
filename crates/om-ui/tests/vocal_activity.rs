@@ -693,13 +693,13 @@ fn a_finished_stem_job_refreshes_stale_vocal_activity_without_a_load() {
     );
 }
 
-/// A deck holding a track whose stem sings at about 3 s and 10 s, with `before` run on the
+/// A deck holding a track whose stem sings at about 3 s and 12 s, with `before` run on the
 /// library ahead of the load.
 fn deck_with_two_entries(
     rig: &mut Rig,
     before: impl FnOnce(&Library, i64),
 ) -> (Arc<DjEngine>, TrackLoader, i64) {
-    let sung = tone(16.0, &[(3.0, 6.0), (10.0, 13.0)]);
+    let sung = tone(16.0, &[(3.0, 6.0), (12.0, 15.0)]);
     let (id, hash) = rig.add_track("cues.wav", &sung);
     rig.attach_stem(rig.services.library(), id, &hash, &sung);
     rig.analyse(id);
@@ -737,7 +737,7 @@ fn accepting_a_suggestion_takes_the_first_empty_pad_and_leaves_the_rest_alone() 
     });
     let library = rig.services.library();
     let found = loader.cue_suggestions(&engine, library, 0);
-    assert_eq!(seconds(&found), vec![3, 10]);
+    assert_eq!(seconds(&found), vec![3, 12]);
 
     let slot = loader
         .accept_cue_suggestion(&engine, library, 0, id, found[1])
