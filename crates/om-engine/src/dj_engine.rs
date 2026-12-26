@@ -62,6 +62,8 @@ pub struct DjEngine {
     lighting_audio: LightingFeed,
     /// Timecode switches and the published lead clock, for the app's timecode service.
     timecode: Arc<TimecodeLink>,
+    /// A second lighting tap, for the DMX output, so each reader has its own ring.
+    dmx_audio: LightingFeed,
     /// DVS status and the thru switch.
     dvs: Arc<DvsLink>,
     /// The one thru producer, until the DVS service takes it.
@@ -95,6 +97,8 @@ pub struct DjEngineAudio {
     lighting: LightingTap,
     /// Lead-deck clock and LTC (off until enabled).
     timecode: TimecodeTap,
+    /// Taps it for DMX lighting (off until enabled).
+    dmx: LightingTap,
     /// Mixes the DVS input into master while thru is on.
     dvs: DvsThruAudio,
     max_block: usize,
@@ -151,6 +155,7 @@ impl DjEngine {
         let (connector_tap, connector_audio) = ConnectorTap::channel();
         let (lighting_tap, lighting_audio) = LightingTap::channel();
         let timecode = Arc::new(TimecodeLink::default());
+        let (dmx_tap, dmx_audio) = LightingTap::channel();
         let (dvs_tap, dvs_audio, dvs) = crate::dvs::create();
         let engine = Self {
             decks,
@@ -167,6 +172,7 @@ impl DjEngine {
             connector_audio,
             lighting_audio,
             timecode: Arc::clone(&timecode),
+            dmx_audio,
             dvs,
             dvs_tap: Mutex::new(Some(dvs_tap)),
             video: Arc::default(),
@@ -186,6 +192,7 @@ impl DjEngine {
             connector: connector_tap,
             lighting: lighting_tap,
             timecode: TimecodeTap::new(Arc::clone(&timecode)),
+            dmx: dmx_tap,
             dvs: dvs_audio,
             max_block: 0,
         };
@@ -299,6 +306,11 @@ impl DjEngine {
     /// The master output for WLED lighting; off until the reader enables it.
     pub fn lighting_audio(&self) -> LightingFeed {
         self.lighting_audio.clone()
+    }
+
+    /// The master output for DMX lighting; off until the reader enables it.
+    pub fn dmx_audio(&self) -> LightingFeed {
+        self.dmx_audio.clone()
     }
 
     /// The sampler's control side.
@@ -600,6 +612,8 @@ impl DjEngineAudio {
             .process(&self.master.left[..n], &self.master.right[..n]);
         self.lighting
             .process(&self.master.left[..n], &self.master.right[..n]);
+        self.dmx
+            .process(&self.master.left[..n], &self.master.right[..n]);
 
         let mut decks = [(DeckTime::default(), 0.0); MAX_CHANNELS];
         if self.timecode.active() {
@@ -653,6 +667,7 @@ impl AudioCallback for DjEngineAudio {
         self.connector.prepare(sample_rate);
         self.lighting.prepare(sample_rate);
         self.timecode.prepare(sample_rate, max_block_size);
+        self.dmx.prepare(sample_rate);
         self.dvs.prepare(sample_rate, self.max_block);
         for buf in &mut self.deck_buffers {
             buf.resize(self.max_block);

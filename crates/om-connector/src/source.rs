@@ -12,6 +12,27 @@ pub struct TrackMeta {
     /// The track's own tempo, at rate 1.0.
     pub bpm: Option<f64>,
     pub key: String,
+    /// Where the deck is on its beat grid; `None` without one.
+    pub beat: Option<BeatPosition>,
+}
+
+/// A position on a deck's beat grid, where beat 0 is a downbeat.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BeatPosition {
+    pub beat: f64,
+    pub beats_per_bar: u8,
+}
+
+impl BeatPosition {
+    /// 1 is the bar that starts at beat 0.
+    pub fn bar(self) -> i64 {
+        (self.beat / f64::from(self.beats_per_bar.max(1))).floor() as i64 + 1
+    }
+
+    /// 1 to `beats_per_bar`.
+    pub fn beat_in_bar(self) -> u8 {
+        self.beat.rem_euclid(f64::from(self.beats_per_bar.max(1))) as u8 + 1
+    }
 }
 
 /// One reading of the mixer.

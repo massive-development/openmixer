@@ -211,6 +211,13 @@ fn state_carries_the_loaded_tracks_text_and_grid_tempo() {
         body.contains(r#""bpm":128.0"#) && body.contains(r#""key":"8A""#)
     });
     assert!(updated);
+    // Five and a half beats into the grid, from the deck's own position.
+    let grid = FixedTempoGrid::new(128.0, 48_000.0, -123_750);
+    rig.engine.set_grid(0, Some(Arc::new(grid)));
+    let placed = om_testing::wait::wait_until(WAIT, om_testing::wait::DEFAULT_POLL, || {
+        state(rig.prefs.port, &rig.service.token()).contains(r#""beat":5.5,"bar":2,"beatInBar":2"#)
+    });
+    assert!(placed, "{}", state(rig.prefs.port, &rig.service.token()));
     rig.tracks.set(0, None);
     assert_eq!(rig.tracks.get(0), None);
     rig.service.shutdown();

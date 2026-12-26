@@ -16,9 +16,10 @@ use crate::library::LibraryQueue;
 use crate::settings::{
     with_host, AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage,
     AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage,
-    ConnectorStatus, DiscordChange, DiscordPage, DiscordStatus, DvsChange, DvsPage, DvsStatus,
-    LightingChange, LightingPage, LightingStatus, RecordChange, RecordPage, SyncChange, SyncPage,
-    VideoChange, VideoFeedSlot, VideoFrameDto, VideoPage, VideoStatus,
+    ConnectorStatus, DiscordChange, DiscordPage, DiscordStatus, DmxChange, DmxPage, DvsChange,
+    DvsPage, DvsStatus, LightingChange, LightingPage, LightingStatus, OscChange, OscPage,
+    OutputStatus, RecordChange, RecordPage, SyncChange, SyncPage, VideoChange, VideoFeedSlot,
+    VideoFrameDto, VideoPage, VideoStatus,
 };
 use crate::settings::{LaserChange, LaserPage, LaserStatusDto};
 use crate::settings::{TimecodeChange, TimecodePage, TimecodeStatusDto};
@@ -525,6 +526,42 @@ pub fn discord_change(change: DiscordChange) -> Result<DiscordPage, String> {
 #[tauri::command]
 pub fn discord_status() -> Result<DiscordStatus, String> {
     with_host(|host| host.discord_status())
+}
+
+/// The DMX settings page as it stands.
+#[tauri::command]
+pub fn dmx_settings() -> Result<DmxPage, String> {
+    with_host(|host| host.dmx())
+}
+
+/// One edit of the DMX page: stored, followed by the output and saved.
+#[tauri::command]
+pub fn dmx_change(change: DmxChange) -> Result<DmxPage, String> {
+    with_host(|host| host.change_dmx(change))?
+}
+
+/// The DMX output's status, for the page's polling.
+#[tauri::command]
+pub fn dmx_status() -> Result<OutputStatus, String> {
+    with_host(|host| host.dmx_status())
+}
+
+/// The OSC settings page as it stands.
+#[tauri::command]
+pub fn osc_settings() -> Result<OscPage, String> {
+    with_host(|host| host.osc())
+}
+
+/// One edit of the OSC page: stored, followed by the output and saved.
+#[tauri::command]
+pub fn osc_change(change: OscChange) -> Result<OscPage, String> {
+    with_host(|host| host.change_osc(change))?
+}
+
+/// The OSC output's status, for the page's polling.
+#[tauri::command]
+pub fn osc_status() -> Result<OutputStatus, String> {
+    with_host(|host| host.osc_status())
 }
 
 /// The Lighting settings page as it stands.

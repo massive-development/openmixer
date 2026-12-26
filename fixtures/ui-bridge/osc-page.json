@@ -1,0 +1,8 @@
+{
+  "enabled": false,
+  "host": "127.0.0.1",
+  "port": 9000,
+  "rate": 30,
+  "limits": { "minRate": 1, "maxRate": 60 },
+  "status": { "running": false, "packets": 0, "error": null }
+}

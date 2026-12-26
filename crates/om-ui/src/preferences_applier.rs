@@ -106,6 +106,8 @@ mod tests {
             lighting: Default::default(),
             timecode: Default::default(),
             laser: Default::default(),
+            dmx: Default::default(),
+            osc: Default::default(),
             sync: Default::default(),
         }
     }

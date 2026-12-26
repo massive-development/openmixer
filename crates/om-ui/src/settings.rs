@@ -12,11 +12,13 @@ mod automix;
 mod broadcast;
 mod connector;
 mod discord;
+mod dmx;
 mod dvs;
 mod learn_targets;
 mod library;
 mod lighting;
 mod midi;
+mod osc;
 mod panel;
 mod plugins;
 mod record;
@@ -35,11 +37,13 @@ pub use discord::{
     DiscordHost, DiscordSettingsPage, DISCORD_NEEDS_CONSENT, DISCORD_NEEDS_TOKEN,
     DISCORD_NEEDS_VOICE,
 };
+pub use dmx::{DmxHost, DmxSettingsPage};
 pub use dvs::{export_timecode, DvsHost, DvsSettingsPage, EXPORT_SAMPLE_RATES};
 pub use learn_targets::{learn_group, learnable_targets};
 pub use library::{LibraryControl, LibrarySettingsPage};
 pub use lighting::{LightingHost, LightingSettingsPage};
 pub use midi::{MidiHost, MidiInputs, MidiPage, MidiSettingsPage};
+pub use osc::{OscHost, OscSettingsPage};
 pub use panel::{PageKind, SettingsPanel};
 pub use plugins::{
     ClapStatus, PluginHost, PluginLatency, PluginParam, PluginSession, PluginWindow,

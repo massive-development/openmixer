@@ -6,10 +6,12 @@ mod laser;
 mod timecode;
 pub use laser::{LaserChange, LaserPage, LaserPhaseDto, LaserStatusDto};
 pub use timecode::{TimecodeChange, TimecodeDeck, TimecodePage, TimecodePort, TimecodeStatusDto};
+mod outputs;
 
 use crate::devices::DevicesHost;
 use om_lighting::{LightingMode, LightingPattern};
 use om_ui::preferences::AutomixPrefs;
+pub use outputs::{DmxChange, DmxLimits, DmxPage, OscChange, OscLimits, OscPage, OutputStatus};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -834,6 +836,18 @@ pub trait SettingsHost {
     fn change_discord(&self, change: DiscordChange) -> Result<DiscordPage, String>;
     /// The live bot status; cheap enough to poll.
     fn discord_status(&self) -> DiscordStatus;
+    /// The DMX page as it stands.
+    fn dmx(&self) -> DmxPage;
+    /// Applies one edit (saved; a running output follows it), or why it was refused.
+    fn change_dmx(&self, change: DmxChange) -> Result<DmxPage, String>;
+    /// What the DMX output is doing, for the page's polling.
+    fn dmx_status(&self) -> OutputStatus;
+    /// The OSC page as it stands.
+    fn osc(&self) -> OscPage;
+    /// Applies one edit (saved; a running output follows it), or why it was refused.
+    fn change_osc(&self, change: OscChange) -> Result<OscPage, String>;
+    /// What the OSC output is doing, for the page's polling.
+    fn osc_status(&self) -> OutputStatus;
     /// The Lighting page as it stands.
     fn lighting(&self) -> LightingPage;
     /// Applies one edit (saved; running lighting follows it), or why it was refused.

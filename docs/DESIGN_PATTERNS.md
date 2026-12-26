@@ -455,6 +455,11 @@ pub trait AudioCallback: Send {
 - **Reuse when:** an output follows the mix but may block (lighting, visuals). Keep the blocking part thread-free so tests step it, and inject the inputs.
 - **Notes:** settings changes bump a revision that wakes the worker; stop is bounded and detaches a thread stuck in a read.
 
+### Switchable network sender over the latest settings (DMX, OSC)
+- **Where:** `openmixer/src/net_output.rs` (`NetOutput`, `Pump`), used by `dmx_service.rs` and `osc_service.rs`.
+- **Why:** an opt-in output must not exist until enabled, must follow edits live, must never block the window on a name lookup or socket, and must let receivers go (dark frames, stream terminated) before a successor sends.
+- **Reuse when:** adding another periodic network sender. Implement `Pump`; the runner joins the previous worker on the new thread, so stopping never blocks the caller and goodbyes never follow new data. Protocol encoding stays pure in the owning crate.
+
 ### Thread-safe feed beside a window-thread host
 - **Where:** `om-ui-tauri/src/settings.rs` (`VideoFeed`, `VideoFeedSlot`), implemented in `openmixer/src/gui_tauri_settings.rs`.
 - **Why:** `SettingsHost` is thread-local to the window's thread, so an `async` Tauri command is always refused by it. Work that must stay off that thread gets a small `Send + Sync` trait, taken from the host before it is installed and managed as app state.

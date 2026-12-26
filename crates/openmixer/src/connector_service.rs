@@ -13,11 +13,12 @@ mod video_source;
 
 pub use deck_tracks::{DeckTracks, TrackLookup};
 pub use om_connector::ConnectorStatus;
+use om_core::EngineSnapshot;
 pub use video_source::FrameLookup;
 
 use om_connector::{
-    generate_token, AudioFeed, ConnectorConfig, ConnectorHandle, ConnectorServer, SnapshotSource,
-    SourceState, TrackMeta,
+    generate_token, AudioFeed, BeatPosition, ConnectorConfig, ConnectorHandle, ConnectorServer,
+    SnapshotSource, SourceState, TrackMeta,
 };
 use om_core::param_id::ConnectorParam;
 use om_core::sync::LockExt;
@@ -308,21 +309,36 @@ impl ConnectorService {
     fn source(&self) -> SnapshotSource {
         let engine = Arc::clone(&self.engine);
         let tracks = Arc::clone(&self.tracks);
-        Box::new(move || {
-            let decks = 0..engine.num_decks();
-            Some(SourceState {
-                engine: engine.snapshot(),
-                tracks: decks.map(|d| track_of(&engine, &tracks, d)).collect(),
-            })
-        })
+        Box::new(move || Some(source_state(&engine, &tracks)))
+    }
+}
+
+/// One reading of the mixer: what the connector serves and the OSC output sends.
+pub(crate) fn source_state(engine: &DjEngine, tracks: &TrackLookup) -> SourceState {
+    let snapshot = engine.snapshot();
+    let tracks = (0..engine.num_decks())
+        .map(|d| track_of(engine, tracks, d, &snapshot))
+        .collect();
+    SourceState {
+        engine: snapshot,
+        tracks,
     }
 }
 
 /// The deck's beat grid wins over the library's BPM, as in the deck header.
-fn track_of(engine: &DjEngine, tracks: &TrackLookup, deck: usize) -> Option<TrackMeta> {
+fn track_of(
+    engine: &DjEngine,
+    tracks: &TrackLookup,
+    deck: usize,
+    snapshot: &EngineSnapshot,
+) -> Option<TrackMeta> {
     let mut meta = tracks(deck)?;
     if let Some(grid) = engine.deck_control(deck).grid() {
         meta.bpm = Some(grid.bpm());
+        meta.beat = snapshot.decks.get(deck).map(|d| BeatPosition {
+            beat: grid.beat_at_frame(d.position_frames),
+            beats_per_bar: grid.beats_per_bar().clamp(1, i32::from(u8::MAX)) as u8,
+        });
     }
     Some(meta)
 }

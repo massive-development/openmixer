@@ -36,9 +36,11 @@ use openmixer::automix_settings::apply_automix_prefs;
 use openmixer::composition::{library_options, prefs_save_target, AppComposition};
 use openmixer::connector_service::{file_token_saver, ConnectorService};
 use openmixer::discord_service::DiscordBotService;
+use openmixer::dmx_service::DmxService;
 use openmixer::dvs_service;
 use openmixer::flags::DemoScene;
 use openmixer::lighting_service::LightingService;
+use openmixer::osc_service::OscService;
 use openmixer::secret_store::KeyringStore;
 use openmixer::startup::{
     demo_user_track, ingest_demo_tracks, load_demo_deck_b, open_output, scope_demo_writes,
@@ -405,6 +407,7 @@ fn run_window(
             ))
         }));
     }
+    let (dmx, osc) = start_outputs(&composition, unattended);
     let store = Rc::new(PrefsStore::new(
         Rc::new(RefCell::new(composition)),
         output.clone(),
@@ -437,6 +440,8 @@ fn run_window(
     lighting.shutdown();
     timecode.shutdown();
     laser.disarm();
+    dmx.shutdown();
+    osc.shutdown();
     output.lock().stop();
     if result.is_ok() && window.frames.bench_seconds.is_some() {
         println!("openmixer tauri bench written to {}", window.out.display());
@@ -610,6 +615,19 @@ fn start_timecode(
         timecode.apply();
     }
     timecode
+}
+
+/// Starts the DMX and OSC outputs when their settings are on. Checks and demos send nothing.
+fn start_outputs(
+    composition: &AppComposition,
+    unattended: bool,
+) -> (Arc<DmxService>, Arc<OscService>) {
+    let (dmx, osc) = (Arc::clone(&composition.dmx), Arc::clone(&composition.osc));
+    if !unattended {
+        dmx.start_if_enabled();
+        osc.start_if_enabled();
+    }
+    (dmx, osc)
 }
 
 /// The control thread's step: automix, then the track text the connector and broadcast send.
