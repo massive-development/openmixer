@@ -1,12 +1,12 @@
 //! Engine DJ library folder (`Engine Library`): tracks and playlists from `Database2/m.db`, play
-//! counts from `Database2/hm.db`.
+//! history from `Database2/hm.db`.
 //! Written from public prose descriptions only (ADR 0001); docs/features/engine-import.md names
 //! the source of every field. Cues, loops, beat grids, keys, the date added and smart lists are not
 //! read: no usable description of their encoding was found. The format has no track colour.
 
 use crate::engine_database::EngineDatabase;
 use crate::engine_folder::{find_database, library_folder};
-use crate::engine_history::add_plays;
+use crate::engine_history::add_history;
 use crate::engine_playlists::read_playlists;
 use crate::engine_tracks::read_tracks;
 use crate::error::ImportError;
@@ -39,8 +39,9 @@ impl LibraryImporter for EngineImporter {
         // First, so that a damaged library cannot push it out of the capped message list.
         note_unread(&database, report);
         let (mut tracks, index) = read_tracks(&database, &library, report)?;
-        add_plays(&path, &index, &mut tracks, report);
         out.playlists = read_playlists(&database, &index, report)?;
+        out.playlists
+            .extend(add_history(&path, &index, &mut tracks, report));
         out.tracks = tracks;
         Ok(())
     }

@@ -19,7 +19,7 @@
 | Playlist tracks: `PlaylistEntity.listId`, `trackId`, `nextEntityId` | `engine_playlists.rs` | [4], [7] |
 | Which database a playlist entry means: `PlaylistEntity.databaseUuid` | `engine_tracks.rs` | [4], [9]; empty and `0` [3] |
 | A track's lasting identity: `Track.originDatabaseUuid`, `originTrackId` | `engine_tracks.rs` | [10] (its spelling differs), [4] |
-| Play history: `Database2/hm.db`, `Historylist`, `HistorylistEntity.trackId` and `startTime` (Unix seconds) | `engine_history.rs` | [11], [12] |
+| Play history: `Database2/hm.db`, `Historylist.startTime`, `HistorylistEntity.listId`, `trackId` and `startTime` (Unix seconds) | `engine_history.rs` | [11], [12] |
 
 1. <https://support.enginedj.com/support/solutions/articles/69000815206-engine-dj-fixing-and-preventing-engine-library-corruption>
 2. <https://community.enginedj.com/t/reorganising-the-library/61245>
@@ -60,7 +60,8 @@ Each drive has its own database, to be imported on its own. Playlist entries for
 
 ## Play history
 
-Engine DJ records plays in `hm.db` next to `m.db` [11]. Each `HistorylistEntity` row counts as one play of its track, and the newest `startTime` is when it was last played. Like every other imported field, both fill only empty values in the library. History sessions do not become playlists.
+Engine DJ records plays in `hm.db` next to `m.db` [11]. Each `HistorylistEntity` row counts as one play of its track, and the newest `startTime` is when it was last played. Like every other imported field, both fill only empty values in the library. 
+Each session also becomes a playlist in a folder named "Engine DJ history", named by its start in UTC (`Session <id>` when it has none), with tracks in the order they were played. A library playlist holds a track once, so a repeat within a session is listed once. Importing again adds nothing.
 
 Inferred, not described: the history's own `Track` rows are matched to the library by `originDatabaseUuid` and `originTrackId`, the lasting identity of [10]. A row without that pair is never matched by number alone. Times before 2000 or after 2100 (a player with an unset clock) count as a play but not as a date. `hm.db` is read without a schema version check; if a needed table or column is missing, the report says the history was not read and the tracks are imported anyway. No `hm.db` file means no history and no message.
 

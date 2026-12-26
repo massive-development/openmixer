@@ -459,6 +459,42 @@ fn imported_plays_reach_the_library_and_nothing_is_written() {
 }
 
 #[test]
+fn history_sessions_become_playlists_once() {
+    let drive = Drive::played();
+    drive.history(&format!(
+        "INSERT INTO Track VALUES (1, 'a', '{DESKTOP}', 11), (2, 'b', '{DESKTOP}', 12);
+         INSERT INTO Historylist VALUES (1, 1700000000), (2, 0);
+         INSERT INTO HistorylistEntity VALUES (1, 1, 1, 1700000200), (2, 1, 2, 1700000100),
+             (3, 1, 1, 1700000300), (4, 2, 1, 0), (5, 3, 9, 1700000000);"
+    ));
+    let (data, _) = drive.parse();
+    let folder = &data.playlists[0];
+    assert_eq!(folder.name, "Engine DJ history");
+    let sessions: Vec<(&str, &[String])> = folder
+        .children
+        .iter()
+        .map(|p| (p.name.as_str(), p.track_keys.as_slice()))
+        .collect();
+    // In time order; a session of unknown tracks only is not made.
+    let key = |id: &str| id.to_owned();
+    assert_eq!(
+        sessions,
+        [
+            (
+                "2023-11-14 22:13:20 UTC",
+                &[key("2"), key("1"), key("1")][..]
+            ),
+            ("Session 2", &[key("1")][..]),
+        ]
+    );
+    let lib = memory_library();
+    let first = import(&lib, &drive.folder()).unwrap();
+    assert_eq!((first.playlists_created, first.entries_added), (3, 3));
+    let again = import(&lib, &drive.folder()).unwrap();
+    assert_eq!((again.playlists_created, again.entries_added), (0, 0));
+}
+
+#[test]
 fn a_known_path_is_merged_and_keeps_its_own_values() {
     let drive = Drive::played();
     drive.history(&format!(
