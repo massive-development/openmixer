@@ -1274,3 +1274,90 @@ export const lightingDiscover = (): Promise<LightingStatus> => invoke<LightingSt
 
 /** Starts writing WLED's AudioReactive config (explicit user action only); `status.setup` tells how it ended. */
 export const lightingSetupAudioSync = (): Promise<LightingStatus> => invoke<LightingStatus>('lighting_setup_audio_sync');
+
+/** What a network output (DMX or OSC) is doing; polled while its page is open. */
+export interface OutputStatus {
+  running: boolean;
+  packets: number;
+  error: string | null;
+}
+
+export type DmxProtocol = 'artNet' | 'sacn';
+export type FixtureProfile = 'dimmer' | 'rgb' | 'rgbw' | 'dimmerRgb';
+export type FixtureFollow = 'level' | 'bass' | 'mid' | 'high' | 'beat' | 'spectrum';
+
+/** `count` identical fixtures, back to back from `address`. */
+export interface Fixture {
+  universe: number;
+  address: number;
+  count: number;
+  profile: FixtureProfile;
+  follow: FixtureFollow;
+}
+
+export interface DmxLimits {
+  maxFixtures: number;
+  maxUniverse: number;
+  maxCount: number;
+  minFps: number;
+  maxFps: number;
+  maxPriority: number;
+  minSensitivity: number;
+  maxSensitivity: number;
+}
+
+/** The DMX settings page. */
+export interface DmxPage {
+  enabled: boolean;
+  protocol: DmxProtocol;
+  host: string;
+  multicast: boolean;
+  priority: number;
+  fps: number;
+  brightness: number;
+  /** Percent. */
+  sensitivity: number;
+  autoGain: boolean;
+  /** `#rrggbb`, decks A to D. */
+  deckColors: string[];
+  fixtures: Fixture[];
+  limits: DmxLimits;
+  status: OutputStatus;
+}
+
+export type DmxChange =
+  | { field: 'enable' | 'multicast' | 'autoGain'; value: boolean }
+  | { field: 'protocol'; value: DmxProtocol }
+  | { field: 'host'; value: string }
+  | { field: 'priority' | 'fps' | 'brightness' | 'sensitivity'; value: number }
+  | { field: 'deckColor'; index: number; value: string }
+  | { field: 'fixtures'; value: Fixture[] };
+
+export const dmxSettings = (): Promise<DmxPage> => invoke<DmxPage>('dmx_settings');
+/** Applies one edit (a running output follows it); the page, or why it was refused. */
+export const dmxChange = (change: DmxChange): Promise<DmxPage> => invoke<DmxPage>('dmx_change', { change });
+export const dmxStatus = (): Promise<OutputStatus> => invoke<OutputStatus>('dmx_status');
+
+export interface OscLimits {
+  minRate: number;
+  maxRate: number;
+}
+
+/** The OSC settings page. */
+export interface OscPage {
+  enabled: boolean;
+  host: string;
+  port: number;
+  rate: number;
+  limits: OscLimits;
+  status: OutputStatus;
+}
+
+export type OscChange =
+  | { field: 'enable'; value: boolean }
+  | { field: 'host'; value: string }
+  | { field: 'port' | 'rate'; value: number };
+
+export const oscSettings = (): Promise<OscPage> => invoke<OscPage>('osc_settings');
+export const oscChange = (change: OscChange): Promise<OscPage> => invoke<OscPage>('osc_change', { change });
+export const oscStatus = (): Promise<OutputStatus> => invoke<OutputStatus>('osc_status');

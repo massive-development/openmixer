@@ -53,6 +53,7 @@ pub fn mixer() -> Mixer {
             artist: "Someone".into(),
             bpm: Some(128.0),
             key: "8A".into(),
+            beat: None,
         })],
     })))
 }

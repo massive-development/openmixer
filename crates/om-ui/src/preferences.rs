@@ -6,12 +6,18 @@
 //! the next save. No UI or subsystem knowledge here: `PreferencesApplier` pushes values into
 //! subsystems.
 
+mod outputs;
+
 use om_broadcast::{BroadcastConfig, DEFAULT_BITRATE_KBPS, MAX_BITRATE_KBPS, MIN_BITRATE_KBPS};
 use om_connector::ConnectorConfig;
 use om_core::sync::LockExt;
 use om_discord::config::is_snowflake;
 use om_engine::{SyncMode, SyncSettings};
 use om_lighting::{LightingMode, LightingPattern, BAND_COUNT};
+pub use outputs::{
+    valid_cid, validate_osc_host, DmxPrefs, OscPrefs, DEFAULT_DMX_DECK_COLORS, DEFAULT_OSC_PORT,
+    MAX_DMX_PRIORITY, MAX_OSC_RATE, MIN_DMX_FPS, MIN_OSC_RATE,
+};
 use serde_json::{Map, Value};
 use std::ffi::OsStr;
 use std::fs;
@@ -30,8 +36,9 @@ use thiserror::Error;
 /// too: a file without them reads with the defaults, and an older build ignores them. 6 adds
 /// `broadcast` (live broadcast). 7 adds `dvs` (digital vinyl system). 8 adds `video` (video
 /// mixing). 9 adds `connector` (the local connector service). 10 adds `discord` (the built-in bot;
-/// its token is not stored here). 11 adds `lighting` (WLED lighting output).
-pub const PREFERENCES_VERSION: i64 = 11;
+/// its token is not stored here). 11 adds `lighting` (WLED lighting output). 12 adds `dmx` (Art-Net
+/// and sACN output) and `osc` (OSC output).
+pub const PREFERENCES_VERSION: i64 = 12;
 
 /// Longest clip offset, in seconds of deck position.
 pub const MAX_VIDEO_OFFSET_SECONDS: f64 = 86_400.0;
@@ -626,6 +633,8 @@ pub struct Preferences {
     pub connector: ConnectorPrefs,
     pub discord: DiscordPrefs,
     pub lighting: LightingPrefs,
+    pub dmx: DmxPrefs,
+    pub osc: OscPrefs,
 }
 
 impl Default for Preferences {
@@ -648,6 +657,8 @@ impl Default for Preferences {
             connector: ConnectorPrefs::default(),
             discord: DiscordPrefs::default(),
             lighting: LightingPrefs::default(),
+            dmx: DmxPrefs::default(),
+            osc: OscPrefs::default(),
         }
     }
 }
@@ -816,6 +827,8 @@ impl Preferences {
             "lighting".into(),
             Value::Object(write_lighting(&self.lighting)),
         );
+        root.insert("dmx".into(), Value::Object(outputs::write_dmx(&self.dmx)));
+        root.insert("osc".into(), Value::Object(outputs::write_osc(&self.osc)));
         Value::Object(root).to_string()
     }
 
@@ -862,6 +875,8 @@ impl Preferences {
         read_connector(section(root, "connector"), &mut p.connector);
         read_discord(section(root, "discord"), &mut p.discord);
         read_lighting(section(root, "lighting"), &mut p.lighting);
+        outputs::read_dmx(section(root, "dmx"), &mut p.dmx);
+        outputs::read_osc(section(root, "osc"), &mut p.osc);
         Ok(p)
     }
 
@@ -1444,6 +1459,8 @@ mod tests {
                 mode: LightingMode::Pixels,
                 ..LightingPrefs::default()
             },
+            dmx: DmxPrefs::default(),
+            osc: OscPrefs::default(),
         }
     }
 
@@ -2020,7 +2037,7 @@ mod tests {
             "[]",
             "{}",
             r#"{"version":0}"#,
-            r#"{"version":12}"#,
+            r#"{"version":13}"#,
             r#"{"version":"1"}"#,
         ] {
             assert!(Preferences::from_json(bad).is_err(), "{bad}");

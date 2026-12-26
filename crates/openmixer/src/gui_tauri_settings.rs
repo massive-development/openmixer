@@ -7,34 +7,37 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use om_dvs::{CalibrationIssue, Channel, SignalState};
 use om_engine::{SyncMode, SyncSettings};
+use om_lighting::dmx::{MAX_DMX_FPS, MAX_FIXTURES, MAX_FIXTURE_COUNT, MAX_UNIVERSE};
 use om_lighting::{band_label, BAND_COUNT, MAX_LED_COUNT};
 use om_ui::preferences::RECORD_FORMATS;
 use om_ui::preferences::{
-    valid_live_tier, valid_stem_device, AutomixPrefs, LibraryPrefs, LightingPrefs, Preferences,
-    DVS_DECKS, MAX_BPM_GAP_PERCENT, MAX_CONNECTOR_CLIENTS, MAX_DVS_VINYL_SECONDS, MAX_LIGHTING_FPS,
-    MAX_LIGHTING_GAMMA, MAX_LIGHTING_SENSITIVITY, MAX_VIDEO_FPS, MAX_VIDEO_HEIGHT,
-    MAX_VIDEO_OFFSET_SECONDS, MAX_VIDEO_WIDTH, MIN_DVS_VINYL_SECONDS, MIN_LIGHTING_FPS,
-    MIN_LIGHTING_GAMMA, MIN_LIGHTING_SENSITIVITY, MIN_VIDEO_FPS, MIN_VIDEO_HEIGHT, MIN_VIDEO_WIDTH,
+    valid_live_tier, valid_stem_device, AutomixPrefs, DmxPrefs, LibraryPrefs, LightingPrefs,
+    OscPrefs, Preferences, DVS_DECKS, MAX_BPM_GAP_PERCENT, MAX_CONNECTOR_CLIENTS, MAX_DMX_PRIORITY,
+    MAX_DVS_VINYL_SECONDS, MAX_LIGHTING_FPS, MAX_LIGHTING_GAMMA, MAX_LIGHTING_SENSITIVITY,
+    MAX_OSC_RATE, MAX_VIDEO_FPS, MAX_VIDEO_HEIGHT, MAX_VIDEO_OFFSET_SECONDS, MAX_VIDEO_WIDTH,
+    MIN_DMX_FPS, MIN_DVS_VINYL_SECONDS, MIN_LIGHTING_FPS, MIN_LIGHTING_GAMMA,
+    MIN_LIGHTING_SENSITIVITY, MIN_OSC_RATE, MIN_VIDEO_FPS, MIN_VIDEO_HEIGHT, MIN_VIDEO_WIDTH,
 };
 use om_ui::settings::{
     length_label, stats_text, sync_mode_label, sync_mode_note, AppearanceSettingsPage,
     AudioSettingsModel, AudioSettingsPage, AutomixSettingsPage, BroadcastSettingsPage,
-    ConnectorSettingsPage, DiscordSettingsPage, DvsSettingsPage, KeepEvent, LibrarySettingsPage,
-    LightingSettingsPage, QueueChoice, RecordSettingsPage, SettingsResult, StemsSettingsPage,
-    VideoSettingsPage, BITRATE_CHOICES, LENGTH_CHOICES, RECORD_FORMAT_LABELS, STYLE_LABELS,
-    SYNC_MODE_ORDER,
+    ConnectorSettingsPage, DiscordSettingsPage, DmxSettingsPage, DvsSettingsPage, KeepEvent,
+    LibrarySettingsPage, LightingSettingsPage, OscSettingsPage, QueueChoice, RecordSettingsPage,
+    SettingsResult, StemsSettingsPage, VideoSettingsPage, BITRATE_CHOICES, LENGTH_CHOICES,
+    RECORD_FORMAT_LABELS, STYLE_LABELS, SYNC_MODE_ORDER,
 };
 use om_ui::theme::DensityChoice;
 use om_ui_tauri::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
     AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage, ConnectorStatus,
-    DevicesHost, DiscordChange, DiscordPage, DiscordStatus, DvsChange, DvsIssue, DvsPage,
-    DvsStatus, FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange, LibraryPrefsPage,
-    LightingChange, LightingDiscovery, LightingEffectiveMode, LightingFound, LightingLimits,
-    LightingPage, LightingPhase, LightingSearch, LightingSetup, LightingStatus, QueueSource,
-    RecordChange, RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange,
-    SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckPage, VideoDeckStatus, VideoFeed,
-    VideoFrameDto, VideoPage, VideoStatus,
+    DevicesHost, DiscordChange, DiscordPage, DiscordStatus, DmxChange, DmxLimits, DmxPage,
+    DvsChange, DvsIssue, DvsPage, DvsStatus, FormatChoice, KeepChoice, LengthChoice,
+    LibraryPrefsChange, LibraryPrefsPage, LightingChange, LightingDiscovery, LightingEffectiveMode,
+    LightingFound, LightingLimits, LightingPage, LightingPhase, LightingSearch, LightingSetup,
+    LightingStatus, OscChange, OscLimits, OscPage, OutputStatus, QueueSource, RecordChange,
+    RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice,
+    SyncPage, ThemeChoice, VideoChange, VideoDeckPage, VideoDeckStatus, VideoFeed, VideoFrameDto,
+    VideoPage, VideoStatus,
 };
 use openmixer::app_targets::AudioDeviceControl;
 use openmixer::audio_settings::SharedOutput;
@@ -43,8 +46,11 @@ use openmixer::broadcast_service::AppBroadcastHost;
 use openmixer::composition::AppComposition;
 use openmixer::connector_service::{AppConnectorHost, ConnectorService};
 use openmixer::discord_service::{AppDiscordHost, DiscordBotService};
+use openmixer::dmx_service::{AppDmxHost, DmxService};
 use openmixer::dvs_service::{self, AppDvsHost};
 use openmixer::lighting_service::{self, AppLightingHost, LightingService};
+use openmixer::net_output::NetStatus;
+use openmixer::osc_service::{AppOscHost, OscService};
 use openmixer::record_service::{default_folder, AppRecordHost};
 use openmixer::video_service::VideoService;
 use openmixer::video_service::{self, AppVideoHost};
@@ -483,6 +489,50 @@ impl SettingsHost for TauriSettings {
 
     fn discord_status(&self) -> DiscordStatus {
         discord_status(&self.composition().discord)
+    }
+
+    fn dmx(&self) -> DmxPage {
+        let composition = self.composition();
+        dmx_page(&composition.prefs.dmx, &composition.dmx)
+    }
+
+    fn change_dmx(&self, change: DmxChange) -> Result<DmxPage, String> {
+        let mut composition = self.composition();
+        let mut host = AppDmxHost(composition.dmx.clone());
+        let changed = {
+            let mut page = DmxSettingsPage::new(&mut composition.prefs, &mut host);
+            edit_dmx(&mut page, change).map_err(|e| e.to_string())?
+        };
+        if changed {
+            self.store.save_and_apply(&mut composition);
+        }
+        Ok(dmx_page(&composition.prefs.dmx, &composition.dmx))
+    }
+
+    fn dmx_status(&self) -> OutputStatus {
+        output_status(self.composition().dmx.status())
+    }
+
+    fn osc(&self) -> OscPage {
+        let composition = self.composition();
+        osc_page(&composition.prefs.osc, &composition.osc)
+    }
+
+    fn change_osc(&self, change: OscChange) -> Result<OscPage, String> {
+        let mut composition = self.composition();
+        let mut host = AppOscHost(composition.osc.clone());
+        let changed = {
+            let mut page = OscSettingsPage::new(&mut composition.prefs, &mut host);
+            edit_osc(&mut page, change).map_err(|e| e.to_string())?
+        };
+        if changed {
+            self.store.save_and_apply(&mut composition);
+        }
+        Ok(osc_page(&composition.prefs.osc, &composition.osc))
+    }
+
+    fn osc_status(&self) -> OutputStatus {
+        output_status(self.composition().osc.status())
     }
 
     fn lighting(&self) -> LightingPage {
@@ -983,6 +1033,87 @@ fn discord_status(service: &DiscordBotService) -> DiscordStatus {
     }
 }
 
+fn edit_dmx(page: &mut DmxSettingsPage<'_>, change: DmxChange) -> SettingsResult<bool> {
+    use DmxChange as C;
+    match change {
+        C::Enable { value } => page.set_enabled(value),
+        C::Protocol { value } => page.set_protocol(value),
+        C::Host { value } => page.set_host(&value),
+        C::Multicast { value } => page.set_multicast(value),
+        C::Priority { value } => page.set_priority(value),
+        C::Fps { value } => page.set_fps(value),
+        C::Brightness { value } => page.set_brightness(value),
+        C::Sensitivity { value } => page.set_sensitivity(value),
+        C::AutoGain { value } => page.set_auto_gain(value),
+        C::DeckColor { index, value } => page.set_deck_color(index, &value),
+        C::Fixtures { value } => page.set_fixtures(value),
+    }
+}
+
+fn edit_osc(page: &mut OscSettingsPage<'_>, change: OscChange) -> SettingsResult<bool> {
+    use OscChange as C;
+    match change {
+        C::Enable { value } => page.set_enabled(value),
+        C::Host { value } => page.set_host(&value),
+        C::Port { value } => page.set_port(value),
+        C::Rate { value } => page.set_rate(value),
+    }
+}
+
+/// The DMX page: the stored settings, with the switch as the service has it.
+fn dmx_page(d: &DmxPrefs, service: &DmxService) -> DmxPage {
+    DmxPage {
+        enabled: service.is_enabled(),
+        protocol: d.protocol,
+        host: d.host.clone(),
+        multicast: d.multicast,
+        priority: d.priority,
+        fps: d.fps,
+        brightness: d.brightness,
+        sensitivity: d.sensitivity,
+        auto_gain: d.auto_gain,
+        deck_colors: d
+            .deck_colors
+            .iter()
+            .map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"))
+            .collect(),
+        fixtures: d.fixtures.clone(),
+        limits: DmxLimits {
+            max_fixtures: MAX_FIXTURES as u32,
+            max_universe: MAX_UNIVERSE,
+            max_count: MAX_FIXTURE_COUNT,
+            min_fps: MIN_DMX_FPS,
+            max_fps: MAX_DMX_FPS,
+            max_priority: MAX_DMX_PRIORITY,
+            min_sensitivity: MIN_LIGHTING_SENSITIVITY,
+            max_sensitivity: MAX_LIGHTING_SENSITIVITY,
+        },
+        status: output_status(service.status()),
+    }
+}
+
+fn osc_page(o: &OscPrefs, service: &OscService) -> OscPage {
+    OscPage {
+        enabled: service.is_enabled(),
+        host: o.host.clone(),
+        port: o.port,
+        rate: o.rate,
+        limits: OscLimits {
+            min_rate: MIN_OSC_RATE,
+            max_rate: MAX_OSC_RATE,
+        },
+        status: output_status(service.status()),
+    }
+}
+
+fn output_status(s: NetStatus) -> OutputStatus {
+    OutputStatus {
+        running: s.running,
+        packets: s.packets,
+        error: s.error,
+    }
+}
+
 fn edit_lighting(
     page: &mut LightingSettingsPage<'_>,
     change: LightingChange,
@@ -1313,6 +1444,108 @@ mod tests {
             };
             assert_eq!(lighting_status_dto(status).setup, shown);
         }
+    }
+
+    // `outputs.test.ts` checks the TypeScript interfaces against the same files.
+    #[test]
+    fn the_output_pages_send_the_fields_the_web_reads() {
+        let (engine, _audio) = om_engine::DjEngine::new(2);
+        let engine = Arc::new(engine);
+        let prefs = Preferences::default();
+        let dmx = DmxService::new(Arc::clone(&engine), &prefs.dmx);
+        let osc = OscService::new(engine, Arc::<DeckTracks>::default().lookup(), &prefs.osc);
+        let fixture = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        assert_eq!(
+            serde_json::to_value(dmx_page(&prefs.dmx, &dmx)).unwrap(),
+            fixture(include_str!("../../../fixtures/ui-bridge/dmx-page.json"))
+        );
+        assert_eq!(
+            serde_json::to_value(osc_page(&prefs.osc, &osc)).unwrap(),
+            fixture(include_str!("../../../fixtures/ui-bridge/osc-page.json"))
+        );
+    }
+
+    #[test]
+    fn every_dmx_edit_lands_in_its_own_setting() {
+        use om_lighting::dmx::{DmxProtocol, Fixture};
+        use DmxChange as C;
+        let (engine, _audio) = om_engine::DjEngine::new(2);
+        let mut prefs = Preferences::default();
+        let service = DmxService::new(Arc::new(engine), &prefs.dmx);
+        let mut host = AppDmxHost(service.clone());
+        let mut page = DmxSettingsPage::new(&mut prefs, &mut host);
+        let fixtures = vec![Fixture {
+            universe: 4,
+            ..Fixture::default()
+        }];
+        for change in [
+            C::Protocol {
+                value: DmxProtocol::Sacn,
+            },
+            C::Host {
+                value: "127.0.0.1:1".into(),
+            },
+            C::Multicast { value: false },
+            C::Priority { value: 7 },
+            C::Fps { value: 8 },
+            C::Brightness { value: 9 },
+            C::Sensitivity { value: 50 },
+            C::AutoGain { value: false },
+            C::DeckColor {
+                index: 3,
+                value: "#010203".into(),
+            },
+            C::Fixtures {
+                value: fixtures.clone(),
+            },
+            C::Enable { value: true },
+        ] {
+            assert!(edit_dmx(&mut page, change.clone()).unwrap(), "{change:?}");
+        }
+        let shown = dmx_page(&prefs.dmx, &service);
+        assert!(shown.enabled && shown.status.running);
+        assert_eq!(shown.protocol, DmxProtocol::Sacn);
+        assert_eq!(
+            (shown.host.as_str(), shown.multicast),
+            ("127.0.0.1:1", false)
+        );
+        assert_eq!((shown.priority, shown.fps, shown.brightness), (7, 8, 9));
+        assert_eq!((shown.sensitivity, shown.auto_gain), (50, false));
+        assert_eq!(shown.deck_colors[3], "#010203");
+        assert_eq!(shown.fixtures, fixtures);
+        service.shutdown();
+    }
+
+    #[test]
+    fn every_osc_edit_lands_in_its_own_setting() {
+        use OscChange as C;
+        let (engine, _audio) = om_engine::DjEngine::new(2);
+        let mut prefs = Preferences::default();
+        let tracks = Arc::<DeckTracks>::default();
+        let service = OscService::new(Arc::new(engine), tracks.lookup(), &prefs.osc);
+        let mut host = AppOscHost(service.clone());
+        let mut page = OscSettingsPage::new(&mut prefs, &mut host);
+        for change in [
+            C::Host {
+                value: "localhost".into(),
+            },
+            C::Port { value: 1 },
+            C::Rate { value: 2 },
+            C::Enable { value: true },
+        ] {
+            assert!(edit_osc(&mut page, change.clone()).unwrap(), "{change:?}");
+        }
+        let shown = osc_page(&prefs.osc, &service);
+        assert!(shown.enabled && shown.status.running);
+        assert_eq!(
+            (shown.host.as_str(), shown.port, shown.rate),
+            ("localhost", 1, 2)
+        );
+        let off = C::Enable { value: false };
+        let mut page = OscSettingsPage::new(&mut prefs, &mut host);
+        assert!(edit_osc(&mut page, off).unwrap());
+        assert!(!osc_page(&prefs.osc, &service).status.running);
+        service.shutdown();
     }
 
     #[test]

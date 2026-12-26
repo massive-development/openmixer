@@ -161,7 +161,7 @@ fn check_band(index: usize) -> SettingsResult<()> {
     }
 }
 
-fn parse_color(text: &str) -> Option<[u8; 3]> {
+pub(super) fn parse_color(text: &str) -> Option<[u8; 3]> {
     let hex = text.strip_prefix('#')?;
     // `from_str_radix` alone would take a sign.
     if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
