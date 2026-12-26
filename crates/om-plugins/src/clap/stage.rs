@@ -153,6 +153,14 @@ impl ProcessStage for ClapStage {
         }
         self.state.record_cost(started.elapsed());
     }
+
+    fn latency_frames(&self) -> usize {
+        // A bypassed stage passes the dry signal straight through.
+        if self.processor.is_none() || self.state.fault().is_some() {
+            return 0;
+        }
+        self.state.latency_frames() as usize
+    }
 }
 
 /// Moves queued changes (or, on the first block and after a full ring, every value) into the block's

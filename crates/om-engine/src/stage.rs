@@ -30,6 +30,15 @@ pub trait ProcessStage: Send {
     fn prepare(&mut self, _sample_rate: f64, _max_block_size: usize) {}
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]);
+
+    /// Frames of delay this stage adds, for delay compensation. Audio thread: lock-free.
+    fn latency_frames(&self) -> usize {
+        0
+    }
+
+    /// Frames by which the next block's audio lags the deck clocks (compensation and earlier
+    /// stages), so beat-following effects stay on the grid. Audio thread.
+    fn set_input_delay(&mut self, _frames: usize) {}
 }
 
 struct Command {
@@ -99,12 +108,29 @@ impl StageChain {
     /// Audio thread. Applies queued swaps, then runs every occupied slot in order.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         self.apply_commands();
+        self.run(left, right, 0);
+    }
+
+    /// Audio thread. Runs the slots on audio that already lags the deck clocks by `delay` frames;
+    /// the caller applies the queued swaps first.
+    pub(crate) fn run(&mut self, left: &mut [f32], right: &mut [f32], mut delay: usize) {
         for stage in self.slots.iter_mut().flatten() {
+            stage.set_input_delay(delay);
             stage.process(left, right);
+            delay = delay.saturating_add(stage.latency_frames());
         }
     }
 
-    fn apply_commands(&mut self) {
+    /// Audio thread. The summed latency of the occupied slots.
+    pub(crate) fn latency_frames(&self) -> usize {
+        self.slots
+            .iter()
+            .flatten()
+            .fold(0, |sum, s| sum.saturating_add(s.latency_frames()))
+    }
+
+    /// Audio thread. Applies queued swaps without processing.
+    pub(crate) fn apply_commands(&mut self) {
         // A parked stage goes first. While one is parked nothing else is swapped, so at most one
         // stage waits and the commands stay queued (and `set` reports a full queue if it backs up).
         if let Some(stage) = self.parked.take() {

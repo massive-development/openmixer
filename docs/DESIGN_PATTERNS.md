@@ -474,6 +474,12 @@ pub trait AudioCallback: Send {
 - **Rule:** `om-ui-bridge` has no window dependency (no Tauri, no webview) and is tested headless. Shared formats are pinned by fixtures both sides test: `fixtures/ui-bridge/snapshot-v4.bin` (packet), `fixtures/ui-bridge/meter-table.txt` (meter scale), `fixtures/ui-bridge/fader-law.txt` (fader taper) and `fixtures/ui-bridge/knob-text.txt` (knob captions).
 - **Notes:** data flows one way in each direction. Out: the `om-ui-stream` thread reads `DjEngine::snapshot()` at 30 Hz and sends a little-endian binary packet (version 4) through a Tauri channel; the front end interpolates between packets using the effective rate. Bulk data is sent on request: peaks (four bytes per point) and track info when `deck-changed` fires, the theme CSS and lane ink once at start. In: the front end sends (id, value); the `control` command parses the id with `ParamId` and dispatches it, on Tauri's main thread, never the audio thread. Unknown ids and non-finite values are refused with an error and nothing is dispatched.
 
+### Delay compensation by padding to the slowest path
+- **Where:** `om-engine` (`mixer/pdc.rs`, `ProcessStage::latency_frames`; ADR 0007)
+- **Why:** parallel paths that sum must carry the same latency.
+- **Reuse when:** adding a source that mixes into master or the cue bus, or a stage with latency.
+- **Notes:** preallocate the line on the control thread, read the latency per block on the audio thread and crossfade when it changes. A new source mixed in after the channels needs its own line.
+
 ## Idioms and their Rust equivalents
 
 What the code uses in place of common object-oriented patterns.
