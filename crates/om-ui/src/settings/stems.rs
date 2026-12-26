@@ -170,7 +170,7 @@ pub struct LiveChoice {
 }
 
 /// Why a graphics device cannot be picked: this build does not register its provider (ADR 0010).
-pub const GPU_NOTE: &str = "Graphics card options need a build that supports them.";
+pub const GPU_NOTE: &str = "Greyed-out graphics options are not in this build.";
 /// Why a tier without a hosted model cannot be picked.
 pub const UNHOSTED_NOTE: &str = "not available yet";
 
