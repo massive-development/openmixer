@@ -39,6 +39,9 @@ use super::waveform_progress::{WaveformDisplay, WaveformProgress, WaveformState}
 use crate::stems::{LiveRegistration, LiveStemProvider, LiveStemsState};
 use crate::widgets::deck::TrackInfo;
 
+mod suggestions;
+pub use suggestions::SuggestionError;
+
 /// Why a track could not be loaded into a deck. The display text is shown in the status line.
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {

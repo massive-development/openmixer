@@ -16,12 +16,12 @@ use om_analysis::{
 };
 use om_core::jobs::{JobHandle, WorkerPool};
 use om_engine::DjEngine;
-use om_library::{Library, PrepStatus, TrackRecord, TrackStemsRecord};
+use om_library::{CuePoint, Library, PrepStatus, TrackRecord, TrackStemsRecord, MAIN_CUE_SLOT};
 use om_stems::{StemKey, StemMeta};
 use om_testing::wait::{wait_until, DEFAULT_POLL};
 use om_testing::wav::write_pcm16_wav;
 use om_ui::library::hub::{LibraryHub, LibraryPanel};
-use om_ui::library::{LibraryServices, Options, TrackLoader};
+use om_ui::library::{LibraryServices, Options, SuggestionError, TrackLoader};
 use om_ui::settings::SettingsResult;
 use om_ui::stems::{ModelState, StemHost, StemJob};
 use std::rc::Rc;
@@ -691,4 +691,134 @@ fn a_finished_stem_job_refreshes_stale_vocal_activity_without_a_load() {
             .map(|e| e.status),
         Some(PrepStatus::Done)
     );
+}
+
+/// A deck holding a track whose stem sings at about 3 s and 10 s, with `before` run on the
+/// library ahead of the load.
+fn deck_with_two_entries(
+    rig: &mut Rig,
+    before: impl FnOnce(&Library, i64),
+) -> (Arc<DjEngine>, TrackLoader, i64) {
+    let sung = tone(16.0, &[(3.0, 6.0), (10.0, 13.0)]);
+    let (id, hash) = rig.add_track("cues.wav", &sung);
+    rig.attach_stem(rig.services.library(), id, &hash, &sung);
+    rig.analyse(id);
+    before(rig.services.library(), id);
+    let (engine, _audio) = DjEngine::new(2);
+    let mut loader = TrackLoader::new(&mut rig.services, 2);
+    loader
+        .load(&engine, &mut rig.services, 0, id, false)
+        .expect("loads");
+    (Arc::new(engine), loader, id)
+}
+
+fn seconds(frames: &[i64]) -> Vec<i64> {
+    frames
+        .iter()
+        .map(|&f| (f as f64 / f64::from(RATE)).round() as i64)
+        .collect()
+}
+
+#[test]
+fn accepting_a_suggestion_takes_the_first_empty_pad_and_leaves_the_rest_alone() {
+    let mut rig = Rig::new();
+    let mine = CuePoint {
+        track_id: 0,
+        slot: 0,
+        position_frames: 7 * i64::from(RATE),
+        colour_argb: 0xFF11_2233,
+        label: "mine".into(),
+    };
+    let (engine, mut loader, id) = deck_with_two_entries(&mut rig, |library, id| {
+        let mut cue = mine.clone();
+        cue.track_id = id;
+        library.cues().set_cue(&cue).unwrap();
+        library.cues().set_main_cue(id, 0).unwrap();
+    });
+    let library = rig.services.library();
+    let found = loader.cue_suggestions(&engine, library, 0);
+    assert_eq!(seconds(&found), vec![3, 10]);
+
+    let slot = loader
+        .accept_cue_suggestion(&engine, library, 0, id, found[1])
+        .expect("accepted");
+    assert_eq!(slot, 1);
+    assert_eq!(engine.deck(0).hotcue(1), Some(found[1]));
+    assert_eq!(engine.deck(0).hotcue(0), Some(mine.position_frames));
+    assert_eq!(engine.deck(0).main_cue(), Some(0));
+    // The saver writes the pad back without losing the label.
+    loader.pump(&engine, &rig.services);
+    let rows = rig.services.library().cues().cues(id).unwrap();
+    let row = |slot: i32| rows.iter().find(|c| c.slot == slot).unwrap();
+    assert_eq!(row(0).label, "mine");
+    assert_eq!(row(0).colour_argb, 0xFF11_2233);
+    assert_eq!(row(1).label, "Vocal");
+    assert_eq!(row(1).position_frames, found[1]);
+    assert_eq!(row(MAIN_CUE_SLOT).position_frames, 0);
+    let library = rig.services.library();
+    assert_eq!(loader.cue_suggestions(&engine, library, 0), vec![found[0]]);
+    assert!(matches!(
+        loader.accept_cue_suggestion(&engine, library, 0, id, found[1]),
+        Err(SuggestionError::Gone)
+    ));
+}
+
+#[test]
+fn a_dismissed_suggestion_stays_dismissed_and_writes_no_cue() {
+    let mut rig = Rig::new();
+    let (engine, mut loader, id) = deck_with_two_entries(&mut rig, |_, _| {});
+    let library = rig.services.library();
+    let found = loader.cue_suggestions(&engine, library, 0);
+    loader
+        .dismiss_cue_suggestion(&engine, library, 0, id, found[0])
+        .expect("dismissed");
+    assert_eq!(loader.cue_suggestions(&engine, library, 0), vec![found[1]]);
+    assert!(library.cues().cues(id).unwrap().is_empty());
+
+    loader
+        .load(&engine, &mut rig.services, 0, id, false)
+        .expect("reloads");
+    let library = rig.services.library();
+    assert_eq!(loader.cue_suggestions(&engine, library, 0), vec![found[1]]);
+}
+
+#[test]
+fn a_full_bank_or_another_track_refuses_the_suggestion() {
+    let mut rig = Rig::new();
+    let (engine, mut loader, id) = deck_with_two_entries(&mut rig, |_, _| {});
+    let library = rig.services.library();
+    let found = loader.cue_suggestions(&engine, library, 0);
+    assert!(matches!(
+        loader.accept_cue_suggestion(&engine, library, 0, id + 1, found[0]),
+        Err(SuggestionError::Gone)
+    ));
+    assert!(matches!(
+        loader.accept_cue_suggestion(&engine, library, 1, id, found[0]),
+        Err(SuggestionError::Gone)
+    ));
+    for slot in 0..8 {
+        engine
+            .deck(0)
+            .set_hotcue(slot, (5 + slot as i64) * i64::from(RATE) / 2);
+    }
+    let found = loader.cue_suggestions(&engine, library, 0);
+    assert!(matches!(
+        loader.accept_cue_suggestion(&engine, library, 0, id, found[0]),
+        Err(SuggestionError::NoEmptyPad)
+    ));
+}
+
+#[test]
+fn a_track_without_a_vocal_stem_has_no_suggestions() {
+    let mut rig = Rig::new();
+    let (id, _) = rig.add_track("plain.wav", &tone(16.0, &[(1.0, 4.0)]));
+    rig.analyse(id);
+    let (engine, _audio) = DjEngine::new(2);
+    let mut loader = TrackLoader::new(&mut rig.services, 2);
+    loader
+        .load(&engine, &mut rig.services, 0, id, false)
+        .expect("loads");
+    assert!(loader
+        .cue_suggestions(&engine, rig.services.library(), 0)
+        .is_empty());
 }

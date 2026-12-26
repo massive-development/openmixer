@@ -28,6 +28,7 @@ pub use track_table::{
 mod browser;
 mod control;
 mod cue_saver;
+mod cue_suggestions;
 mod import_job;
 mod play_tracker;
 mod track_loader;
@@ -36,7 +37,10 @@ mod waveform_progress;
 pub use browser::{LibraryBrowser, LoadHandler, SearchFeed, SEARCH_PLACEHOLDER};
 pub use control::{import_summary, scan_summary};
 pub use cue_saver::{CueSaver, Cues, DeckCues};
+pub use cue_suggestions::{
+    suggest_vocal_cues, SuggestionInput, MAX_SUGGESTIONS, SUGGESTED_CUE_LABEL,
+};
 pub use import_job::ImportStatus;
 pub use play_tracker::{PlayTracker, MAX_STEP, PLAY_THRESHOLD};
-pub use track_loader::{LoadError, StemSource, TrackLoader};
+pub use track_loader::{LoadError, StemSource, SuggestionError, TrackLoader};
 pub use waveform_progress::{WaveformProgress, WaveformState};
