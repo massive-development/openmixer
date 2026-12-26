@@ -8,7 +8,7 @@ OpenMixer DJ is not affiliated with [openmixer.org](https://openmixer.org), a li
 
 | Daylight theme | Meters lit | Sampler | Stems |
 |---|---|---|---|
-| ![Main window, daylight](docs/screenshots/main-daylight.png) | ![Meters lit, dark](docs/screenshots/meters-lit-dark.png) | ![Sampler open, dark](docs/screenshots/sampler-open-dark.png) | ![Stems page](docs/screenshots/stems-page.png) |
+| ![Main window, daylight](docs/screenshots/main-daylight.png) | ![Meters lit, dark](docs/screenshots/meters-lit-dark.png) | ![Sampler open, dark](docs/screenshots/sampler-open-dark.png) | ![Stems on deck A, dark](docs/screenshots/main-stems.png) |
 
 ## Goals
 

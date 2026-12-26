@@ -1,25 +1,35 @@
 # Screenshots
 
-The PNGs in this folder are captured from the GPUI window (since removed, with `tools/screenshots.sh`) (debug build, X11, 1280x800, `--mock-device`, generated demo tracks), except `settings-plugins.png`, which is a Tauri-window capture (`--mock-device --settings=plugins --demo-library`, 1600x1000, 2026-12-23). Capture with a neutral `TMPDIR`: the MIDI, Library and Mapping tabs print temporary paths, so a home folder name would end up in the picture.
+Every PNG here is the Tauri window (the only window), captured on 2026-12-25 at its default 1600x960: debug build without the `onnx` feature, Xvfb with software GL, no window manager, `--mock-device`, generated demo tracks. No real display, sound card or real music was used.
 
-The captures were last checked by eye on 2026-11-12. Some of them predate the latest fixes, so a few of the issues below are fixed in code but still visible in the images.
+## Files
+
+| File | Theme | App flags, then what was pressed |
+|---|---|---|
+| `main-dark`, `main-daylight`, `main-harbour` | named | `--demo-library` |
+| `cues-loop-dark`, `cues-loop-daylight` | named | `--demo-scene=cues` |
+| `meters-lit-dark`, `meters-lit-daylight` | named | `--demo-scene=meters` |
+| `sampler-open-dark`, `sampler-open-daylight` | named | `--demo-scene=sampler` |
+| `main-fx` | dark | `--demo-scene=fx` |
+| `main-stems` | dark | `--demo-scene=stems --mock-stems`, wait for the separation (about 75 s), Load stems |
+| `main-record` | dark | `--demo-scene=cues`, Record |
+| `main-automix` | dark | `--demo-library`, Play on deck A, Automix On |
+| `settings-<page>` | dark | `--demo-library --settings=<page>` (`midi` and `mapping` add `--demo-map`) |
+
+There is no platter capture: the window draws no platter (#428).
+
+## Recapturing
+
+Run each row with `--mock-device`, its flags and `--ui-drive-out=<file>` (the file appears once the layout has settled), then grab the display with `import -silent -window root <png>`. The theme is the `theme` key of the preferences file named by `OPENMIXER_PREFS`, for example `{"version":11,"theme":"openmixer.daylight"}`. Wait a few seconds for track analysis, or the decks show `--` for BPM.
+
+Set `HOME` and `TMPDIR` to neutral temporary folders: the Library, Recording, Plugins, Stems, MIDI and Mapping pages print paths, so a user name would end up in the picture.
 
 ## Known visual issues
 
-Each of these needs a design decision:
+Checked by eye on these captures, and against the code where a value is quoted.
 
-- Meters and the LUFS readout turn red above -3 dB, while DESIGN.md reserves red for the playhead, record and clip.
-- The deck title is 13 px in both densities, while the design canvas uses 16 px in Roomy.
-- Selection uses deck B's slate, and daylight control edges are about 1.5:1 against the panel.
-- The selected-deck outline and the splash loader from DESIGN.md are not built.
-- An empty library says "No tracks match" even when nothing has been typed.
-- Compact deck controls leave an empty strip under the options row.
+- Some settings pages draw checkboxes and sliders in the native blue (#425).
+- The Stems tab's status line is cut before the stems are loaded (#426).
+- Open design decisions (#427): red meter zone from -3 dB, 13 px deck title, deck B's accent for selection, faint daylight control edges, no selected-deck outline or splash loader, "No tracks match" for an empty library, no bar or beat counter in the deck head.
 
-Not started:
-
-- The library toolbar is cut rather than reflowed when the sampler or debug column is open.
-- The FX panel, sampler strip and loudness panel use fixed sizes in both densities.
-- The deck head has no bar or beat counter, and the master meter and fader have no captions.
-- The settings card changes height between tabs.
-- During an Automix transition at 1280 px the next-track name is cut short.
-- There is no Harbour Night scene, and the demo tracks are synthetic, so waveform shapes and colours are not representative.
+The demo tracks are synthetic, so waveform shapes and colours are not representative (#139). Not checked here: a live display (#136, #137, #158), other window sizes and densities, and long track names in the Automix bar.
