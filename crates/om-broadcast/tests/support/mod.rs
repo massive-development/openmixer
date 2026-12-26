@@ -73,6 +73,100 @@ fn serve(mut socket: TcpStream, response: &str, captured: &Mutex<Captured>) {
     captured.lock().unwrap().closed = true;
 }
 
+/// A mock that takes one connection after another, each handled as its script says.
+pub struct MultiServer {
+    pub url: String,
+    connections: Arc<Mutex<Vec<Captured>>>,
+}
+
+/// What the mock does with one connection.
+#[derive(Clone, Copy)]
+pub enum Script {
+    /// Answer 200 and record until the client leaves.
+    Serve,
+    /// Answer 200, take this many body bytes, then drop the connection.
+    Drop(usize),
+    /// Answer with a refusal.
+    Refuse,
+    /// Read the request and never answer.
+    Silent,
+}
+
+impl MultiServer {
+    /// The n-th connection follows `scripts[n]`; later ones follow the last.
+    pub fn start(scripts: &'static [Script]) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let connections: Arc<Mutex<Vec<Captured>>> = Arc::default();
+        let shared = Arc::clone(&connections);
+        std::thread::spawn(move || {
+            for (n, socket) in listener.incoming().enumerate() {
+                let script = scripts[n.min(scripts.len() - 1)];
+                shared.lock().unwrap().push(Captured::default());
+                let shared = Arc::clone(&shared);
+                std::thread::spawn(move || run_script(socket.unwrap(), script, &shared, n));
+            }
+        });
+        Self { url, connections }
+    }
+
+    pub fn connections(&self) -> Vec<Captured> {
+        self.connections.lock().unwrap().clone()
+    }
+
+    pub fn wait_for(&self, what: &str, cond: impl Fn(&[Captured]) -> bool) {
+        let met = wait_until(TIMEOUT, DEFAULT_POLL, || {
+            cond(&self.connections.lock().unwrap())
+        });
+        assert!(met, "server never saw: {what}");
+    }
+}
+
+fn run_script(mut socket: TcpStream, script: Script, all: &Mutex<Vec<Captured>>, n: usize) {
+    socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0u8];
+    while !head.ends_with(b"\r\n\r\n") && matches!(socket.read(&mut byte), Ok(1)) {
+        head.push(byte[0]);
+    }
+    all.lock().unwrap()[n].head = String::from_utf8_lossy(&head).into_owned();
+    let answer: &[u8] = match script {
+        Script::Refuse => b"HTTP/1.0 403 Forbidden\r\n\r\n",
+        Script::Silent => b"",
+        _ => b"HTTP/1.0 200 OK\r\n\r\n",
+    };
+    let _ = socket.write_all(answer);
+    let mut chunk = [0u8; 4096];
+    loop {
+        if let Script::Drop(after) = script {
+            if all.lock().unwrap()[n].body.len() >= after {
+                break;
+            }
+        }
+        match socket.read(&mut chunk) {
+            Ok(len) if len > 0 => all.lock().unwrap()[n].body.extend_from_slice(&chunk[..len]),
+            _ => break,
+        }
+    }
+    all.lock().unwrap()[n].closed = true;
+}
+
+/// Splits a chained Ogg body at every page that begins a logical stream.
+pub fn chains(body: &[u8]) -> Vec<&[u8]> {
+    let starts: Vec<usize> = (0..body.len().saturating_sub(5))
+        .filter(|&i| &body[i..i + 4] == b"OggS" && body[i + 5] & 0x02 != 0)
+        .collect();
+    let ends = starts.iter().skip(1).copied().chain([body.len()]);
+    starts.iter().zip(ends).map(|(&a, b)| &body[a..b]).collect()
+}
+
+/// The `TITLE` and `ARTIST` of one logical stream.
+pub fn tags(chain: &[u8]) -> (Option<String>, Option<String>) {
+    let reader = OggOpusReader::new(Cursor::new(chain)).unwrap();
+    let get = |name| reader.tags().get(name).map(str::to_owned);
+    (get("TITLE"), get("ARTIST"))
+}
+
 pub fn wait_state(control: &BroadcastControl, state: BroadcastState) {
     let met = wait_until(TIMEOUT, DEFAULT_POLL, || control.state() == state);
     assert!(

@@ -1,9 +1,9 @@
 //! Plugin registry cases. Loading a real shared-library plugin is covered by `dynamic_load.rs`; the
 //! in-process example plugin by `examples/plugins/gain-plugin/tests`.
 
+use om_controllers::midi::{control_change, MidiMapper};
 use om_core::{ParameterRouter, ParameterTarget};
 use om_engine::{ChannelInput, Mixer, MixerControl, ProcessStage};
-use om_midi::{control_change, MidiMapper};
 use om_plugins::{
     InsertAt, InsertPoint, Plugin, PluginError, PluginHost, PluginInfo, PluginRegistry,
     StageFactory, StageKind, API_VERSION,

@@ -2,9 +2,9 @@
 //! the same routing, with the plugin added to the registry instead of loaded from a library.
 
 use gain_plugin::{GainPlugin, MAP_NAME, PLUGIN_ID, STAGE_ID};
+use om_controllers::midi::{control_change, MidiMapper};
 use om_core::{ParameterRouter, ParameterTarget};
 use om_engine::{ChannelInput, Mixer, MixerControl};
-use om_midi::{control_change, MidiMapper};
 use om_plugins::{InsertAt, InsertPoint, PluginRegistry};
 use std::sync::Arc;
 

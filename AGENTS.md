@@ -4,7 +4,7 @@ Clean-room, original DJ software in Rust with a Tauri window (ADR 0001, 0009). D
 
 ## Crates
 
-Dependencies point toward `om-core`: `openmixer` -> `om-ui`/`om-audio` -> `om-library`/`om-analysis`/`om-midi` -> `om-engine` -> `om-dsp` -> `om-core`. The web window adds `openmixer` -> `om-ui-tauri` -> `om-ui-bridge` -> `om-ui`. Crates below `om-ui` never depend on it or on the binary.
+Dependencies point toward `om-core`: `openmixer` -> `om-ui`/`om-audio` -> `om-library`/`om-analysis`/`om-controllers` -> `om-engine` -> `om-dsp` -> `om-core`. The web window adds `openmixer` -> `om-ui-tauri` -> `om-ui-bridge` -> `om-ui`. Crates below `om-ui` never depend on it or on the binary.
 
 - `om-core`: no I/O; `ParamId`, `Command`/`CommandSink`, `ParameterRouter`, `EngineSnapshot`, `WorkerPool`.
 - `om-engine`: audio thread (decks, mixer, FX, sync, sampler, recorder, loudness).
@@ -15,11 +15,11 @@ Dependencies point toward `om-core`: `openmixer` -> `om-ui`/`om-audio` -> `om-li
 - `om-lighting`: optional lighting outputs: WLED (master tap, 16-band spectrum, sound-sync and DDP packets, pixel patterns, HTTP client) and DMX over Art-Net and sACN.
 - `om-dvs`: digital vinyl system (OpenMixer timecode codec, calibration, mode controller).
 - `om-video`: video frames, mixing and clip sync (PNG and external ffmpeg); the app runs it off the control loop.
-- `om-analysis`, `om-library`, `om-midi`, `om-plugins`, `om-stems`, `om-automix`: control-side services.
+- `om-controllers` (MIDI and HID), `om-analysis`, `om-library`, `om-plugins`, `om-stems`, `om-automix`: control-side services.
 - `om-ui` (no window), `openmixer` (binary, composition root).
 - `om-ui-bridge` (headless wire formats for a web front end), `om-ui-tauri` (Tauri v2 window and Svelte front end in `web/`): ADR 0009 (accepted; the only window), `gui-tauri` feature, on by default.
 
-Per-crate detail: [docs/crates.md](docs/crates.md). Features: [sampler](docs/features/sampler.md), [stems](docs/features/stems.md), [sync](docs/features/sync.md), [recording](docs/features/recording.md), [broadcasting](docs/features/broadcasting.md), [DVS](docs/features/dvs.md), [video](docs/features/video.md), [Discord bot](docs/features/discord-bot.md), [lighting](docs/features/lighting.md), [DMX](docs/features/dmx.md), [OSC](docs/features/osc.md), [automix](docs/features/automix.md), [mapping editor](docs/features/mapping-editor.md), [Engine DJ import](docs/features/engine-import.md), [Serato import](docs/features/serato-import.md), [web front end](docs/features/tauri-trial.md). Control paths, adding a control id, demo flags: [docs/guidelines/control-ids.md](docs/guidelines/control-ids.md).
+Per-crate detail: [docs/crates.md](docs/crates.md). Features: [sampler](docs/features/sampler.md), [stems](docs/features/stems.md), [sync](docs/features/sync.md), [recording](docs/features/recording.md), [broadcasting](docs/features/broadcasting.md), [DVS](docs/features/dvs.md), [HID controllers](docs/features/hid-controllers.md), [video](docs/features/video.md), [Discord bot](docs/features/discord-bot.md), [lighting](docs/features/lighting.md), [DMX](docs/features/dmx.md), [OSC](docs/features/osc.md), [automix](docs/features/automix.md), [mapping editor](docs/features/mapping-editor.md), [Engine DJ import](docs/features/engine-import.md), [Serato import](docs/features/serato-import.md), [web front end](docs/features/tauri-trial.md). Control paths, adding a control id, demo flags: [docs/guidelines/control-ids.md](docs/guidelines/control-ids.md).
 
 ## Hard rules
 

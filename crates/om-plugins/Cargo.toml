@@ -20,7 +20,7 @@ clap = ["dep:clack-host", "dep:clack-extensions", "dep:raw-window-handle", "dep:
 [dependencies]
 om-core.workspace = true
 om-engine.workspace = true
-om-midi.workspace = true
+om-controllers.workspace = true
 libloading = "0.8"
 serde_json.workspace = true
 thiserror.workspace = true
