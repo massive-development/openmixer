@@ -6,6 +6,7 @@
   import type { Controls, DeckInfo, StemsState, StripInk } from '../ipc';
   import type { Snapshot } from '../packet';
   import { ticker } from '../ticker';
+  import CueSuggestion from './CueSuggestion.svelte';
   import DeckTag from './DeckTag.svelte';
   import HotcuePads from './HotcuePads.svelte';
   import LoopRow from './LoopRow.svelte';
@@ -100,7 +101,10 @@
       {:else}
         <HotcuePads {deck} {controls} {info} {ink} {loaded} />
       {/if}
-      <div class="loop-slot"><LoopRow {deck} {controls} {info} {frame} /></div>
+      <div class="loop-slot">
+        {#if tab === 'cues'}<CueSuggestion {deck} {info} />{/if}
+        <LoopRow {deck} {controls} {info} {frame} />
+      </div>
     </div>
     <Transport {deck} {controls} {frame} {mirrored} />
   </div>

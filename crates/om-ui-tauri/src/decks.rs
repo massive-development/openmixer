@@ -57,6 +57,8 @@ pub struct PublishedDeck {
     pub track: TrackInfo,
     /// Saved cue presentation by slot, shared with the cache; empty without a loaded track.
     pub hotcue_meta: Arc<Vec<HotcueMeta>>,
+    /// Suggested cue positions in source frames (#316); empty without a loaded track.
+    pub cue_suggestions: Arc<Vec<i64>>,
 }
 
 impl PublishedDeck {
@@ -70,6 +72,7 @@ impl PublishedDeck {
             vocal_activity: loader.vocal_activity(deck).cloned(),
             track: loader.track_info(deck),
             hotcue_meta,
+            cue_suggestions: Arc::default(),
         }
     }
 }
@@ -127,6 +130,46 @@ impl CueMetaCache {
             }
         }
         Arc::clone(&entry.meta)
+    }
+}
+
+/// Everything a deck's suggestions depend on; equal keys give equal suggestions.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct SuggestionKey {
+    pub(crate) track_id: Option<i64>,
+    /// The deck's length, which the engine may report after the track id.
+    pub(crate) length_frames: i64,
+    pub(crate) hotcues: Cues,
+    pub(crate) main_cue: Option<i64>,
+    /// The cue table's write count and the services' change count.
+    pub(crate) revision: (u64, u64),
+    /// Addresses of the vocal-activity result and beat grid; never dereferenced.
+    pub(crate) vocal: usize,
+    pub(crate) grid: usize,
+}
+
+/// Per-deck cached suggestions, so a quiet tick reads no database. Control thread only.
+#[derive(Debug, Default)]
+pub(crate) struct SuggestionCache {
+    decks: Vec<(SuggestionKey, Arc<Vec<i64>>)>,
+}
+
+impl SuggestionCache {
+    pub(crate) fn get(
+        &mut self,
+        deck: usize,
+        key: SuggestionKey,
+        compute: impl FnOnce() -> Vec<i64>,
+    ) -> Arc<Vec<i64>> {
+        if deck >= self.decks.len() {
+            self.decks.resize_with(deck + 1, Default::default);
+        }
+        let entry = &mut self.decks[deck];
+        // The default key is an empty deck, whose suggestions are empty too.
+        if entry.0 != key {
+            *entry = (key, Arc::new(compute()));
+        }
+        Arc::clone(&entry.1)
     }
 }
 
@@ -232,6 +275,7 @@ pub(crate) struct DeckView {
     pub(crate) structure: Option<Arc<StructureResult>>,
     pub(crate) vocal_activity: Option<Arc<VocalActivityResult>>,
     pub(crate) hotcue_meta: Arc<Vec<HotcueMeta>>,
+    pub(crate) cue_suggestions: Arc<Vec<i64>>,
 }
 
 /// What a change is measured against: the track, the waveform's address and progress, the hot and
@@ -246,6 +290,7 @@ struct Seen {
     hotcues: Cues,
     main_cue: Option<i64>,
     hotcue_meta: Arc<Vec<HotcueMeta>>,
+    cue_suggestions: Arc<Vec<i64>>,
     structure: Option<Arc<StructureResult>>,
     vocal_activity: Option<Arc<VocalActivityResult>>,
     grid: usize,
@@ -270,6 +315,7 @@ impl PartialEq for Seen {
             && self.hotcues == other.hotcues
             && self.main_cue == other.main_cue
             && self.hotcue_meta == other.hotcue_meta
+            && self.cue_suggestions == other.cue_suggestions
             && same_structure
             && same_vocal
             && self.grid == other.grid
@@ -390,6 +436,7 @@ impl Decks {
             structure: shown.and_then(|d| d.structure.clone()),
             vocal_activity: shown.and_then(|d| d.vocal_activity.clone()),
             hotcue_meta: shown.map(|d| d.hotcue_meta.clone()).unwrap_or_default(),
+            cue_suggestions: shown.map(|d| d.cue_suggestions.clone()).unwrap_or_default(),
         })
     }
 }
@@ -438,6 +485,7 @@ fn seen(state: &DeckState, engine: &DjEngine, deck: usize) -> Seen {
         hotcues: snapshot.map(|s| s.hotcues).unwrap_or_default(),
         main_cue: snapshot.and_then(|s| s.main_cue),
         hotcue_meta: shown.map(|d| d.hotcue_meta.clone()).unwrap_or_default(),
+        cue_suggestions: shown.map(|d| d.cue_suggestions.clone()).unwrap_or_default(),
         structure: shown.and_then(|d| d.structure.clone()),
         vocal_activity: shown.and_then(|d| d.vocal_activity.clone()),
         // The address tells one grid from the next; it is never dereferenced.
@@ -890,6 +938,32 @@ mod tests {
                 .all(|meta| *meta == HotcueMeta::default()),
             "a new track never shows the old one's cues"
         );
+    }
+
+    #[test]
+    fn suggestions_are_recomputed_only_when_their_key_changes() {
+        let mut cache = SuggestionCache::default();
+        let mut key = SuggestionKey {
+            track_id: Some(1),
+            ..SuggestionKey::default()
+        };
+        assert_eq!(*cache.get(0, key.clone(), || vec![5]), vec![5]);
+        assert_eq!(*cache.get(0, key.clone(), || panic!("cached")), vec![5]);
+        key.revision = (1, 0);
+        assert!(cache.get(0, key, Vec::new).is_empty());
+    }
+
+    #[test]
+    fn new_suggestions_bump_the_generation_and_are_read_back() {
+        let engine = engine();
+        let decks = Decks::new(&engine);
+        let deck = PublishedDeck {
+            cue_suggestions: Arc::new(vec![44_100]),
+            ..PublishedDeck::default()
+        };
+        let changes = decks.publish(&engine, vec![deck, PublishedDeck::default()]);
+        assert_eq!(changes.iter().map(|c| c.deck).collect::<Vec<_>>(), [0]);
+        assert_eq!(*decks.read(0).unwrap().cue_suggestions, vec![44_100]);
     }
 
     #[test]

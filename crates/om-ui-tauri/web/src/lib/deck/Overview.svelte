@@ -20,6 +20,7 @@
   import { hotcueTint } from './pads';
   import { levelOffset, overviewColumns, overviewLevel, packedCoverage } from './overview';
   import { overviewVocalBands } from '../waveform/vocalRegions';
+  import { suggestionTicks } from './suggestions';
 
   interface Props {
     deck: number;
@@ -62,6 +63,8 @@
   // A tick per set hot cue, at its share of the track.
   const cues = $derived(cueTicks(info, ink));
   const mainCue = $derived(mainCueTick(info, ink));
+  // Suggested cues: broken lines, so they never read as cues the DJ has set.
+  const suggested = $derived(suggestionTicks(info));
   // Vocal-activity spans behind the cue ticks and playhead, dimmer for fallback estimates.
   const vocalBands = $derived(
     overviewVocalBands(
@@ -354,6 +357,9 @@
     style:background={ink?.playedShade ?? ink?.well}
     style:opacity={ink?.playedShadeAlpha ?? 1 - playedBrightness}
   ></div>
+  {#each suggested as left, n (n)}
+    <div class="suggested" style:left></div>
+  {/each}
   {#each cues as cue, n (n)}
     <div class="cue" style:left={cue.left} style:background={cue.colour}></div>
   {/each}
@@ -407,6 +413,13 @@
     pointer-events: none;
   }
 
+  .suggested {
+    position: absolute;
+    top: 0;
+    height: 100%;
+    border-left: var(--om-cue-marker-width) dashed var(--om-vocal-region);
+    pointer-events: none;
+  }
   .cue {
     position: absolute;
     top: 0;

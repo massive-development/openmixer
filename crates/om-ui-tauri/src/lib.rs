@@ -508,6 +508,8 @@ fn build_app(
             commands::sampler_stop_all,
             commands::fx_state,
             commands::stems_state,
+            library_commands::cue_suggestion_accept,
+            library_commands::cue_suggestion_dismiss,
             commands::stem_volume,
             commands::stem_filter,
             commands::stem_mute,

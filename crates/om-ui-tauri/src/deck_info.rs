@@ -153,6 +153,8 @@ pub struct DeckInfo {
     pub main_cue: Option<i64>,
     /// Stored colour and label per hot cue slot, aligned with `hotcues`.
     pub hotcue_meta: Vec<HotcueMetaDto>,
+    /// Suggested cue positions in source frames, ascending; the DJ accepts or dismisses each.
+    pub cue_suggestions: Vec<i64>,
     /// Structure sections on the track, aligned to the deck's grid when it has one; empty when the
     /// track has no structure or no known sample rate.
     pub sections: Vec<SectionHintDto>,
@@ -340,6 +342,7 @@ fn info_of(
         hotcues,
         main_cue,
         hotcue_meta,
+        cue_suggestions: view.cue_suggestions.to_vec(),
         sections,
         vocal_regions,
         zoom,
@@ -440,6 +443,7 @@ mod tests {
             vocal_activity: None,
             track: TrackInfo::default(),
             hotcue_meta: Arc::new(Vec::new()),
+            cue_suggestions: Arc::default(),
         };
         vec![loaded, PublishedDeck::default()]
     }
@@ -477,6 +481,7 @@ mod tests {
             waveform_progress: WaveformProgress::default(),
             structure: None,
             hotcue_meta: Arc::new(Vec::new()),
+            cue_suggestions: Arc::default(),
         }
     }
 
@@ -803,6 +808,7 @@ mod tests {
             vocal_activity: None,
             track: TrackInfo::default(),
             hotcue_meta: Arc::new(Vec::new()),
+            cue_suggestions: Arc::default(),
         };
         decks.publish(&engine, vec![loaded, PublishedDeck::default()]);
         let grid = Arc::new(FixedTempoGrid::new(120.0, 44_100.0, 0));

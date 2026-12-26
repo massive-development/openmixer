@@ -136,6 +136,8 @@ export interface DeckInfo {
   mainCue: number | null;
   /** Stored colour and label per hot cue slot, aligned with `hotcues`. */
   hotcueMeta: HotcueMeta[];
+  /** Suggested cue positions in source frames, ascending. */
+  cueSuggestions: number[];
   /** Structure sections on the track; empty until its structure is known. */
   sections: SectionHint[];
   /** Vocal-activity regions on the track; empty when none are cached. */
@@ -1436,3 +1438,11 @@ export type OscChange =
 export const oscSettings = (): Promise<OscPage> => invoke<OscPage>('osc_settings');
 export const oscChange = (change: OscChange): Promise<OscPage> => invoke<OscPage>('osc_change', { change });
 export const oscStatus = (): Promise<OutputStatus> => invoke<OutputStatus>('osc_status');
+
+export function acceptCueSuggestion(deck: number, trackId: number, frame: number): Promise<void> {
+  return invoke('cue_suggestion_accept', { deck, trackId, frame });
+}
+
+export function dismissCueSuggestion(deck: number, trackId: number, frame: number): Promise<void> {
+  return invoke('cue_suggestion_dismiss', { deck, trackId, frame });
+}
