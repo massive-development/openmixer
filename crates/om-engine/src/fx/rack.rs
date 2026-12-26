@@ -195,6 +195,10 @@ impl ProcessStage for FxRack {
             unit.process_on_beats(left, right, beats.as_ref());
         }
     }
+
+    fn set_input_delay(&mut self, frames: usize) {
+        self.follower.set_lag(frames);
+    }
 }
 
 #[cfg(test)]

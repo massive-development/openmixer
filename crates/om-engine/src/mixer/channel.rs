@@ -1,5 +1,6 @@
 //! One mixer channel, audio side: trim, EQ, sweep filter, inserts, PFL tap, fader and crossfader gain.
 
+use super::pdc::{self, CompDelay};
 use super::shared::{assign_from_u8, MixerShared};
 use crate::stage::StageChain;
 use om_dsp::{Crossfader, CrossfaderGains, SweepFilter, ThreeBandEq};
@@ -29,6 +30,11 @@ pub struct ChannelStrip {
     eq: ThreeBandEq,
     filter: SweepFilter,
     inserts: StageChain,
+    /// Pads this channel's insert latency up to the slowest channel's.
+    delay: CompDelay,
+    /// Compensated insert latency of the current chunk.
+    latency: usize,
+    max_delay: usize,
     applied_eq: [f32; 3],
     applied_filter: f32,
     trim_gain: f32,
@@ -45,6 +51,9 @@ impl ChannelStrip {
             eq: ThreeBandEq::new(),
             filter: SweepFilter::new(),
             inserts,
+            delay: CompDelay::default(),
+            latency: 0,
+            max_delay: 0,
             applied_eq: [0.0; 3],
             applied_filter: 0.0,
             trim_gain: 1.0,
@@ -60,11 +69,21 @@ impl ChannelStrip {
         self.eq.prepare(sample_rate);
         self.filter.prepare(sample_rate);
         self.inserts.prepare(sample_rate, max_block);
+        self.max_delay = pdc::max_frames(sample_rate);
+        self.delay.prepare(self.max_delay);
         let cells = &self.shared.channels[self.index];
         self.trim_gain = cells.trim.load();
         self.fader_gain = -1.0;
         cells.meter_left.reset();
         cells.meter_right.reset();
+    }
+
+    /// Applies queued insert swaps; returns the chain's latency in frames. Audio thread.
+    pub fn apply_inserts(&mut self) -> usize {
+        self.inserts.apply_commands();
+        let latency = self.inserts.latency_frames();
+        self.latency = latency.min(self.max_delay);
+        latency
     }
 
     /// Copies control-thread EQ and filter values into the DSP units when they have changed.
@@ -117,7 +136,22 @@ impl ChannelStrip {
         (peak_l, peak_r)
     }
 
+    /// Trim, EQ, filter and inserts into the scratch buffers.
+    fn process_source(&mut self, src_l: &[f32], src_r: &[f32], n: usize) {
+        self.apply_trim(&src_l[..n], &src_r[..n], n);
+        self.sync_dsp();
+        self.eq
+            .process(&mut self.scratch_l[..n], &mut self.scratch_r[..n]);
+        self.filter
+            .process(&mut self.scratch_l[..n], &mut self.scratch_r[..n]);
+        self.inserts
+            .run(&mut self.scratch_l[..n], &mut self.scratch_r[..n], 0);
+    }
+
     /// Renders one chunk of `n` frames. `None` means silence; a missing side copies the other.
+    /// The output is delayed to match `longest` frames of insert latency.
+    // The arguments are one chunk's shared state from the mixer; a struct would only rename them.
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
         src_l: Option<&[f32]>,
@@ -126,6 +160,7 @@ impl ChannelStrip {
         bus: &mut Bus<'_>,
         n: usize,
         decay: f32,
+        longest: usize,
     ) {
         let cells = &self.shared.channels[self.index];
         let target = cells.fader.load()
@@ -134,27 +169,21 @@ impl ChannelStrip {
             self.fader_gain = target;
         }
 
-        let (src_l, src_r) = match (src_l, src_r) {
-            (None, None) => {
-                self.fader_gain = target;
-                self.trim_gain = cells.trim.load();
-                cells.meter_left.push(0.0, decay);
-                cells.meter_right.push(0.0, decay);
-                return;
-            }
-            (Some(l), Some(r)) => (l, r),
-            (Some(l), None) => (l, l),
-            (None, Some(r)) => (r, r),
-        };
-
-        self.apply_trim(&src_l[..n], &src_r[..n], n);
-        self.sync_dsp();
-        self.eq
-            .process(&mut self.scratch_l[..n], &mut self.scratch_r[..n]);
-        self.filter
-            .process(&mut self.scratch_l[..n], &mut self.scratch_r[..n]);
-        self.inserts
-            .process(&mut self.scratch_l[..n], &mut self.scratch_r[..n]);
+        if src_l.is_none() && src_r.is_none() {
+            // Silence still runs through the delay, so what it holds plays out.
+            self.fader_gain = target;
+            self.trim_gain = cells.trim.load();
+            self.scratch_l[..n].fill(0.0);
+            self.scratch_r[..n].fill(0.0);
+        } else {
+            let left = src_l.or(src_r).unwrap_or_default();
+            self.process_source(left, src_r.unwrap_or(left), n);
+        }
+        self.delay.process(
+            &mut self.scratch_l[..n],
+            &mut self.scratch_r[..n],
+            longest.saturating_sub(self.latency),
+        );
 
         if self.shared.channels[self.index].pfl.load(Ordering::Relaxed) {
             let src = self.scratch_l[..n].iter().zip(&self.scratch_r[..n]);

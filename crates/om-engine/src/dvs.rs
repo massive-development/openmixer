@@ -5,6 +5,7 @@
 //! audio thread, and [`DvsLink`] is atomics for the control side. Nothing locks or allocates after
 //! [`create`].
 
+use crate::mixer::pdc::{self, CompDelay};
 use om_core::DvsSnapshot;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
@@ -111,6 +112,9 @@ pub(crate) struct DvsThruAudio {
     /// Fraction of the way from `prev` to `next`; 2.0 asks for both.
     phase: f64,
     primed: bool,
+    /// The block's resampled input, delayed with the decks before it joins master.
+    bus: [Vec<f32>; 2],
+    delay: CompDelay,
 }
 
 /// The ring pair and shared state; call off the audio thread.
@@ -129,18 +133,40 @@ pub(crate) fn create() -> (DvsThruTap, DvsThruAudio, Arc<DvsLink>) {
         next: [0.0; 2],
         phase: 2.0,
         primed: false,
+        bus: [Vec::new(), Vec::new()],
+        delay: CompDelay::default(),
     };
     (tap, audio, link)
 }
 
 impl DvsThruAudio {
-    pub fn prepare(&mut self, sample_rate: f64) {
+    pub fn prepare(&mut self, sample_rate: f64, max_block: usize) {
+        self.bus = [vec![0.0; max_block], vec![0.0; max_block]];
+        // Channel and master compensation add up, each to its own bound.
+        self.delay.prepare(2 * pdc::max_frames(sample_rate));
         self.output_rate = sample_rate;
         self.link.output_rate.store(sample_rate as u32, Relaxed);
     }
 
-    /// Audio thread. Adds the queued input to the master block at `gain`.
-    pub fn mix_into(&mut self, left: &mut [f32], right: &mut [f32], gain: f32) {
+    /// Audio thread. Adds the queued input to the master block (at most the prepared size) at
+    /// `gain`, `delay` frames late to stay with the plugin-compensated decks.
+    pub fn mix_into(&mut self, left: &mut [f32], right: &mut [f32], gain: f32, delay: usize) {
+        let [bus_l, bus_r] = &mut self.bus;
+        let (mut bus_l, mut bus_r) = (std::mem::take(bus_l), std::mem::take(bus_r));
+        let n = left.len().min(bus_l.len());
+        bus_l[..n].fill(0.0);
+        bus_r[..n].fill(0.0);
+        self.resample(&mut bus_l[..n], &mut bus_r[..n], gain);
+        self.delay.process(&mut bus_l[..n], &mut bus_r[..n], delay);
+        let dst = left.iter_mut().zip(right.iter_mut());
+        for ((l, r), (x, y)) in dst.zip(bus_l[..n].iter().zip(&bus_r[..n])) {
+            *l += x;
+            *r += y;
+        }
+        self.bus = [bus_l, bus_r];
+    }
+
+    fn resample(&mut self, left: &mut [f32], right: &mut [f32], gain: f32) {
         if !self.link.thru() {
             self.clear();
             return;
@@ -227,7 +253,7 @@ mod tests {
 
     fn mix(audio: &mut DvsThruAudio, frames: usize) -> (Vec<f32>, Vec<f32>) {
         let (mut l, mut r) = (vec![0.0; frames], vec![0.0; frames]);
-        audio.mix_into(&mut l, &mut r, 1.0);
+        audio.mix_into(&mut l, &mut r, 1.0, 0);
         (l, r)
     }
 
@@ -240,7 +266,7 @@ mod tests {
     #[test]
     fn equal_rates_pass_the_input_through_unchanged() {
         let (mut tap, mut audio, link) = create();
-        audio.prepare(48_000.0);
+        audio.prepare(48_000.0, 8_192);
         link.set_thru(true);
         tap.push(&ramp(64));
         let (l, r) = mix(&mut audio, 32);
@@ -252,7 +278,7 @@ mod tests {
     #[test]
     fn a_slower_input_is_resampled_to_the_output_rate() {
         let (mut tap, mut audio, link) = create();
-        audio.prepare(96_000.0);
+        audio.prepare(96_000.0, 8_192);
         link.set_input_rate(48_000);
         link.set_thru(true);
         tap.push(&ramp(64));
@@ -262,9 +288,21 @@ mod tests {
     }
 
     #[test]
+    fn thru_is_delayed_with_the_compensated_decks() {
+        let (mut tap, mut audio, link) = create();
+        audio.prepare(48_000.0, 8_192);
+        link.set_thru(true);
+        tap.push(&ramp(64));
+        let (mut l, mut r) = (vec![0.0; 32], vec![0.0; 32]);
+        audio.mix_into(&mut l, &mut r, 1.0, 5);
+        assert_eq!(l[..5], [0.0; 5]);
+        assert_eq!(l[8], 3.0 / 1_000.0);
+    }
+
+    #[test]
     fn disabled_thru_is_silent_and_keeps_nothing_for_later() {
         let (mut tap, mut audio, link) = create();
-        audio.prepare(48_000.0);
+        audio.prepare(48_000.0, 8_192);
         tap.push(&ramp(64));
         assert_eq!(mix(&mut audio, 16).0, vec![0.0; 16], "never enabled");
         link.set_thru(true);
@@ -278,7 +316,7 @@ mod tests {
     #[test]
     fn a_runaway_backlog_is_trimmed_and_an_overfull_ring_counts_drops() {
         let (mut tap, mut audio, link) = create();
-        audio.prepare(48_000.0);
+        audio.prepare(48_000.0, 8_192);
         link.set_thru(true);
         tap.push(&vec![0.1; THRU_RING_SAMPLES + 20]);
         assert_eq!(link.dropped_frames(), 10);
@@ -289,7 +327,7 @@ mod tests {
     #[test]
     fn non_finite_input_becomes_silence() {
         let (mut tap, mut audio, link) = create();
-        audio.prepare(48_000.0);
+        audio.prepare(48_000.0, 8_192);
         link.set_thru(true);
         tap.push(&[f32::NAN, f32::INFINITY, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]);
         let (l, r) = mix(&mut audio, 2);
