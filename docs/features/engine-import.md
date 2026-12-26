@@ -19,6 +19,7 @@
 | Playlist tracks: `PlaylistEntity.listId`, `trackId`, `nextEntityId` | `engine_playlists.rs` | [4], [7] |
 | Which database a playlist entry means: `PlaylistEntity.databaseUuid` | `engine_tracks.rs` | [4], [9]; empty and `0` [3] |
 | A track's lasting identity: `Track.originDatabaseUuid`, `originTrackId` | `engine_tracks.rs` | [10] (its spelling differs), [4] |
+| Play history: `Database2/hm.db`, `Historylist.startTime`, `HistorylistEntity.listId`, `trackId` and `startTime` (Unix seconds) | `engine_history.rs` | [11], [12] |
 
 1. <https://support.enginedj.com/support/solutions/articles/69000815206-engine-dj-fixing-and-preventing-engine-library-corruption>
 2. <https://community.enginedj.com/t/reorganising-the-library/61245>
@@ -30,6 +31,12 @@
 8. <https://community.enginedj.com/t/70166/14>, also at <https://palinuro.me/posts/2026/08/engine-dj-5.0.0-drops-playlists-on-export-investigation-and-sql-fix/> (the text only; its SQL and code blocks were not used; describes schema 3.0.2)
 9. <https://community.enginedj.com/t/omg-ive-just-realised-why-the-engine-dj-software-cant-relocate-tracks-easily/44787/8>
 10. <https://support.enginedj.com/support/solutions/articles/69000834165-engine-dj-v3-0-support-for-third-party-database-tools> (the maker's own page; its query examples were not used)
+11. <https://community.enginedj.com/t/multi-source-sets-and-shared-merged-history-no-start-time-on-history-exports/58299> (a user who examined their own `hm.db`)
+12. <https://community.enginedj.com/t/history-for-1-of-my-2-events-never-saved/68851>
+13. <https://www.lexicondj.com/manual/field-mappings> (Engine DJ has no track colour and no play count field)
+14. <https://community.enginedj.com/t/an-alternative-way-to-classify-your-music-with-colors/56909> (there is no colour column)
+
+In [11] and [12] users show queries they run on their own database. Only the facts in them were used (file, table and column names, the time unit); no query was copied.
 
 Where sources disagree: [4] calls the rating "0-5" and [6] measured 0 to 100. [6] is used, because it describes an experiment; if [4] were right, ratings would be missing, not wrong. [4] says paths start at `Database2`, but its example and [5] say `Engine Library`; see below.
 
@@ -51,15 +58,28 @@ Paths are relative and usually start with `../`. If more of up to 64 listed file
 
 Each drive has its own database, to be imported on its own. Playlist entries for tracks on another drive are counted as skipped. A library folder that was moved, copied elsewhere, or reached through a symbolic link gives wrong paths.
 
+## Play history
+
+Engine DJ records plays in `hm.db` next to `m.db` [11]. Each `HistorylistEntity` row counts as one play of its track, and the newest `startTime` is when it was last played. Like every other imported field, both fill only empty values in the library. 
+Each session also becomes a playlist in a folder named "Engine DJ history", named by its start in UTC (`Session <id>` when it has none), with tracks in the order they were played. A library playlist holds a track once, so a repeat within a session is listed once. Importing again adds nothing.
+
+Inferred, not described: the history's own `Track` rows are matched to the library by `originDatabaseUuid` and `originTrackId`, the lasting identity of [10]. A row without that pair is never matched by number alone. Times before 2000 or after 2100 (a player with an unset clock) count as a play but not as a date. `hm.db` is read without a schema version check; if a needed table or column is missing, the report says the history was not read and the tracks are imported anyway. No `hm.db` file means no history and no message.
+
+## What the format does not carry
+
+- **Track colours:** Engine DJ has no track colour [13], [14]. Hot cues and loops have colours, inside the data below.
+
 ## What is not read
 
-- **Hot cues and loops** (`quickCues`, `loops`): the only descriptions found are program code, or the Mixxx wiki, which is not cleared for use. The report says how many tracks have such data. Only the length of the column is checked (SQL `length()`); its bytes are neither copied nor decompressed.
-- **Beat grids:** the only descriptions found are program code, or the Mixxx wiki, which is not cleared for use. No usable prose description of the encoding was found, so beat grids are not read even though the library now stores them ([library-import.md](library-import.md)).
-- **Track colours:** no source names a track colour column in the engine database.
-- **Key:** `Track.key` is a number, and no usable description says which key each number means.
-- **Date added, last played:** no source gives the unit of these columns.
-- **Play count:** no clear description. History (`hm.db`) is not read.
-- **Smart playlists:** no description of the rules. They are counted in the report.
+- **Hot cues and loops** (`quickCues`, `loops`): no cleared description. The descriptions found are program code, the Mixxx wiki (not cleared for use), or a forum post that restates another library's header files. The report says how many tracks have such data. Only the length of the column is checked (SQL `length()`); its bytes are neither copied nor decompressed.
+- **Beat grids** (`beatData`): the same, although the library can store them ([library-import.md](library-import.md)).
+- **Key:** `Track.key` is a number, and only program code and the Mixxx wiki say which key each number means.
+- **Date added:** `Track.dateAdded` is declared `DATETIME` [4], and no cleared source says how the value is stored.
+- **Smart playlists:** `Smartlist.rules` is JSON [4] with no description of its contents. They are counted in the report.
 - **Streaming tracks:** they have no local file. They are counted as skipped. A `streamingSource` that cannot be read (not text, not UTF-8, or too long) is skipped too and counted as an error, because it could belong to a streaming track.
+
+## Real libraries
+
+The importer has only been run on generated fixtures. No real Engine DJ library was available, so the layouts above, and the history matching in particular, are unconfirmed. To check one: import the `Engine Library` folder, then compare the report's messages, a few tracks' play counts and last-played times with what Engine DJ shows. A library from your own drive would also be a cleared source for the cue, loop and beat-grid layouts, by comparing its bytes with what you set on screen.
 
 A playlist with both tracks and playlists in it becomes a folder whose first playlist has its name, because a library folder cannot hold tracks.

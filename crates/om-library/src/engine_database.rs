@@ -30,6 +30,14 @@ pub struct EngineDatabase {
 
 impl EngineDatabase {
     pub fn open(path: &Path) -> Result<Self, ImportError> {
+        let mut database = Self::open_unversioned(path)?;
+        database.uuid = database.check_version()?;
+        Ok(database)
+    }
+
+    /// For the history database, whose version table is not described; its readers name every
+    /// column they need.
+    pub fn open_unversioned(path: &Path) -> Result<Self, ImportError> {
         let snapshot = Snapshot::take(path).map_err(|source| ImportError::Io {
             path: path.to_path_buf(),
             source,
@@ -41,13 +49,11 @@ impl EngineDatabase {
         connection.execute_batch(
             "PRAGMA trusted_schema = OFF; PRAGMA cell_size_check = ON; PRAGMA query_only = ON;",
         )?;
-        let mut database = Self {
+        Ok(Self {
             connection,
             uuid: String::new(),
             _snapshot: snapshot,
-        };
-        database.uuid = database.check_version()?;
-        Ok(database)
+        })
     }
 
     /// The database's own id, once its version is known to be readable.
@@ -83,7 +89,8 @@ impl EngineDatabase {
         mut each: impl FnMut(&Row<'_>),
     ) -> Result<ReadEnd, ImportError> {
         let present = self.columns(table.name)?;
-        let has = |name: &str| present.iter().any(|c| c == name);
+        // SQL names ignore case, and descriptions spell `Historylist` both ways.
+        let has = |name: &str| present.iter().any(|c| c.eq_ignore_ascii_case(name));
         if let Some(missing) = table.required.iter().find(|c| !has(c)) {
             let what = format!("the Engine DJ database has no {}.{missing}", table.name);
             return Err(unsupported(&what));
@@ -160,7 +167,7 @@ impl EngineDatabase {
     fn columns(&self, table: &str) -> rusqlite::Result<Vec<String>> {
         let mut statement = self.connection.prepare(
             "SELECT c.name FROM main.sqlite_master t, pragma_table_info(t.name, 'main') c
-             WHERE t.type = 'table' AND t.name = ?1 AND t.sql LIKE 'CREATE TABLE%'",
+             WHERE t.type = 'table' AND t.name = ?1 COLLATE NOCASE AND t.sql LIKE 'CREATE TABLE%'",
         )?;
         let names = statement.query_map([table], |row| row.get(0))?;
         names.collect()
