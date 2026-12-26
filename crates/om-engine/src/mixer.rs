@@ -7,17 +7,20 @@
 
 mod channel;
 mod control;
+pub(crate) mod pdc;
 mod shared;
 
 use crate::sampler::SamplerAudio;
 use crate::stage::{ProcessStage, StageChain};
 use channel::{Bus, ChannelStrip};
 use om_dsp::{Crossfader, CrossfaderCurve};
+use pdc::CompDelay;
 use shared::{assign_from_u8, MixerShared};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 pub use control::MixerControl;
+pub use pdc::MAX_COMPENSATION_SECONDS;
 pub use shared::{MAX_CHANNELS, MAX_GAIN, MAX_TRIM};
 
 /// Meter decay time constant in seconds.
@@ -39,6 +42,11 @@ pub struct Mixer {
     applied_curve: CrossfaderCurve,
     master_inserts: StageChain,
     sampler: Option<SamplerAudio>,
+    /// The sampler's own output, so it can be delayed like a channel before it joins the master.
+    sampler_bus: [Vec<f32>; 2],
+    sampler_delay: CompDelay,
+    /// Delays the PFL bus by the master inserts' latency, so it lines up with master in the phones.
+    cue_delay: CompDelay,
     sample_rate: f64,
     max_block: usize,
     prepared: bool,
@@ -66,6 +74,9 @@ impl Mixer {
             crossfader,
             master_inserts,
             sampler: None,
+            sampler_bus: [Vec::new(), Vec::new()],
+            sampler_delay: CompDelay::default(),
+            cue_delay: CompDelay::default(),
             sample_rate: DEFAULT_SAMPLE_RATE,
             max_block: 0,
             prepared: false,
@@ -106,6 +117,10 @@ impl Mixer {
         }
         self.master_inserts
             .prepare(self.sample_rate, self.max_block);
+        let max_delay = pdc::max_frames(self.sample_rate);
+        self.sampler_bus = [vec![0.0; self.max_block], vec![0.0; self.max_block]];
+        self.sampler_delay.prepare(max_delay);
+        self.cue_delay.prepare(max_delay);
         if let Some(sampler) = self.sampler.as_mut() {
             sampler.prepare(self.sample_rate, self.max_block);
         }
@@ -117,6 +132,11 @@ impl Mixer {
     /// Audio thread: the master gain, for signals mixed in after the mixer.
     pub(crate) fn master_gain(&self) -> f32 {
         self.shared.master_gain.load()
+    }
+
+    /// Audio thread: plugin delay from deck to master, for signals mixed in after the mixer.
+    pub(crate) fn plugin_delay(&self) -> usize {
+        self.shared.plugin_delay.load(Ordering::Relaxed)
     }
 
     /// Audio thread. Renders `master_l.len()` frames into the four outputs, which are overwritten.
@@ -169,11 +189,33 @@ impl Mixer {
         let decay = (-(n as f32) / (self.sample_rate as f32 * METER_DECAY_SECONDS)).exp();
         self.sync_crossfader();
         let xf = self.crossfader.gains();
+        let longest = self.align_channels();
         for (channel, input) in self.channels.iter_mut().zip(inputs) {
-            channel.render(input.left, input.right, xf, bus, n, decay);
+            channel.render(input.left, input.right, xf, bus, n, decay, longest);
         }
-        self.finish_master(bus, n, decay);
+        let master = self.finish_master(bus, n, decay, longest);
+        self.cue_delay
+            .process(&mut bus.cue_l[..n], &mut bus.cue_r[..n], master);
+        self.shared
+            .plugin_delay
+            .store(longest + master, Ordering::Relaxed);
         self.mix_headphones(bus, n);
+    }
+
+    /// Applies queued insert swaps and returns the latency every channel is padded to. Latency
+    /// beyond the bound is left uncompensated and reported.
+    fn align_channels(&mut self) -> usize {
+        let mut slowest = 0;
+        for channel in &mut self.channels {
+            slowest = slowest.max(channel.apply_inserts());
+        }
+        self.master_inserts.apply_commands();
+        let bound = pdc::max_frames(self.sample_rate);
+        let worst = slowest.max(self.master_inserts.latency_frames());
+        self.shared
+            .uncompensated
+            .store(worst.saturating_sub(bound), Ordering::Relaxed);
+        slowest.min(bound)
     }
 
     /// Copies control-thread crossfader values into the DSP unit when they have changed.
@@ -194,16 +236,15 @@ impl Mixer {
         }
     }
 
-    fn finish_master(&mut self, bus: &mut Bus<'_>, n: usize, decay: f32) {
-        if let Some(sampler) = self.sampler.as_mut() {
-            sampler.process(bus.master_l, bus.master_r);
-        }
+    /// Returns the master inserts' compensated latency.
+    fn finish_master(&mut self, bus: &mut Bus<'_>, n: usize, decay: f32, longest: usize) -> usize {
+        self.mix_sampler(bus, n, longest);
         let gain = self.shared.master_gain.load();
         for (l, r) in bus.master_l[..n].iter_mut().zip(&mut bus.master_r[..n]) {
             *l *= gain;
             *r *= gain;
         }
-        self.master_inserts.process(bus.master_l, bus.master_r);
+        self.master_inserts.run(bus.master_l, bus.master_r, longest);
 
         let (mut peak_l, mut peak_r) = (0.0_f32, 0.0_f32);
         for (l, r) in bus.master_l[..n].iter().zip(&bus.master_r[..n]) {
@@ -212,6 +253,26 @@ impl Mixer {
         }
         self.shared.master_peak_left.push(peak_l, decay);
         self.shared.master_peak_right.push(peak_r, decay);
+        self.master_inserts
+            .latency_frames()
+            .min(pdc::max_frames(self.sample_rate))
+    }
+
+    fn mix_sampler(&mut self, bus: &mut Bus<'_>, n: usize, delay: usize) {
+        let Some(sampler) = self.sampler.as_mut() else {
+            return;
+        };
+        let [left, right] = &mut self.sampler_bus;
+        let (left, right) = (&mut left[..n], &mut right[..n]);
+        left.fill(0.0);
+        right.fill(0.0);
+        sampler.process(left, right);
+        self.sampler_delay.process(left, right, delay);
+        let dst = bus.master_l[..n].iter_mut().zip(&mut bus.master_r[..n]);
+        for ((dst_l, dst_r), (l, r)) in dst.zip(left.iter().zip(right.iter())) {
+            *dst_l += l;
+            *dst_r += r;
+        }
     }
 
     fn mix_headphones(&self, bus: &mut Bus<'_>, n: usize) {

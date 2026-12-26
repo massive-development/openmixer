@@ -29,7 +29,7 @@ The value is the track position plus the track's **offset**, stored per library 
 
 ## Timing
 
-LTC is generated on the audio thread and is sample-aligned with the music. MTC is sent from its own thread, which samples the deck clock every millisecond; it is ahead of what is audible by the output latency and has ordinary operating-system scheduling jitter. Compensate with a small negative offset if a desk needs it.
+LTC is generated on the audio thread and is sample-aligned with the music. While a deck plays, LTC and MTC are held back by the plugin delay compensation (ADR 0007), so a plugin with latency does not put them ahead of the speakers. MTC is sent from its own thread, which samples the deck clock every millisecond; it is ahead of what is audible by the output latency and has ordinary operating-system scheduling jitter. Compensate with a small negative offset if a desk needs it.
 
 ## Code
 

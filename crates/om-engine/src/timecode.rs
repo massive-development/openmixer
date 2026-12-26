@@ -144,6 +144,8 @@ pub(crate) struct TimecodeTap {
     generator: LtcGenerator,
     signal: Vec<f32>,
     sample_rate: f64,
+    /// Frames the outputs run behind the deck clocks.
+    delay: usize,
 }
 
 impl TimecodeTap {
@@ -155,6 +157,7 @@ impl TimecodeTap {
             generator: LtcGenerator::default(),
             signal: Vec::new(),
             sample_rate: 48_000.0,
+            delay: 0,
         }
     }
 
@@ -169,6 +172,10 @@ impl TimecodeTap {
 
     pub fn active(&self) -> bool {
         self.link.active.load(RELAXED)
+    }
+
+    pub fn set_delay(&mut self, frames: usize) {
+        self.delay = frames;
     }
 
     /// Advances one block of `n` frames; returns the LTC channel for it (silence when off).
@@ -190,7 +197,11 @@ impl TimecodeTap {
         let pinned = usize::try_from(self.link.pinned.load(RELAXED)).ok();
         let count = decks.len().min(MAX_CHANNELS);
         let lead = self.selector.choose(pinned, &candidates[..count]);
-        let clock = self.lead_clock(lead, decks);
+        let mut clock = self.lead_clock(lead, decks);
+        if clock.running {
+            // A stopped deck keeps its exact position, so a desk can locate to it.
+            clock.seconds -= self.delay as f64 / self.sample_rate * clock.speed;
+        }
         self.link.publish(clock);
         if clock.running && self.link.ltc.load(RELAXED) {
             self.render(clock, n);
@@ -285,6 +296,23 @@ mod tests {
         let after = run(&mut tap, &mut decoder, 90.0, 20);
         assert!(after.iter().any(|t| t.to_string().starts_with("01:01:30:")));
         assert_eq!(link.clock().lead, Some(0));
+    }
+
+    #[test]
+    fn a_running_clock_trails_the_deck_by_the_plugin_delay() {
+        let (link, mut tap) = tap();
+        let mut deck = DeckTime {
+            loaded: true,
+            playing: true,
+            seconds: 10.0,
+            speed: 1.0,
+        };
+        tap.set_delay((RATE / 2.0) as usize);
+        tap.process(&[(deck, 1.0)], BLOCK);
+        assert_eq!(link.clock().seconds, 9.5);
+        deck.playing = false;
+        tap.process(&[(deck, 1.0)], BLOCK);
+        assert_eq!(link.clock().seconds, 10.0);
     }
 
     #[test]

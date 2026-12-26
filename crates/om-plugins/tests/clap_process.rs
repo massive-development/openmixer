@@ -213,7 +213,7 @@ fn the_reported_latency_follows_a_change_the_plugin_signals() {
     let rig = rig(&fixture(Some("change-latency")), 48_000.0, 256);
     assert_eq!(rig.state.sample_rate(), 48_000);
     // The plugin switches from 16 to 64 frames on its control thread after activation and tells
-    // the host; the stage state follows (display only, no compensation).
+    // the host; the stage state follows, and the engine compensates for the new value.
     let start = std::time::Instant::now();
     while rig.state.latency_frames() != 64 {
         assert!(
@@ -227,4 +227,27 @@ fn the_reported_latency_follows_a_change_the_plugin_signals() {
     assert_eq!((report.frames, report.sample_rate), (64, 48_000));
     drop(rig.chain);
     rig.insert.reclaim();
+}
+
+/// What the engine compensates for: the stage's own latency, and none once it is bypassed.
+#[test]
+fn a_stage_reports_its_latency_to_the_engine_until_it_is_bypassed() {
+    let staged = |mode| {
+        let mut plugin = ClapLoader::load_typed(&fixture(mode), PLUGIN_ID).expect("load");
+        let mut capture = Capture::default();
+        plugin.on_load(&mut capture);
+        let mut stage = (capture.factory.expect("stage registered"))();
+        assert_eq!(stage.latency_frames(), 0, "not activated yet");
+        stage.prepare(48_000.0, 128);
+        (plugin, stage)
+    };
+    let (mut l, mut r) = ([0.5_f32; 128], [0.5_f32; 128]);
+
+    let (_plugin, mut stage) = staged(None);
+    assert_no_alloc(|| assert_eq!(stage.latency_frames(), 16));
+
+    let (_plugin, mut faulty) = staged(Some("panic-in-process"));
+    faulty.process(&mut l, &mut r);
+    assert_eq!(faulty.latency_frames(), 0, "the dry signal is not delayed");
+    stage.process(&mut l, &mut r);
 }

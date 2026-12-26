@@ -199,7 +199,7 @@ impl Ctx {
             self.instance.call_on_main_thread_callback();
         }
         if self.signals.latency_changed.swap(false, Ordering::AcqRel) {
-            // Display only: the engine does no delay compensation (ADR 0007).
+            // The audio thread reads the new value and re-aligns the channels (ADR 0007).
             super::probe::read_latency(self);
         }
         self.run_due_timers();

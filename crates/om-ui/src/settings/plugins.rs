@@ -16,8 +16,8 @@ pub struct PluginParam {
     pub value: f64,
 }
 
-/// The latency a plugin reports, as the Plugins page shows it. Display only: the engine does no
-/// delay compensation (ADR 0007).
+/// The latency a plugin reports, as the Plugins page shows it. Display only: delay compensation
+/// is the engine's job (ADR 0007).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PluginLatency {
     pub frames: u32,

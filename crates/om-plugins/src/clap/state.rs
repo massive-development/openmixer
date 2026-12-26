@@ -64,7 +64,7 @@ impl StageState {
     }
 
     /// Plugin latency in frames: read at activation and again whenever the plugin signals a
-    /// change. Reported for display only; the engine does not compensate for it (ADR 0007).
+    /// change. The engine compensates for it (ADR 0007). Lock-free.
     pub fn latency_frames(&self) -> u32 {
         match self.worker.get() {
             Some(worker) => worker.signals.latency.load(Ordering::Relaxed),

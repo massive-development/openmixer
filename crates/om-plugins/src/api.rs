@@ -14,7 +14,8 @@ pub const API_VERSION: u32 = 1;
 /// refused rather than held in memory and written to the state file.
 pub const MAX_STATE_BYTES: usize = 32 * 1024 * 1024;
 
-/// The latency a plugin reports, with the sample rate it applies to. For display only.
+/// The latency a plugin reports, with the sample rate it applies to. For display; the engine
+/// compensates from the stage itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LatencyReport {
     pub frames: u32,
@@ -152,7 +153,8 @@ pub trait Plugin: Send {
     }
 
     /// The latency the plugin reports, for display. `None` when it reports none (not a CLAP plugin,
-    /// or no stage has been activated yet). Never used for delay compensation (ADR 0007).
+    /// or no stage has been activated yet). Compensation reads
+    /// [`ProcessStage::latency_frames`](crate::ProcessStage::latency_frames) instead (ADR 0007).
     fn latency(&self) -> Option<LatencyReport> {
         None
     }

@@ -479,6 +479,12 @@ pub trait AudioCallback: Send {
 - **Why:** limits are enforced on the data that leaves, not trusted from whatever produced it; armed state is per session and any fault drops it.
 - **Reuse when:** an output can hurt someone or damage equipment. Refuse (blank) rather than clamp, and test the refusals.
 
+### Delay compensation by padding to the slowest path
+- **Where:** `om-engine` (`mixer/pdc.rs`, `ProcessStage::latency_frames`; ADR 0007)
+- **Why:** parallel paths that sum must carry the same latency.
+- **Reuse when:** adding a source that mixes into master or the cue bus, or a stage with latency.
+- **Notes:** preallocate the line on the control thread, read the latency per block on the audio thread and crossfade when it changes. A new source mixed in after the channels needs its own line.
+
 ## Idioms and their Rust equivalents
 
 What the code uses in place of common object-oriented patterns.
