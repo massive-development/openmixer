@@ -20,7 +20,7 @@ mod gui_tauri_settings;
 mod gui_tauri_timecode;
 
 use om_audio::{AudioDevice, MockAudioDevice, OutputRouter};
-use om_midi::MockBackend;
+use om_controllers::midi::MockBackend;
 use openmixer::composition::{self, AppComposition};
 use openmixer::AppError;
 use std::process::ExitCode;
@@ -45,6 +45,22 @@ fn main() -> ExitCode {
     if args.iter().any(|a| a == "--version") {
         println!("openmixer {}", om_core::VERSION);
         return ExitCode::SUCCESS;
+    }
+    match openmixer::hid_tool::command(&args) {
+        Ok(None) => {}
+        Ok(Some(command)) => {
+            return match openmixer::hid_tool::run(&command) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("openmixer: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Err(message) => {
+            eprintln!("openmixer: {message}");
+            return ExitCode::FAILURE;
+        }
     }
     #[cfg(feature = "gui-tauri")]
     if !headless {

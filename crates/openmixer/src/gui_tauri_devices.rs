@@ -3,7 +3,7 @@
 //! composition), turned into the page data the front end draws.
 
 use crate::gui_tauri_settings::PrefsStore;
-use om_midi::{BindingDraft, Conflict, Keep, MapMode, MidiKind};
+use om_controllers::midi::{BindingDraft, Conflict, Keep, MapMode, MidiKind};
 use om_ui::labels::param_label;
 use om_ui::mapping_editor::{mode_label, MappingEditorPage, MappingFilter as UiFilter};
 use om_ui::preferences::{ClapScan, Preferences};
@@ -609,7 +609,7 @@ mod tests {
     fn devices(dir: &TempDir) -> Devices {
         let prefs_file = dir.path().join("prefs.json");
         let mut composition = AppComposition::with_defaults();
-        let midi = om_midi::MockBackend::new();
+        let midi = om_controllers::midi::MockBackend::new();
         midi.add_input("Mock controller");
         composition.attach_midi(Box::new(midi));
         composition.prefs.midi.map_file =
@@ -643,10 +643,10 @@ mod tests {
         let d = devices(&dir);
         let composition = d.composition().borrow();
         let router = composition.router.clone();
-        let mapper = om_midi::MidiMapper::new();
-        let note = om_midi::MidiEvent::from_bytes(&[0x90, 1, 127]).unwrap();
+        let mapper = om_controllers::midi::MidiMapper::new();
+        let note = om_controllers::midi::MidiEvent::from_bytes(&[0x90, 1, 127]).unwrap();
         for id in learnable_targets(composition.engine.num_decks()) {
-            let request = om_midi::LearnRequest::for_target(&id);
+            let request = om_controllers::midi::LearnRequest::for_target(&id);
             assert!(
                 request.min <= request.initial && request.initial <= request.max,
                 "{id}: {request:?}"
@@ -655,12 +655,16 @@ mod tests {
             mapper.handle_event(&note);
             let learned = mapper.bindings().pop().expect("a binding");
             assert_eq!(learned.target, id);
-            let map = om_midi::MidiMap {
+            let map = om_controllers::midi::MidiMap {
                 name: "test".into(),
                 mappings: vec![learned],
-                ..om_midi::MidiMap::default()
+                ..om_controllers::midi::MidiMap::default()
             };
-            assert_eq!(om_midi::check_map(&map), Vec::<String>::new(), "{id}");
+            assert_eq!(
+                om_controllers::midi::check_map(&map),
+                Vec::<String>::new(),
+                "{id}"
+            );
             // Services without a configuration, and a loop with no beat grid, may refuse.
             let may_refuse = ["loop.quantized", "broadcast.", "video.", "discord.", "dvs."];
             if !may_refuse.iter().any(|part| id.contains(part)) {
@@ -744,7 +748,7 @@ mod tests {
 
     #[test]
     fn the_form_round_trips_through_a_draft() {
-        let mut draft = BindingDraft::from_mapping(&om_midi::Mapping {
+        let mut draft = BindingDraft::from_mapping(&om_controllers::midi::Mapping {
             kind: MidiKind::Note,
             channel: 2,
             number: 36,

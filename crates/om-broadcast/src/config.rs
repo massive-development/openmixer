@@ -3,11 +3,44 @@
 use crate::endpoint::Endpoint;
 use crate::BroadcastError;
 use std::fmt;
+use std::time::Duration;
 
 pub const MIN_BITRATE_KBPS: u32 = 32;
 pub const MAX_BITRATE_KBPS: u32 = 256;
 pub const DEFAULT_BITRATE_KBPS: u32 = 128;
 const MAX_FIELD: usize = 256;
+
+/// How a connection that dropped while on air is set up again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reconnect {
+    /// Tries in a row before giving up; 0 never reconnects.
+    pub attempts: u32,
+    /// Wait before the first try; it doubles after each failure.
+    pub first: Duration,
+    pub max: Duration,
+    /// A connection that lasted this long starts the count again.
+    pub stable: Duration,
+}
+
+impl Default for Reconnect {
+    /// Ten tries over about three minutes.
+    fn default() -> Self {
+        Self {
+            attempts: 10,
+            first: Duration::from_secs(1),
+            max: Duration::from_secs(30),
+            stable: Duration::from_secs(30),
+        }
+    }
+}
+
+impl Reconnect {
+    /// The wait before try `attempt`, counted from 1.
+    pub fn delay(&self, attempt: u32) -> Duration {
+        let factor = 1u32 << attempt.saturating_sub(1).min(20);
+        self.first.saturating_mul(factor).min(self.max)
+    }
+}
 
 /// Broadcast settings. `Debug` redacts the password.
 #[derive(Clone)]
@@ -24,6 +57,7 @@ pub struct BroadcastConfig {
     pub genre: String,
     /// Clamped to [`MIN_BITRATE_KBPS`]..=[`MAX_BITRATE_KBPS`].
     pub bitrate_kbps: u32,
+    pub reconnect: Reconnect,
 }
 
 impl BroadcastConfig {
@@ -37,6 +71,7 @@ impl BroadcastConfig {
             description: String::new(),
             genre: String::new(),
             bitrate_kbps: DEFAULT_BITRATE_KBPS,
+            reconnect: Reconnect::default(),
         }
     }
 
@@ -191,5 +226,13 @@ mod tests {
         assert_eq!(c.credentials(), None);
         c.password = Some("pw".into());
         assert_eq!(c.credentials().as_deref(), Some("source:pw"));
+    }
+
+    #[test]
+    fn backoff_doubles_up_to_the_cap() {
+        let r = Reconnect::default();
+        let waits: Vec<u64> = (1..=8).map(|n| r.delay(n).as_secs()).collect();
+        assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30, 30]);
+        assert_eq!(r.delay(u32::MAX), r.max);
     }
 }

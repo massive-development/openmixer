@@ -5,10 +5,10 @@
 
 use crate::connector_service::TrackLookup;
 use om_audio::OutputPairs;
+use om_controllers::midi::{MidiBackend, MidiError, MidiOutputPort, MidiPortInfo};
 use om_core::sync::LockExt;
 use om_engine::output::ltc_target;
 use om_engine::{TimecodeClock, TimecodeLink};
-use om_midi::{MidiBackend, MidiError, MidiOutputPort, MidiPortInfo};
 use om_timecode::{MtcSender, Timecode};
 use om_ui::preferences::TimecodePrefs;
 use std::sync::atomic::{AtomicBool, Ordering};

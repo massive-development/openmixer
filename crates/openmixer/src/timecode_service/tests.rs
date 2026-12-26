@@ -1,5 +1,5 @@
 use super::*;
-use om_midi::MockBackend;
+use om_controllers::midi::MockBackend;
 use om_timecode::{FrameRate, MtcDecoder};
 
 fn service(prefs: &TimecodePrefs) -> (Arc<TimecodeService>, MockBackend, Arc<TimecodeLink>) {

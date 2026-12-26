@@ -1,5 +1,5 @@
-//! System desktop notifications for long jobs that finish: a mix recording that stops and a stem
-//! preparation queue that empties. The control thread watches the recorder and the stem queue,
+//! System desktop notifications: a mix recording that stops, a stem preparation queue that empties
+//! and a live broadcast that drops or fails. The control thread watches them,
 //! turns each transition into one concise notice, and hands it over a bounded channel to the
 //! worker thread ([`NOTIFY_THREAD`]); the OS call (`notify-rust` on Linux, Windows and macOS) runs
 //! there so a slow or missing desktop notification service never blocks the control loop. Starting
@@ -9,7 +9,7 @@
 
 use notify_rust::Notification as DesktopNotification;
 use om_core::jobs::JobStatus;
-use om_core::RecordSnapshot;
+use om_core::{BroadcastSnapshot, RecordSnapshot};
 use om_engine::{RecordState, RecordStatus};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::thread;
@@ -132,6 +132,8 @@ pub(crate) struct FinishedWatcher {
     failure_announced: bool,
     stemming: bool,
     finished_stems: Vec<JobStatus>,
+    dropped_announced: bool,
+    failed_announced: bool,
 }
 
 impl FinishedWatcher {
@@ -157,6 +159,30 @@ impl FinishedWatcher {
         let stopped = self.recording;
         self.recording = false;
         stopped
+    }
+
+    /// Some notice once when the broadcast loses its connection and once when it gives up.
+    /// `error` is asked only when there is something to say.
+    pub(crate) fn broadcast_trouble(
+        &mut self,
+        snapshot: &BroadcastSnapshot,
+        error: impl FnOnce() -> Option<String>,
+    ) -> Option<Notice> {
+        let dropped = snapshot.reconnecting && !self.dropped_announced;
+        let failed = snapshot.failed && !self.failed_announced;
+        // Back on air or stopped: the next trouble is news again.
+        self.dropped_announced = snapshot.reconnecting;
+        self.failed_announced = snapshot.failed;
+        if failed {
+            let body = error().unwrap_or_else(|| "The stream to the server ended.".to_owned());
+            return Some(Notice::new("Broadcast failed", body));
+        }
+        dropped.then(|| {
+            Notice::new(
+                "Broadcast connection lost",
+                "Reconnecting to the server. The audience hears nothing until it is back.",
+            )
+        })
     }
 
     /// Some notice once when a stem batch has no jobs in flight left, from the final statuses
@@ -317,6 +343,33 @@ mod tests {
             notice.body,
             format!("Saved 2 parts in {}", folder.display())
         );
+    }
+
+    #[test]
+    fn a_broadcast_says_when_it_drops_and_when_it_gives_up_once_each() {
+        let mut watcher = FinishedWatcher::default();
+        let state = |reconnecting, failed| BroadcastSnapshot {
+            reconnecting,
+            failed,
+            ..Default::default()
+        };
+        let why = || Some("cannot connect".to_owned());
+        assert_eq!(watcher.broadcast_trouble(&state(false, false), why), None);
+        let dropped = watcher.broadcast_trouble(&state(true, false), why);
+        assert_eq!(dropped.unwrap().title, "Broadcast connection lost");
+        assert_eq!(watcher.broadcast_trouble(&state(true, false), why), None);
+        let failed = watcher
+            .broadcast_trouble(&state(false, true), why)
+            .expect("gave up");
+        assert_eq!(
+            (failed.title.as_str(), failed.body.as_str()),
+            ("Broadcast failed", "cannot connect")
+        );
+        assert_eq!(watcher.broadcast_trouble(&state(false, true), why), None);
+        assert_eq!(watcher.broadcast_trouble(&state(false, false), why), None);
+        assert!(watcher
+            .broadcast_trouble(&state(false, true), why)
+            .is_some());
     }
 
     #[test]

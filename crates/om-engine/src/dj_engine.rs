@@ -534,7 +534,11 @@ fn broadcast_snapshot(control: &BroadcastControl) -> BroadcastSnapshot {
     let s = control.status();
     BroadcastSnapshot {
         live: s.state == BroadcastState::Streaming,
-        connecting: s.state == BroadcastState::Connecting,
+        connecting: matches!(
+            s.state,
+            BroadcastState::Connecting | BroadcastState::Reconnecting
+        ),
+        reconnecting: s.state == BroadcastState::Reconnecting,
         failed: s.has_error,
         elapsed_s: s.elapsed_ms as f64 / 1000.0,
         bytes: s.bytes_sent,
