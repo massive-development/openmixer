@@ -24,7 +24,9 @@ whatever platform their bot runs on (Discord, Twitch, YouTube, Icecast, OBS,
 
 A reference consumer that shows a user-run Discord bot reading events and
 streaming master audio lives in `examples/discord-bot/` (not compiled into the
-app, needs Discord credentials only at the operator's own runtime).
+app, needs Discord credentials only at the operator's own runtime). Its
+[README](../../examples/discord-bot/README.md#what-has-been-checked) says what
+has been run against a live connector.
 
 ## Endpoints
 
@@ -71,7 +73,32 @@ SSE events only on change (same-type events at most every ~200 ms):
 - `recording` — start/stop and elapsed time.
 
 Envelope: `{"v":1,"type":"…","atMs":<unix ms>,"data":{…}}`. The connector is
-read-only; control commands (skip, load, …) are a deliberate follow-up.
+read-only (see [Commands](#commands-open-owner-decision)).
+
+## Commands (open owner decision)
+
+The connector accepts no commands, and nothing below is built or agreed.
+
+Recommendation: stay read-only until a real consumer needs control. Today a
+leaked token lets someone listen and watch; with commands it would let them
+change what the audience hears.
+
+If control is wanted, the smallest safe shape is:
+
+- its own opt-in (**Allow control**, off by default) and its own token, so that
+  read-only tokens stay read-only;
+- loopback only: refused when the configured host is not a loopback address,
+  because there is no TLS;
+- `POST /command` with a short, typed allow-list (`skip` as the automix skip,
+  `load` by library track id, never a file path, and possibly play and pause),
+  not the whole control-id space, and applied through the same control path as
+  MIDI;
+- rejection of any request with an `Origin` header (a web page in a browser must
+  not be able to send one), a rate limit and a log line per command.
+
+A WebSocket or JSON-RPC API is not needed for this. It would mean a second
+protocol to secure, and is worth it only for a client that must send many
+commands a second.
 
 ## Sets
 
@@ -101,7 +128,8 @@ ring. When enabled the audio callback does one relaxed atomic load and copies
 interleaved stereo f32 into an `rtrb` ring — no allocation, no locks, no I/O,
 no logging; a full ring drops and counts. One pump thread drains the ring,
 encodes it once to Ogg Opus 48 kHz stereo (the same encoder as broadcasting)
-and fans encoded pages out to the connected audio clients through bounded
+and fans encoded pages out (one 20 ms packet per page, so a consumer can pass
+the packets on without re-encoding) to the connected audio clients through bounded
 per-client queues. With no audio clients the pump drains the ring without
 encoding.
 
@@ -136,9 +164,10 @@ changing the stored setting.
 
 ## Limits
 
-- Tested against loopback clients only; no real Discord service is touched by
-  any test.
+- Tested against loopback clients only (the tests' own, and the example bot and
+  ffmpeg against the running app); not yet against real Discord or OBS. No test
+  touches a real Discord service.
 - No outbound connections, no reconnection logic needed on the app side.
 - HTTP/1.1 GET only; no TLS (loopback by default — use an SSH tunnel if another
   host must reach it, and treat the token as a secret).
-- Control commands are a follow-up.
+- No control commands (see [Commands](#commands-open-owner-decision)).

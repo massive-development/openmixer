@@ -12,12 +12,16 @@
 //   node bot.mjs --video-file out.mp4        (record mixed video with ffmpeg)
 
 import { spawn } from "node:child_process";
-import { Client, GatewayIntentBits } from "discord.js";
+import { once } from "node:events";
+import { Readable } from "node:stream";
+import { Client, Events, GatewayIntentBits } from "discord.js";
 import {
+  AudioPlayerStatus,
   createAudioPlayer,
   createAudioResource,
   joinVoiceChannel,
   NoSubscriberBehavior,
+  StreamType,
 } from "@discordjs/voice";
 
 const base = (process.env.OM_CONNECTOR_URL ?? "http://127.0.0.1:8788").replace(/\/$/, "");
@@ -60,6 +64,8 @@ async function readEvents(onEvent) {
   }
 }
 
+const lastDeck = {}; // tempo changes during a sync send many events
+
 function announce(event) {
   // Events are versioned: { v: 1, type, atMs, data }.
   if (event.type === "setStart") {
@@ -71,7 +77,9 @@ function announce(event) {
     console.log("[set] already running");
   } else if (event.type === "deck") {
     const d = event.data;
-    console.log(`[deck ${d.deck}] ${d.track?.title ?? "(no track)"} — ${d.state} @ ${d.bpm ?? "?"} BPM`);
+    const line = `[deck ${d.deck}] ${d.track?.title ?? "(no track)"} — ${d.state} @ ${d.bpm ?? "?"} BPM`;
+    if (lastDeck[d.deck] !== line) console.log(line);
+    lastDeck[d.deck] = line;
   } else if (event.type === "broadcast") {
     console.log(`[broadcast] ${JSON.stringify(event.data)}`);
   }
@@ -79,55 +87,120 @@ function announce(event) {
 
 // --- Master audio into a Discord voice channel ------------------------------
 
-function streamAudio(voiceChannelId) {
+async function open(path) {
+  const res = await fetch(`${base}${path}`, { headers: auth });
+  if (res.status === 401) throw new Error("connector rejected the token (401)");
+  if (res.status === 503) throw new Error("connector not ready or full (503)");
+  if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+  return res;
+}
+
+const retry = () => new Promise((r) => setTimeout(r, 3000));
+
+// /audio.ogg is already Ogg Opus 48 kHz stereo in 20 ms packets, which is what
+// Discord carries: no ffmpeg and no re-encoding, and the token stays in a header.
+async function playForever(player) {
+  for (;;) {
+    try {
+      const res = await open("/audio.ogg");
+      const input = Readable.fromWeb(res.body);
+      player.play(createAudioResource(input, { inputType: StreamType.OggOpus }));
+      await once(player, AudioPlayerStatus.Idle); // rejects if the player errors
+      console.warn("[audio] stream ended; reconnecting in 3 s");
+      input.destroy();
+    } catch (err) {
+      console.warn(`[audio] ${err.message}; retrying in 3 s`);
+    }
+    await retry();
+  }
+}
+
+async function streamAudio(voiceChannelId) {
   const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
-  client.once("ready", async () => {
-    const channel = await client.channels.fetch(voiceChannelId);
-    const connection = joinVoiceChannel({
-      channelId: channel.id,
-      guildId: channel.guild.id,
-      adapterCreator: channel.guild.voiceAdapterCreator,
-      selfDeaf: true,
-    });
-    const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Play } });
-    connection.subscribe(player);
-    // The token is passed to ffmpeg via -headers, not the URL, so it never
-    // lands in process listings as a query argument.
-    const ffmpeg = spawn("ffmpeg", [
-      "-nostdin",
-      "-headers", `Authorization: Bearer ${token}\r\n`,
-      "-i", `${base}/audio.ogg`,
-      "-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1",
-    ]);
-    ffmpeg.stderr.on("data", (c) => console.debug(`[ffmpeg] ${c}`.trim()));
-    ffmpeg.on("error", (err) => console.error(`[ffmpeg] ${err.message}`));
-    player.play(createAudioResource(ffmpeg.stdout, { inputType: "arbitrary", inlineVolume: false }));
-    console.log(`[audio] streaming ${base}/audio.ogg into ${channel.name}`);
+  client.once(Events.ClientReady, async () => {
+    try {
+      const channel = await client.channels.fetch(voiceChannelId);
+      const connection = joinVoiceChannel({
+        channelId: channel.id,
+        guildId: channel.guild.id,
+        adapterCreator: channel.guild.voiceAdapterCreator,
+        selfDeaf: true,
+      });
+      // A live stream has no buffer to spare: do not give up after the default 100 ms gap.
+      const player = createAudioPlayer({
+        behaviors: { noSubscriber: NoSubscriberBehavior.Play, maxMissedFrames: 250 },
+      });
+      connection.subscribe(player);
+      console.log(`[audio] streaming ${base}/audio.ogg into ${channel.name}`);
+      await playForever(player);
+    } catch (err) {
+      console.error(`[audio] ${err.message}`);
+      process.exit(1);
+    }
   });
-  client.login(process.env.DISCORD_TOKEN);
+  try {
+    await client.login(process.env.DISCORD_TOKEN);
+  } catch (err) {
+    console.error(`[discord] login failed: ${err.message}`);
+    process.exit(1);
+  }
 }
 
 // --- Mixed video via ffmpeg (demonstration of /video.mjpg consumption) ------
 // The stream is multipart/x-mixed-replace with image/png parts. Strip the
 // multipart framing (each part carries Content-Length) and pipe the raw PNG
-// bytes to ffmpeg as an image2pipe stream.
+// bytes to ffmpeg as an image2pipe stream. Frames arrive at an uneven rate, so
+// they are stamped with their arrival time.
+
+async function connectVideo(signal) {
+  for (;;) {
+    try {
+      const res = await fetch(`${base}/video.mjpg`, { headers: auth, signal });
+      if (res.status === 401) throw new Error("video: connector rejected the token (401)");
+      if (res.status === 503) throw new Error("video: not ready, enable video in Settings -> Video (503)");
+      if (!res.ok || !res.body) throw new Error(`video: HTTP ${res.status}`);
+      return res;
+    } catch (err) {
+      if (signal.aborted) throw err;
+      console.warn(`[video] ${err.message}; retrying in 3 s`);
+      await retry();
+    }
+  }
+}
 
 async function recordVideo(outFile) {
-  const ffmpeg = spawn("ffmpeg", [
-    "-nostdin",
-    "-f", "image2pipe", "-c:v", "png", "-i", "pipe:0",
-    "-c:v", "libx264", "-preset", "veryfast", outFile,
-  ]);
-  ffmpeg.on("error", (err) => console.error(`[video] ${err.message}`));
-  ffmpeg.on("close", (code) => console.log(`[video] ffmpeg exited ${code}`));
+  const stop = new AbortController();
+  let ffmpeg;
+  let quit = false;
+  // Ctrl-C closes the file, then quits; a second one kills the process.
+  for (const sig of ["SIGINT", "SIGTERM"]) {
+    process.once(sig, () => {
+      quit = true;
+      stop.abort();
+      if (!ffmpeg) process.exit(0);
+    });
+  }
   try {
-    const res = await fetch(`${base}/video.mjpg`, { headers: auth });
-    if (res.status === 401) throw new Error("video: token rejected (401)");
-    if (res.status === 503) throw new Error("video: not ready — enable video in Settings -> Video (503)");
-    if (!res.ok || !res.body) throw new Error(`video: HTTP ${res.status}`);
+    const res = await connectVideo(stop.signal);
     const boundary = /boundary=([^;]+)/.exec(res.headers.get("content-type") ?? "")?.[1];
     if (!boundary) throw new Error("video: no multipart boundary in the response");
-    const sep = Buffer.from(`\r\n--${boundary}`);
+    // detached: the terminal's Ctrl-C must not reach ffmpeg before the input is closed.
+    ffmpeg = spawn("ffmpeg", [
+      "-loglevel", "warning", "-n", // never overwrite a file
+      "-use_wallclock_as_timestamps", "1",
+      "-f", "image2pipe", "-c:v", "png", "-i", "pipe:0",
+      "-fps_mode", "vfr", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+      "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", outFile,
+    ], { stdio: ["pipe", "inherit", "inherit"], detached: true });
+    ffmpeg.on("error", (err) => console.error(`[video] ${err.message}`));
+    ffmpeg.on("close", (code) => {
+      console.log(`[video] ffmpeg exited ${code}`);
+      if (quit) process.exit(code ?? 1);
+      stop.abort();
+    });
+    ffmpeg.stdin.on("error", () => stop.abort()); // ffmpeg gave up (e.g. the file exists)
+    console.log(`[video] recording to ${outFile}; Ctrl-C to stop`);
+    const sep = Buffer.from(`--${boundary}\r\n`);
     let buf = Buffer.alloc(0);
     for await (const chunk of res.body) {
       buf = Buffer.concat([buf, chunk]);
@@ -137,17 +210,17 @@ async function recordVideo(outFile) {
         const headEnd = buf.indexOf("\r\n\r\n", at);
         if (headEnd < 0) break;
         const len = Number(/Content-Length: (\d+)/i.exec(buf.subarray(at, headEnd).toString())?.[1]);
-        if (!len) { buf = buf.subarray(headEnd + 4); break; }
         const start = headEnd + 4;
+        if (!len) { buf = buf.subarray(start); continue; }
         if (buf.length < start + len) break; // wait for the rest of the frame
         ffmpeg.stdin.write(buf.subarray(start, start + len));
         buf = buf.subarray(start + len);
       }
     }
   } catch (err) {
-    console.error(`[video] ${err.message}`);
+    if (!stop.signal.aborted) console.error(`[video] ${err.message}`);
   } finally {
-    ffmpeg.stdin.end();
+    ffmpeg?.stdin.end();
   }
 }
 
