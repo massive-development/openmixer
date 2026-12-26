@@ -213,7 +213,7 @@ All under `crates/om-ui-tauri/web/src/`.
 | `lib/mixer/` | `Mixer`, `ChannelStrip` |
 | `lib/sampler/`, `lib/instruments.svelte.ts` | `SamplerStrip` (the pad drawer over the foot of the waveforms: a 4x2 grid, keys 1 to 8, mode, stop, load by dialog or drop, clear, gain and pitch), `pads.ts` (key to pad, read-outs); `Instruments` follows `sampler-state`, `stems-state` and `fx-state` |
 | `lib/fx/` | `FxStrip` (the racks around the master), `FxPanel` (one rack: unit picker, On, mix, parameters, tempo), `fx.ts` (rack order, names, which units are on) |
-| `lib/settings/` | `SettingsOverlay` (Audio, Appearance, Library, Sync, Automix, Recording, Broadcast, Turntables, Video, Connector, Discord, Lighting, DMX, OSC, MIDI, Mapping, Plugins, Stems pages), shared `Pager`, `devices.ts` for MIDI/Mapping/Plugins |
+| `lib/settings/` | `SettingsOverlay` (Audio, Appearance, Library, Sync, Automix, Recording, Broadcast, Turntables, Video, Connector, Discord, Lighting, Timecode, Laser, DMX, OSC, MIDI, Mapping, Plugins, Stems pages), shared `Pager`, `devices.ts` for MIDI/Mapping/Plugins |
 | `lib/settings/LightingPage.svelte`, `lighting.ts` | The Lighting settings page and its pure helpers |
 | `lib/settings/DmxPage.svelte`, `OscPage.svelte`, `outputs.ts`, `outputs.css` | The DMX and OSC settings pages, their pure helpers and shared styles |
 | `lib/settings/StemsPage.svelte` | The Stems settings page: model state, licence and Accept and download, cache cap, auto-prepare, auto-load (from the next start), Clear stem cache, and the Live stems section (state line, Split stems while playing, Processor, Quality, memory use, Test speed again) |

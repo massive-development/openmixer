@@ -143,10 +143,6 @@
     color: var(--om-text-primary);
   }
 
-  input[type='range'] {
-    accent-color: var(--om-text-secondary);
-  }
-
   .track {
     overflow: hidden;
     text-overflow: ellipsis;
