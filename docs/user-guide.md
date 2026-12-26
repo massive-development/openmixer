@@ -88,6 +88,10 @@ The window is the default build; `--ui=tauri` is accepted and ignored. The binar
 | `--demo-scene=NAME` | Stage deck A as `sampler`, `cues`, `meters`, `stems`, `fx`, or `track` (needs `OPENMIXER_DEMO_TRACK`); implies `--demo-library`. |
 | `--demo-map` | Mock MIDI controller plus the demo map in the scratch folder. |
 | `--mock-stems` | Mock stem separator; also `OPENMIXER_MOCK_STEMS`. |
+| `--demo-lighting` | Demo run that streams WLED output to a stand-in strip on loopback. |
+| `--video-output` | Open the video output window at start. |
+| `--hid-list` | List every HID interface, then exit. |
+| `--hid-capture=VID:PID[:INTERFACE]` | Record a device's report descriptor and input reports until Ctrl-C (`--hid-capture-out=PATH` writes them to a file). |
 | `--smoke` | Window smoke check: exits 0 after the front end has painted and received a snapshot; with a demo library it also checks the deck A play round trip. Needs a built `web/dist`. |
 | `--headless` | With `--smoke`, runs the start-up check with no window (also the default when built with `--no-default-features`); `--headless --smoke --mock-stems` also checks mock live stems. |
 | `--version` | Prints `openmixer <version>` and exits. |
@@ -122,7 +126,7 @@ The window has two decks (A and B), a mixer, waveform lanes, an optional sampler
 
 ### Mixer
 
-Each channel strip has **GAIN** (trim), **HIGH**, **MID**, **LOW** EQ, **FILTER**, a channel fader and a stereo level meter. The centre has master gain and meter plus the A/B crossfader. Headphone cue output can be routed to a second output pair on the Audio settings page; per-channel cue controls are not yet in the Tauri window.
+Each channel strip has **GAIN** (trim), **HIGH**, **MID**, **LOW** EQ, **FILTER**, a channel fader and a stereo level meter. The centre has master gain and meter plus the A/B crossfader. Each strip ends in a **Cue** (headphones) button, and the master column has **Phones** `MIX` (cued channels to master) and `VOL` knobs. Choose the headphone cue output pair on the Audio settings page to hear them.
 
 ### Library browser
 
@@ -148,9 +152,17 @@ Automix is described under [Automix](#automix). The Record button writes a strea
 
 ## Settings
 
-Open **Settings** in the top bar. The overlay has these pages, in this order: Audio, Appearance, Library, Sync, Automix, Recording, Broadcast, Turntables, Video, Connector, Discord, Lighting, MIDI, Mapping, Plugins, Stems. Close with Escape, the Close button or a click on the scrim. Changes are saved to the preferences file and pushed to the running app where the subsystem allows it. On launch, `--settings[=TAB]` opens the overlay at the named page (for example `--settings=midi` or `--settings=lighting`; the Turntables page is `dvs`); the Settings button also works.
+Open **Settings** in the top bar. The overlay has these pages, in this order: Audio, Appearance, Library, Sync, Automix, Recording, Broadcast, Turntables, Video, Connector, Discord, Lighting, Timecode, Laser, DMX, OSC, MIDI, Mapping, Plugins, Stems. Close with Escape, the Close button or a click on the scrim. Changes are saved to the preferences file and pushed to the running app where the subsystem allows it. On launch, `--settings[=TAB]` opens the overlay at the named page (for example `--settings=midi` or `--settings=lighting`; the Turntables page is `dvs`); the Settings button also works.
 
-The Lighting page drives a WLED light strip from the master mix; it is off by default. See [WLED lighting](features/lighting.md).
+The show-output pages are all off by default and none has been tried on real hardware or receiving software:
+
+- **Lighting:** a WLED light strip driven from the master mix ([WLED lighting](features/lighting.md)).
+- **Timecode:** MIDI timecode (MTC) and linear timecode (LTC) that follow the playing deck ([timecode](features/timecode.md)).
+- **Laser:** figures over IDN or Ether Dream, disarmed until you arm it. It is not a safety system; read [laser](features/laser.md) first.
+- **DMX:** Art-Net or sACN ([DMX](features/dmx.md)).
+- **OSC:** performance state as OSC messages, output only ([OSC](features/osc.md)).
+
+USB HID controllers have no settings page: you write a report map for your device and put it in the `hid-maps` folder ([HID controllers](features/hid-controllers.md)).
 
 ### Audio
 
@@ -172,7 +184,7 @@ The Lighting page drives a WLED light strip from the master mix; it is off by de
 
 ### Sync
 
-- **Lock to the leader** mode: **Tempo only**, **Tempo and beat** (default), **Tempo and bar**, **Tempo and phrase**. Each mode shows a note describing it. Phrase mode keeps bars together but does not yet move a playing deck to the phrase, so start the deck on one; today it sounds like bar mode.
+- **Lock to the leader** mode: **Tempo only**, **Tempo and beat** (default), **Tempo and bar**, **Tempo and phrase**. Each mode shows a note describing it. Phrase mode also moves a follower that is a bar or more off the phrase there in one step, except inside a loop or when the target is outside the track.
 - **Keep sync on:** **When the deck is paused**, **After a hot cue or a jump in the track**, **When a new track is loaded** (all on by default).
 - Sync matches a follower deck to a leader, including half/double tempo choices; a MIDI map can also edit these settings. See [docs/features/sync.md](features/sync.md) for leader selection and details.
 
@@ -192,7 +204,7 @@ Off by default; nothing is mixed automatically until you turn it on.
 
 ### Video
 
-Turn on **Mix video clips with decks A and B**, then give each deck a clip: a PNG picture, a folder of PNG frames or a video file (video files need `ffmpeg` installed, or `OPENMIXER_FFMPEG` set to it). The picture follows the deck's position and the crossfader fades from A's clip to B's. It shows only in the preview on this page: there is no output window yet, and video has no sound. See [video](features/video.md).
+Turn on video mixing, then give each of decks A to D a clip: a PNG picture, a folder of PNG frames or a video file (video files need `ffmpeg` installed, or `OPENMIXER_FFMPEG` set to it). The picture follows the deck's position and the crossfader fades between the clips on its two sides. The page shows a preview, and **Open output window** puts the mixed picture on a second display (fullscreen if you turn that on). Video has no sound. See [video](features/video.md).
 
 ### MIDI
 
@@ -262,4 +274,4 @@ The waveform palette names (`low-band`, `colour`, `three-band`, `mono`, `colour-
 - **Platforms.** Linux is first. Windows and macOS packages are built in CI; only a first start has been observed in CI, not hand-verified on those systems. WSL needs `WAYLAND_DISPLAY=`.
 - **Packaging.** No stable release is published yet; packaged artifacts are unsigned unless keys/secrets are configured, macOS is not notarised without credentials, and the app inside the Windows installer is not signed even when the installer is. See [docs/packaging.md](packaging.md).
 - **Unheard features.** Stems and live stems, Automix, recording, sampler playback and varispeed/key-lock have not been judged by ear. Media keys may show next/previous/seek buttons the app ignores. System notifications require a desktop notification service. Plugin own-window support is unverified on a display.
-- **Core gaps.** Headphone cue routing is configurable on the Audio page, but per-channel cue controls are not in the Tauri window. Phrase sync does not phrase-align a playing deck yet. Real stem separation requires `--features onnx` and a downloaded model; CLAP requires `--features clap`; both are off in packages built by `tools/package.sh`. Stem GPU providers are not built in. The old GPUI-only flags `--demo-automix` and `--demo-record` stage nothing here (they run as mock/scratch demo runs).
+- **Core gaps.** Real stem separation requires `--features onnx` and a downloaded model; CLAP requires `--features clap`; both are off in packages built by `tools/package.sh`. Stem GPU providers are not built in. The old GPUI-only flags `--demo-automix` and `--demo-record` stage nothing here (they run as mock/scratch demo runs).
