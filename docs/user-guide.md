@@ -113,7 +113,7 @@ The window has two decks (A and B), a mixer, waveform lanes, an optional sampler
 ### Decks
 
 - **Load** opens the system file dialog; files can also be dropped from the desktop onto a deck (its header, panel or waveform lane decides the deck; elsewhere the half of the window decides it). A file from a library is added and analysed first; a playing deck refuses a load, and the reason a load failed shows in the deck header for a few seconds.
-- The header shows cover art, title, artist, key, BPM and remaining time.
+- The header shows cover art, title, artist, key, BPM, the bar and beat under the playhead (`bar.beat`, `--` without a beat grid) and remaining time. The deck you last clicked or tabbed into is outlined.
 - The overview bar seeks by click or drag. The waveform lane scrubs by drag and zooms with the mouse wheel between 1 and 64 seconds (default 8 seconds); clicking or dragging the overview also seeks. Focused lanes accept Left/Right (one beat, Shift four beats) or 0.5 s without a grid, Home/End, `+`/`=` and `-` to zoom, and `0` to reset zoom.
 - The tempo fader spans 0.92 to 1.08 (default 1.0) and does not reset on double-click. Read-outs show BPM, Pitch and Elapsed.
 - **Cues** tab: eight hot-cue pads. Click an empty pad to set it at the playhead or a set pad to jump to it; Shift-click, Alt-click, Ctrl-click or Delete/Backspace on a focused pad clears it. Loop sizes run from 1/4, 1/2, 1, 2, 4, 8, 16 to 32 beats (on narrow deck columns they wrap into two rows); clicking a lit size ends its loop.

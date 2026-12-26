@@ -21,7 +21,7 @@
     follow: number | null;
   }
 
-  let { view, drag, empty = 'No tracks match', busy = false, onwindow, onsort, onselect, onactivate, follow }: Props = $props();
+  let { view, drag, empty = '', busy = false, onwindow, onsort, onselect, onactivate, follow }: Props = $props();
 
   let scroller: HTMLElement | undefined = $state();
   let listWidth = $state(800);
@@ -266,10 +266,12 @@
     border-color: color-mix(in srgb, var(--deck) 40%, transparent);
   }
 
-  /* Selection is the fill (the slate hue, deck B's), with its own edge unless the row has one. */
+  /* Selection is a neutral fill, never a deck hue, with its own edge unless the row has one. */
   .row.selected {
-    background: color-mix(in srgb, var(--om-accent-1) 18%, transparent);
-    border-color: color-mix(in srgb, var(--om-accent-1) 55%, transparent);
+    background: color-mix(in srgb, var(--om-selection) 24%, transparent);
+    border-color: var(--om-selection);
+    /* A bar at the start, so a selected row on a deck or in a matching key still reads. */
+    box-shadow: inset var(--om-inset-large) 0 0 var(--om-selection);
   }
 
   .row.selected[style*='--deck'] {

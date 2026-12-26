@@ -143,6 +143,8 @@ pub struct ThemeTokens {
     pub popup: Colour,
     /// Tint of a deck or pad a library track is dragged over.
     pub drop_target: Colour,
+    /// Neutral tint of a selected row (never a deck accent).
+    pub selection: Colour,
     /// One per deck or channel; indices wrap. Never empty in a usable theme.
     pub accents: Vec<Colour>,
 
@@ -192,6 +194,8 @@ pub struct ThemeTokens {
     pub deck_border_alpha: f32,
     pub deck_tint_hover_alpha: f32,
     pub deck_border_hover_alpha: f32,
+    /// Share of the deck hue mixed into the line colour around the selected deck.
+    pub deck_selected_alpha: f32,
 
     // Mixer metrics (px) and meter ballistics (dB / seconds); meter_clip_level is a linear peak.
     pub mixer_knob_height: f32,
@@ -317,10 +321,10 @@ impl ThemeTokens {
             text_secondary: Colour::from_argb(0xFFBA_B4A7),
             text_muted: Colour::from_argb(0xFF9D_978B),
             on_accent: Colour::from_argb(0xFF12_1211),
-            // Grey ramp, red above -3 dB.
+            // Grey ramp, amber above -3 dB: red stays for the playhead and recording (ADR 0008).
             meter_low: Colour::from_argb(0xFF9D_978B),
             meter_mid: Colour::from_argb(0xFFBA_B4A7),
-            meter_high: Colour::from_argb(0xFFEF_5A3F),
+            meter_high: Colour::from_argb(0xFFF0_C23B),
             playhead: Colour::from_argb(0xFFEF_5A3F),
             cue: Colour::from_argb(0xFFEC_E8DF),
             main_cue: Colour::from_argb(0xFFFF_9C78),
@@ -335,6 +339,7 @@ impl ThemeTokens {
             master: Colour::from_argb(0xFFEC_E8DF),
             popup: Colour::from_argb(0xFF22_211E),
             drop_target: Colour::from_argb(0x1FEC_E8DF),
+            selection: Colour::from_argb(0xFFEC_E8DF),
             readout: Colour::from_argb(0xFFEC_E8DF),
             readout_dim: Colour::from_argb(0xFFBA_B4A7),
             accents: builtin_accents(),
@@ -376,6 +381,7 @@ impl ThemeTokens {
             deck_border_alpha: 0.70,
             deck_tint_hover_alpha: 0.32,
             deck_border_hover_alpha: 0.85,
+            deck_selected_alpha: 0.40,
 
             mixer_knob_height: 70.0,
             mixer_button_height: 26.0,

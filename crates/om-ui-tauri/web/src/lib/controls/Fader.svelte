@@ -155,7 +155,7 @@
     width: 2px;
     margin-left: -1px;
     background: var(--om-well);
-    box-shadow: 0 0 0 var(--om-border-width) var(--om-border);
+    box-shadow: 0 0 0 var(--om-border-width) var(--om-border-strong);
   }
 
   .horizontal .slot {

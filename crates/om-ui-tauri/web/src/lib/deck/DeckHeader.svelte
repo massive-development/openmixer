@@ -8,7 +8,7 @@
   import type { DeckInfo, StripInk } from '../ipc';
   import type { Snapshot } from '../packet';
   import { ticker } from '../ticker';
-  import { effectiveBpmText, remainingText } from './deckHeader';
+  import { barBeatText, effectiveBpmText, remainingText } from './deckHeader';
   import Overview from './Overview.svelte';
 
   interface Props {
@@ -29,6 +29,7 @@
   let { deck, info, ink, snapshot, mirrored = false, dropping = false, note = null, onload }: Props = $props();
 
   let remainEl: HTMLElement;
+  let barEl: HTMLElement;
 
   const frame = $derived(snapshot?.decks[deck]);
   const loaded = $derived(frame?.loaded ?? false);
@@ -38,6 +39,7 @@
   const artAlt = $derived(artworkAlt(info?.title || info?.titleText || ''));
 
   $effect(() => {
+    void info;
     if (snapshot) ticker.wake(step);
   });
 
@@ -47,9 +49,11 @@
     const d = snap?.decks[deck];
     if (!snap || !d || !d.loaded || !(d.fileRate > 0)) {
       setText(remainEl, '--');
+      setText(barEl, '--');
       return false;
     }
     setText(remainEl, remainingText(d, snap, now));
+    setText(barEl, barBeatText(d, snap, now, info));
     return d.playing;
   }
 </script>
@@ -83,6 +87,10 @@
       <span class="label">BPM</span>
       <b class="num">{bpm}</b>
     </div>
+    <div class="stat bar">
+      <span class="label">Bar</span>
+      <b class="num" bind:this={barEl}>--</b>
+    </div>
     <div class="stat time">
       <span class="label">Remain</span>
       <b class="num" bind:this={remainEl}>--</b>
@@ -103,8 +111,8 @@
 
   .row {
     display: grid;
-    grid-template-columns: auto auto auto minmax(0, 1fr) auto auto auto;
-    grid-template-areas: 'letter load cover track key bpm time';
+    grid-template-columns: auto auto auto minmax(0, 1fr) auto auto auto auto;
+    grid-template-areas: 'letter load cover track key bpm bar time';
     gap: var(--om-gap);
     align-items: center;
     min-width: 0;
@@ -112,8 +120,8 @@
 
   /* The read-outs start from the centre line and the track's words end at the letter. */
   .row.mirrored {
-    grid-template-columns: auto auto auto minmax(0, 1fr) auto auto auto;
-    grid-template-areas: 'time bpm key track cover load letter';
+    grid-template-columns: auto auto auto auto minmax(0, 1fr) auto auto auto;
+    grid-template-areas: 'time bar bpm key track cover load letter';
   }
 
   .letter {
@@ -172,6 +180,10 @@
     grid-area: time;
   }
 
+  .bar {
+    grid-area: bar;
+  }
+
   .title,
   .artist {
     overflow: hidden;
@@ -181,7 +193,7 @@
 
   .title {
     color: var(--om-text-primary);
-    font-size: var(--om-type-body);
+    font-size: var(--om-density-deck-title-size);
     font-weight: 500;
   }
 
@@ -226,6 +238,11 @@
     font-size: var(--om-type-numeral-large);
     font-weight: 400;
     line-height: 1;
+  }
+
+  /* Room for 999.4, so the column does not shift as bars change. */
+  .bar b {
+    min-width: 5ch;
   }
 
   /* Room for -mm:ss.t, so the column does not shift as minutes change. */

@@ -28,3 +28,13 @@ The no-literals rule applies to the web front end too: colours, sizes and fonts 
 - Hairlines: 1 px and 2 px pointer, centre and tick lines in `Fader.svelte` and `Knob.svelte`, the 1 px lane separator in `Waveforms.svelte`; the tempo fader's even tick spacing (12.5%) and the knob pointer's length (30%). The channel faders' dB marks come from the control spec's `ticks` and use tokens only.
 - `LoopRow.svelte`: the container query that folds the loop row below 360 px.
 - `controls/drag.ts`: 160 px of drag travel for a knob's full range.
+
+## Design decisions (#427)
+
+- **Signal Red stays for the playhead and recording** (ADR 0008). The meters' top zone, from `meterHighDb` (-3 dB), and the OVER clip lamp use `meterHigh`, which is amber in the built-in themes. The zone marks and the word OVER keep clipping readable without colour.
+- **Deck title** size is the density metric `deckTitleSize`: 16 px Roomy, 13 px Compact (`--om-density-deck-title-size`).
+- **Selected library rows** use the neutral `selection` colour with a bar at the start, never a deck hue.
+- **Control edges** (the resting outline of buttons, fields, pads, tabs and fader slots) use `--om-border-strong`, at least 3:1 on panel and ground; the window pushes a user theme's `borderStrong` to that floor. `--om-border` is for decorative lines only. Hover, on and open states step up to `--om-text-muted`.
+- **Selected deck:** the deck last pressed or focused (deck A at start) is outlined in its hue mixed `selectedAlpha` (0.4) into the line colour, as in DESIGN.md. It is a marker only; nothing is routed to it.
+- **No splash loader.** The window paints the theme's ground until the theme arrives, and a slow library open says "Opening the library…" in its band; a splash would only delay the instrument.
+- **Bar counter:** each deck header shows `bar.beat` on the track's grid, counted as the waveform lanes number bars (four beats to a bar, from the grid origin); `--` without a grid or before it.

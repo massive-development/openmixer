@@ -286,7 +286,7 @@
   input[type='number'] {
     width: 8em;
     padding: var(--om-density-space-1) var(--om-inner-gap);
-    border: 1px solid var(--om-border);
+    border: 1px solid var(--om-border-strong);
     border-radius: var(--om-control-radius);
     background: var(--om-surface-raised);
     color: var(--om-text-primary);
@@ -301,7 +301,7 @@
 
   button {
     padding: var(--om-density-space-1) var(--om-inner-gap);
-    border: 1px solid var(--om-border);
+    border: 1px solid var(--om-border-strong);
     border-radius: var(--om-control-radius);
     background: var(--om-surface-raised);
     color: var(--om-text-secondary);
@@ -341,7 +341,7 @@
   /* On: the neutral on state with a bar along its foot, so it does not rest on colour. */
   .switch.on {
     color: var(--om-text-primary);
-    border-color: var(--om-border-strong);
+    border-color: var(--om-text-muted);
     background: var(--om-surface-hover);
     box-shadow: inset 0 calc(-1 * var(--om-inset-small)) 0 currentColor;
   }
@@ -352,7 +352,7 @@
     width: min(100%, 24em);
     appearance: none;
     padding: var(--om-density-space-1) 28px var(--om-density-space-1) var(--om-inner-gap);
-    border: 1px solid var(--om-border);
+    border: 1px solid var(--om-border-strong);
     border-radius: var(--om-control-radius);
     background-color: var(--om-surface-raised);
     background-image: linear-gradient(45deg, transparent 50%, var(--om-text-secondary) 50%),

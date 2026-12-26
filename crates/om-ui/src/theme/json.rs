@@ -143,6 +143,7 @@ mod deck_keys {
         "onBorderAlpha" => deck_border_alpha: 0.0, 1.0;
         "onHoverTintAlpha" => deck_tint_hover_alpha: 0.0, 1.0;
         "onHoverBorderAlpha" => deck_border_hover_alpha: 0.0, 1.0;
+        "selectedAlpha" => deck_selected_alpha: 0.0, 1.0;
     }
 }
 
@@ -295,6 +296,7 @@ colour_keys! {
     "master" => master;
     "popup" => popup;
     "dropTarget" => drop_target;
+    "selection" => selection;
     "readout" => readout;
     "readoutDim" => readout_dim;
 }

@@ -96,7 +96,7 @@
     gap: var(--om-density-space-1);
     min-height: var(--om-min-pointer-target);
     padding: 0 var(--om-density-space-2);
-    border: var(--om-border-width) solid var(--om-border);
+    border: var(--om-border-width) solid var(--om-border-strong);
     border-radius: var(--om-control-radius);
     background: var(--om-surface-raised);
     color: var(--om-text-secondary);
@@ -111,7 +111,7 @@
   }
 
   .toggle.open {
-    border-color: var(--om-border-strong);
+    border-color: var(--om-text-muted);
     background: var(--om-surface-hover);
     color: var(--om-text-primary);
     box-shadow: inset 0 calc(-1 * var(--om-inset-small)) 0 currentColor;

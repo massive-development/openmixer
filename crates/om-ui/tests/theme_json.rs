@@ -382,7 +382,7 @@ fn density_sets_hold_the_design_metrics_in_every_built_in_theme() {
 
 #[test]
 fn every_built_in_theme_sets_every_colour_and_faceplate_key() {
-    const COLOURS: [&str; 32] = [
+    const COLOURS: [&str; 33] = [
         "ground",
         "surface",
         "surfaceRaised",
@@ -413,6 +413,7 @@ fn every_built_in_theme_sets_every_colour_and_faceplate_key() {
         "master",
         "popup",
         "dropTarget",
+        "selection",
         "readout",
         "readoutDim",
     ];
@@ -621,6 +622,33 @@ fn daylight_decks_c_and_d_separate_under_red_green_colour_blindness() {
     let t = built_in("daylight");
     for m in [PROTAN, DEUTAN] {
         assert!(seen_apart(t.accent_for(2), t.accent_for(3), &m) >= RED_GREEN_FLOOR);
+    }
+}
+
+#[test]
+fn control_edges_are_three_to_one_on_every_built_in_panel() {
+    use om_ui::style::contrast_ratio;
+    for (name, json) in BUILT_INS {
+        let t = parse_theme(json).expect("parses").tokens;
+        for (on, face) in [
+            ("ground", t.ground),
+            ("surface", t.surface),
+            ("raised", t.surface_raised),
+        ] {
+            let ratio = contrast_ratio(t.border_strong, face);
+            assert!(ratio >= 3.0, "{name}: borderStrong on {on} is {ratio:.2}:1");
+        }
+    }
+}
+
+#[test]
+fn a_hot_meter_is_not_signal_red() {
+    for (name, json) in BUILT_INS {
+        let t = parse_theme(json).expect("parses").tokens;
+        assert_ne!(
+            t.meter_high, t.playhead,
+            "{name}: ADR 0008 keeps red for the playhead and record"
+        );
     }
 }
 

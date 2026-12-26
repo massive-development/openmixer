@@ -2,6 +2,7 @@
 //! native window. Runs on a control thread whenever the theme or density changes.
 
 use om_ui::theme::{Colour, Density, DensityMetrics, ThemeTokens};
+use om_ui::waveform::{ensure_contrast, LINE_CONTRAST};
 
 /// One `:root { ... }` block: every colour, numeric and font-family token as `--om-<field>`, and
 /// the metric set for `density` as `--om-density-<field>`, sorted by name.
@@ -101,7 +102,16 @@ fn css_colour(c: Colour) -> String {
 }
 
 // A new colour token must be added here; `every_numeric_and_colour_field_is_emitted` checks it.
-fn colour_fields(t: &ThemeTokens) -> [(&'static str, Colour); 33] {
+/// `border_strong` held at 3:1 on the panel and ground, so a user theme cannot hide a control.
+fn control_edge(t: &ThemeTokens) -> Colour {
+    [t.surface, t.ground]
+        .into_iter()
+        .fold(t.border_strong, |edge, on| {
+            ensure_contrast(edge, on, LINE_CONTRAST)
+        })
+}
+
+fn colour_fields(t: &ThemeTokens) -> [(&'static str, Colour); 34] {
     [
         ("ground", t.ground),
         ("surface", t.surface),
@@ -109,7 +119,7 @@ fn colour_fields(t: &ThemeTokens) -> [(&'static str, Colour); 33] {
         ("surface_hover", t.surface_hover),
         ("well", t.well),
         ("border", t.border),
-        ("border_strong", t.border_strong),
+        ("border_strong", control_edge(t)),
         ("focus_ring", t.focus_ring),
         ("highlight", t.highlight),
         ("shadow", t.shadow),
@@ -136,11 +146,12 @@ fn colour_fields(t: &ThemeTokens) -> [(&'static str, Colour); 33] {
         ("readout_dim", t.readout_dim),
         ("popup", t.popup),
         ("drop_target", t.drop_target),
+        ("selection", t.selection),
     ]
 }
 
 // A new numeric token must be added here; `every_numeric_and_colour_field_is_emitted` checks it.
-fn number_fields(t: &ThemeTokens) -> [(&'static str, f32); 100] {
+fn number_fields(t: &ThemeTokens) -> [(&'static str, f32); 101] {
     [
         ("gap", t.gap as f32),
         ("pad", t.pad as f32),
@@ -172,6 +183,7 @@ fn number_fields(t: &ThemeTokens) -> [(&'static str, f32); 100] {
         ("loop_active_alpha", t.loop_active_alpha),
         ("loop_idle_alpha", t.loop_idle_alpha),
         ("deck_tint_alpha", t.deck_tint_alpha),
+        ("deck_selected_alpha", t.deck_selected_alpha),
         ("deck_border_alpha", t.deck_border_alpha),
         ("deck_tint_hover_alpha", t.deck_tint_hover_alpha),
         ("deck_border_hover_alpha", t.deck_border_hover_alpha),
@@ -245,7 +257,7 @@ fn number_fields(t: &ThemeTokens) -> [(&'static str, f32); 100] {
     ]
 }
 
-fn density_fields(m: &DensityMetrics) -> [(&'static str, f32); 7] {
+fn density_fields(m: &DensityMetrics) -> [(&'static str, f32); 8] {
     [
         ("control_height", m.control_height),
         ("knob_size", m.knob_size),
@@ -254,6 +266,7 @@ fn density_fields(m: &DensityMetrics) -> [(&'static str, f32); 7] {
         ("mixer_width", m.mixer_width),
         ("panel_radius", m.panel_radius),
         ("control_radius", m.control_radius),
+        ("deck_title_size", m.deck_title_size),
     ]
 }
 
