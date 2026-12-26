@@ -180,13 +180,16 @@ fn a_device_change_rebuilds_the_network_and_keeps_serving_the_decks() {
     service.set_device(Device::Cuda).expect("same device");
     service.set_device(Device::Auto).expect("rebuildable");
     let auto = wait_device(&service, |o| o.requested == Device::Auto);
-    assert_eq!(auto, DeviceOutcome::direct(Device::Auto));
+    // This factory has no CUDA, so where `auto` tries it (an `ep-cuda` build) it ends on CPU.
+    assert_eq!(auto.used, Device::Cpu);
+    assert_eq!(auto.is_fallback(), Device::Cuda.is_wired());
     assert_eq!(service.stats().stopped_runs, 1);
-    assert_eq!(
-        builds.calls(),
-        [Device::Cpu, Device::Cuda, Device::Cpu, Device::Cpu],
-        "auto builds on CPU in this build, once"
-    );
+    let mut want = vec![Device::Cpu, Device::Cuda, Device::Cpu];
+    if Device::Cuda.is_wired() {
+        want.push(Device::Cuda);
+    }
+    want.push(Device::Cpu);
+    assert_eq!(builds.calls(), want, "auto builds once");
 }
 
 #[test]

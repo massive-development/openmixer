@@ -1,9 +1,9 @@
 //! The compute device a separation network runs on, and the fall back to CPU.
 //!
-//! - [`Device`] is the setting: `auto`, `cpu`, or one GPU execution provider. CPU only first
-//!   (owner decision): every provider is declared, gated behind its own off-by-default cargo
-//!   feature (`ep-cuda`, `ep-rocm`, `ep-coreml`, `ep-directml`) and not wired yet, so asking for
-//!   one is a typed [`DeviceError`] that [`open_on_device`] turns into a CPU network.
+//! - [`Device`] is the setting: `auto`, `cpu`, or one GPU execution provider, each gated behind
+//!   its own off-by-default cargo feature (`ep-cuda`, `ep-rocm`, `ep-coreml`, `ep-directml`).
+//!   Only CUDA on Linux is registered so far ([`Device::is_wired`]); asking for any other is a
+//!   typed [`DeviceError`] that [`open_on_device`] turns into a CPU network.
 //! - [`open_on_device`] builds a network on the requested device and, when that fails, on CPU:
 //!   audio never stops over a device. It logs one line naming the requested device, the reason
 //!   and the fallback, and reports a [`DeviceOutcome`] for the app to show.
@@ -22,11 +22,11 @@ pub const DEVICE_ENV: &str = "OPENMIXER_STEMS_DEVICE";
 /// Where a separation network runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Device {
-    /// The best device this build can use. CPU in this build (no provider is wired).
+    /// The best device this build can use: CUDA in a Linux `ep-cuda` build, else CPU.
     #[default]
     Auto,
     Cpu,
-    /// NVIDIA CUDA (Linux, Windows). Cargo feature `ep-cuda`.
+    /// NVIDIA CUDA (registered on Linux only so far). Cargo feature `ep-cuda`.
     Cuda,
     /// AMD ROCm (Linux). Cargo feature `ep-rocm`.
     Rocm,
@@ -45,7 +45,7 @@ pub enum DeviceError {
         device: Device,
         feature: &'static str,
     },
-    #[error("the {0} execution provider is built in but not supported yet (CPU only for now)")]
+    #[error("the {0} execution provider is built in but not supported on this platform yet")]
     NotWired(Device),
 }
 
@@ -93,23 +93,34 @@ impl Device {
         }
     }
 
-    /// Whether a network can be built on this device in this build. Only CPU (and `auto`, which
-    /// resolves to it) can for now; a provider is [`DeviceError::NotBuilt`] without its feature
-    /// and [`DeviceError::NotWired`] with it, until it is registered in `onnx.rs`.
-    pub fn check_supported(self) -> Result<(), DeviceError> {
-        match self.cargo_feature() {
-            None => Ok(()),
-            Some(_) if self.is_built() => Err(DeviceError::NotWired(self)),
-            Some(feature) => Err(DeviceError::NotBuilt {
-                device: self,
-                feature,
-            }),
+    /// True when this build registers the device's provider with ONNX Runtime. It says nothing
+    /// about the hardware: a missing GPU or driver only shows when the session is built.
+    pub fn is_wired(self) -> bool {
+        match self {
+            Device::Auto | Device::Cpu => true,
+            Device::Cuda => cfg!(all(feature = "ep-cuda", target_os = "linux")),
+            Device::Rocm | Device::CoreMl | Device::DirectMl => false,
         }
     }
 
-    /// The concrete device `auto` stands for: CPU while no provider is wired.
+    /// Whether a network can be built on this device in this build: a provider is
+    /// [`DeviceError::NotBuilt`] without its feature and [`DeviceError::NotWired`] when it has
+    /// the feature but `onnx.rs` does not register it on this platform.
+    pub fn check_supported(self) -> Result<(), DeviceError> {
+        match self.cargo_feature() {
+            Some(feature) if !self.is_built() => Err(DeviceError::NotBuilt {
+                device: self,
+                feature,
+            }),
+            _ if !self.is_wired() => Err(DeviceError::NotWired(self)),
+            _ => Ok(()),
+        }
+    }
+
+    /// The concrete device `auto` stands for: the registered GPU provider, else CPU.
     pub fn resolve(self) -> Device {
         match self {
+            Device::Auto if Device::Cuda.is_wired() => Device::Cuda,
             Device::Auto => Device::Cpu,
             other => other,
         }
@@ -325,8 +336,12 @@ mod tests {
     }
 
     #[test]
-    fn cpu_and_auto_build_once_and_log_nothing() {
-        for requested in [Device::Cpu, Device::Auto] {
+    fn cpu_and_auto_without_a_provider_build_once_and_log_nothing() {
+        let mut quiet = vec![Device::Cpu];
+        if !Device::Cuda.is_wired() {
+            quiet.push(Device::Auto);
+        }
+        for requested in quiet {
             let mut calls = Vec::new();
             let (result, logged) = capture(|| open_on_device(requested, cpu_only(&mut calls)));
             let (_, outcome) = result.expect("builds");
@@ -368,10 +383,12 @@ mod tests {
     }
 
     #[test]
-    fn auto_resolves_to_cpu_in_this_build() {
-        assert_eq!(Device::Auto.resolve(), Device::Cpu);
+    fn auto_resolves_to_the_wired_provider_else_cpu() {
+        let cuda = cfg!(all(feature = "ep-cuda", target_os = "linux"));
+        let want = if cuda { Device::Cuda } else { Device::Cpu };
+        assert_eq!(Device::Auto.resolve(), want);
         assert_eq!(Device::default(), Device::Auto);
-        assert_eq!(DeviceOutcome::direct(Device::Auto).used, Device::Cpu);
+        assert_eq!(DeviceOutcome::direct(Device::Auto).used, want);
         assert_eq!(Device::Auto.check_supported(), Ok(()));
         assert_eq!(Device::Cpu.check_supported(), Ok(()));
     }
@@ -380,12 +397,14 @@ mod tests {
     fn every_provider_is_a_typed_error_until_wired() {
         for device in [Device::Cuda, Device::Rocm, Device::CoreMl, Device::DirectMl] {
             let feature = device.cargo_feature().expect("a provider has a feature");
-            let want = if device.is_built() {
-                DeviceError::NotWired(device)
+            let want = if !device.is_built() {
+                Err(DeviceError::NotBuilt { device, feature })
+            } else if !device.is_wired() {
+                Err(DeviceError::NotWired(device))
             } else {
-                DeviceError::NotBuilt { device, feature }
+                Ok(())
             };
-            assert_eq!(device.check_supported(), Err(want));
+            assert_eq!(device.check_supported(), want);
             assert_eq!(device.resolve(), device, "only auto resolves");
         }
         let text = DeviceError::NotBuilt {
@@ -394,6 +413,26 @@ mod tests {
         }
         .to_string();
         assert!(text.contains("cuda") && text.contains("ep-cuda"), "{text}");
+    }
+
+    #[test]
+    fn auto_tries_a_wired_provider_and_falls_back_to_cpu_at_info_level() {
+        let mut calls = Vec::new();
+        let (result, logged) = capture(|| open_on_device(Device::Auto, cpu_only(&mut calls)));
+        let (_, outcome) = result.expect("CPU builds");
+        assert_eq!(
+            (outcome.requested, outcome.used),
+            (Device::Auto, Device::Cpu)
+        );
+        if Device::Cuda.is_wired() {
+            assert_eq!(calls, [Device::Cuda, Device::Cpu]);
+            assert!(outcome.is_fallback());
+            assert_eq!(logged.len(), 1, "{logged:?}");
+            assert_eq!(logged[0].0, Level::INFO);
+        } else {
+            assert_eq!(calls, [Device::Cpu]);
+            assert!(logged.is_empty(), "{logged:?}");
+        }
     }
 
     #[test]

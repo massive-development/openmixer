@@ -583,7 +583,7 @@ mod tests {
             let (_, outcome) =
                 benchmark_on_device(Device::Auto, factory, &contract(), &quick(), &cancel)
                     .expect("runs");
-            assert_eq!(calls, [Device::Cpu]);
+            assert_eq!(calls, [Device::Auto.resolve()]);
             assert_eq!(outcome, DeviceOutcome::direct(Device::Auto));
 
             let failing = |_: Device| -> Result<ControlledInference, StemError> {

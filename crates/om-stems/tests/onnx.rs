@@ -189,17 +189,58 @@ fn an_unusable_device_loads_on_cpu_and_reports_why() {
         segment_samples: 4000,
         ..ModelContract::htdemucs()
     };
-    let net = OrtInference::load(&path, contract.clone(), Some(1), Device::Cuda).expect("loads");
+    let net = OrtInference::load(&path, contract.clone(), Some(1), Device::Rocm).expect("loads");
     let outcome = net.device_outcome().clone();
-    assert_eq!(outcome.requested, Device::Cuda);
+    assert_eq!(outcome.requested, Device::Rocm);
     assert_eq!(outcome.used, Device::Cpu);
     let reason = outcome.fallback_reason.expect("a reason");
-    assert!(reason.contains("cuda"), "{reason}");
+    assert!(reason.contains("rocm"), "{reason}");
 
     let auto = OrtInference::load(&path, contract, Some(1), Device::Auto).expect("loads");
-    assert_eq!(
-        auto.device_outcome(),
-        &om_stems::DeviceOutcome::direct(Device::Auto)
-    );
-    assert_eq!(auto.device_outcome().used, Device::Cpu);
+    // In a CUDA build `auto` tries CUDA, so it may also report a fallback.
+    assert_eq!(auto.device_outcome().requested, Device::Auto);
+    if !Device::Cuda.is_wired() {
+        assert_eq!(
+            auto.device_outcome(),
+            &om_stems::DeviceOutcome::direct(Device::Auto)
+        );
+    }
+}
+
+/// Runs the real registration path. Without a GPU, driver or CUDA libraries it must fall back to
+/// CPU and give the same output; with them it must report CUDA.
+#[cfg(all(feature = "ep-cuda", target_os = "linux"))]
+#[test]
+fn cuda_loads_or_falls_back_to_the_same_cpu_network() {
+    use om_stems::{SegmentInput, SegmentOutput, StemInference};
+
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("toy.onnx");
+    std::fs::write(&path, toy_model([0.1, 0.2, 0.3, 0.4])).expect("write model");
+    let contract = ModelContract {
+        segment_samples: 4000,
+        ..ModelContract::htdemucs()
+    };
+    let load = |d| OrtInference::load(&path, contract.clone(), Some(1), d).expect("loads");
+    let (mut gpu, mut cpu) = (load(Device::Cuda), load(Device::Cpu));
+    let outcome = gpu.device_outcome().clone();
+    match &outcome.fallback_reason {
+        Some(reason) => assert_eq!(outcome.used, Device::Cpu, "{reason}"),
+        None => assert_eq!(outcome.used, Device::Cuda),
+    }
+    eprintln!("cuda session: {outcome:?}");
+    let mix: Vec<f32> = (0..8000).map(|i| (i as f32 * 0.01).sin()).collect();
+    let run = |net: &mut OrtInference| {
+        let input = SegmentInput {
+            frames: 4000,
+            mix: &mix,
+            spec: None,
+        };
+        let mut out = SegmentOutput::default();
+        net.run(&input, &mut out).expect("runs");
+        out.stems
+    };
+    let (a, b) = (run(&mut gpu), run(&mut cpu));
+    assert_eq!(a.len(), b.len());
+    assert!(a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-4));
 }

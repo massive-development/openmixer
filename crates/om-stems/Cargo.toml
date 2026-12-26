@@ -34,11 +34,11 @@ ort = { version = "=2.0.0-rc.13", optional = true, default-features = false, fea
 [features]
 # Off by default: the default build has no ONNX Runtime and needs no network.
 onnx = ["dep:ort"]
-# Execution providers for a non-CPU compute device (`Device`). Off by default and not wired yet:
-# the owner chose CPU only first, and GPU providers wait for the CPU measurements (Todo 59). Each
-# turns on the matching `ort` feature (which makes `download-binaries` fetch that runtime build);
-# until a provider is registered in `onnx.rs`, asking for its device falls back to CPU.
-ep-cuda = ["onnx", "ort/cuda"]
+# Execution providers for a non-CPU compute device (`Device`). Off by default. Each turns on the
+# matching `ort` feature (which makes `download-binaries` fetch that runtime build). Only CUDA on
+# Linux is registered in `onnx.rs`; asking for any other device falls back to CPU. CUDA's provider
+# is a shared library loaded at run time, so `copy-dylibs` puts it beside the executable.
+ep-cuda = ["onnx", "ort/cuda", "ort/copy-dylibs"]
 ep-rocm = ["onnx", "ort/rocm"]
 ep-coreml = ["onnx", "ort/coreml"]
 ep-directml = ["onnx", "ort/directml"]
