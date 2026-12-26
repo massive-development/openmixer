@@ -2,7 +2,7 @@
 
 This is the short, ordered version of the alpha gate in issue #128. Run it on a native Linux install with a real sound card and headphones or monitors, on the installed package or `cargo run --release -p openmixer`. Tick a box only after you saw or heard it. Write what you saw next to any failure and open an issue per failure. The longer checklist for optional features is [hardware-checklist.md](hardware-checklist.md).
 
-The Tauri window is the only window (the GPUI window was removed). It has the decks, mixer, FX strip and meters, Load by dialog or drop, the library browser with cover art and DJ-library import, offline and live stems, sampler, Automix bar and Record button, loudness meter and latency readout, media keys/now-playing, system notifications, and the settings pages (Audio, Appearance, Library, Sync, Automix, Recording, MIDI, Mapping, Plugins, Stems). The loudness meter is in the top bar but has not yet been compared with another meter.
+The Tauri window is the only window (the GPUI window was removed). It has the decks, mixer, FX strip and meters, Load by dialog or drop, the library browser with cover art and DJ-library import, offline and live stems, sampler, Automix bar and Record button, loudness meter and latency readout, media keys/now-playing, system notifications, and the settings pages (Audio, Appearance, Library, Sync, Automix, Recording, Broadcast, Turntables, Video, Connector, Discord, Lighting, Timecode, Laser, DMX, OSC, MIDI, Mapping, Plugins, Stems). The loudness meter is in the top bar but has not yet been compared with another meter.
 
 Use scratch data so your own files stay untouched:
 
