@@ -960,15 +960,15 @@ export const dvsDevices = (): Promise<string[]> => invoke<string[]>('dvs_devices
 /** The Video settings page. `enabled` is the one in force; the bounds come from Rust. */
 export interface VideoPage {
   enabled: boolean;
-  /** Empty is no clip. */
-  deckAPath: string;
-  deckBPath: string;
-  deckAOffsetSeconds: number;
-  deckBOffsetSeconds: number;
+  /** Decks A to D. */
+  decks: VideoDeckPage[];
   loopClips: boolean;
   width: number;
   height: number;
   fps: number;
+  /** The output window's display id; empty is automatic. */
+  outputDisplay: string;
+  outputFullscreen: boolean;
   maxOffsetSeconds: number;
   minWidth: number;
   maxWidth: number;
@@ -978,11 +978,19 @@ export interface VideoPage {
   maxFps: number;
 }
 
-/** One edit of the Video page; `reload` reopens the clips. */
+/** One video deck's clip; an empty path is no clip. */
+export interface VideoDeckPage {
+  path: string;
+  offsetSeconds: number;
+}
+
+/** One edit of the Video page; `deck` counts from 0 (deck A) and `reload` reopens the clips. */
 export type VideoChange =
-  | { field: 'enabled' | 'loopClips'; value: boolean }
-  | { field: 'deckAPath' | 'deckBPath'; value: string }
-  | { field: 'deckAOffsetSeconds' | 'deckBOffsetSeconds' | 'width' | 'height' | 'fps'; value: number }
+  | { field: 'enabled' | 'loopClips' | 'outputFullscreen'; value: boolean }
+  | { field: 'outputDisplay'; value: string }
+  | { field: 'deckPath'; value: { deck: number; path: string } }
+  | { field: 'deckOffsetSeconds'; value: { deck: number; seconds: number } }
+  | { field: 'width' | 'height' | 'fps'; value: number }
   | { field: 'reload' };
 
 export type VideoDeckState = 'empty' | 'idle' | 'waiting' | 'showing' | 'ended' | 'failed';
@@ -1003,8 +1011,8 @@ export interface VideoStatus {
   width: number;
   height: number;
   fps: number;
-  deckA: VideoDeckStatus;
-  deckB: VideoDeckStatus;
+  /** Decks A to D. */
+  decks: VideoDeckStatus[];
   /** Extra help, such as that ffmpeg is missing; empty when there is none. */
   hint: string;
 }
@@ -1026,6 +1034,33 @@ export const videoChange = (change: VideoChange): Promise<VideoPage> => invoke<V
 export const videoStatus = (): Promise<VideoStatus> => invoke<VideoStatus>('video_status');
 
 export const videoFrame = (): Promise<VideoFrame | null> => invoke<VideoFrame | null>('video_frame');
+
+/** One display the output window can go to. */
+export interface VideoDisplay {
+  id: string;
+  label: string;
+}
+
+/** Where the output window stands. */
+export interface VideoOutputStatus {
+  open: boolean;
+  displays: VideoDisplay[];
+  /** The label of the display the window was put on; empty while closed. */
+  display: string;
+  fullscreen: boolean;
+  /** The chosen display is not connected, so the window waits on the primary one. */
+  waiting: boolean;
+}
+
+export const videoOutputState = (): Promise<VideoOutputStatus> => invoke<VideoOutputStatus>('video_output_state');
+
+/** Opens the output window on the chosen display, or moves the open one there. */
+export const videoOutputOpen = (): Promise<void> => invoke<void>('video_output_open');
+
+export const videoOutputClose = (): Promise<void> => invoke<void>('video_output_close');
+
+/** The newest frame packet: empty when `after` is still the newest; see `decodeVideoPacket`. */
+export const videoOutputFrame = (after: number, planar: boolean): Promise<ArrayBuffer> => invoke<ArrayBuffer>('video_output_frame', { after, planar });
 
 /** The Sync settings page; every label comes from Rust. */
 export interface SyncPage {

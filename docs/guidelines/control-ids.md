@@ -40,7 +40,7 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 ## Video ids
 
 - `video.enable` (0.5 or more enables, below disables) and `video.reload` (0.5 or more reopens the clips; ignored while video is off). `video` is a reserved namespace; the target is `openmixer::video_service::VideoService`.
-- Read-only `video.enabled | frames | ready.a | ready.b`. See [video](../features/video.md).
+- Read-only `video.enabled | frames | ready.a | ready.b | ready.c | ready.d`. See [video](../features/video.md).
 
 ## Connector ids
 

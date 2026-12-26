@@ -13,6 +13,8 @@ pub struct VideoLink {
     frames: AtomicU64,
     ready_a: AtomicBool,
     ready_b: AtomicBool,
+    ready_c: AtomicBool,
+    ready_d: AtomicBool,
 }
 
 impl VideoLink {
@@ -22,6 +24,8 @@ impl VideoLink {
         self.frames.store(status.frames, Relaxed);
         self.ready_a.store(status.ready_a, Relaxed);
         self.ready_b.store(status.ready_b, Relaxed);
+        self.ready_c.store(status.ready_c, Relaxed);
+        self.ready_d.store(status.ready_d, Relaxed);
     }
 
     pub fn status(&self) -> VideoSnapshot {
@@ -30,6 +34,8 @@ impl VideoLink {
             frames: self.frames.load(Relaxed),
             ready_a: self.ready_a.load(Relaxed),
             ready_b: self.ready_b.load(Relaxed),
+            ready_c: self.ready_c.load(Relaxed),
+            ready_d: self.ready_d.load(Relaxed),
         }
     }
 }
@@ -47,6 +53,8 @@ mod tests {
             frames: 7,
             ready_a: false,
             ready_b: true,
+            ready_c: true,
+            ready_d: false,
         };
         link.publish(status);
         assert_eq!(link.status(), status);

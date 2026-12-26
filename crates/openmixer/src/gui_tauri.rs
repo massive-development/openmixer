@@ -87,6 +87,8 @@ struct Window<'a> {
     mock_stems: bool,
     /// Settings overlay page to open at start (`--settings[=TAB]`).
     settings_tab: Option<String>,
+    /// Open the video output window at start (`--video-output`).
+    video_output: bool,
 }
 
 /// The output choice: the silent mock or the sound card, and whether a demo is staged (no notice).
@@ -139,6 +141,7 @@ pub fn main(args: &[String]) -> ExitCode {
         mock_stems: openmixer::flags::mock_stems(args)
             || demo.as_ref().and_then(|d| d.scene) == Some(DemoScene::Stems),
         settings_tab,
+        video_output: openmixer::flags::video_output(args),
     };
     let device = device_of(args, smoke, demo.is_some());
     let result = run_window(window, device, demo, scratch.as_deref());
@@ -372,6 +375,7 @@ fn run_window(
         fx_open: scene == Some(DemoScene::Fx),
         stems_tab: scene == Some(DemoScene::Stems),
         settings_tab: window.settings_tab.clone(),
+        video_output: window.video_output,
         media_keys,
         notifications,
     };

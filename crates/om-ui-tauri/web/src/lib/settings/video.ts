@@ -1,5 +1,5 @@
 /** The Video page's wording and request handling; values and limits come from Rust. */
-import type { VideoDeckState, VideoFrame } from '../ipc';
+import type { VideoOutputStatus, VideoDeckState, VideoFrame } from '../ipc';
 
 const DECK_STATES: Record<VideoDeckState, string> = {
   empty: 'No clip',
@@ -50,4 +50,16 @@ export function singleFlight(task: () => Promise<void>): () => Promise<void> {
       running = false;
     }
   };
+}
+
+/** The letter of video deck `index` (0 is A). */
+export function deckLetter(index: number): string {
+  return String.fromCharCode('A'.charCodeAt(0) + index);
+}
+
+/** What the output window is doing, in one line. */
+export function outputWindowText(status: VideoOutputStatus): string {
+  if (!status.open) return 'The output window is closed.';
+  if (status.waiting) return 'The chosen display is not connected. The output waits in a window on the primary display.';
+  return `Open on ${status.display}${status.fullscreen ? ', fullscreen' : ''}.`;
 }

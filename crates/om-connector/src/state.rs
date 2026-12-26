@@ -56,6 +56,8 @@ pub(crate) struct Video {
     pub enabled: bool,
     pub ready_a: bool,
     pub ready_b: bool,
+    pub ready_c: bool,
+    pub ready_d: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -160,6 +162,8 @@ fn video(engine: &EngineSnapshot) -> Video {
         enabled: engine.video.enabled,
         ready_a: engine.video.ready_a,
         ready_b: engine.video.ready_b,
+        ready_c: engine.video.ready_c,
+        ready_d: engine.video.ready_d,
     }
 }
 
