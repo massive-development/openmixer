@@ -2,6 +2,10 @@
 //! the preferences, the output device and the subsystems, so it implements [`SettingsHost`]; this
 //! crate only carries the page's data to the front end and one change back.
 
+mod laser;
+mod timecode;
+pub use laser::{LaserChange, LaserPage, LaserPhaseDto, LaserStatusDto};
+pub use timecode::{TimecodeChange, TimecodeDeck, TimecodePage, TimecodePort, TimecodeStatusDto};
 mod outputs;
 
 use crate::devices::DevicesHost;
@@ -855,6 +859,12 @@ pub trait SettingsHost {
     fn setup_lighting_audio_sync(&self) -> Result<LightingStatus, String>;
     /// Starts looking for devices on the network without waiting; the status reports them.
     fn discover_lighting(&self) -> LightingStatus;
+    fn timecode(&self) -> TimecodePage;
+    fn change_timecode(&self, change: TimecodeChange) -> Result<TimecodePage, String>;
+    fn timecode_status(&self) -> TimecodeStatusDto;
+    fn laser(&self) -> LaserPage;
+    fn change_laser(&self, change: LaserChange) -> Result<LaserPage, String>;
+    fn laser_status(&self) -> LaserStatusDto;
     /// The library's scan preferences as they stand.
     fn library_prefs(&self) -> LibraryPrefsPage;
     /// Applies one edit (saved, clamped to what the page allows); the preferences afterwards.

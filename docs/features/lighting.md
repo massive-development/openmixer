@@ -15,6 +15,8 @@ Modules: `om-lighting` (protocol, spectrum, render, tap, WLED HTTP client),
 
 It has not been tried on real WLED hardware yet; see [Limitations](#limitations).
 
+See also [timecode output](timecode.md) (MTC and LTC) and [laser output](laser.md).
+
 ## Scope and design
 
 Lighting is opt-in. OpenMixer sends no lighting traffic until it is enabled, and

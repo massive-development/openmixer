@@ -104,6 +104,8 @@ mod tests {
             connector: Default::default(),
             discord: Default::default(),
             lighting: Default::default(),
+            timecode: Default::default(),
+            laser: Default::default(),
             dmx: Default::default(),
             osc: Default::default(),
             sync: Default::default(),

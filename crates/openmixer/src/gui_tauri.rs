@@ -47,6 +47,7 @@ use openmixer::startup::{
     stage_demo_lighting, start_output,
 };
 use openmixer::stems_host::StemsHost;
+use openmixer::timecode_service::{MidiFactory, TimecodeService};
 use openmixer::{demo_scene, library_smoke, wiring, AppError};
 use std::cell::RefCell;
 use std::ffi::OsString;
@@ -396,6 +397,16 @@ fn run_window(
     let connector = start_connector(&composition, &prefs_file, unattended);
     let discord = start_discord(&composition, unattended);
     let lighting = start_lighting(&composition, unattended);
+    let timecode = start_timecode(&composition, &output, device.mock, unattended);
+    let laser = Arc::clone(&composition.laser);
+    if device.mock {
+        // Demo and check runs never reach a projector.
+        laser.set_connector(Arc::new(|_, _| {
+            Err(om_laser::LaserError::Refused(
+                "laser output is off on mock runs",
+            ))
+        }));
+    }
     let (dmx, osc) = start_outputs(&composition, unattended);
     let store = Rc::new(PrefsStore::new(
         Rc::new(RefCell::new(composition)),
@@ -427,6 +438,8 @@ fn run_window(
     connector.shutdown();
     // While the output still runs, so the strip is released before the audio stops.
     lighting.shutdown();
+    timecode.shutdown();
+    laser.disarm();
     dmx.shutdown();
     osc.shutdown();
     output.lock().stop();
@@ -577,6 +590,31 @@ fn start_lighting(composition: &AppComposition, unattended: bool) -> Arc<Lightin
         lighting.start_if_enabled();
     }
     lighting
+}
+
+/// Gives timecode the output routing and MIDI, and starts it when a setting is on. Mock runs get a
+/// mock MIDI backend; checks and demos send nothing.
+fn start_timecode(
+    composition: &AppComposition,
+    output: &SharedOutput,
+    mock: bool,
+    unattended: bool,
+) -> Arc<TimecodeService> {
+    let timecode = Arc::clone(&composition.timecode);
+    let midi: MidiFactory = if mock {
+        let backend = om_controllers::midi::MockBackend::new();
+        backend.add_output("Mock timecode desk");
+        Arc::new(
+            move || Ok(Box::new(backend.clone()) as Box<dyn om_controllers::midi::MidiBackend>),
+        )
+    } else {
+        Arc::new(om_controllers::midi::system_backend)
+    };
+    timecode.attach(output.lock().pairs(), midi);
+    if !unattended {
+        timecode.apply();
+    }
+    timecode
 }
 
 /// Starts the DMX and OSC outputs when their settings are on. Checks and demos send nothing.

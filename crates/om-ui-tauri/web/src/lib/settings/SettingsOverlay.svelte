@@ -9,6 +9,8 @@
   import DvsPage from './DvsPage.svelte';
   import LibraryPage from './LibraryPage.svelte';
   import LightingPage from './LightingPage.svelte';
+  import TimecodePage from './TimecodePage.svelte';
+  import LaserPage from './LaserPage.svelte';
   import DmxPage from './DmxPage.svelte';
   import OscPage from './OscPage.svelte';
   import RecordingPage from './RecordingPage.svelte';
@@ -59,7 +61,7 @@
         {/each}
       </nav>
       <section class="page">
-        {#if page === 'audio'}<AudioPage />{:else if page === 'appearance'}<AppearancePage />{:else if page === 'library'}<LibraryPage />{:else if page === 'midi'}<MidiPage />{:else if page === 'mapping'}<MappingPage />{:else if page === 'plugins'}<PluginsPage />{:else if page === 'automix'}<AutomixPage />{:else if page === 'recording'}<RecordingPage />{:else if page === 'broadcast'}<BroadcastPage />{:else if page === 'dvs'}<DvsPage />{:else if page === 'video'}<VideoPage />{:else if page === 'connector'}<ConnectorPage />{:else if page === 'discord'}<DiscordPage />{:else if page === 'lighting'}<LightingPage />{:else if page === 'dmx'}<DmxPage />{:else if page === 'osc'}<OscPage />{:else if page === 'stems'}<StemsPage />{:else if page === 'sync'}<SyncPage />{/if}
+        {#if page === 'audio'}<AudioPage />{:else if page === 'appearance'}<AppearancePage />{:else if page === 'library'}<LibraryPage />{:else if page === 'midi'}<MidiPage />{:else if page === 'mapping'}<MappingPage />{:else if page === 'plugins'}<PluginsPage />{:else if page === 'automix'}<AutomixPage />{:else if page === 'recording'}<RecordingPage />{:else if page === 'broadcast'}<BroadcastPage />{:else if page === 'dvs'}<DvsPage />{:else if page === 'video'}<VideoPage />{:else if page === 'connector'}<ConnectorPage />{:else if page === 'discord'}<DiscordPage />{:else if page === 'lighting'}<LightingPage />{:else if page === 'timecode'}<TimecodePage />{:else if page === 'laser'}<LaserPage />{:else if page === 'dmx'}<DmxPage />{:else if page === 'osc'}<OscPage />{:else if page === 'stems'}<StemsPage />{:else if page === 'sync'}<SyncPage />{/if}
       </section>
     </div>
   </div>

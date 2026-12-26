@@ -22,6 +22,7 @@ use crate::dvs_service::DvsService;
 use crate::engine_state::EngineStateReader;
 use crate::error::AppError;
 use crate::hid_service::{self, HidService};
+use crate::laser_service::LaserService;
 use crate::lighting_service::LightingService;
 use crate::live_setup::{LiveSettings, RateSource};
 use crate::midi::{FeedbackThread, MidiService};
@@ -29,6 +30,7 @@ use crate::osc_service::OscService;
 use crate::plugin_state::{state_file_for, PluginStateStore};
 use crate::record_service::RecordService;
 use crate::stems_host::StemsHost;
+use crate::timecode_service::TimecodeService;
 use crate::video_service::VideoService;
 use om_audio::{DjEngine, DjEngineAudio};
 use om_controllers::hid::{HidBackend, HidError};
@@ -127,6 +129,17 @@ pub fn load_themes(user_dir: Option<&std::path::Path>) -> ThemeRegistry {
     themes
 }
 
+/// The loudest channel's level, for the laser figures.
+fn master_level(engine: &Arc<DjEngine>) -> crate::laser_service::LaserLevel {
+    let engine = Arc::clone(engine);
+    Arc::new(move || {
+        let channels = engine.snapshot().mixer.channels;
+        channels
+            .iter()
+            .fold(0.0, |peak, c| c.peak_left.max(c.peak_right).max(peak))
+    })
+}
+
 /// Audio sink for plugin reloads, which never touch output routing.
 struct NoAudio;
 
@@ -169,6 +182,10 @@ pub struct AppComposition {
     /// WLED lighting output: the `lighting.*` target. Nothing is sent until the window starts it or the
     /// settings page turns it on.
     pub lighting: Arc<LightingService>,
+    /// MTC and LTC output. Idle until the window attaches the outputs and a setting turns it on.
+    pub timecode: Arc<TimecodeService>,
+    /// Laser output. Disarmed until the operator arms it on the settings page.
+    pub laser: Arc<LaserService>,
     /// DMX over Art-Net or sACN. Nothing is sent until the window starts it or the page does.
     pub dmx: Arc<DmxService>,
     /// OSC state output, likewise.
@@ -246,6 +263,13 @@ impl AppComposition {
         router.register_typed(Namespace::Discord, discord.clone());
         let lighting = LightingService::new(engine.lighting_audio(), &prefs.lighting);
         router.register_typed(Namespace::Lighting, lighting.clone());
+        let timecode = TimecodeService::new(
+            engine.timecode(),
+            deck_tracks.lookup(),
+            engine.num_decks(),
+            &prefs.timecode,
+        );
+        let laser = LaserService::new(master_level(&engine), &prefs.laser);
         let dmx = DmxService::new(Arc::clone(&engine), &prefs.dmx);
         let osc = OscService::new(Arc::clone(&engine), deck_tracks.lookup(), &prefs.osc);
         let automix = AutomixShared::new();
@@ -277,6 +301,8 @@ impl AppComposition {
             connector,
             discord,
             lighting,
+            timecode,
+            laser,
             dmx,
             osc,
             deck_tracks,

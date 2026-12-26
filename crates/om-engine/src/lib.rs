@@ -32,6 +32,7 @@ pub mod slip;
 mod stage;
 pub mod stem_control;
 pub mod sync;
+pub mod timecode;
 pub mod video;
 
 pub use callback::AudioCallback;
@@ -54,4 +55,5 @@ pub use sampler::{PadMode, Sample, SampleRegistry, SamplerAudio, SamplerControl,
 pub use stage::{ProcessStage, StageChain, StageInsert, INTERFACE_VERSION, MAX_STAGES};
 pub use stem_control::{EngineCommands, StemSetEntry, StemSetRegistry};
 pub use sync::{KeepSync, Sync, SyncMode, SyncSettings, SyncState, TempoMatch};
+pub use timecode::{TimecodeClock, TimecodeLink};
 pub use video::VideoLink;

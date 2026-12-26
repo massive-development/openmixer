@@ -71,7 +71,8 @@ The nine implementation waves below are stable identifiers for the tasks in `ope
 9. **Feature brief** (triaged 2026-12-04 in `openmixer-workbench/docs/TRIAGE-feature-brief.md`) - a clean-room list of functional ideas only, implemented from first principles under ADR 0001: no other product's code, names, presets, thresholds, layouts or artwork; importers use public or community format documentation only. Its P1 items are Todos 60 to 69 in `openmixer-workbench/TODO.md` (sync modes and phase lock, FX beat-phase lock, bar-aligned sections and a section classifier, vocal activity, Traktor, Serato, Engine and VirtualDJ importers, the Automix gap list); the sync modes and phrase lock, FX beat-phase lock, bar-aligned sections and section classifier, and the Traktor, VirtualDJ, Serato and Engine DJ importers are built. P2 and P3 items have no Todo numbers yet. Ableton Link waits on a licence ADR.
 10. **Lighting and show output** ([`lighting` milestone](https://github.com/massive-development/openmixer/milestone/7)) - lights, visuals and show timecode that follow the mix.
     - Built, opt-in and off by default: WLED output ([docs](docs/features/lighting.md)) with WLED's own effects or OpenMixer-drawn pixels, on-request mDNS device search, `lighting.*` control ids and MIDI learn. Not yet tried on real WLED hardware.
-    - Planned, nothing built: Art-Net and sACN, MTC and LTC timecode, OSC, lasers.
+    - Built, opt-in and off by default: MTC and LTC timecode ([docs](docs/features/timecode.md), not yet tried with a desk) and laser figures over IDN or Ether Dream, disarmed until armed ([docs](docs/features/laser.md), not tried on any hardware; not a safety system).
+    - Planned, nothing built: Art-Net and sACN, OSC.
 
 ## Current Status
 

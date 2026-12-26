@@ -17,6 +17,8 @@ export const SETTINGS_PAGES: readonly SettingsPageChoice[] = [
   { id: 'connector', label: 'Connector' },
   { id: 'discord', label: 'Discord' },
   { id: 'lighting', label: 'Lighting' },
+  { id: 'timecode', label: 'Timecode' },
+  { id: 'laser', label: 'Laser' },
   { id: 'dmx', label: 'DMX' },
   { id: 'osc', label: 'OSC' },
   { id: 'midi', label: 'MIDI' },

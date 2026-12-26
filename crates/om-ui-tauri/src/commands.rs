@@ -21,6 +21,8 @@ use crate::settings::{
     OutputStatus, RecordChange, RecordPage, SyncChange, SyncPage, VideoChange, VideoFeedSlot,
     VideoFrameDto, VideoPage, VideoStatus,
 };
+use crate::settings::{LaserChange, LaserPage, LaserStatusDto};
+use crate::settings::{TimecodeChange, TimecodePage, TimecodeStatusDto};
 use crate::stream::{PacketSink, StreamConfig};
 use crate::stream_slot::StreamSlot;
 use crate::strip_ink::StripInkDto;
@@ -584,6 +586,42 @@ pub fn lighting_status() -> Result<LightingStatus, String> {
 #[tauri::command]
 pub fn lighting_setup_audio_sync() -> Result<LightingStatus, String> {
     with_host(|host| host.setup_lighting_audio_sync())?
+}
+
+/// The Timecode settings page as it stands.
+#[tauri::command]
+pub fn timecode_settings() -> Result<TimecodePage, String> {
+    with_host(|host| host.timecode())
+}
+
+/// One edit of the Timecode page: stored, followed by the output and saved.
+#[tauri::command]
+pub fn timecode_change(change: TimecodeChange) -> Result<TimecodePage, String> {
+    with_host(|host| host.change_timecode(change))?
+}
+
+/// The live timecode status, for the page's polling.
+#[tauri::command]
+pub fn timecode_status() -> Result<TimecodeStatusDto, String> {
+    with_host(|host| host.timecode_status())
+}
+
+/// The Laser settings page as it stands.
+#[tauri::command]
+pub fn laser_settings() -> Result<LaserPage, String> {
+    with_host(|host| host.laser())
+}
+
+/// One edit, arm or disarm of the Laser page.
+#[tauri::command]
+pub fn laser_change(change: LaserChange) -> Result<LaserPage, String> {
+    with_host(|host| host.change_laser(change))?
+}
+
+/// The live laser status, for the page's polling.
+#[tauri::command]
+pub fn laser_status() -> Result<LaserStatusDto, String> {
+    with_host(|host| host.laser_status())
 }
 
 /// Searches the network for devices and returns at once; the page polls for what answered.

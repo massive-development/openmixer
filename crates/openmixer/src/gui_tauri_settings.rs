@@ -3,6 +3,8 @@
 //! `apply_changes` does.
 
 use crate::gui_tauri_devices::Devices;
+use crate::gui_tauri_laser::{edit_laser, laser_page, laser_status_dto};
+use crate::gui_tauri_timecode::{edit_timecode, timecode_page, timecode_status_dto};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use om_dvs::{CalibrationIssue, Channel, SignalState};
@@ -39,6 +41,8 @@ use om_ui_tauri::{
     SyncPage, ThemeChoice, VideoChange, VideoDeckPage, VideoDeckStatus, VideoFeed, VideoFrameDto,
     VideoPage, VideoStatus,
 };
+use om_ui_tauri::{LaserChange, LaserPage, LaserStatusDto};
+use om_ui_tauri::{TimecodeChange, TimecodePage, TimecodeStatusDto};
 use openmixer::app_targets::AudioDeviceControl;
 use openmixer::audio_settings::SharedOutput;
 use openmixer::automix_settings::AppAutomixSettings;
@@ -570,6 +574,38 @@ impl SettingsHost for TauriSettings {
         let service = self.composition().lighting.clone();
         service.start_discovery();
         lighting_status_dto(service.status())
+    }
+
+    fn timecode(&self) -> TimecodePage {
+        timecode_page(&self.composition(), self.decks)
+    }
+
+    fn change_timecode(&self, change: TimecodeChange) -> Result<TimecodePage, String> {
+        let mut composition = self.composition();
+        if edit_timecode(&mut composition, change)? {
+            self.store.save_and_apply(&mut composition);
+        }
+        Ok(timecode_page(&composition, self.decks))
+    }
+
+    fn timecode_status(&self) -> TimecodeStatusDto {
+        timecode_status_dto(self.composition().timecode.status())
+    }
+
+    fn laser(&self) -> LaserPage {
+        laser_page(&self.composition())
+    }
+
+    fn change_laser(&self, change: LaserChange) -> Result<LaserPage, String> {
+        let mut composition = self.composition();
+        if edit_laser(&mut composition, change)? {
+            self.store.save_and_apply(&mut composition);
+        }
+        Ok(laser_page(&composition))
+    }
+
+    fn laser_status(&self) -> LaserStatusDto {
+        laser_status_dto(self.composition().laser.status())
     }
 
     fn dvs(&self) -> DvsPage {
