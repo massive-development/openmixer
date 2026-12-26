@@ -1,22 +1,23 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { videoChange, videoFrame, videoSettings, videoStatus, type VideoChange, type VideoPage, type VideoStatus } from '../ipc';
-  import { deckText, frameBlob, outputText, singleFlight, typedNumber } from './video';
+  import { videoChange, videoFrame, videoOutputClose, videoOutputOpen, videoOutputState, videoSettings, videoStatus, type VideoChange, type VideoOutputStatus, type VideoPage, type VideoStatus } from '../ipc';
+  import { deckLetter, deckText, outputWindowText, frameBlob, outputText, singleFlight, typedNumber } from './video';
   import './shared.css';
 
   /** Status reads, about 4 a second. */
   const STATUS_MS = 250;
+  /** Output window reads; each enumerates the displays. */
+  const OUTPUT_MS = 1000;
   /** Preview reads, about 8 a second. */
   const PREVIEW_MS = 125;
 
   let page: VideoPage | null = $state(null);
   let status: VideoStatus | null = $state(null);
   let preview: string | null = $state(null);
+  let output: VideoOutputStatus | null = $state(null);
   // Text as typed; applied on Enter or when the field loses focus.
-  let pathA = $state('');
-  let pathB = $state('');
-  let offsetA = $state('');
-  let offsetB = $state('');
+  let paths: string[] = $state([]);
+  let offsets: string[] = $state([]);
   let width = $state('');
   let height = $state('');
   let fps = $state('');
@@ -33,10 +34,8 @@
 
   function show(p: VideoPage): void {
     page = p;
-    pathA = p.deckAPath;
-    pathB = p.deckBPath;
-    offsetA = String(p.deckAOffsetSeconds);
-    offsetB = String(p.deckBOffsetSeconds);
+    paths = p.decks.map((d) => d.path);
+    offsets = p.decks.map((d) => String(d.offsetSeconds));
     width = String(p.width);
     height = String(p.height);
     fps = String(p.fps);
@@ -54,16 +53,27 @@
     }
   }
 
-  function applyPath(field: 'deckAPath' | 'deckBPath', value: string): void {
-    if (page && value !== page[field]) void change({ field, value });
+  function applyPath(deck: number): void {
+    const path = paths[deck];
+    if (page && path !== page.decks[deck].path) void change({ field: 'deckPath', value: { deck, path } });
   }
 
-  function applyNumber(field: 'deckAOffsetSeconds' | 'deckBOffsetSeconds' | 'width' | 'height' | 'fps', text: string): void {
+  function applyOffset(deck: number): void {
+    const seconds = typedNumber(offsets[deck]);
+    if (seconds === null) {
+      error = 'Enter a number of seconds, 0 or more.';
+      return;
+    }
+    if (page && seconds !== page.decks[deck].offsetSeconds) {
+      void change({ field: 'deckOffsetSeconds', value: { deck, seconds } });
+    }
+  }
+
+  function applyNumber(field: 'width' | 'height' | 'fps', text: string): void {
     if (!page) return;
     const typed = typedNumber(text);
-    const whole = field === 'width' || field === 'height' || field === 'fps';
-    if (typed === null || (whole && !Number.isInteger(typed))) {
-      error = whole ? 'Enter a whole number.' : 'Enter a number of seconds, 0 or more.';
+    if (typed === null || !Number.isInteger(typed)) {
+      error = 'Enter a whole number.';
       return;
     }
     if (typed !== page[field]) void change({ field, value: typed });
@@ -83,6 +93,25 @@
       error = String(e);
     }
   });
+
+  const pollOutput = singleFlight(async () => {
+    if (document.hidden) return;
+    try {
+      output = await videoOutputState();
+    } catch (e) {
+      error = String(e);
+    }
+  });
+
+  async function setOutput(open: boolean): Promise<void> {
+    try {
+      await (open ? videoOutputOpen() : videoOutputClose());
+      error = null;
+    } catch (e) {
+      error = String(e);
+    }
+    await pollOutput();
+  }
 
   const pollFrame = singleFlight(async () => {
     if (document.hidden) return;
@@ -105,11 +134,14 @@
   onMount(() => {
     videoSettings().then(show, (e: unknown) => (error = String(e)));
     void pollStatus();
+    void pollOutput();
     const statusTimer = setInterval(() => void pollStatus(), STATUS_MS);
+    const outputTimer = setInterval(() => void pollOutput(), OUTPUT_MS);
     const frameTimer = setInterval(() => void pollFrame(), PREVIEW_MS);
     return () => {
       closed = true;
       clearInterval(statusTimer);
+      clearInterval(outputTimer);
       clearInterval(frameTimer);
       setPreview(null);
     };
@@ -120,7 +152,7 @@
   <div class="s-stack">
     <label class="s-check">
       <input type="checkbox" checked={page.enabled} disabled={busy} onchange={(e) => void change({ field: 'enabled', value: e.currentTarget.checked })} />
-      <span>Mix video clips with decks A and B</span>
+      <span>Mix video clips with decks A to D</span>
     </label>
 
     <section class="monitor" aria-label="Video output">
@@ -135,71 +167,83 @@
         <div class="s-stack readout">
           <p class="s-title" role="status">{outputText(status)}</p>
           <dl>
-            {#each [{ name: 'Deck A', deck: status.deckA }, { name: 'Deck B', deck: status.deckB }] as row (row.name)}
-              <dt>{row.name}</dt>
+            {#each status.decks as deck, i (i)}
+              <dt>Deck {deckLetter(i)}</dt>
               <dd>
-                {status.enabled ? deckText(row.deck.state) : 'Off'}
-                {#if row.deck.error}<span class="s-error">{row.deck.error}</span>{/if}
+                {status.enabled ? deckText(deck.state) : 'Off'}
+                {#if deck.error}<span class="s-error">{deck.error}</span>{/if}
               </dd>
             {/each}
           </dl>
           {#if status.hint}<p class="s-error">{status.hint}</p>{/if}
-          <p class="s-note">The crossfader fades from deck A's clip to deck B's.</p>
+          <p class="s-note">The crossfader fades between decks A and C on the left and B and D on the right; a channel assigned to a side moves its clip there.</p>
         </div>
       {/if}
     </section>
 
     {#if error}<p class="s-error" role="alert">{error}</p>{/if}
 
+    <section class="s-stack output" aria-label="Output window">
+      <div class="s-row">
+        <label class="s-title" for="video-display">Output display</label>
+        <select
+          id="video-display"
+          class="s-field"
+          value={page.outputDisplay}
+          disabled={busy}
+          onchange={(e) => void change({ field: 'outputDisplay', value: e.currentTarget.value })}
+        >
+          <option value="">Automatic (second display when there is one)</option>
+          {#each output?.displays ?? [] as display (display.id)}
+            <option value={display.id}>{display.label}</option>
+          {/each}
+          {#if page.outputDisplay && !output?.displays.some((d) => d.id === page?.outputDisplay)}
+            <option value={page.outputDisplay}>{page.outputDisplay.split('@')[0]} (not connected)</option>
+          {/if}
+        </select>
+        <label class="s-check">
+          <input type="checkbox" checked={page.outputFullscreen} disabled={busy} onchange={(e) => void change({ field: 'outputFullscreen', value: e.currentTarget.checked })} />
+          <span>Fullscreen</span>
+        </label>
+        <button type="button" class="s-btn" class:on={output?.open} aria-pressed={output?.open ?? false} onclick={() => void setOutput(!output?.open)}>
+          {output?.open ? 'Close output window' : 'Open output window'}
+        </button>
+      </div>
+      {#if output}<p class="s-note" role="status">{outputWindowText(output)}</p>{/if}
+      <p class="s-note">In the output window, F or a double click switches fullscreen and Escape leaves it.</p>
+    </section>
+
     <form class="fields" onsubmit={(e) => e.preventDefault()} aria-busy={busy}>
-      <label class="s-title" for="video-path-a">Deck A clip</label>
-      <input
-        id="video-path-a"
-        class="s-field"
-        type="text"
-        spellcheck="false"
-        aria-describedby="video-path-note"
-        bind:value={pathA}
-        readonly={busy}
-        onblur={() => applyPath('deckAPath', pathA)}
-        onkeydown={(e) => onEnter(e, () => applyPath('deckAPath', pathA))}
-      />
-      <label class="s-title" for="video-offset-a">Deck A starts at (seconds)</label>
-      <input
-        id="video-offset-a"
-        class="s-field"
-        type="text"
-        inputmode="decimal"
-        aria-describedby="video-offset-note"
-        bind:value={offsetA}
-        readonly={busy}
-        onblur={() => applyNumber('deckAOffsetSeconds', offsetA)}
-        onkeydown={(e) => onEnter(e, () => applyNumber('deckAOffsetSeconds', offsetA))}
-      />
-      <label class="s-title" for="video-path-b">Deck B clip</label>
-      <input
-        id="video-path-b"
-        class="s-field"
-        type="text"
-        spellcheck="false"
-        aria-describedby="video-path-note"
-        bind:value={pathB}
-        readonly={busy}
-        onblur={() => applyPath('deckBPath', pathB)}
-        onkeydown={(e) => onEnter(e, () => applyPath('deckBPath', pathB))}
-      />
-      <label class="s-title" for="video-offset-b">Deck B starts at (seconds)</label>
-      <input
-        id="video-offset-b"
-        class="s-field"
-        type="text"
-        inputmode="decimal"
-        aria-describedby="video-offset-note"
-        bind:value={offsetB}
-        readonly={busy}
-        onblur={() => applyNumber('deckBOffsetSeconds', offsetB)}
-        onkeydown={(e) => onEnter(e, () => applyNumber('deckBOffsetSeconds', offsetB))}
-      />
+      {#each page.decks as _, i (i)}
+        <label class="s-title" for="video-path-{i}">Deck {deckLetter(i)} clip</label>
+        <span class="clip">
+          <input
+            id="video-path-{i}"
+            class="s-field"
+            type="text"
+            spellcheck="false"
+            aria-describedby="video-path-note"
+            bind:value={paths[i]}
+            readonly={busy}
+            onblur={() => applyPath(i)}
+            onkeydown={(e) => onEnter(e, () => applyPath(i))}
+          />
+          <label class="s-note" for="video-offset-{i}">starts at (s)</label>
+          <input
+            id="video-offset-{i}"
+            class="s-field"
+            type="text"
+            inputmode="decimal"
+            size="6"
+            aria-label="Deck {deckLetter(i)} starts at (seconds)"
+            aria-describedby="video-offset-note"
+            bind:value={offsets[i]}
+            readonly={busy}
+            onblur={() => applyOffset(i)}
+            onkeydown={(e) => onEnter(e, () => applyOffset(i))}
+          />
+        </span>
+      {/each}
       <label class="s-title" for="video-width">Output width × height</label>
       <span class="s-row">
         <input
@@ -309,6 +353,13 @@
     margin: 0;
     color: var(--om-text-primary);
     overflow-wrap: anywhere;
+  }
+
+  .clip {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content max-content;
+    align-items: center;
+    gap: var(--om-inner-gap);
   }
 
   .fields {

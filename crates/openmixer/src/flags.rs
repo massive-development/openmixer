@@ -41,6 +41,11 @@ pub fn settings_tab(args: &[String]) -> Result<Option<&'static str>, String> {
     Ok(None)
 }
 
+/// `--video-output`: open the video output window at start.
+pub fn video_output(args: &[String]) -> bool {
+    has(args, "--video-output")
+}
+
 /// `--demo-map` attaches the mock MIDI backend and loads the demo controller map (see `demo_map`)
 /// into a temporary map file, so the mapping editor has bindings to show.
 pub fn demo_map(args: &[String]) -> bool {

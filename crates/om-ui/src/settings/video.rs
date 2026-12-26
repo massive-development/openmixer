@@ -5,7 +5,7 @@
 use super::{set_if_changed, SettingsError, SettingsResult};
 use crate::preferences::{
     Preferences, VideoPrefs, MAX_VIDEO_FPS, MAX_VIDEO_HEIGHT, MAX_VIDEO_OFFSET_SECONDS,
-    MAX_VIDEO_WIDTH, MIN_VIDEO_FPS, MIN_VIDEO_HEIGHT, MIN_VIDEO_WIDTH,
+    MAX_VIDEO_WIDTH, MIN_VIDEO_FPS, MIN_VIDEO_HEIGHT, MIN_VIDEO_WIDTH, VIDEO_DECKS,
 };
 
 /// What the Video section needs from the app.
@@ -32,25 +32,18 @@ impl<'a> VideoSettingsPage<'a> {
         self.edit(|v| set_if_changed(&mut v.enabled, enabled))
     }
 
-    /// Empty removes the clip. A missing file is kept, so it loads when it appears.
-    pub fn set_deck_a_path(&mut self, path: &str) -> SettingsResult<bool> {
+    /// `deck` counts from 0 (deck A). Empty removes the clip; a missing file is kept, so it
+    /// loads when it appears.
+    pub fn set_deck_path(&mut self, deck: usize, path: &str) -> SettingsResult<bool> {
+        let deck = valid_deck(deck)?;
         let path = valid_path(path)?;
-        self.edit(|v| set_if_changed(&mut v.deck_a_path, path))
+        self.edit(|v| set_if_changed(&mut v.decks[deck].path, path))
     }
 
-    pub fn set_deck_b_path(&mut self, path: &str) -> SettingsResult<bool> {
-        let path = valid_path(path)?;
-        self.edit(|v| set_if_changed(&mut v.deck_b_path, path))
-    }
-
-    pub fn set_deck_a_offset_seconds(&mut self, seconds: f64) -> SettingsResult<bool> {
+    pub fn set_deck_offset_seconds(&mut self, deck: usize, seconds: f64) -> SettingsResult<bool> {
+        let deck = valid_deck(deck)?;
         let seconds = valid_offset(seconds)?;
-        self.edit(|v| set_if_changed(&mut v.deck_a_offset_seconds, seconds))
-    }
-
-    pub fn set_deck_b_offset_seconds(&mut self, seconds: f64) -> SettingsResult<bool> {
-        let seconds = valid_offset(seconds)?;
-        self.edit(|v| set_if_changed(&mut v.deck_b_offset_seconds, seconds))
+        self.edit(|v| set_if_changed(&mut v.decks[deck].offset_seconds, seconds))
     }
 
     pub fn set_loop_clips(&mut self, loop_clips: bool) -> SettingsResult<bool> {
@@ -72,12 +65,33 @@ impl<'a> VideoSettingsPage<'a> {
         self.edit(|v| set_if_changed(&mut v.fps, fps))
     }
 
+    /// Empty is automatic. A display that is not connected is kept and waited for.
+    pub fn set_output_display(&mut self, id: &str) -> SettingsResult<bool> {
+        if id.contains('\0') {
+            return Err(SettingsError::InvalidValue { field: "display" });
+        }
+        let id = id.to_owned();
+        self.edit(|v| set_if_changed(&mut v.output_display, id))
+    }
+
+    pub fn set_output_fullscreen(&mut self, fullscreen: bool) -> SettingsResult<bool> {
+        self.edit(|v| set_if_changed(&mut v.output_fullscreen, fullscreen))
+    }
+
     fn edit(&mut self, f: impl FnOnce(&mut VideoPrefs) -> bool) -> SettingsResult<bool> {
         let changed = f(&mut self.prefs.video);
         if changed {
             self.host.apply(&self.prefs.video);
         }
         Ok(changed)
+    }
+}
+
+fn valid_deck(deck: usize) -> SettingsResult<usize> {
+    if deck < VIDEO_DECKS {
+        Ok(deck)
+    } else {
+        Err(SettingsError::InvalidValue { field: "deck" })
     }
 }
 
@@ -124,17 +138,20 @@ mod tests {
         let mut page = VideoSettingsPage::new(&mut prefs, &mut host);
         assert!(page.set_enabled(true).unwrap());
         assert!(!page.set_enabled(true).unwrap());
-        assert!(page.set_deck_a_path(" /clips/a.png\n").unwrap());
-        assert!(!page.set_deck_a_path("/clips/a.png").unwrap());
-        assert!(page.set_deck_b_path("/clips/b").unwrap());
-        assert!(page.set_deck_a_offset_seconds(2.5).unwrap());
-        assert!(page.set_deck_b_offset_seconds(4.0).unwrap());
+        assert!(page.set_deck_path(0, " /clips/a.png\n").unwrap());
+        assert!(!page.set_deck_path(0, "/clips/a.png").unwrap());
+        assert!(page.set_deck_path(3, "/clips/d").unwrap());
+        assert!(page.set_deck_offset_seconds(0, 2.5).unwrap());
+        assert!(page.set_deck_offset_seconds(2, 4.0).unwrap());
         assert!(page.set_loop_clips(false).unwrap());
         assert!(page.set_width(1_280).unwrap());
         assert!(page.set_height(720).unwrap());
         assert!(page.set_fps(25).unwrap());
-        assert_eq!(host.0.len(), 9);
-        assert_eq!(prefs.video.deck_a_path, "/clips/a.png");
+        assert!(page.set_output_display("HDMI-1@1920,0").unwrap());
+        assert!(page.set_output_fullscreen(true).unwrap());
+        assert!(!page.set_output_fullscreen(true).unwrap());
+        assert_eq!(host.0.len(), 11);
+        assert_eq!(prefs.video.decks[0].path, "/clips/a.png");
         assert_eq!(host.0.last(), Some(&prefs.video));
     }
 
@@ -143,10 +160,13 @@ mod tests {
         let mut prefs = Preferences::default();
         let mut host = Host::default();
         let mut page = VideoSettingsPage::new(&mut prefs, &mut host);
-        assert!(page.set_deck_a_path("a\0b").is_err());
+        assert!(page.set_deck_path(0, "a\0b").is_err());
+        assert!(page.set_deck_path(VIDEO_DECKS, "a").is_err());
+        assert!(page.set_deck_offset_seconds(VIDEO_DECKS, 1.0).is_err());
         for bad in [-1.0, f64::NAN, f64::INFINITY, 86_401.0] {
-            assert!(page.set_deck_a_offset_seconds(bad).is_err(), "{bad}");
+            assert!(page.set_deck_offset_seconds(0, bad).is_err(), "{bad}");
         }
+        assert!(page.set_output_display("a\0b").is_err());
         assert!(page.set_width(159).is_err());
         assert!(page.set_width(1_921).is_err());
         assert!(page.set_height(119).is_err());

@@ -49,3 +49,14 @@ export function deviceChoices(devices: readonly string[], stored: string): { val
   if (stored !== '' && !devices.includes(stored)) choices.push({ value: stored, label: `${stored} (not connected)` });
   return choices;
 }
+
+/** Minutes typed for an export, as whole seconds; null when it is not a length the app accepts. */
+export function exportSeconds(minutes: string, min: number, max: number): number | null {
+  const seconds = Math.round(Number(minutes) * 60);
+  return minutes.trim() !== '' && seconds >= min && seconds <= max ? seconds : null;
+}
+
+/** The suggested file name, saying which record length plays it back. */
+export function exportName(seconds: number, sampleRate: number): string {
+  return `openmixer-timecode-${Number((seconds / 60).toFixed(2))}min-${sampleRate / 1000}k.wav`;
+}

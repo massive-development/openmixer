@@ -98,9 +98,14 @@ fn main() -> ExitCode {
 
 /// The window's frame and drive flags, which the headless run does not read.
 fn is_window_only(arg: &str) -> bool {
-    ["--ui-bench", "--ui-fps-cap", "--ui-drive-out"]
-        .iter()
-        .any(|flag| arg.starts_with(flag))
+    [
+        "--ui-bench",
+        "--ui-fps-cap",
+        "--ui-drive-out",
+        "--video-output",
+    ]
+    .iter()
+    .any(|flag| arg.starts_with(flag))
 }
 
 /// Builds the composition, starts the engine on the paced-free mock device, applies the saved

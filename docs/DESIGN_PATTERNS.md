@@ -455,6 +455,11 @@ pub trait AudioCallback: Send {
 - **Reuse when:** an output follows the mix but may block (lighting, visuals). Keep the blocking part thread-free so tests step it, and inject the inputs.
 - **Notes:** settings changes bump a revision that wakes the worker; stop is bounded and detaches a thread stuck in a read.
 
+### Thread-safe feed beside a window-thread host
+- **Where:** `om-ui-tauri/src/settings.rs` (`VideoFeed`, `VideoFeedSlot`), implemented in `openmixer/src/gui_tauri_settings.rs`.
+- **Why:** `SettingsHost` is thread-local to the window's thread, so an `async` Tauri command is always refused by it. Work that must stay off that thread gets a small `Send + Sync` trait, taken from the host before it is installed and managed as app state.
+- **Notes:** a test keeps `async` commands in `commands.rs` away from `with_host`.
+
 ### Audio-thread tap with an off-thread worker (recorder, loudness, broadcast, lighting)
 - **Where:** `om-engine/src/recorder/` (`RecorderTap`, `RecorderControl`), `om-engine/src/loudness/` (`LoudnessTap`, `LoudnessControl`) and `om-broadcast` (`BroadcastTap`, `BroadcastControl`); `om-lighting` (`LightingTap`, `LightingFeed`) has the same shape, drained by `openmixer/src/lighting_service.rs`; each is created as a `(tap, control)` pair and the tap lives in `DjEngineAudio`. A worker whose stop can wait on the network is stopped on a helper thread by its service (`openmixer/src/broadcast_service.rs`).
 - **Why:** measuring or writing the master output needs allocation, files or heavy maths that the audio thread may not do. The tap copies each master block into a preallocated `rtrb` ring behind an atomic enable flag; a worker thread owned by the control side drains it. A full ring drops frames and counts them (`dropped_frames`); the audio thread never blocks.

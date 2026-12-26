@@ -81,6 +81,11 @@ impl VideoFrame {
         &self.data
     }
 
+    /// Whether both frames are clones of one buffer.
+    pub(crate) fn shares_pixels(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+    }
+
     /// The pixel at `(x, y)`, or `None` outside the frame.
     #[must_use]
     pub fn pixel(&self, x: u32, y: u32) -> Option<[u8; 4]> {

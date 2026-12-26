@@ -50,37 +50,56 @@ pub const MAX_VIDEO_HEIGHT: u32 = 1_080;
 pub const MIN_VIDEO_FPS: u32 = 1;
 pub const MAX_VIDEO_FPS: u32 = 60;
 
+/// Video decks, one per audio deck.
+pub const VIDEO_DECKS: usize = 4;
+
+/// One video deck's clip.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct VideoDeckPrefs {
+    /// PNG still, folder of PNG frames or video file; empty is no clip.
+    pub path: String,
+    /// Deck position at which the clip's first frame shows.
+    pub offset_seconds: f64,
+}
+
 /// Video mixing settings. Video is off until the user turns it on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VideoPrefs {
     pub enabled: bool,
-    /// PNG still, folder of PNG frames or video file; empty is no clip.
-    pub deck_a_path: String,
-    pub deck_b_path: String,
-    /// Deck position at which the clip's first frame shows.
-    pub deck_a_offset_seconds: f64,
-    pub deck_b_offset_seconds: f64,
+    /// Decks A to D, following audio decks 1 to 4.
+    pub decks: [VideoDeckPrefs; VIDEO_DECKS],
     pub loop_clips: bool,
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    /// The output window's display id; empty picks the second display when there is one.
+    pub output_display: String,
+    /// The output window covers its display.
+    pub output_fullscreen: bool,
 }
 
 impl Default for VideoPrefs {
     fn default() -> Self {
         Self {
             enabled: false,
-            deck_a_path: String::new(),
-            deck_b_path: String::new(),
-            deck_a_offset_seconds: 0.0,
-            deck_b_offset_seconds: 0.0,
+            decks: Default::default(),
             loop_clips: true,
             width: 640,
             height: 360,
             fps: 30,
+            output_display: String::new(),
+            output_fullscreen: false,
         }
     }
 }
+
+/// The stored keys of each deck's clip and offset.
+const VIDEO_DECK_KEYS: [(&str, &str); VIDEO_DECKS] = [
+    ("deckAPath", "deckAOffsetSeconds"),
+    ("deckBPath", "deckBOffsetSeconds"),
+    ("deckCPath", "deckCOffsetSeconds"),
+    ("deckDPath", "deckDOffsetSeconds"),
+];
 
 /// Built-in Discord bot settings. Off until the user turns it on. The bot token is deliberately
 /// not here: it lives only in the OS keychain.
@@ -228,6 +247,9 @@ pub fn check_connector_field(edit: impl FnOnce(&mut ConnectorConfig)) -> Result<
 pub const DEFAULT_DVS_VINYL_SECONDS: u32 = 900;
 pub const MIN_DVS_VINYL_SECONDS: u32 = 30;
 pub const MAX_DVS_VINYL_SECONDS: u32 = 3_600;
+/// Range of the latency correction the user adds to what DVS measures.
+pub const MIN_DVS_LATENCY_MS: i32 = -100;
+pub const MAX_DVS_LATENCY_MS: i32 = 200;
 /// Decks DVS can control (the grammar's `deck.0` to `deck.3`).
 pub const DVS_DECKS: u8 = om_core::param_id::MAX_DECKS;
 
@@ -242,6 +264,8 @@ pub struct DvsPrefs {
     /// Input device name; empty is the system default.
     pub input_device: String,
     pub vinyl_length_seconds: u32,
+    /// Added to the measured latency, for device buffering nothing reports.
+    pub latency_offset_ms: i32,
 }
 
 impl Default for DvsPrefs {
@@ -252,6 +276,7 @@ impl Default for DvsPrefs {
             deck: 0,
             input_device: String::new(),
             vinyl_length_seconds: DEFAULT_DVS_VINYL_SECONDS,
+            latency_offset_ms: 0,
         }
     }
 }
@@ -1106,14 +1131,16 @@ fn read_bands(s: &Map<String, Value>, l: &mut LightingPrefs) {
 fn write_video(v: &VideoPrefs) -> Map<String, Value> {
     let mut m = Map::new();
     m.insert("enabled".into(), v.enabled.into());
-    m.insert("deckAPath".into(), v.deck_a_path.clone().into());
-    m.insert("deckBPath".into(), v.deck_b_path.clone().into());
-    m.insert("deckAOffsetSeconds".into(), v.deck_a_offset_seconds.into());
-    m.insert("deckBOffsetSeconds".into(), v.deck_b_offset_seconds.into());
+    for (deck, (path, offset)) in v.decks.iter().zip(VIDEO_DECK_KEYS) {
+        m.insert(path.into(), deck.path.clone().into());
+        m.insert(offset.into(), deck.offset_seconds.into());
+    }
     m.insert("loopClips".into(), v.loop_clips.into());
     m.insert("width".into(), v.width.into());
     m.insert("height".into(), v.height.into());
     m.insert("fps".into(), v.fps.into());
+    m.insert("outputDisplay".into(), v.output_display.clone().into());
+    m.insert("outputFullscreen".into(), v.output_fullscreen.into());
     m
 }
 
@@ -1121,22 +1148,20 @@ fn write_video(v: &VideoPrefs) -> Map<String, Value> {
 fn read_video(s: &Map<String, Value>, v: &mut VideoPrefs) {
     v.enabled = bool_or(s.get("enabled"), v.enabled);
     v.loop_clips = bool_or(s.get("loopClips"), v.loop_clips);
-    for (key, path) in [
-        ("deckAPath", &mut v.deck_a_path),
-        ("deckBPath", &mut v.deck_b_path),
-    ] {
-        if let Some(text) = s.get(key).and_then(Value::as_str) {
-            if !text.contains('\0') {
-                text.clone_into(path);
-            }
+    v.output_fullscreen = bool_or(s.get("outputFullscreen"), v.output_fullscreen);
+    if let Some(id) = s.get("outputDisplay").and_then(Value::as_str) {
+        if !id.contains('\0') {
+            id.clone_into(&mut v.output_display);
         }
     }
-    for (key, offset) in [
-        ("deckAOffsetSeconds", &mut v.deck_a_offset_seconds),
-        ("deckBOffsetSeconds", &mut v.deck_b_offset_seconds),
-    ] {
-        if let Some(seconds) = s.get(key).and_then(Value::as_f64) {
-            *offset = seconds.clamp(0.0, MAX_VIDEO_OFFSET_SECONDS);
+    for (deck, (path, offset)) in v.decks.iter_mut().zip(VIDEO_DECK_KEYS) {
+        if let Some(text) = s.get(path).and_then(Value::as_str) {
+            if !text.contains('\0') {
+                text.clone_into(&mut deck.path);
+            }
+        }
+        if let Some(seconds) = s.get(offset).and_then(Value::as_f64) {
+            deck.offset_seconds = seconds.clamp(0.0, MAX_VIDEO_OFFSET_SECONDS);
         }
     }
     for (key, slot, lo, hi) in [
@@ -1157,6 +1182,7 @@ fn write_dvs(d: &DvsPrefs) -> Map<String, Value> {
     m.insert("deck".into(), d.deck.into());
     m.insert("inputDevice".into(), d.input_device.clone().into());
     m.insert("vinylLengthSeconds".into(), d.vinyl_length_seconds.into());
+    m.insert("latencyOffsetMs".into(), d.latency_offset_ms.into());
     m
 }
 
@@ -1175,6 +1201,12 @@ fn read_dvs(s: &Map<String, Value>, d: &mut DvsPrefs) {
         d.vinyl_length_seconds =
             seconds.clamp(MIN_DVS_VINYL_SECONDS.into(), MAX_DVS_VINYL_SECONDS.into()) as u32;
     }
+    d.latency_offset_ms = int_or(
+        s.get("latencyOffsetMs"),
+        MIN_DVS_LATENCY_MS.into(),
+        MAX_DVS_LATENCY_MS.into(),
+        d.latency_offset_ms.into(),
+    ) as i32;
 }
 
 fn section<'a>(root: &'a Map<String, Value>, name: &str) -> &'a Map<String, Value> {
@@ -1405,11 +1437,11 @@ mod tests {
                 deck: 1,
                 input_device: "Phono".into(),
                 vinyl_length_seconds: 600,
+                latency_offset_ms: 25,
             },
             video: VideoPrefs {
                 enabled: true,
-                deck_a_path: "/clips/a".into(),
-                deck_a_offset_seconds: 2.5,
+                decks: video_decks([("/clips/a", 2.5), ("", 0.0), ("", 0.0), ("/clips/d", 1.0)]),
                 ..VideoPrefs::default()
             },
             discord: DiscordPrefs {
@@ -1519,13 +1551,14 @@ mod tests {
 
         let hostile = Preferences::from_json(
             r#"{"version":7,"dvs":{"enabled":"yes","mode":"warp","deck":4,"inputDevice":3,
-                "vinylLengthSeconds":5}}"#,
+                "vinylLengthSeconds":5,"latencyOffsetMs":-9999}}"#,
         )
         .unwrap();
         let expected = DvsPrefs {
             vinyl_length_seconds: MIN_DVS_VINYL_SECONDS,
             ..DvsPrefs::default()
         };
+        // An out-of-range latency correction falls back to none.
         assert_eq!(hostile.dvs, expected);
         let long = Preferences::from_json(r#"{"version":7,"dvs":{"vinylLengthSeconds":99999}}"#);
         assert_eq!(long.unwrap().dvs.vinyl_length_seconds, 3_600);
@@ -1536,6 +1569,7 @@ mod tests {
             deck: 3,
             input_device: "USB Phono".into(),
             vinyl_length_seconds: 1_200,
+            latency_offset_ms: -40,
         };
         let p = Preferences {
             dvs: set.clone(),
@@ -1719,7 +1753,12 @@ mod tests {
         )
         .unwrap();
         let expected = VideoPrefs {
-            deck_b_offset_seconds: MAX_VIDEO_OFFSET_SECONDS,
+            decks: video_decks([
+                ("", 0.0),
+                ("", MAX_VIDEO_OFFSET_SECONDS),
+                ("", 0.0),
+                ("", 0.0),
+            ]),
             width: MIN_VIDEO_WIDTH,
             height: MAX_VIDEO_HEIGHT,
             fps: MIN_VIDEO_FPS,
@@ -1729,20 +1768,31 @@ mod tests {
 
         let set = VideoPrefs {
             enabled: true,
-            deck_a_path: "/clips/a.png".into(),
-            deck_b_path: "/clips/b".into(),
-            deck_a_offset_seconds: 1.5,
-            deck_b_offset_seconds: 30.0,
+            decks: video_decks([
+                ("/clips/a.png", 1.5),
+                ("/clips/b", 30.0),
+                ("/clips/c.mp4", 0.0),
+                ("/clips/d", 2.0),
+            ]),
             loop_clips: false,
             width: 1_280,
             height: 720,
             fps: 25,
+            output_display: "HDMI-1@1920,0".into(),
+            output_fullscreen: true,
         };
         let p = Preferences {
             video: set.clone(),
             ..Preferences::default()
         };
         assert_eq!(Preferences::from_json(&p.to_json()).unwrap().video, set);
+    }
+
+    fn video_decks(clips: [(&str, f64); VIDEO_DECKS]) -> [VideoDeckPrefs; VIDEO_DECKS] {
+        clips.map(|(path, offset_seconds)| VideoDeckPrefs {
+            path: path.into(),
+            offset_seconds,
+        })
     }
 
     #[test]

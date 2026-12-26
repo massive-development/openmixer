@@ -15,6 +15,10 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 - `DeckSnapshot.main_cue` carries the frame or `None` (driver `DeckState.main_cue`, window `DeckInfo.mainCue`). The library persists it in the reserved `MAIN_CUE_SLOT` row of `cues`, alongside the hotcues, and restores it on load.
 - The state id `deck.<d>.cue` (MIDI feedback) stays the read-only "loaded and stopped" flag, not whether a main cue is set; the control id with the same spelling is the Cue button. `om-ui::widgets::transport::TransportPanel` sends the control id, and MIDI learn offers it per deck.
 
+## Deck reverse
+
+- `deck.<d>.reverse` (on from 0.5) plays the deck backwards at its rate, from the audio it keeps in memory; loading or unloading a track switches it off. A learned MIDI button plays backwards only while held. DVS sends it for backspins and scratches. See [DVS](../features/dvs.md#reverse-playback).
+
 ## Sync ids
 
 - `sync.mode`: 0 beat, 1 bar, 2 phrase, 3 tempo only. Saved maps use 0 and 1, so a new mode is only ever appended.
@@ -36,7 +40,7 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 ## Video ids
 
 - `video.enable` (0.5 or more enables, below disables) and `video.reload` (0.5 or more reopens the clips; ignored while video is off). `video` is a reserved namespace; the target is `openmixer::video_service::VideoService`.
-- Read-only `video.enabled | frames | ready.a | ready.b`. See [video](../features/video.md).
+- Read-only `video.enabled | frames | ready.a | ready.b | ready.c | ready.d`. See [video](../features/video.md).
 
 ## Connector ids
 

@@ -31,6 +31,7 @@ mod stems_settings;
 mod stream;
 mod stream_slot;
 mod strip_ink;
+mod video_output;
 
 pub use artwork::{
     encode_artwork, ArtworkChanged, ArtworkStore, ARTWORK_CHANGED_EVENT, ARTWORK_HEADER_LEN,
@@ -76,13 +77,15 @@ pub use settings::{
     LightingDiscovery, LightingEffectiveMode, LightingFound, LightingLimits, LightingPage,
     LightingPhase, LightingSearch, LightingSetup, LightingStatus, QueueSource, RecordChange,
     RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice,
-    SyncPage, ThemeChoice, VideoChange, VideoDeckStatus, VideoFrameDto, VideoPage, VideoStatus,
+    SyncPage, ThemeChoice, VideoChange, VideoDeckPage, VideoDeckStatus, VideoFeed, VideoFrameDto,
+    VideoPage, VideoStatus,
 };
 pub use settings::{LaserChange, LaserPage, LaserPhaseDto, LaserStatusDto};
 pub use settings::{TimecodeChange, TimecodeDeck, TimecodePage, TimecodePort, TimecodeStatusDto};
 pub use smoke::{bench_timeout, SMOKE_TIMEOUT};
 pub use stream::{run_stream, spawn_stream, PacketSink, StreamConfig, STREAM_THREAD};
 pub use strip_ink::{strip_ink_dto, strip_ink_dto_for, StripInkDto};
+pub use video_output::{video_packet, VideoDisplayDto, VideoOutputStatus, OUTPUT_LABEL};
 
 use bench::BenchRun;
 use commands::ShellState;
@@ -141,6 +144,8 @@ pub struct RunOptions {
     pub stems_tab: bool,
     /// Settings overlay page to open at start (`--settings[=TAB]`), a page id such as `midi`.
     pub settings_tab: Option<String>,
+    /// Open the video output window at start (`--video-output`).
+    pub video_output: bool,
     /// Registers with the OS media controls (media keys, now-playing). Off for `--smoke`, bench
     /// and drive runs.
     pub media_keys: bool,
@@ -164,6 +169,7 @@ impl Default for RunOptions {
             fx_open: false,
             stems_tab: false,
             settings_tab: None,
+            video_output: false,
             media_keys: true,
             notifications: false,
         }
@@ -225,6 +231,7 @@ pub fn run(
     };
     let (bench, bench_wait) = bench_run(&options);
     let (state, ready_wait) = shared.shell_state(theme, &options, smoke_play, bench.clone());
+    let video_feed = settings::VideoFeedSlot(settings.as_ref().map(|s| s.video_feed()));
     settings::install(settings);
     let header = header::take_installed();
     let (host, tick) = match header {
@@ -232,6 +239,12 @@ pub fn run(
         None => (None, None),
     };
     let app = build_app(Arc::clone(&engine), router, state, host, media_worker)?;
+    app.manage(video_feed);
+    if options.video_output {
+        if let Err(error) = commands::video_output_open(app.handle().clone()) {
+            tracing::warn!(%error, "video output");
+        }
+    }
     if options.smoke {
         smoke::spawn_watchdog(app.handle().clone(), ready_wait, SMOKE_TIMEOUT)?;
     }
@@ -461,6 +474,8 @@ fn build_app(
             Ok(())
         })
         .manage(engine)
+        .manage(Arc::new(video_output::VideoOutput::default()))
+        .on_window_event(on_window_event)
         .manage(router)
         .manage(state)
         .manage(header::HeaderSlot(header))
@@ -572,11 +587,16 @@ fn build_app(
             commands::dvs_settings,
             commands::dvs_change,
             commands::dvs_status,
+            commands::dvs_export,
             commands::dvs_devices,
             commands::video_settings,
             commands::video_change,
             commands::video_status,
             commands::video_frame,
+            commands::video_output_open,
+            commands::video_output_close,
+            commands::video_output_state,
+            commands::video_output_frame,
             library_settings::library_prefs,
             library_settings::library_prefs_change,
             library_settings::library_sources,
@@ -587,6 +607,33 @@ fn build_app(
         ])
         .build(tauri::generate_context!())?;
     Ok(app)
+}
+
+/// The output window never outlives the main one, closing it by hand is noted, and its keys
+/// work once it is focused.
+fn on_window_event<R: tauri::Runtime>(window: &tauri::Window<R>, event: &tauri::WindowEvent) {
+    let app = window.app_handle();
+    // Opened without focus, its webview never takes the keyboard by itself.
+    if matches!(event, tauri::WindowEvent::Focused(true)) && window.label() == OUTPUT_LABEL {
+        if let Some(output) = app.get_webview_window(OUTPUT_LABEL) {
+            let webview: &tauri::Webview<R> = output.as_ref();
+            if let Err(error) = webview.set_focus() {
+                tracing::debug!(%error, "video output keyboard focus");
+            }
+        }
+    }
+    if !matches!(event, tauri::WindowEvent::Destroyed) {
+        return;
+    }
+    if window.label() == OUTPUT_LABEL {
+        app.state::<Arc<video_output::VideoOutput>>().closed();
+    } else if window.label() == "main" {
+        if let Some(output) = app.get_webview_window(OUTPUT_LABEL) {
+            if let Err(error) = output.destroy() {
+                tracing::warn!(%error, "closing the video output");
+            }
+        }
+    }
 }
 
 /// Locks `mutex`, taking the value over from a thread that panicked while holding it.

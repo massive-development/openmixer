@@ -35,8 +35,8 @@ use om_ui_tauri::{
     LightingChange, LightingDiscovery, LightingEffectiveMode, LightingFound, LightingLimits,
     LightingPage, LightingPhase, LightingSearch, LightingSetup, LightingStatus, QueueSource,
     RecordChange, RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange,
-    SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckStatus, VideoFrameDto, VideoPage,
-    VideoStatus,
+    SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckPage, VideoDeckStatus, VideoFeed,
+    VideoFrameDto, VideoPage, VideoStatus,
 };
 use om_ui_tauri::{LaserChange, LaserPage, LaserStatusDto};
 use om_ui_tauri::{TimecodeChange, TimecodePage, TimecodeStatusDto};
@@ -50,10 +50,12 @@ use openmixer::discord_service::{AppDiscordHost, DiscordBotService};
 use openmixer::dvs_service::{self, AppDvsHost};
 use openmixer::lighting_service::{self, AppLightingHost, LightingService};
 use openmixer::record_service::{default_folder, AppRecordHost};
+use openmixer::video_service::VideoService;
 use openmixer::video_service::{self, AppVideoHost};
 use std::cell::{RefCell, RefMut};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Longest the window waits for the keychain before showing the Discord page without it.
@@ -228,6 +230,42 @@ fn density_of(name: &str) -> Result<DensityChoice, String> {
         .into_iter()
         .find(|c| density_name(*c) == name)
         .ok_or_else(|| format!("unknown density '{name}'"))
+}
+
+struct Feed(Arc<VideoService>);
+
+/// Outputs with more pixels than this go to the window as I420: as RGBA their bytes alone hold the
+/// window below the output rate. Smaller ones keep full colour resolution.
+const PLANAR_ABOVE_PIXELS: u32 = 1280 * 720;
+
+impl VideoFeed for Feed {
+    fn preview(&self) -> Option<VideoFrameDto> {
+        self.0.frame_png().map(|view| VideoFrameDto {
+            width: view.width,
+            height: view.height,
+            frame: view.frame,
+            png_base64: STANDARD.encode(view.png),
+        })
+    }
+
+    fn output_packet(&self, after: u64, planar: bool) -> Vec<u8> {
+        let frame = self.0.frame_raw();
+        // Convert only a frame the window has not seen.
+        let planes = frame
+            .as_ref()
+            .filter(|(f, n)| planar && *n != after && f.width() * f.height() > PLANAR_ABOVE_PIXELS)
+            .and_then(|(f, _)| f.to_i420());
+        let view = frame.as_ref().map(|(f, n)| {
+            let pixels = planes.as_deref().unwrap_or_else(|| f.data());
+            (f.width(), f.height(), *n, pixels)
+        });
+        om_ui_tauri::video_packet(view, after)
+    }
+
+    fn output_choice(&self) -> (String, bool) {
+        let prefs = self.0.live_prefs();
+        (prefs.output_display, prefs.output_fullscreen)
+    }
 }
 
 impl SettingsHost for TauriSettings {
@@ -537,6 +575,7 @@ impl SettingsHost for TauriSettings {
                 DvsChange::Deck(v) => page.set_deck(*v),
                 DvsChange::InputDevice(v) => page.set_input_device(v),
                 DvsChange::VinylLengthSeconds(v) => page.set_vinyl_length_seconds(*v),
+                DvsChange::LatencyOffsetMs(v) => page.set_latency_offset_ms(*v),
             }
             .map_err(|e| e.to_string())?
         };
@@ -583,14 +622,16 @@ impl SettingsHost for TauriSettings {
             let mut page = VideoSettingsPage::new(&mut composition.prefs, &mut host);
             match &change {
                 VideoChange::Enabled(v) => page.set_enabled(*v),
-                VideoChange::DeckAPath(v) => page.set_deck_a_path(v),
-                VideoChange::DeckBPath(v) => page.set_deck_b_path(v),
-                VideoChange::DeckAOffsetSeconds(v) => page.set_deck_a_offset_seconds(*v),
-                VideoChange::DeckBOffsetSeconds(v) => page.set_deck_b_offset_seconds(*v),
+                VideoChange::DeckPath { deck, path } => page.set_deck_path(*deck, path),
+                VideoChange::DeckOffsetSeconds { deck, seconds } => {
+                    page.set_deck_offset_seconds(*deck, *seconds)
+                }
                 VideoChange::LoopClips(v) => page.set_loop_clips(*v),
                 VideoChange::Width(v) => page.set_width(*v),
                 VideoChange::Height(v) => page.set_height(*v),
                 VideoChange::Fps(v) => page.set_fps(*v),
+                VideoChange::OutputDisplay(v) => page.set_output_display(v),
+                VideoChange::OutputFullscreen(v) => page.set_output_fullscreen(*v),
                 VideoChange::Reload => Ok(false),
             }
             .map_err(|e| e.to_string())?
@@ -610,14 +651,8 @@ impl SettingsHost for TauriSettings {
         video_status_dto(&self.composition().video.status())
     }
 
-    fn video_frame(&self) -> Option<VideoFrameDto> {
-        let service = self.composition().video.clone();
-        service.frame_png().map(|view| VideoFrameDto {
-            width: view.width,
-            height: view.height,
-            frame: view.frame,
-            png_base64: STANDARD.encode(view.png),
-        })
+    fn video_feed(&self) -> Arc<dyn VideoFeed> {
+        Arc::new(Feed(self.composition().video.clone()))
     }
 
     fn library_prefs(&self) -> LibraryPrefsPage {
@@ -773,6 +808,10 @@ fn dvs_page(d: &om_ui::preferences::DvsPrefs, decks: usize) -> DvsPage {
         input_device: d.input_device.clone(),
         vinyl_length_seconds: d.vinyl_length_seconds,
         vinyl_min_seconds: MIN_DVS_VINYL_SECONDS,
+        export_sample_rates: om_ui::settings::EXPORT_SAMPLE_RATES.to_vec(),
+        latency_offset_ms: d.latency_offset_ms,
+        latency_min_ms: om_ui::preferences::MIN_DVS_LATENCY_MS,
+        latency_max_ms: om_ui::preferences::MAX_DVS_LATENCY_MS,
         vinyl_max_seconds: MAX_DVS_VINYL_SECONDS,
     }
 }
@@ -780,14 +819,20 @@ fn dvs_page(d: &om_ui::preferences::DvsPrefs, decks: usize) -> DvsPage {
 fn video_page(v: &om_ui::preferences::VideoPrefs) -> VideoPage {
     VideoPage {
         enabled: v.enabled,
-        deck_a_path: v.deck_a_path.clone(),
-        deck_b_path: v.deck_b_path.clone(),
-        deck_a_offset_seconds: v.deck_a_offset_seconds,
-        deck_b_offset_seconds: v.deck_b_offset_seconds,
+        decks: v
+            .decks
+            .iter()
+            .map(|d| VideoDeckPage {
+                path: d.path.clone(),
+                offset_seconds: d.offset_seconds,
+            })
+            .collect(),
         loop_clips: v.loop_clips,
         width: v.width,
         height: v.height,
         fps: v.fps,
+        output_display: v.output_display.clone(),
+        output_fullscreen: v.output_fullscreen,
         max_offset_seconds: MAX_VIDEO_OFFSET_SECONDS,
         min_width: MIN_VIDEO_WIDTH,
         max_width: MAX_VIDEO_WIDTH,
@@ -812,8 +857,7 @@ fn video_status_dto(s: &video_service::VideoStatus) -> VideoStatus {
         width: s.width,
         height: s.height,
         fps: s.fps,
-        deck_a: deck(&s.deck_a),
-        deck_b: deck(&s.deck_b),
+        decks: s.decks.iter().map(deck).collect(),
         hint: s.hint.clone(),
     }
 }

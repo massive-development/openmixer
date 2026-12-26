@@ -21,7 +21,7 @@ use om_dvs::{
 use om_engine::{DjEngine, DvsLink, DvsThruTap};
 use om_ui::preferences::DvsPrefs;
 use om_ui::settings::DvsHost;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -207,6 +207,9 @@ impl DeckDriver {
         for action in update.actions.as_slice() {
             match *action {
                 DvsAction::SetRate(speed) => ops.push((id(DeckParam::Rate), speed)),
+                DvsAction::SetReverse(on) => {
+                    ops.push((id(DeckParam::Reverse), f64::from(u8::from(on))));
+                }
                 DvsAction::SeekSeconds(seconds) => {
                     // A record longer than the track would otherwise seek to the end forever.
                     if seconds < end || position < end - END_SECONDS {
@@ -226,7 +229,8 @@ impl DeckDriver {
         }
         // The record is the transport: a deck stopped behind its back (end of track, then a needle
         // drop) is started again.
-        if self.wants_play && !sent_play && !deck.is_playing() && position < end - END_SECONDS {
+        let room = position < end - END_SECONDS || reading.speed < 0.0;
+        if self.wants_play && !sent_play && !deck.is_playing() && room {
             ops.push((id(DeckParam::Play), 1.0));
         }
     }
@@ -248,12 +252,15 @@ struct Session {
     chunk: Vec<f32>,
     silent_for: f64,
     since_update: f64,
+    /// Frames in the last input callback: how much audio the input buffers.
+    input_frames: Arc<AtomicUsize>,
 }
 
 impl Session {
     fn new(
         input: OpenedInput,
         consumer: DvsInputConsumer,
+        input_frames: Arc<AtomicUsize>,
         prefs: &DvsPrefs,
     ) -> Result<Self, String> {
         let rate = f64::from(input.sample_rate);
@@ -279,6 +286,7 @@ impl Session {
             chunk: vec![0.0; DRAIN_SAMPLES],
             silent_for: 0.0,
             since_update: 0.0,
+            input_frames,
         })
     }
 
@@ -368,13 +376,23 @@ impl Session {
         self.window.clear();
     }
 
-    fn run(&mut self, engine: &DjEngine, dt: f64, ops: &mut Vec<(ParamId, f64)>) {
+    /// Seconds from the needle to the speakers as far as they can be measured: one input block,
+    /// one output block, plus the user's correction for what the devices do not report.
+    fn latency(&self, output_seconds: f64, offset_ms: i32) -> f64 {
+        let block = self.input_frames.load(Ordering::Relaxed) as f64;
+        block / f64::from(self.input.sample_rate.max(1))
+            + output_seconds
+            + f64::from(offset_ms) / 1_000.0
+    }
+
+    fn run(&mut self, engine: &DjEngine, dt: f64, latency: f64, ops: &mut Vec<(ParamId, f64)>) {
         self.decode(dt);
         self.since_update += dt;
         if self.since_update + 1e-6 < CONTROL_INTERVAL {
             return;
         }
         let vinyl = f64::from(self.vinyl_seconds);
+        self.driver.controller.set_latency(latency);
         self.driver
             .drive(engine, &self.reading, self.since_update, vinyl, ops);
         self.since_update = 0.0;
@@ -388,6 +406,8 @@ struct Runtime {
     tap_home: SyncSender<DvsThruTap>,
     tap_returned: Receiver<DvsThruTap>,
     session: Option<Session>,
+    /// The deck DVS has set to play backwards, so it can be set forwards again.
+    reversed: Option<u8>,
     /// The device name of the last failed or lost open; another name retries at once.
     failed_device: Option<String>,
     retry_in: f64,
@@ -400,6 +420,26 @@ impl Runtime {
         while let Ok(tap) = self.tap_returned.try_recv() {
             self.thru_tap = Some(tap);
         }
+    }
+
+    /// A deck no controller is reversing any more (DVS off, input lost, another deck) must not
+    /// stay backwards.
+    fn release_reverse(&mut self, ops: &mut Vec<(ParamId, f64)>) {
+        let now = self
+            .session
+            .as_ref()
+            .filter(|s| s.driver.controller.is_reversing())
+            .map(|s| s.driver.index);
+        if let Some(deck) = self.reversed.filter(|&deck| now != Some(deck)) {
+            ops.push((
+                ParamId::Deck {
+                    deck,
+                    p: DeckParam::Reverse,
+                },
+                0.0,
+            ));
+        }
+        self.reversed = now;
     }
 
     fn fail(&mut self, device: &str, error: String) {
@@ -462,7 +502,10 @@ impl Runtime {
             tap: self.thru_tap.take(),
             home: self.tap_home.clone(),
         };
+        let input_frames = Arc::new(AtomicUsize::new(0));
+        let block = Arc::clone(&input_frames);
         let handler: InputHandler = Box::new(move |frames| {
+            block.store(frames.len() / 2, Ordering::Relaxed);
             decode_tap.push(frames);
             thru.push(frames);
         });
@@ -471,7 +514,7 @@ impl Runtime {
         let readable = MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE;
         let rate = Some(output_rate).filter(|r| readable.contains(&f64::from(*r)));
         let input = opener(device, rate, handler)?;
-        Session::new(input, consumer, prefs)
+        Session::new(input, consumer, input_frames, prefs)
     }
 }
 
@@ -500,6 +543,7 @@ impl DvsService {
             tap_home,
             tap_returned,
             session: None,
+            reversed: None,
             failed_device: None,
             retry_in: 0.0,
             error: String::new(),
@@ -562,6 +606,9 @@ impl DvsService {
         if prefs.input_device != stored.input_device {
             live.input_device.clone_from(&prefs.input_device);
         }
+        if prefs.latency_offset_ms != stored.latency_offset_ms {
+            live.latency_offset_ms = prefs.latency_offset_ms;
+        }
         if prefs.vinyl_length_seconds != stored.vinyl_length_seconds {
             live.vinyl_length_seconds = prefs.vinyl_length_seconds;
         }
@@ -597,8 +644,11 @@ impl DvsService {
             if let Some(session) = &mut runtime.session {
                 self.link.set_input_rate(session.input.sample_rate);
                 session.follow(&prefs);
-                session.run(&self.engine, dt, &mut ops);
+                let output = self.link.output_block_seconds();
+                let latency = session.latency(output, prefs.latency_offset_ms);
+                session.run(&self.engine, dt, latency, &mut ops);
             }
+            runtime.release_reverse(&mut ops);
             self.link.set_thru(thru);
             self.publish(&prefs, &runtime);
         }

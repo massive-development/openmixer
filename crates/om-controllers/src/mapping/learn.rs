@@ -116,7 +116,14 @@ impl LearnRequest {
             r.learn_type = LearnType::Toggle;
         } else if ends_with_any(
             id,
-            &[".pfl", ".clear", ".loop.exit", ".loop.reloop", ".cue"],
+            &[
+                ".pfl",
+                ".clear",
+                ".loop.exit",
+                ".loop.reloop",
+                ".cue",
+                ".reverse",
+            ],
         ) || id.contains(".hotcue")
             || id.contains(".loop.quantized.")
         {

@@ -8,13 +8,14 @@ mod engine;
 mod error;
 mod fit;
 mod frame;
+mod i420;
 mod mixer;
 mod png_codec;
 mod source;
 mod sync;
 
 pub use config::OutputConfig;
-pub use engine::{ClipConfig, DeckSide, DeckStatus, VideoEngine};
+pub use engine::{ClipConfig, DeckInput, DeckSlot, DeckStatus, FadeSide, VideoEngine, DECKS};
 pub use error::VideoError;
 pub use frame::{VideoFrame, MAX_HEIGHT, MAX_WIDTH};
 pub use mixer::VideoMixer;
