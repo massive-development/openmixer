@@ -12,8 +12,8 @@ use crate::api::{
 };
 use crate::catalog::{InsertAt, InsertPoint, StageCatalog};
 use crate::loader::{builtin_plugins, PluginLoader};
+use om_controllers::midi::{MidiMap, MidiMapper};
 use om_core::{ParameterRouter, ParameterTarget};
-use om_midi::{MidiMap, MidiMapper};
 use std::collections::BTreeMap;
 use std::path::Path;
 #[cfg(feature = "clap")]

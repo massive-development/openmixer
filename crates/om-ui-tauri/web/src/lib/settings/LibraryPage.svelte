@@ -115,6 +115,17 @@
       {/if}
     </section>
 
+    <section class="s-stack" aria-label="Beat grids">
+      <h3 class="s-title">Beat grids</h3>
+      <p class="s-note">
+        Tracks analysed by an earlier version can have a grid half a beat late. Re-analyse them all; saved cues and loops
+        that sat on the old beats move with the grid.
+      </p>
+      <div class="s-row">
+        <button type="button" class="s-btn" onclick={() => void change({ field: 'reanalyseGrids' })}>Re-analyse old beat grids</button>
+      </div>
+    </section>
+
     <section class="s-stack" aria-label="Import from another program">
       <h3 class="s-title">Import from another program</h3>
       <p class="s-note">

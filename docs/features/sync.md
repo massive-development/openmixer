@@ -85,3 +85,15 @@ Nobody leads while no deck has sync on. A deck that lost the lead does not take 
 ## Settings
 
 Stored in the `sync` section of the preferences (`mode`, `keepOnPause`, `keepOnJump`, `keepOnLoad`). A file without it reads with the defaults, so the schema version did not change. The Tauri Settings → Sync page shows and edits the mode and the keep-sync-on flags through `om_ui::settings::sync` (`docs/features/tauri-trial.md`); a MIDI map can change them for the session without saving.
+
+## Old beat grids
+
+BPM analyser version 1 grids could sit half a beat late. A track with only such a grid gets a new one when it is loaded on a deck or picked by automix, or all at once with **Settings → Library → Re-analyse old beat grids** (`LibraryServices::reanalyse_old_grids`). Tracks with a stored library grid (imported) are left alone, because that grid wins over analysis.
+
+The analysis cache holds one result per analyser, so storing a BPM result keeps the one it replaces under `bpm-previous`. Once the new grid exists, the track's hot cues, memory cues, main cue and saved loops move off the old one (`om_analysis::follow_frame` and `follow_loop`), once, and a deck holding the track reloads them:
+
+- Positions are audio frames and the audio does not move, so a cue set by ear (more than 10 ms from any old beat) stays where it is.
+- A cue on an old beat goes to the nearest new beat, the earlier one on a tie.
+- A loop starting on an old beat goes the same way and keeps its length in beats when its end was on a sixteenth.
+
+A track re-analysed by a release before this one has already lost its old grid, so its cues stay as they are.

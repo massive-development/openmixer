@@ -5,10 +5,10 @@ use crate::endpoint::Endpoint;
 use crate::pipeline::OpusPipeline;
 use crate::status::Shared;
 use crate::transport::Connection;
-use crate::{http, BroadcastConfig, BroadcastError, BroadcastState};
+use crate::{http, BroadcastConfig, BroadcastError};
 use om_core::sync::LockExt;
 use std::io::{self, Write};
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::Ordering::{Acquire, Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -27,12 +27,15 @@ pub(crate) struct Job {
 struct Counted {
     connection: Connection,
     shared: Arc<Shared>,
+    cancel: Arc<Cancel>,
 }
 
 impl Write for Counted {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let n = self.connection.write(buf)?;
-        self.shared.bytes.fetch_add(n as u64, Relaxed);
+        self.cancel.publish(|| {
+            self.shared.bytes.fetch_add(n as u64, Relaxed);
+        });
         Ok(n)
     }
 
@@ -41,22 +44,31 @@ impl Write for Counted {
     }
 }
 
-pub(crate) fn run(job: Job) {
-    let result = broadcast(&job);
-    job.shared.enabled.store(false, Relaxed);
-    match result {
-        Err(error)
-            if !job.cancel.requested() || job.shared.state() == BroadcastState::Streaming =>
-        {
-            tracing::warn!(%error, "broadcast stopped");
-            job.shared.fail(error.to_string());
-        }
-        // A stop during the handshake cuts the socket, which is not a failure.
-        _ => {}
-    }
+/// What carries over from one connection to the next.
+#[derive(Default)]
+struct Progress {
+    /// When the server first took the stream; the time on air counts from here.
+    on_air: Option<Instant>,
+    /// Failed tries in a row.
+    attempt: u32,
+    /// When the current connection started streaming.
+    connected: Option<Instant>,
 }
 
-fn broadcast(job: &Job) -> Result<(), BroadcastError> {
+pub(crate) fn run(job: Job) {
+    let mut progress = Progress::default();
+    while let Err(error) = session(&job, &mut progress) {
+        job.shared.enabled.store(false, Relaxed);
+        if !retry(&job, &mut progress, &error) {
+            break;
+        }
+    }
+    job.cancel
+        .publish(|| job.shared.enabled.store(false, Relaxed));
+}
+
+/// One connection, from dialling to a clean end. `Ok` means a stop was asked for.
+fn session(job: &Job, progress: &mut Progress) -> Result<(), BroadcastError> {
     let mut connection = Connection::open(&job.endpoint, &job.cancel)?;
     http::handshake(&mut connection, &job.config, &job.endpoint)?;
     job.cancel.release();
@@ -70,36 +82,76 @@ fn broadcast(job: &Job) -> Result<(), BroadcastError> {
     let sink = Counted {
         connection,
         shared: Arc::clone(&job.shared),
+        cancel: Arc::clone(&job.cancel),
     };
-    stream(job, sink)?.connection.close();
+    stream(job, sink, progress)?.connection.close();
     Ok(())
 }
 
-fn stream(job: &Job, sink: Counted) -> Result<Counted, BroadcastError> {
+/// Decides what a failed connection means: waits and returns true to try again.
+fn retry(job: &Job, progress: &mut Progress, error: &BroadcastError) -> bool {
+    let was_streaming = progress.connected.take();
+    if job.cancel.requested() {
+        // Losing the tail of a stream is worth saying; a cut handshake is not.
+        if was_streaming.is_some() {
+            job.cancel.publish(|| job.shared.fail(error.to_string()));
+        }
+        return false;
+    }
+    let policy = job.config.reconnect;
+    if was_streaming.is_some_and(|since| since.elapsed() >= policy.stable) {
+        progress.attempt = 0;
+    }
+    progress.attempt += 1;
+    // A server that never took the stream is a settings problem, not a dropped connection.
+    let transient = !matches!(error, BroadcastError::Encode(_));
+    if progress.on_air.is_none() || !transient || progress.attempt > policy.attempts {
+        tracing::warn!(%error, "broadcast stopped");
+        job.cancel.publish(|| job.shared.fail(error.to_string()));
+        return false;
+    }
+    let wait = policy.delay(progress.attempt);
+    tracing::warn!(%error, attempt = progress.attempt, ?wait, "broadcast dropped");
+    job.cancel
+        .publish_unless_stopping(|| job.shared.reconnecting(error.to_string()));
+    job.cancel.sleep(wait)
+}
+
+fn stream(job: &Job, sink: Counted, progress: &mut Progress) -> Result<Counted, BroadcastError> {
     let mut rx = job.rx.lock_unpoisoned();
-    // Frames queued for an earlier broadcast are stale.
+    // Frames queued for an earlier connection are stale.
     discard(&mut rx);
     let bitrate = job.config.effective_bitrate_kbps();
     let rate = job.shared.rate.load() as u32;
-    let mut pipeline = OpusPipeline::new(sink, bitrate, rate)?;
-    let started = Instant::now();
-    job.shared.enabled.store(true, Relaxed);
-    job.shared.set_state(BroadcastState::Streaming);
-    pump(job, &mut rx, &mut pipeline, started)?;
-    pipeline.finish()
+    let revision = job.shared.tags_revision.load(Acquire);
+    let pipeline = OpusPipeline::tagged(sink, bitrate, rate, &job.shared.tags())?;
+    let now = Instant::now();
+    let on_air = *progress.on_air.get_or_insert(now);
+    progress.connected = Some(now);
+    job.cancel.publish_unless_stopping(|| {
+        job.shared.enabled.store(true, Relaxed);
+        job.shared.streaming();
+    });
+    pump(job, &mut rx, pipeline, revision, on_air)?.finish()
 }
 
 fn pump(
     job: &Job,
     rx: &mut rtrb::Consumer<f32>,
-    pipeline: &mut OpusPipeline<Counted>,
-    started: Instant,
-) -> Result<(), BroadcastError> {
+    mut pipeline: OpusPipeline<Counted>,
+    mut revision: u64,
+    on_air: Instant,
+) -> Result<OpusPipeline<Counted>, BroadcastError> {
     let mut scratch = Vec::with_capacity(SCRATCH);
     loop {
         let stopping = job.cancel.requested();
         if stopping {
             job.shared.enabled.store(false, Relaxed);
+        }
+        let latest = job.shared.tags_revision.load(Acquire);
+        if latest != revision && !stopping {
+            revision = latest;
+            pipeline = pipeline.retag(&job.shared.tags())?;
         }
         // Read once after disabling the tap, so the tail drains and the loop still ends.
         let mut left = rx.slots() & !1;
@@ -108,13 +160,16 @@ fn pump(
             let n = left.min(SCRATCH);
             read_into(rx, n, &mut scratch);
             pipeline.push(&scratch, job.shared.rate.load() as u32)?;
-            job.shared.frames.fetch_add(n as u64 / 2, Relaxed);
+            job.cancel.publish(|| {
+                job.shared.frames.fetch_add(n as u64 / 2, Relaxed);
+            });
             left -= n;
         }
-        let elapsed = started.elapsed().as_millis() as u64;
-        job.shared.elapsed_ms.store(elapsed, Relaxed);
+        let elapsed = on_air.elapsed().as_millis() as u64;
+        job.cancel
+            .publish(|| job.shared.elapsed_ms.store(elapsed, Relaxed));
         if stopping {
-            return Ok(());
+            return Ok(pipeline);
         }
         if idle {
             std::thread::sleep(IDLE_WAIT);

@@ -71,6 +71,17 @@ impl VoiceSession {
         Ok(session)
     }
 
+    /// Takes the same session up on a new WebSocket. The UDP path, keys and end-to-end state are
+    /// kept, so the protocol is not selected again.
+    pub fn resume(&mut self, params: &VoiceParams, stop: &AtomicBool) -> Result<(), DiscordError> {
+        let url = params.url.clone();
+        let ws = cancellable(stop, move || Ws::connect(&url))?;
+        self.link.replace(ws);
+        self.link.resume(params)?;
+        self.link.wait_op(9, stop, "the resumed voice session")?;
+        self.set_speaking(true)
+    }
+
     /// Keeps the heartbeat going and reports a closed connection.
     pub fn poll(&mut self) -> Result<(), DiscordError> {
         while self.link.pump()?.is_some() {}
@@ -130,6 +141,20 @@ impl Link {
             "user_id": params.user_id, "session_id": params.session_id,
             "token": params.token, "video": false,
             "max_dave_protocol_version": dave::MAX_VERSION
+        }}))
+    }
+
+    // Sequence numbers and end-to-end state outlive the socket; heartbeat state does not.
+    fn replace(&mut self, ws: Ws) {
+        self.ws = ws;
+        self.interval = None;
+        self.awaiting_ack = false;
+    }
+
+    fn resume(&mut self, params: &VoiceParams) -> Result<(), DiscordError> {
+        self.ws.send(&json!({ "op": 7, "d": {
+            "server_id": params.guild_id, "session_id": params.session_id,
+            "token": params.token, "seq_ack": self.seq
         }}))
     }
 
@@ -311,6 +336,19 @@ fn random() -> Result<[u8; 10], DiscordError> {
     Ok(bytes)
 }
 
+/// Discord closes with this when the bot is kicked, and also when it is moved.
+pub(crate) const DISCONNECTED: u16 = 4014;
+
+/// True for a lost link that the same voice session can survive: a dead socket or a crashed voice
+/// server. Anything else Discord says ends the session.
+pub(crate) fn resumable(error: &DiscordError) -> bool {
+    match error {
+        DiscordError::Network(_) => true,
+        DiscordError::Closed { code, .. } => code.is_none_or(|c| c < 4000 || c == 4015),
+        _ => false,
+    }
+}
+
 // Voice close codes: which ones a rejoin cannot fix.
 fn classify(error: DiscordError) -> DiscordError {
     let DiscordError::Closed {
@@ -320,7 +358,7 @@ fn classify(error: DiscordError) -> DiscordError {
         return error;
     };
     let reason = match code {
-        4014 => "removed from the voice channel",
+        DISCONNECTED => "removed from the voice channel",
         4021 => "rate limited",
         4022 => "the call ended",
         4016 => return DiscordError::CryptoModeUnavailable,
@@ -365,6 +403,17 @@ mod tests {
         assert!(closed(4014).is_fatal());
         for code in [4006, 4009, 4015] {
             assert!(!closed(code).is_fatal(), "{code}");
+        }
+    }
+
+    #[test]
+    fn only_a_lost_link_is_resumed() {
+        assert!(resumable(&network("reset")));
+        for code in [1001, 1006, 4015] {
+            assert!(resumable(&closed(code)), "{code}");
+        }
+        for code in [4006, 4009, 4014, 4022] {
+            assert!(!resumable(&closed(code)), "{code}");
         }
     }
 

@@ -194,6 +194,10 @@ impl BpmEstimator {
     }
 }
 
+/// The analyser version whose grids could sit half a beat late. Its cached grid is what saved
+/// cues were placed against, so they are moved from it once the current grid exists.
+pub const LEGACY_BPM_VERSION: i32 = 1;
+
 /// [`Analyzer`] wrapper for the job service (id "bpm").
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BpmAnalyzer {

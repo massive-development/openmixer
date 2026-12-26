@@ -20,6 +20,7 @@ use crate::discord_service::DiscordBotService;
 use crate::dvs_service::DvsService;
 use crate::engine_state::EngineStateReader;
 use crate::error::AppError;
+use crate::hid_service::{self, HidService};
 use crate::lighting_service::LightingService;
 use crate::live_setup::{LiveSettings, RateSource};
 use crate::midi::{FeedbackThread, MidiService};
@@ -28,9 +29,10 @@ use crate::record_service::RecordService;
 use crate::stems_host::StemsHost;
 use crate::video_service::VideoService;
 use om_audio::{DjEngine, DjEngineAudio};
+use om_controllers::hid::{HidBackend, HidError};
+use om_controllers::midi::MidiBackend;
 use om_core::param_id::Namespace;
 use om_core::{AutomixSink, CommandSink, ParamId, ParameterRouter, StateReader};
-use om_midi::MidiBackend;
 use om_plugins::{InsertAt, InsertPoint, PluginError, PluginRegistry};
 use om_stems::{ModelManifest, StemSeparator, StemService, WeightManager};
 use om_ui::library::{default_options, LibraryServices, Options};
@@ -175,6 +177,10 @@ pub struct AppComposition {
     sample_slot: Arc<OnceLock<Arc<SampleBank>>>,
     /// Keeps the feedback thread running for as long as the MIDI service is attached.
     midi_feedback: Option<FeedbackThread>,
+    /// The HID hot-plug thread, when the user has report maps.
+    hid: Option<HidService>,
+    /// Where the preferences live; the HID map folder sits beside it.
+    prefs_dir: PathBuf,
     /// Drives the engine's control clock (sync, slip, FX tempo) from its own thread.
     _control_timer: Option<ControlTimer>,
     applier: PreferencesApplier,
@@ -276,6 +282,8 @@ impl AppComposition {
             plugins,
             plugin_state,
             midi_feedback: None,
+            hid: None,
+            prefs_dir: prefs_file.parent().map(PathBuf::from).unwrap_or_default(),
             applier: PreferencesApplier::new(),
             targets: AppTargetsState::default(),
             audio: Some(audio),
@@ -388,6 +396,28 @@ impl AppComposition {
             Err(error) => eprintln!("openmixer: MIDI feedback thread: {error}"),
         }
         self.services.midi = Some(service);
+    }
+
+    /// Starts HID input for the report maps in the `hid-maps` folder beside the preferences.
+    /// Without a map `backend` is never called, so no HID device is touched.
+    pub fn attach_hid(&mut self, backend: impl FnOnce() -> Result<Box<dyn HidBackend>, HidError>) {
+        let (maps, errors) = hid_service::load_maps(&self.prefs_dir.join(hid_service::MAP_DIR));
+        for error in errors {
+            eprintln!("openmixer: HID map {error}");
+        }
+        if maps.is_empty() {
+            return;
+        }
+        let state: Arc<dyn StateReader> =
+            Arc::new(EngineStateReader::new(Arc::clone(&self.engine)));
+        let target: Arc<dyn om_core::ParameterTarget> = self.router.clone();
+        let started = backend().map_err(|e| e.to_string()).and_then(|backend| {
+            HidService::start(backend, maps, state, target).map_err(|e| e.to_string())
+        });
+        match started {
+            Ok(service) => self.hid = Some(service),
+            Err(error) => eprintln!("openmixer: HID unavailable: {error}"),
+        }
     }
 
     /// Pushes every changed preference section to its subsystem (first call pushes everything).

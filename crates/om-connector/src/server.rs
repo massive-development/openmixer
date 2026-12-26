@@ -2,6 +2,7 @@
 
 use crate::hub::Hub;
 use crate::pump::Pump;
+use crate::set::{Moment, SetInfo, SetTracker};
 use crate::state::MixerView;
 use crate::tap::AudioFeed;
 use crate::video::VideoFeed;
@@ -36,12 +37,18 @@ pub(crate) struct Service {
     clients: AtomicUsize,
     stop: Arc<AtomicBool>,
     view: Mutex<Option<Arc<MixerView>>>,
+    set: Mutex<SetTracker>,
     started: Instant,
 }
 
 impl Service {
     pub fn view(&self) -> Option<Arc<MixerView>> {
         self.view.lock_unpoisoned().clone()
+    }
+
+    /// Ends a running set because the server is going away.
+    pub fn close_set(&self) -> SetInfo {
+        self.set.lock_unpoisoned().close(moment())
     }
 
     pub fn stopping(&self) -> bool {
@@ -147,6 +154,7 @@ fn service(config: ConnectorConfig, addr: SocketAddr, feed: AudioFeed) -> Arc<Se
         clients: AtomicUsize::new(0),
         stop: Arc::default(),
         view: Mutex::new(None),
+        set: Mutex::new(SetTracker::new(config.set_timing)),
         started: Instant::now(),
     })
 }
@@ -234,9 +242,23 @@ impl Drop for ConnectorHandle {
 
 fn poll_state(service: &Service, mut source: SnapshotSource) {
     while !service.stopping() {
-        let view = source().map(|s| Arc::new(MixerView::from(&s)));
+        let view = source().map(|s| {
+            let mut view = MixerView::from(&s);
+            view.set = service
+                .set
+                .lock_unpoisoned()
+                .observe(view.playing(), moment());
+            Arc::new(view)
+        });
         *service.view.lock_unpoisoned() = view;
         std::thread::sleep(POLL_STATE);
+    }
+}
+
+fn moment() -> Moment {
+    Moment {
+        at: Instant::now(),
+        unix_ms: endpoints::unix_ms(),
     }
 }
 

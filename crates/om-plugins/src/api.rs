@@ -103,7 +103,7 @@ pub trait PluginHost {
         factory: StageFactory,
     ) -> Result<(), PluginError>;
 
-    /// Registers a controller map as JSON (the `om-midi` map schema). The JSON must parse.
+    /// Registers a controller map as JSON (the `om-controllers` map schema). The JSON must parse.
     fn register_midi_map(&mut self, map_name: &str, json: &str) -> Result<(), PluginError>;
 
     /// Routes `"prefix.rest"` parameter ids to `target`, with `rest` as the id it receives. The

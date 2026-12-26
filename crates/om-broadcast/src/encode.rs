@@ -1,7 +1,7 @@
 //! 48 kHz stereo to Ogg Opus, one Ogg page per 20 ms packet. Worker thread only.
 
 use crate::resample::OUTPUT_RATE;
-use crate::BroadcastError;
+use crate::{BroadcastError, TrackTags};
 use opus_pure::{Application, OggOpusWriter, OpusEncoder, OpusHead, MAX_PACKET_BYTES};
 use std::io::Write;
 
@@ -18,19 +18,30 @@ pub(crate) struct OpusStream<W: Write> {
     fed: u64,
 }
 
+/// A socket failure inside the Ogg writer stays an I/O error, so the worker retries it.
 fn failed(e: opus_pure::Error) -> BroadcastError {
-    BroadcastError::Encode(e.to_string())
+    match e {
+        opus_pure::Error::Io(e) => BroadcastError::Io(e),
+        other => BroadcastError::Encode(other.to_string()),
+    }
 }
 
 impl<W: Write> OpusStream<W> {
-    /// Writes the two header pages straight away.
-    pub fn new(sink: W, bitrate_kbps: u32, source_rate: u32) -> Result<Self, BroadcastError> {
+    /// Writes the two header pages straight away. `serial` tells chained streams apart.
+    pub fn new(
+        sink: W,
+        bitrate_kbps: u32,
+        source_rate: u32,
+        tags: &TrackTags,
+        serial: u32,
+    ) -> Result<Self, BroadcastError> {
         let mut encoder =
             OpusEncoder::new(OUTPUT_RATE as i32, 2, Application::Audio).map_err(failed)?;
         encoder.bitrate_bps = bitrate_kbps as i32 * 1000;
         let head = OpusHead::for_encoder(&encoder, source_rate);
         let pre_skip = u64::from(head.pre_skip);
-        let mut writer = OggOpusWriter::new(sink, head).map_err(failed)?;
+        let tags = tags.opus_tags().map_err(failed)?;
+        let mut writer = OggOpusWriter::with_serial(sink, head, tags, serial).map_err(failed)?;
         // A page is emitted as soon as the next packet arrives, so listeners are never far behind.
         writer.set_page_target(1);
         let mut stream = Self {

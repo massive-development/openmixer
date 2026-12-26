@@ -1,8 +1,8 @@
 //! View-model of the Mapping page: the binding table (filtered), the selection and edit form, the
 //! conflicts list, the MIDI monitor lines and the Save and dirty state. Toolkit-free; the gpui
-//! page renders these rows and forms. All edits go through [`om_midi::MapEditor`].
+//! page renders these rows and forms. All edits go through [`om_controllers::midi::MapEditor`].
 
-use om_midi::{
+use om_controllers::midi::{
     control_label, BindingDraft, Conflict, Keep, MapEditor, MapMode, Mapping, MidiEvent, MidiKind,
     MidiMapper, MonitorEntry,
 };
@@ -282,7 +282,9 @@ impl MappingEditorPage {
         self.report(if done {
             Ok("Undone")
         } else {
-            Err(om_midi::MidiError::Invalid("Nothing to undo".into()))
+            Err(om_controllers::midi::MidiError::Invalid(
+                "Nothing to undo".into(),
+            ))
         })
     }
 
@@ -292,7 +294,9 @@ impl MappingEditorPage {
         self.report(if done {
             Ok("Redone")
         } else {
-            Err(om_midi::MidiError::Invalid("Nothing to redo".into()))
+            Err(om_controllers::midi::MidiError::Invalid(
+                "Nothing to redo".into(),
+            ))
         })
     }
 
@@ -354,7 +358,10 @@ impl MappingEditorPage {
         }
     }
 
-    fn report(&mut self, result: Result<&str, om_midi::MidiError>) -> Result<(), String> {
+    fn report(
+        &mut self,
+        result: Result<&str, om_controllers::midi::MidiError>,
+    ) -> Result<(), String> {
         match result {
             Ok(message) => {
                 self.status = message.to_owned();
@@ -368,7 +375,10 @@ impl MappingEditorPage {
         }
     }
 
-    fn report_text(&mut self, result: Result<String, om_midi::MidiError>) -> Result<(), String> {
+    fn report_text(
+        &mut self,
+        result: Result<String, om_controllers::midi::MidiError>,
+    ) -> Result<(), String> {
         match result {
             Ok(message) => {
                 self.status = message;
@@ -554,7 +564,7 @@ mod tests {
         page.select(Some(0));
         page.learn_selected().unwrap();
         assert!(page.is_learning());
-        mapper.handle_message(&om_midi::control_change(2, 21, 64));
+        mapper.handle_message(&om_controllers::midi::control_change(2, 21, 64));
         let learned = page.tick().expect("captured");
         assert_eq!(learned.number, 21);
         assert_eq!(page.selected(), Some(0));
@@ -568,7 +578,7 @@ mod tests {
         page.select(Some(0));
         page.learn_selected().unwrap();
         // The overlay is closed: only the UI pump ticks the page while the control moves.
-        mapper.handle_message(&om_midi::control_change(2, 21, 64));
+        mapper.handle_message(&om_controllers::midi::control_change(2, 21, 64));
         let learned = page.tick().expect("the pump records the learn");
         assert_eq!(learned.number, 21);
         assert!(!page.is_learning());
@@ -593,8 +603,8 @@ mod tests {
     fn monitor_is_newest_first_with_ages() {
         let (page, mapper) = page();
         assert_eq!(page.last_event_line(), "Last: no MIDI received yet");
-        mapper.handle_message(&om_midi::control_change(1, 7, 64));
-        mapper.handle_message(&om_midi::note_on(1, 36, 100));
+        mapper.handle_message(&om_controllers::midi::control_change(1, 7, 64));
+        mapper.handle_message(&om_controllers::midi::note_on(1, 36, 100));
         assert_eq!(page.last_event_line(), "Last: Note on 36 ch1 vel 100");
         let lines = page.monitor_lines(5);
         assert_eq!(lines.len(), 2);

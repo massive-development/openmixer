@@ -2,7 +2,7 @@
 
 - `rubato`: sample-rate conversion (sampler load, stems) and deck varispeed.
 - `ebur128`: EBU R128 loudness metering in `om-engine`.
-- `midir`: MIDI I/O in `om-midi`.
+- `midir`: MIDI I/O in `om-controllers`.
 - `realfft` and `ureq` (both already in the lock file) and `rtrb` are reused by `om-lighting`: the spectrum FFT, WLED's JSON API over plain HTTP, and the master tap.
 - `mdns-sd` (MIT or Apache-2.0, blocking API, no async runtime): the on-request WLED device search in `om-lighting`.
 - `tempfile`: private copy of another program's database during an import in `om-library` (elsewhere tests only); `rusqlite` has its `limits` feature on there, to cap values from such a file.
@@ -12,6 +12,8 @@
 - `clack-host`, `clack-extensions`: CLAP hosting, behind the optional `clap` feature of `om-plugins`; `clack-plugin` builds the CLAP test fixture (`examples/plugins/clap-gain-fixture`).
 - `cpal` `realtime-dbus`: `om-audio` feature (needs `libdbus-1-dev`) for Linux real-time priority; `openmixer` forwards it and enables it by default.
 - `souvlaki` 0.9.3 (`default-features = false`, `use_zbus`, MIT) in `om-ui-tauri`: OS media keys and now-playing (MPRIS on Linux, SMTC on Windows, remote command centre on macOS), restored for the Tauri window (#323). On Linux, `zbus` 5 is also a direct dependency of `om-ui-tauri` to probe the session bus and check that `org.mpris.MediaPlayer2.openmixer` has no owner before `souvlaki` attaches, so headless runs and a second instance fail softly instead of hitting `souvlaki`'s panic. A late bus loss or name race after that probe can still panic inside `souvlaki`'s detached zbus service thread (upstream `unwrap`); the app survives, but the panic message may reach stderr. `souvlaki` also advertises next/previous/seek controls with no API to disable them; the app ignores those events.
+
+Added for HID controllers (#143): `hidapi` 2.6 (MIT) in `om-controllers`, with `linux-native-basic-udev` and `windows-native` so Linux and Windows build no C and need no system package; macOS builds the bundled C hidapi (BSD option). See [HID controllers](features/hid-controllers.md).
 
 Added for the web front end (ADR 0009, accepted 2026-11-16; `om-ui-tauri`, the `gui-tauri` feature of `openmixer`):
 
