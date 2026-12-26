@@ -131,18 +131,18 @@
 <g><title>#392 Plugin delay compensation: Verified (closed)</title><rect x="706" y="306" width="54" height="30" rx="4" fill="#2da44e"/><text x="733.0" y="325.0" font-size="10" text-anchor="middle" fill="#ffffff">Plugin</text></g>
 <g><title>#393 Discord bot: resume dropped voice sessions and follow channel moves: Verified (closed)</title><rect x="764" y="306" width="54" height="30" rx="4" fill="#2da44e"/><text x="791.0" y="325.0" font-size="10" text-anchor="middle" fill="#ffffff">Discord</text></g>
 <text x="16" y="373.0" font-size="12" font-weight="600" fill="#1f2328">lighting</text>
-<text x="16" y="389.0" font-size="11" fill="#57606a">3/9 verified</text>
+<text x="16" y="389.0" font-size="11" fill="#57606a">5/9 verified</text>
 <g><title>#369 WLED: check on a real device: Built, unverified</title><rect x="126" y="354" width="54" height="30" rx="4" fill="#0969da"/><text x="153.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">WLED:</text></g>
 <g><title>#370 WLED: find devices on the network and support a custom notifier port: Verified (closed)</title><rect x="184" y="354" width="54" height="30" rx="4" fill="#2da44e"/><text x="211.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">WLED:</text></g>
 <g><title>#371 Lighting: control ids, MIDI mapping and a demo flag: Verified (closed)</title><rect x="242" y="354" width="54" height="30" rx="4" fill="#2da44e"/><text x="269.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">Lighting:</text></g>
-<g><title>#372 Lighting: Art-Net and sACN output: Built, unverified</title><rect x="300" y="354" width="54" height="30" rx="4" fill="#0969da"/><text x="327.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">Lighting:</text></g>
+<g><title>#372 Lighting: Art-Net and sACN output: Verified (closed)</title><rect x="300" y="354" width="54" height="30" rx="4" fill="#2da44e"/><text x="327.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">Lighting:</text></g>
 <g><title>#373 Lighting: MTC and LTC timecode output locked to the playing deck: Built, unverified</title><rect x="358" y="354" width="54" height="30" rx="4" fill="#0969da"/><text x="385.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">Lighting:</text></g>
-<g><title>#374 OSC output for visuals software: Built, unverified</title><rect x="416" y="354" width="54" height="30" rx="4" fill="#0969da"/><text x="443.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">OSC</text></g>
+<g><title>#374 OSC output for visuals software: Verified (closed)</title><rect x="416" y="354" width="54" height="30" rx="4" fill="#2da44e"/><text x="443.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">OSC</text></g>
 <g><title>#375 Laser output: IDN and Ether Dream: Built, unverified</title><rect x="474" y="354" width="54" height="30" rx="4" fill="#0969da"/><text x="501.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">Laser</text></g>
 <g><title>#376 Add lighting to ROADMAP.md: Verified (closed)</title><rect x="532" y="354" width="54" height="30" rx="4" fill="#2da44e"/><text x="559.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">Add</text></g>
 <g><title>#377 Lighting: tracking: Partial</title><rect x="590" y="354" width="54" height="30" rx="4" fill="#bf8700"/><text x="617.0" y="373.0" font-size="10" text-anchor="middle" fill="#ffffff">Lighting:</text></g>
-<rect x="126" y="402" width="14" height="14" rx="3" fill="#2da44e"/><text x="146" y="414" font-size="12" fill="#1f2328">Verified (closed) (88)</text>
-<rect x="316" y="402" width="14" height="14" rx="3" fill="#0969da"/><text x="336" y="414" font-size="12" fill="#1f2328">Built, unverified (24)</text>
+<rect x="126" y="402" width="14" height="14" rx="3" fill="#2da44e"/><text x="146" y="414" font-size="12" fill="#1f2328">Verified (closed) (90)</text>
+<rect x="316" y="402" width="14" height="14" rx="3" fill="#0969da"/><text x="336" y="414" font-size="12" fill="#1f2328">Built, unverified (22)</text>
 <rect x="506" y="402" width="14" height="14" rx="3" fill="#bf8700"/><text x="526" y="414" font-size="12" fill="#1f2328">Partial (12)</text>
 <rect x="696" y="402" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="414" font-size="12" fill="#1f2328">Not started (4)</text>
 </svg>
