@@ -5,6 +5,7 @@
 //! audio thread, and [`DvsLink`] is atomics for the control side. Nothing locks or allocates after
 //! [`create`].
 
+use crate::mixer::pdc::{self, CompDelay};
 use om_core::DvsSnapshot;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
@@ -171,6 +172,11 @@ pub(crate) struct DvsThruAudio {
     phase: f64,
     primed: bool,
     limiter: Limiter,
+    /// Frames of delayed thru still to reach master after thru goes off.
+    tail: usize,
+    /// The block's resampled input, delayed with the decks before it joins master.
+    bus: [Vec<f32>; 2],
+    delay: CompDelay,
 }
 
 /// The ring pair and shared state; call off the audio thread.
@@ -190,26 +196,52 @@ pub(crate) fn create() -> (DvsThruTap, DvsThruAudio, Arc<DvsLink>) {
         phase: 2.0,
         primed: false,
         limiter: Limiter::new(0.0),
+        tail: 0,
+        bus: [Vec::new(), Vec::new()],
+        delay: CompDelay::default(),
     };
     (tap, audio, link)
 }
 
 impl DvsThruAudio {
-    pub fn prepare(&mut self, sample_rate: f64) {
+    pub fn prepare(&mut self, sample_rate: f64, max_block: usize) {
+        self.bus = [vec![0.0; max_block], vec![0.0; max_block]];
+        // Channel and master compensation add up, each to its own bound.
+        self.delay.prepare(2 * pdc::max_frames(sample_rate));
         self.output_rate = sample_rate;
         self.limiter = Limiter::new(sample_rate);
         self.link.output_rate.store(sample_rate as u32, Relaxed);
     }
 
-    /// Audio thread. Adds the queued input to the master block at `gain`, and while thru is on
-    /// keeps the sum under [`THRU_CEILING`].
-    pub fn mix_into(&mut self, left: &mut [f32], right: &mut [f32], gain: f32) {
+    /// Audio thread. Adds the queued input to the master block (at most the prepared size) at
+    /// `gain`, `delay` frames late to stay with the plugin-compensated decks, and while thru is
+    /// heard keeps the sum under [`THRU_CEILING`].
+    pub fn mix_into(&mut self, left: &mut [f32], right: &mut [f32], gain: f32, delay: usize) {
         self.link.output_frames.store(left.len() as u32, Relaxed);
-        self.add_input(left, right, gain);
-        self.limiter.process(left, right, self.link.thru());
+        let [bus_l, bus_r] = &mut self.bus;
+        let (mut bus_l, mut bus_r) = (std::mem::take(bus_l), std::mem::take(bus_r));
+        let n = left.len().min(bus_l.len());
+        bus_l[..n].fill(0.0);
+        bus_r[..n].fill(0.0);
+        self.resample(&mut bus_l[..n], &mut bus_r[..n], gain);
+        self.delay.process(&mut bus_l[..n], &mut bus_r[..n], delay);
+        let dst = left.iter_mut().zip(right.iter_mut());
+        for ((l, r), (x, y)) in dst.zip(bus_l[..n].iter().zip(&bus_r[..n])) {
+            *l += x;
+            *r += y;
+        }
+        self.bus = [bus_l, bus_r];
+        let thru = self.link.thru();
+        let limiting = thru || self.tail > 0;
+        self.tail = if thru {
+            delay
+        } else {
+            self.tail.saturating_sub(n)
+        };
+        self.limiter.process(left, right, limiting);
     }
 
-    fn add_input(&mut self, left: &mut [f32], right: &mut [f32], gain: f32) {
+    fn resample(&mut self, left: &mut [f32], right: &mut [f32], gain: f32) {
         if !self.link.thru() {
             self.clear();
             return;
@@ -296,7 +328,7 @@ mod tests {
 
     fn mix(audio: &mut DvsThruAudio, frames: usize) -> (Vec<f32>, Vec<f32>) {
         let (mut l, mut r) = (vec![0.0; frames], vec![0.0; frames]);
-        audio.mix_into(&mut l, &mut r, 1.0);
+        audio.mix_into(&mut l, &mut r, 1.0, 0);
         (l, r)
     }
 
@@ -309,7 +341,7 @@ mod tests {
     #[test]
     fn equal_rates_pass_the_input_through_unchanged() {
         let (mut tap, mut audio, link) = create();
-        audio.prepare(48_000.0);
+        audio.prepare(48_000.0, 8_192);
         link.set_thru(true);
         tap.push(&ramp(64));
         let (l, r) = mix(&mut audio, 32);
@@ -321,7 +353,7 @@ mod tests {
     #[test]
     fn a_slower_input_is_resampled_to_the_output_rate() {
         let (mut tap, mut audio, link) = create();
-        audio.prepare(96_000.0);
+        audio.prepare(96_000.0, 8_192);
         link.set_input_rate(48_000);
         link.set_thru(true);
         tap.push(&ramp(64));
@@ -331,9 +363,21 @@ mod tests {
     }
 
     #[test]
+    fn thru_is_delayed_with_the_compensated_decks() {
+        let (mut tap, mut audio, link) = create();
+        audio.prepare(48_000.0, 8_192);
+        link.set_thru(true);
+        tap.push(&ramp(64));
+        let (mut l, mut r) = (vec![0.0; 32], vec![0.0; 32]);
+        audio.mix_into(&mut l, &mut r, 1.0, 5);
+        assert_eq!(l[..5], [0.0; 5]);
+        assert_eq!(l[8], 3.0 / 1_000.0);
+    }
+
+    #[test]
     fn disabled_thru_is_silent_and_keeps_nothing_for_later() {
         let (mut tap, mut audio, link) = create();
-        audio.prepare(48_000.0);
+        audio.prepare(48_000.0, 8_192);
         tap.push(&ramp(64));
         assert_eq!(mix(&mut audio, 16).0, vec![0.0; 16], "never enabled");
         link.set_thru(true);
@@ -347,7 +391,7 @@ mod tests {
     #[test]
     fn a_runaway_backlog_is_trimmed_and_an_overfull_ring_counts_drops() {
         let (mut tap, mut audio, link) = create();
-        audio.prepare(48_000.0);
+        audio.prepare(48_000.0, 8_192);
         link.set_thru(true);
         tap.push(&vec![0.1; THRU_RING_SAMPLES + 20]);
         assert_eq!(link.dropped_frames(), 10);
@@ -358,7 +402,7 @@ mod tests {
     #[test]
     fn non_finite_input_becomes_silence() {
         let (mut tap, mut audio, link) = create();
-        audio.prepare(48_000.0);
+        audio.prepare(48_000.0, 8_192);
         link.set_thru(true);
         tap.push(&[f32::NAN, f32::INFINITY, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]);
         let (l, r) = mix(&mut audio, 2);
@@ -382,7 +426,7 @@ mod tests {
 
     fn prepared() -> (DvsThruTap, DvsThruAudio, Arc<DvsLink>) {
         let (tap, mut audio, link) = create();
-        audio.prepare(48_000.0);
+        audio.prepare(48_000.0, 8_192);
         link.set_thru(true);
         (tap, audio, link)
     }
@@ -393,7 +437,7 @@ mod tests {
         tap.push(&vec![0.9; 4_096 * 2]);
         // A hot master under a hot input: 1.8 without the limiter.
         let (mut l, mut r) = (vec![0.9_f32; 1_024], vec![-0.3_f32; 1_024]);
-        audio.mix_into(&mut l, &mut r, 1.0);
+        audio.mix_into(&mut l, &mut r, 1.0, 0);
         let peak = l.iter().chain(&r).fold(0.0_f32, |m, v| m.max(v.abs()));
         assert!(peak <= THRU_CEILING + 1e-6, "{peak}");
         assert!(
@@ -405,6 +449,19 @@ mod tests {
     }
 
     #[test]
+    fn delayed_thru_still_draining_after_it_goes_off_stays_under_the_ceiling() {
+        let (mut tap, mut audio, link) = prepared();
+        tap.push(&vec![0.9; 64 * 2]);
+        let (mut l, mut r) = (vec![0.9_f32; 32], vec![0.9_f32; 32]);
+        audio.mix_into(&mut l, &mut r, 1.0, 32);
+        link.set_thru(false);
+        let (mut l, mut r) = (vec![0.9_f32; 32], vec![0.9_f32; 32]);
+        audio.mix_into(&mut l, &mut r, 1.0, 32);
+        let peak = l.iter().chain(&r).fold(0.0_f32, |m, v| m.max(v.abs()));
+        assert!(peak <= THRU_CEILING + 1e-6, "{peak}");
+    }
+
+    #[test]
     fn quiet_thru_is_unchanged_and_the_gain_recovers_after_a_peak() {
         let (mut tap, mut audio, link) = prepared();
         tap.push(&vec![0.25; 64 * 2]);
@@ -412,15 +469,15 @@ mod tests {
         assert!(l.iter().all(|&v| v == 0.25));
 
         let (mut l, mut r) = (vec![2.0_f32; 16], vec![2.0_f32; 16]);
-        audio.mix_into(&mut l, &mut r, 1.0);
+        audio.mix_into(&mut l, &mut r, 1.0, 0);
         link.set_thru(false);
         // Over a second after thru goes off the master is bit-exact again.
         for _ in 0..72 {
             let (mut l, mut r) = (vec![0.5_f32; 1_000], vec![0.5_f32; 1_000]);
-            audio.mix_into(&mut l, &mut r, 1.0);
+            audio.mix_into(&mut l, &mut r, 1.0, 0);
         }
         let (mut l, mut r) = (vec![1.5_f32; 8], vec![1.5_f32; 8]);
-        audio.mix_into(&mut l, &mut r, 1.0);
+        audio.mix_into(&mut l, &mut r, 1.0, 0);
         assert_eq!(l, vec![1.5; 8]);
     }
 }

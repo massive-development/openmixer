@@ -3,7 +3,7 @@
 
 use om_core::atomic::AtomicF32;
 use om_dsp::{CrossfaderAssign, PeakMeter, ThreeBandEq};
-use std::sync::atomic::{AtomicBool, AtomicU8};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize};
 
 pub const MAX_CHANNELS: usize = 4;
 /// Master and cue level ceiling.
@@ -46,6 +46,9 @@ pub struct MixerShared {
     pub cue_mix: AtomicF32,
     pub master_peak_left: PeakMeter,
     pub master_peak_right: PeakMeter,
+    /// Frames plugins add from deck to master, and the latency beyond the compensation bound.
+    pub plugin_delay: AtomicUsize,
+    pub uncompensated: AtomicUsize,
 }
 
 impl MixerShared {
@@ -60,6 +63,8 @@ impl MixerShared {
             cue_mix: AtomicF32::new(0.0),
             master_peak_left: PeakMeter::default(),
             master_peak_right: PeakMeter::default(),
+            plugin_delay: AtomicUsize::new(0),
+            uncompensated: AtomicUsize::new(0),
         }
     }
 }

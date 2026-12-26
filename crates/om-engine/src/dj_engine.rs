@@ -32,7 +32,7 @@ use om_core::{
 };
 use om_lighting::{LightingFeed, LightingTap};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 // The id grammar (om-core) and the engine must agree on every limit. A mismatch fails the build, so
@@ -69,6 +69,8 @@ pub struct DjEngine {
     ticks: AtomicU64,
     /// Snapshots built so far; stamps [`EngineSnapshot::built`].
     builds: AtomicU64,
+    /// The uncompensated latency last seen, so it is logged once.
+    reported_excess: AtomicUsize,
 }
 
 /// Audio side of the engine. Implements [`AudioCallback`].
@@ -163,6 +165,7 @@ impl DjEngine {
             video: Arc::default(),
             ticks: AtomicU64::new(0),
             builds: AtomicU64::new(0),
+            reported_excess: AtomicUsize::new(0),
         };
         let audio = DjEngineAudio {
             decks: deck_audio,
@@ -347,7 +350,20 @@ impl DjEngine {
         }
         // Free samples the audio thread has handed back (finished voices, replaced pad samples).
         self.sampler.reclaim();
+        self.report_excess_latency();
         self.ticks.fetch_add(1, Relaxed);
+    }
+
+    /// Logs once each time plugin latency passes the compensation bound.
+    fn report_excess_latency(&self) {
+        let excess = self.mixer.uncompensated_frames();
+        let was = self.reported_excess.swap(excess, Relaxed);
+        if excess > 0 && was == 0 {
+            tracing::warn!(
+                frames = excess,
+                "plugin latency exceeds the compensation bound; a channel or master plays late"
+            );
+        }
     }
 
     /// One deck's state, copied out without allocating. `None` when the engine has no deck `index`.
@@ -559,6 +575,7 @@ impl DjEngineAudio {
             &mut self.master.left[..n],
             &mut self.master.right[..n],
             self.mixer.master_gain(),
+            self.mixer.plugin_delay(),
         );
         self.recorder
             .process(&self.master.left[..n], &self.master.right[..n]);
@@ -611,7 +628,7 @@ impl AudioCallback for DjEngineAudio {
         self.broadcast.prepare(sample_rate);
         self.connector.prepare(sample_rate);
         self.lighting.prepare(sample_rate);
-        self.dvs.prepare(sample_rate);
+        self.dvs.prepare(sample_rate, self.max_block);
         for buf in &mut self.deck_buffers {
             buf.resize(self.max_block);
         }

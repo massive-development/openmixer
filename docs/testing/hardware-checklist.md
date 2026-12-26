@@ -82,7 +82,8 @@ Needs a build with `--features clap` and at least one real CLAP plugin (also try
 - [ ] A plugin placed in your plugin folder is listed on the Plugins page and loads.
 - [ ] First run: the app asks before scanning the standard CLAP folders, and shows the in-process warning before the first CLAP plugin loads; both answers are remembered after a restart (the dialogs are tested headless only).
 - [ ] Plugin state: change a plugin's settings, unload and reload it (and restart the app); the settings come back.
-- [ ] The Plugins page row and the parameter panel header show the plugin's latency in frames and milliseconds (display only; the engine does not compensate it).
+- [ ] The Plugins page row and the parameter panel header show the plugin's latency in frames and milliseconds.
+- [ ] With a latent CLAP effect on one channel, two beatmatched decks stay aligned on master and in the headphones, and adding or removing the effect does not click.
 - [ ] Audio passes through the plugin; bypass works; changing a parameter in the generic parameter panel changes the sound.
 - [ ] Plugin GUI on X11: the plugin window opens embedded and is not painted over by the app. This is the main unverified risk in ADR 0007.
 - [ ] Plugin GUI on Wayland: a floating plugin window opens; close it and confirm the app does not crash (the plugin must be closed before its parent window is destroyed).
