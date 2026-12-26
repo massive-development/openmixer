@@ -61,6 +61,7 @@ test('a hot cue label is trimmed and its whitespace runs collapsed', () => {
 
 test('empty pads ignore stale stored metadata while set pads keep it', () => {
   const info = {
+    cueSuggestions: [],
     hotcueMeta: [
       { colour: '#ff0000', label: '  Stale\nname ' },
       { colour: '#28e214', label: ' Drop ' },

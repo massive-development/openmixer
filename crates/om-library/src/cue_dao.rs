@@ -127,6 +127,28 @@ impl<'a> CueDao<'a> {
         )
     }
 
+    /// Remembers that the user turned down a suggested cue at this position.
+    pub fn dismiss_suggestion(&self, track_id: i64, position_frames: i64) -> Result<()> {
+        self.db.connection().execute(
+            "INSERT OR IGNORE INTO dismissed_cue_suggestions (track_id, position_frames) \
+             VALUES (?1,?2);",
+            params![track_id, position_frames],
+        )?;
+        // Cached cue presentation (suggestions included) refreshes on this count.
+        self.db.cue_written();
+        Ok(())
+    }
+
+    /// Positions of the track's dismissed suggestions, ascending.
+    pub fn dismissed_suggestions(&self, track_id: i64) -> Result<Vec<i64>> {
+        self.db.query_rows(
+            "SELECT position_frames FROM dismissed_cue_suggestions WHERE track_id=?1 \
+             ORDER BY position_frames;",
+            params![track_id],
+            |row| row.get(0),
+        )
+    }
+
     /// Inserts or replaces the loop in (track_id, slot). Fails for an unknown track or an inverted
     /// range.
     pub fn set_loop(&self, l: &SavedLoop) -> Result<()> {

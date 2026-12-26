@@ -408,6 +408,7 @@ impl Shared {
             artwork: Arc::clone(&self.artwork),
             artwork_runtime: None,
             cue_meta: crate::decks::CueMetaCache::default(),
+            suggestions: crate::decks::SuggestionCache::default(),
         };
         let handle = app.handle().clone();
         let emit = move |change: DeckChanged| {
@@ -508,6 +509,8 @@ fn build_app(
             commands::sampler_stop_all,
             commands::fx_state,
             commands::stems_state,
+            library_commands::cue_suggestion_accept,
+            library_commands::cue_suggestion_dismiss,
             commands::stem_volume,
             commands::stem_filter,
             commands::stem_mute,

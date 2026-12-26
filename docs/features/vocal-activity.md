@@ -153,13 +153,38 @@ Neither the mix nor the stem is loaded whole for this analyser.
   behind the section bands and markers, the overview paints them behind cue ticks and the playhead,
   and fallback regions render dimmer than stem detections. Zoom, cue flags, sections and partial
   waveforms are untouched.
-- **Automatic cues (deferred).** The repository still has no automatic-cue generator or
-  suggested-cue surface: cues are user-authored `CueDao` rows restored on load into engine hotcues
-  and the main cue, and `StructureResult`'s `mix_in_seconds`/`mix_out_seconds` feed Automix only.
-  Writing suggested cues from vocal entries directly into the user's cue table would overwrite user
-  data without an acceptance UI or a merge rule, so this stays deferred until a suggested-cue model
-  and UI exist. The read APIs (`TrackAnalysis.vocal_activity`, `TrackLoader::vocal_activity`) are
-  ready for it, and fallback confidence must gate any future suggestions as described above.
+- **Suggested cues.** See below.
+
+## Suggested cues from vocal entries
+
+The loaded deck offers a cue where the vocals come in. Nothing is written until the DJ accepts it.
+
+**Which entries** (`om_ui::library::suggest_vocal_cues`, pure):
+
+- Only a **separated-stem** result counts. A full-mix fallback never suggests: it mistakes
+  instruments for singing. Prepare stems to get suggestions.
+- Regions need confidence of at least 0.5 (the Automix overlap bar). Regions less than 4 s apart
+  are one phrase; phrases shorter than 2 s are ignored.
+- At most the **first four** entries of the track. Turning one down does not promote a fifth.
+- With a beat grid the cue takes the beat at or before the entry (an entry up to a quarter beat
+  early belongs to that beat); without one it takes the entry itself.
+- An entry within one beat (1 s without a grid) of a hot cue, the main cue, a memory cue or a
+  dismissed suggestion is not offered.
+
+**On screen.** The overview marks every waiting suggestion with a broken line in the
+primary text colour, so it never reads as a set cue. Under the hot cue pads, the Cues tab shows the first one
+(`Vocal at 01:05.0 +2`) with **Add cue** and **Dismiss**.
+
+- **Add cue** saves it on the first empty pad, labelled `Vocal`. Existing cues, their names and
+  colours, and the main cue are never moved or replaced. With all eight pads full, the button is
+  disabled. To undo, clear the pad as usual.
+- **Dismiss** hides it for that track for good (table `dismissed_cue_suggestions`, schema
+  version 13; removed with the track).
+
+**Behaviour.** Suggestions are recomputed on the control thread when the track, its cues, the
+grid or the vocal result changes; nothing runs on the audio thread. The front end calls the
+`cue_suggestion_accept` / `cue_suggestion_dismiss` commands with the track id and frame it showed;
+a stale pair (the deck changed, or the spot got a cue) is refused.
 
 ## Clean-room note
 
@@ -193,7 +218,12 @@ The 250 Hz..3.5 kHz voice band is a general acoustics choice, not taken from ano
   end-to-end, later stem upgrading a fallback, newer separator replacement, malformed/broken rows
   skipped for an older valid row, corrupt stem falling back without requeueing on load, legacy
   tracks lacking vocal activity analysed on load without looping, loader refresh on a new stem, and
-  a finished stem job refreshing stale vocal activity through the hub without a deck load.
+  a finished stem job refreshing stale vocal activity through the hub without a deck load; also
+  suggestions accepted onto the first empty pad with other cues untouched, dismissals surviving a
+  reload, a full bank or stale track refused, and no suggestions without a stem.
+- `crates/om-ui/src/library/cue_suggestions.rs`: phrase joining, blips, confidence and fallback
+  gating, beat snapping, taken positions and hostile rates.
+- `crates/om-ui-tauri/web/src/lib/deck/suggestions.test.ts`: the suggestion row and overview marks.
 - `crates/om-automix/src/planner/tests.rs`: stem-derived vocal overlap adds the outgoing
   `vocals_out` fade (with snapshot gain restoration), non-overlapping/absent regions leave the plan
   alone, fallback/low-confidence/stemless regions never move stems, and BassSwap keeps its bass

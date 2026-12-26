@@ -237,6 +237,14 @@ CREATE TABLE queue_positions (
 );
 "#;
 
+const SCHEMA_V13: &str = r#"
+CREATE TABLE dismissed_cue_suggestions (
+  track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  position_frames INTEGER NOT NULL,
+  PRIMARY KEY (track_id, position_frames)
+);
+"#;
+
 const CORE_MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -308,6 +316,12 @@ const CORE_MIGRATIONS: &[Migration] = &[
         version: 12,
         name: "automix queue positions",
         sql: SCHEMA_V12,
+        needs_fts5: false,
+    },
+    Migration {
+        version: 13,
+        name: "dismissed cue suggestions",
+        sql: SCHEMA_V13,
         needs_fts5: false,
     },
 ];

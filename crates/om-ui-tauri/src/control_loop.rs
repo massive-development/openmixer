@@ -8,7 +8,10 @@
 //! waits on a plugin.
 
 use crate::artwork::{ArtworkChanged, ArtworkRuntime, ArtworkStore};
-use crate::decks::{CueMetaCache, DeckChanged, Decks, LibrarySetup, LoadFailed, PublishedDeck};
+use crate::decks::{
+    CueMetaCache, DeckChanged, Decks, LibrarySetup, LoadFailed, PublishedDeck, SuggestionCache,
+    SuggestionKey,
+};
 use crate::drive::{drive_state, write_json_atomic};
 use crate::header::{TickSetup, Ticker};
 use crate::instruments::{InstrumentEvent, Instruments, Reported};
@@ -59,6 +62,7 @@ pub(crate) struct ControlLoop {
     pub(crate) artwork_runtime: Option<ArtworkRuntime>,
     /// Saved cue metadata per deck, refreshed only on track, cue or library changes.
     pub(crate) cue_meta: CueMetaCache,
+    pub(crate) suggestions: SuggestionCache,
 }
 
 impl ControlLoop {
@@ -137,7 +141,12 @@ impl ControlLoop {
         if let Some(ticker) = ticker {
             ticker(&self.engine, now);
         }
-        let shown = published(panel, &self.engine, &mut self.cue_meta);
+        let shown = published(
+            panel,
+            &self.engine,
+            &mut self.cue_meta,
+            &mut self.suggestions,
+        );
         (failures, self.decks.publish(&self.engine, shown))
     }
 
@@ -257,18 +266,24 @@ impl ControlLoop {
         let panel = LibraryPanel::new(hub, Arc::clone(&self.engine));
         let changes = self.decks.publish(
             &self.engine,
-            published(&panel, &self.engine, &mut self.cue_meta),
+            published(
+                &panel,
+                &self.engine,
+                &mut self.cue_meta,
+                &mut self.suggestions,
+            ),
         );
         changes.into_iter().for_each(emit);
         Some(panel)
     }
 }
 
-/// Each deck's track, waveform, header text and cached cue metadata.
+/// Each deck's track, waveform, header text, cached cue metadata and suggested cues.
 fn published(
     panel: &LibraryPanel,
     engine: &DjEngine,
     cache: &mut CueMetaCache,
+    suggestions: &mut SuggestionCache,
 ) -> Vec<PublishedDeck> {
     let hub = panel.hub().borrow();
     let library = hub.services.library();
@@ -276,12 +291,31 @@ fn published(
     (0..engine.num_decks())
         .map(|deck| {
             let track_id = hub.loader.loaded_track(deck).map(|t| t.id);
-            let hotcues = engine
-                .deck_snapshot(deck)
-                .map(|s| s.hotcues)
-                .unwrap_or_default();
+            let snapshot = engine.deck_snapshot(deck);
+            let hotcues = snapshot.map(|s| s.hotcues).unwrap_or_default();
             let meta = cache.metadata(deck, library, track_id, hotcues, revision);
-            PublishedDeck::of(&hub.loader, deck, meta)
+            let key = SuggestionKey {
+                track_id,
+                length_frames: snapshot.map_or(0, |s| s.length_frames),
+                hotcues,
+                main_cue: snapshot.and_then(|s| s.main_cue),
+                revision,
+                vocal: hub
+                    .loader
+                    .vocal_activity(deck)
+                    .map_or(0, |v| Arc::as_ptr(v) as usize),
+                grid: engine
+                    .deck_control(deck)
+                    .grid()
+                    .map_or(0, |g| Arc::as_ptr(&g) as *const () as usize),
+            };
+            let cue_suggestions = suggestions.get(deck, key, || {
+                hub.loader.cue_suggestions(engine, library, deck)
+            });
+            PublishedDeck {
+                cue_suggestions,
+                ..PublishedDeck::of(&hub.loader, deck, meta)
+            }
         })
         .collect()
 }
@@ -415,6 +449,7 @@ mod tests {
             artwork: Arc::default(),
             artwork_runtime: None,
             cue_meta: CueMetaCache::default(),
+            suggestions: SuggestionCache::default(),
         }
     }
 

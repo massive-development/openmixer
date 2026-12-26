@@ -5,8 +5,11 @@
 
 use crate::commands::ShellState;
 use crate::library::{self, LibraryView};
-use om_ui::library::hub::LibraryPanel;
+use om_engine::DjEngine;
+use om_ui::library::hub::{LibraryHub, LibraryPanel};
+use om_ui::library::{SuggestionError, TrackLoader};
 use serde::Deserialize;
+use std::sync::Arc;
 use tauri::State;
 
 /// The rows the front end draws: from `first`, `count` of them.
@@ -290,4 +293,60 @@ pub fn library_drop_on_row(
 #[tauri::command(async)]
 pub fn library_copy(state: State<'_, ShellState>) -> Result<String, String> {
     state.library.call(|panel| panel.selected_summary())
+}
+
+/// Runs the DJ's answer to a suggested cue on the control thread, which owns the loader.
+fn answer_suggestion(
+    state: &ShellState,
+    engine: Arc<DjEngine>,
+    answer: impl FnOnce(&mut TrackLoader, &DjEngine, &om_library::Library) -> Result<(), SuggestionError>
+        + Send
+        + 'static,
+) -> Result<(), String> {
+    state.library.call(move |panel| {
+        let hub = panel.hub().clone();
+        let mut hub = hub.borrow_mut();
+        let LibraryHub {
+            loader, services, ..
+        } = &mut *hub;
+        answer(loader, &engine, services.library()).map_err(|error| error.to_string())
+    })?
+}
+
+/// Saves the suggested cue at `frame` of track `track_id` on the deck's first empty pad.
+#[tauri::command(async)]
+pub fn cue_suggestion_accept(
+    deck: usize,
+    track_id: i64,
+    frame: i64,
+    engine: State<'_, Arc<DjEngine>>,
+    state: State<'_, ShellState>,
+) -> Result<(), String> {
+    answer_suggestion(
+        &state,
+        engine.inner().clone(),
+        move |loader, engine, library| {
+            loader
+                .accept_cue_suggestion(engine, library, deck, track_id, frame)
+                .map(drop)
+        },
+    )
+}
+
+/// Hides the suggested cue at `frame` of track `track_id` for good.
+#[tauri::command(async)]
+pub fn cue_suggestion_dismiss(
+    deck: usize,
+    track_id: i64,
+    frame: i64,
+    engine: State<'_, Arc<DjEngine>>,
+    state: State<'_, ShellState>,
+) -> Result<(), String> {
+    answer_suggestion(
+        &state,
+        engine.inner().clone(),
+        move |loader, engine, library| {
+            loader.dismiss_cue_suggestion(engine, library, deck, track_id, frame)
+        },
+    )
 }

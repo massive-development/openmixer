@@ -79,6 +79,7 @@ const info = {
   levels: [],
   hotcues: [null, 44_100, 88_200],
   mainCue: null,
+  cueSuggestions: [],
   hotcueMeta: [
     { colour: '#ff0000', label: 'Stale\nname' },
     { colour: '#28e214', label: ' Drop ' },
