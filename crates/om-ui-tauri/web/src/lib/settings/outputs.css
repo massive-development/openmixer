@@ -30,7 +30,6 @@
 
 .o-field input[type='range'] {
   width: 100%;
-  accent-color: var(--om-accent-0);
 }
 
 .o-field input[type='color'] {
