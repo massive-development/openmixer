@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { save } from '@tauri-apps/plugin-dialog';
   import { letter } from '../a11y';
-  import { dvsChange, dvsDevices, dvsSettings, dvsStatus, type DvsChange, type DvsPage, type DvsStatus } from '../ipc';
-  import { deviceChoices, DVS_MODES, modeNote, speedText, stateText, vinylTime } from './dvs';
+  import { dvsChange, dvsDevices, dvsExport, dvsSettings, dvsStatus, type DvsChange, type DvsPage, type DvsStatus } from '../ipc';
+  import { deviceChoices, DVS_MODES, exportName, exportSeconds, modeNote, speedText, stateText, vinylTime } from './dvs';
   import './shared.css';
 
   /** Status reads per second while the page is open. */
@@ -13,12 +14,42 @@
   let devices: string[] = $state([]);
   // Minutes as typed; applied on Enter or when the field loses focus.
   let minutes = $state('');
+  let latency = $state('');
   let error: string | null = $state(null);
   let busy = $state(false);
   let polling = false;
+  // Export choices: empty length follows the record length.
+  let exportMinutes = $state('');
+  let exportRate = $state(48000);
+  let exporting = $state(false);
+  let exported: { path: string; seconds: number } | null = $state(null);
+  let exportError: string | null = $state(null);
+
+  async function exportWav(): Promise<void> {
+    if (!page) return;
+    const seconds = exportMinutes.trim() === '' ? page.vinylLengthSeconds : exportSeconds(exportMinutes, page.vinylMinSeconds, page.vinylMaxSeconds);
+    exported = null;
+    exportError = null;
+    if (seconds === null) {
+      exportError = `Enter a length from ${page.vinylMinSeconds / 60} to ${page.vinylMaxSeconds / 60} minutes.`;
+      return;
+    }
+    exporting = true;
+    try {
+      const path = await save({ defaultPath: exportName(seconds, exportRate), filters: [{ name: 'WAV audio', extensions: ['wav'] }] });
+      if (path === null) return;
+      await dvsExport(path, seconds, exportRate);
+      exported = { path, seconds };
+    } catch (e) {
+      exportError = String(e);
+    } finally {
+      exporting = false;
+    }
+  }
 
   function show(p: DvsPage): void {
     page = p;
+    latency = String(p.latencyOffsetMs);
     minutes = String(Number((p.vinylLengthSeconds / 60).toFixed(2)));
   }
 
@@ -42,6 +73,16 @@
       return;
     }
     if (value !== page.vinylLengthSeconds) void change({ field: 'vinylLengthSeconds', value });
+  }
+
+  function applyLatency(): void {
+    if (!page) return;
+    const value = Number(latency);
+    if (latency.trim() === '' || !Number.isInteger(value)) {
+      error = 'Enter the latency correction in whole milliseconds.';
+      return;
+    }
+    if (value !== page.latencyOffsetMs) void change({ field: 'latencyOffsetMs', value });
   }
 
   async function poll(): Promise<void> {
@@ -115,9 +156,49 @@
         onkeydown={(e) => e.key === 'Enter' && applyLength()}
       />
     </label>
+    <label class="row">
+      <span class="s-title">Latency correction (ms)</span>
+      <input
+        class="s-field"
+        type="text"
+        inputmode="numeric"
+        aria-describedby="dvs-latency-note"
+        bind:value={latency}
+        readonly={busy}
+        onblur={applyLatency}
+        onkeydown={(e) => e.key === 'Enter' && applyLatency()}
+      />
+    </label>
+    <p class="s-note" id="dvs-latency-note">Buffering is compensated automatically. Add milliseconds ({page.latencyMinMs} to {page.latencyMaxMs}) if the deck still trails the needle, or subtract if it runs ahead.</p>
     <p class="s-note">Reads OpenMixer timecode only; other makers' timecode records are not recognised.</p>
     {#if error}<p class="s-error" role="alert">{error}</p>{/if}
   </form>
+
+  <section class="s-stack status" aria-label="Timecode file" aria-busy={exporting}>
+    <p class="s-title">Timecode file</p>
+    <p class="s-note">A WAV of the OpenMixer timecode, to cut to a record or to play into the input. It plays back with a record length equal to the file length.</p>
+    <label class="row">
+      <span class="s-title">Length (minutes)</span>
+      <input class="s-field" type="text" inputmode="decimal" placeholder={String(Number((page.vinylLengthSeconds / 60).toFixed(2)))} bind:value={exportMinutes} readonly={exporting} />
+    </label>
+    <label class="row">
+      <span class="s-title">Sample rate</span>
+      <select class="s-field" bind:value={exportRate} disabled={exporting}>
+        {#each page.exportSampleRates as hz (hz)}<option value={hz}>{hz / 1000} kHz</option>{/each}
+      </select>
+    </label>
+    <div class="s-row"><button type="button" class="s-btn" disabled={exporting} onclick={() => void exportWav()}>{exporting ? 'Writing…' : 'Export WAV…'}</button></div>
+    {#if exported}
+      <p class="s-note" role="status">Saved {exported.path}.</p>
+      {#if exported.seconds !== page.vinylLengthSeconds}
+        <div class="s-row">
+          <span class="s-note">This file needs a record length of {Number((exported.seconds / 60).toFixed(2))} minutes.</span>
+          <button type="button" class="s-btn" disabled={busy} onclick={() => exported && void change({ field: 'vinylLengthSeconds', value: exported.seconds })}>Use this length</button>
+        </div>
+      {/if}
+    {/if}
+    {#if exportError}<p class="s-error" role="alert">{exportError}</p>{/if}
+  </section>
 
   {#if status}
     <section class="s-stack status" aria-label="Turntable signal">

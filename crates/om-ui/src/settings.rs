@@ -35,7 +35,7 @@ pub use discord::{
     DiscordHost, DiscordSettingsPage, DISCORD_NEEDS_CONSENT, DISCORD_NEEDS_TOKEN,
     DISCORD_NEEDS_VOICE,
 };
-pub use dvs::{DvsHost, DvsSettingsPage};
+pub use dvs::{export_timecode, DvsHost, DvsSettingsPage, EXPORT_SAMPLE_RATES};
 pub use learn_targets::{learn_group, learnable_targets};
 pub use library::{LibraryControl, LibrarySettingsPage};
 pub use lighting::{LightingHost, LightingSettingsPage};

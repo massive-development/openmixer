@@ -911,13 +911,19 @@ export interface DvsPage {
   vinylLengthSeconds: number;
   vinylMinSeconds: number;
   vinylMaxSeconds: number;
+  /** Sample rates the timecode export offers. */
+  exportSampleRates: number[];
+  /** Added to the latency DVS measures, in milliseconds, within the bounds. */
+  latencyOffsetMs: number;
+  latencyMinMs: number;
+  latencyMaxMs: number;
 }
 
 /** One edit of the DVS page. */
 export type DvsChange =
   | { field: 'enabled'; value: boolean }
   | { field: 'mode' | 'inputDevice'; value: string }
-  | { field: 'deck' | 'vinylLengthSeconds'; value: number };
+  | { field: 'deck' | 'vinylLengthSeconds' | 'latencyOffsetMs'; value: number };
 
 export type DvsState = 'noSignal' | 'stopped' | 'unreadable' | 'acquiring' | 'locked';
 
@@ -944,6 +950,10 @@ export const dvsSettings = (): Promise<DvsPage> => invoke<DvsPage>('dvs_settings
 export const dvsChange = (change: DvsChange): Promise<DvsPage> => invoke<DvsPage>('dvs_change', { change });
 
 export const dvsStatus = (): Promise<DvsStatus> => invoke<DvsStatus>('dvs_status');
+
+/** Writes `seconds` of timecode to a WAV at `path`; refused with a reason. */
+export const dvsExport = (path: string, seconds: number, sampleRate: number): Promise<void> =>
+  invoke<void>('dvs_export', { path, seconds, sampleRate });
 
 export const dvsDevices = (): Promise<string[]> => invoke<string[]>('dvs_devices');
 

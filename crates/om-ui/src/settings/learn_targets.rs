@@ -79,6 +79,7 @@ fn deck_ids(ids: &mut Vec<ParamId>, deck: u8) {
         DeckParam::Seek,
         DeckParam::Rate,
         DeckParam::Keylock,
+        DeckParam::Reverse,
         DeckParam::Slip,
         DeckParam::Quantize,
         DeckParam::Sync,

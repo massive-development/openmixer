@@ -12,6 +12,10 @@ use std::sync::Arc;
 
 /// Ring size in samples: one second of stereo at 96 kHz.
 pub const THRU_RING_SAMPLES: usize = 96_000 * 2;
+/// Peak the master is held to while thru adds to it: -1 dBFS.
+pub const THRU_CEILING: f32 = 0.891_250_9;
+/// How fast the limiter lets go.
+const RELEASE_SECONDS: f64 = 0.1;
 /// Queued frames beyond one block before the oldest are skipped, so latency stays bounded.
 const MAX_BACKLOG_FRAMES: usize = 4_096;
 
@@ -21,6 +25,8 @@ pub struct DvsLink {
     thru: AtomicBool,
     input_rate: AtomicU32,
     output_rate: AtomicU32,
+    /// Frames in the last output block, for latency compensation.
+    output_frames: AtomicU32,
     dropped: AtomicU64,
     enabled: AtomicBool,
     locked: AtomicBool,
@@ -47,6 +53,15 @@ impl DvsLink {
     /// The output rate the engine was prepared at; zero before that.
     pub fn output_rate(&self) -> u32 {
         self.output_rate.load(Relaxed)
+    }
+
+    /// Seconds of audio in one output block: how far the engine runs ahead of the speakers,
+    /// not counting the device's own buffering. Zero before audio runs.
+    pub fn output_block_seconds(&self) -> f64 {
+        match self.output_rate() {
+            0 => 0.0,
+            rate => f64::from(self.output_frames.load(Relaxed)) / f64::from(rate),
+        }
     }
 
     /// Input frames thru lost because the ring was full.
@@ -102,6 +117,50 @@ impl DvsThruTap {
     }
 }
 
+/// Stereo-linked peak limiter: the gain drops at once when a frame would pass the ceiling, and
+/// recovers over [`RELEASE_SECONDS`]. No lookahead, so no added latency.
+struct Limiter {
+    gain: f32,
+    release: f32,
+}
+
+impl Limiter {
+    fn new(sample_rate: f64) -> Self {
+        let release = if sample_rate > 0.0 {
+            1.0 - (-1.0 / (RELEASE_SECONDS * sample_rate)).exp()
+        } else {
+            1.0
+        };
+        Self {
+            gain: 1.0,
+            release: release as f32,
+        }
+    }
+
+    /// Holds the block under the ceiling while `limiting`; otherwise only releases, leaving the
+    /// block untouched once the gain is back to one.
+    fn process(&mut self, left: &mut [f32], right: &mut [f32], limiting: bool) {
+        if !limiting && self.gain >= 1.0 {
+            return;
+        }
+        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            self.gain += (1.0 - self.gain) * self.release;
+            // Close enough to snap; smaller steps than this round away in `f32`.
+            if self.gain > 0.999 {
+                self.gain = 1.0;
+            }
+            if limiting {
+                let peak = l.abs().max(r.abs());
+                if peak * self.gain > THRU_CEILING {
+                    self.gain = THRU_CEILING / peak;
+                }
+            }
+            *l *= self.gain;
+            *r *= self.gain;
+        }
+    }
+}
+
 /// Output audio-thread half: a small linear resampler over the ring.
 pub(crate) struct DvsThruAudio {
     rx: rtrb::Consumer<f32>,
@@ -112,6 +171,9 @@ pub(crate) struct DvsThruAudio {
     /// Fraction of the way from `prev` to `next`; 2.0 asks for both.
     phase: f64,
     primed: bool,
+    limiter: Limiter,
+    /// Frames of delayed thru still to reach master after thru goes off.
+    tail: usize,
     /// The block's resampled input, delayed with the decks before it joins master.
     bus: [Vec<f32>; 2],
     delay: CompDelay,
@@ -133,6 +195,8 @@ pub(crate) fn create() -> (DvsThruTap, DvsThruAudio, Arc<DvsLink>) {
         next: [0.0; 2],
         phase: 2.0,
         primed: false,
+        limiter: Limiter::new(0.0),
+        tail: 0,
         bus: [Vec::new(), Vec::new()],
         delay: CompDelay::default(),
     };
@@ -145,12 +209,15 @@ impl DvsThruAudio {
         // Channel and master compensation add up, each to its own bound.
         self.delay.prepare(2 * pdc::max_frames(sample_rate));
         self.output_rate = sample_rate;
+        self.limiter = Limiter::new(sample_rate);
         self.link.output_rate.store(sample_rate as u32, Relaxed);
     }
 
     /// Audio thread. Adds the queued input to the master block (at most the prepared size) at
-    /// `gain`, `delay` frames late to stay with the plugin-compensated decks.
+    /// `gain`, `delay` frames late to stay with the plugin-compensated decks, and while thru is
+    /// heard keeps the sum under [`THRU_CEILING`].
     pub fn mix_into(&mut self, left: &mut [f32], right: &mut [f32], gain: f32, delay: usize) {
+        self.link.output_frames.store(left.len() as u32, Relaxed);
         let [bus_l, bus_r] = &mut self.bus;
         let (mut bus_l, mut bus_r) = (std::mem::take(bus_l), std::mem::take(bus_r));
         let n = left.len().min(bus_l.len());
@@ -164,6 +231,14 @@ impl DvsThruAudio {
             *r += y;
         }
         self.bus = [bus_l, bus_r];
+        let thru = self.link.thru();
+        let limiting = thru || self.tail > 0;
+        self.tail = if thru {
+            delay
+        } else {
+            self.tail.saturating_sub(n)
+        };
+        self.limiter.process(left, right, limiting);
     }
 
     fn resample(&mut self, left: &mut [f32], right: &mut [f32], gain: f32) {
@@ -347,5 +422,62 @@ mod tests {
         };
         link.publish(status);
         assert_eq!(link.status(), status);
+    }
+
+    fn prepared() -> (DvsThruTap, DvsThruAudio, Arc<DvsLink>) {
+        let (tap, mut audio, link) = create();
+        audio.prepare(48_000.0, 8_192);
+        link.set_thru(true);
+        (tap, audio, link)
+    }
+
+    #[test]
+    fn decks_plus_thru_never_pass_the_ceiling() {
+        let (mut tap, mut audio, _link) = prepared();
+        tap.push(&vec![0.9; 4_096 * 2]);
+        // A hot master under a hot input: 1.8 without the limiter.
+        let (mut l, mut r) = (vec![0.9_f32; 1_024], vec![-0.3_f32; 1_024]);
+        audio.mix_into(&mut l, &mut r, 1.0, 0);
+        let peak = l.iter().chain(&r).fold(0.0_f32, |m, v| m.max(v.abs()));
+        assert!(peak <= THRU_CEILING + 1e-6, "{peak}");
+        assert!(
+            (l[0] - THRU_CEILING).abs() < 1e-6,
+            "no overshoot at the onset"
+        );
+        // Both channels move together, so the stereo image holds.
+        assert!((r[0] / l[0] - 0.6 / 1.8).abs() < 1e-5, "{}", r[0] / l[0]);
+    }
+
+    #[test]
+    fn delayed_thru_still_draining_after_it_goes_off_stays_under_the_ceiling() {
+        let (mut tap, mut audio, link) = prepared();
+        tap.push(&vec![0.9; 64 * 2]);
+        let (mut l, mut r) = (vec![0.9_f32; 32], vec![0.9_f32; 32]);
+        audio.mix_into(&mut l, &mut r, 1.0, 32);
+        link.set_thru(false);
+        let (mut l, mut r) = (vec![0.9_f32; 32], vec![0.9_f32; 32]);
+        audio.mix_into(&mut l, &mut r, 1.0, 32);
+        let peak = l.iter().chain(&r).fold(0.0_f32, |m, v| m.max(v.abs()));
+        assert!(peak <= THRU_CEILING + 1e-6, "{peak}");
+    }
+
+    #[test]
+    fn quiet_thru_is_unchanged_and_the_gain_recovers_after_a_peak() {
+        let (mut tap, mut audio, link) = prepared();
+        tap.push(&vec![0.25; 64 * 2]);
+        let (l, _) = mix(&mut audio, 16);
+        assert!(l.iter().all(|&v| v == 0.25));
+
+        let (mut l, mut r) = (vec![2.0_f32; 16], vec![2.0_f32; 16]);
+        audio.mix_into(&mut l, &mut r, 1.0, 0);
+        link.set_thru(false);
+        // Over a second after thru goes off the master is bit-exact again.
+        for _ in 0..72 {
+            let (mut l, mut r) = (vec![0.5_f32; 1_000], vec![0.5_f32; 1_000]);
+            audio.mix_into(&mut l, &mut r, 1.0, 0);
+        }
+        let (mut l, mut r) = (vec![1.5_f32; 8], vec![1.5_f32; 8]);
+        audio.mix_into(&mut l, &mut r, 1.0, 0);
+        assert_eq!(l, vec![1.5; 8]);
     }
 }
