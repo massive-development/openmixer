@@ -120,6 +120,38 @@ fn recording_captures_the_bytes_that_were_routed() {
 }
 
 #[test]
+fn recording_names_the_device_it_heard() {
+    let (mapper, _) = mapper();
+    let router = MidiInputRouter::new(mapper);
+    let mut backend = MockBackend::new();
+    backend.add_input("Generic Mixer");
+    router.enable(&mut backend, true, &[]).unwrap();
+
+    router.start_recording();
+    // Bytes from no port leave the device unknown until a device speaks.
+    router.handle_incoming(&[0xB0, 7, 1]);
+    assert!(backend.inject("Generic Mixer", &[0xB0, 7, 64]));
+    let trace = router.stop_recording().expect("was recording");
+    assert_eq!(trace.events.len(), 2);
+    assert_eq!(trace.device, "Generic Mixer");
+}
+
+#[test]
+fn a_hot_plugged_input_is_named_in_the_recording() {
+    let (mapper, _) = mapper();
+    let router = MidiInputRouter::new(mapper);
+    let mut backend = MockBackend::new();
+    router.enable(&mut backend, true, &[]).unwrap();
+    backend.add_input("Late Pad");
+    router.refresh(&mut backend).unwrap();
+
+    router.start_recording();
+    assert!(backend.inject("Late Pad", &[0xB0, 7, 64]));
+    let trace = router.stop_recording().expect("was recording");
+    assert_eq!(trace.device, "Late Pad");
+}
+
+#[test]
 fn outputs_pair_with_enabled_inputs_and_carry_feedback() {
     let (mapper, _) = mapper();
     let state = Arc::new(FakeState::default());

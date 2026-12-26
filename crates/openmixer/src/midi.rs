@@ -42,6 +42,8 @@ pub struct MidiService {
     feedback: Mutex<MidiFeedback>,
     backend: Mutex<Box<dyn MidiBackend>>,
     selection: Mutex<Selection>,
+    /// Inputs open on top of the preferences' choice, never saved (`--midi-sim`).
+    pinned: Mutex<Vec<String>>,
 }
 
 impl MidiService {
@@ -64,6 +66,7 @@ impl MidiService {
             feedback: Mutex::new(feedback),
             backend: Mutex::new(backend),
             selection: Mutex::new(Selection::default()),
+            pinned: Mutex::new(Vec::new()),
         })
     }
 
@@ -94,6 +97,9 @@ impl MidiService {
     /// Selects the inputs (every one when `all`), opens them, and opens the outputs paired with
     /// them. A port that fails is reported on stderr and the rest still open.
     pub fn select_inputs(&self, all: bool, ids: &[String]) {
+        let mut ids = ids.to_vec();
+        ids.extend(lock(&self.pinned).iter().cloned());
+        let ids = ids.as_slice();
         *lock(&self.selection) = Selection {
             all,
             ids: ids.to_vec(),
@@ -108,6 +114,13 @@ impl MidiService {
             Err(error) => eprintln!("openmixer: MIDI inputs: {error}"),
         }
         self.reopen_outputs(backend.as_mut(), all, ids);
+    }
+
+    /// Opens `id` now and with every later selection.
+    pub fn pin_input(&self, id: &str) {
+        lock(&self.pinned).push(id.to_owned());
+        let selection = lock(&self.selection).clone();
+        self.select_inputs(selection.all, &selection.ids);
     }
 
     /// Hot-plug: reconciles the open ports with the devices present now. True when anything changed.

@@ -1,4 +1,5 @@
-//! Start-up flags that need parsing beyond a plain match: `--settings[=TAB]` and `--demo-*`.
+//! Start-up flags that need parsing beyond a plain match: `--settings[=TAB]`, `--midi-sim=PATH` and
+//! `--demo-*`.
 
 /// The tabs `--settings=TAB` accepts, in the Tauri settings overlay's nav order (page ids).
 const TABS: [&str; 20] = [
@@ -46,6 +47,19 @@ pub fn settings_tab(args: &[String]) -> Result<Option<&'static str>, String> {
 /// `--video-output`: open the video output window at start.
 pub fn video_output(args: &[String]) -> bool {
     has(args, "--video-output")
+}
+
+/// `--midi-sim=PATH`: the recorded trace that stands in for the MIDI controller (`midi_sim`).
+pub fn midi_sim(args: &[String]) -> Result<Option<&str>, String> {
+    for arg in args {
+        if arg == "--midi-sim" || arg == "--midi-sim=" {
+            return Err("use --midi-sim=PATH with a recorded trace".to_owned());
+        }
+        if let Some(path) = arg.strip_prefix("--midi-sim=") {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
 }
 
 /// `--demo-map` attaches the mock MIDI backend and loads the demo controller map (see `demo_map`)
@@ -221,6 +235,18 @@ mod tests {
         assert!(demo_run(&args(&["--demo-map"])));
         assert!(!demo_run(&args(&["--demo-map-extra", "--mock-device"])));
         assert!(!demo_run(&args(&["--demo-scene-extra"])));
+    }
+
+    #[test]
+    fn midi_sim_flag_needs_a_path_and_is_not_a_demo() {
+        assert_eq!(midi_sim(&args(&["--mock-device"])), Ok(None));
+        assert_eq!(
+            midi_sim(&args(&["--mock-device", "--midi-sim=take.json"])),
+            Ok(Some("take.json"))
+        );
+        assert!(midi_sim(&args(&["--midi-sim"])).is_err());
+        assert!(midi_sim(&args(&["--midi-sim="])).is_err());
+        assert!(!demo_run(&args(&["--midi-sim=take.json"])));
     }
 
     #[test]

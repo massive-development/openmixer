@@ -90,6 +90,9 @@ The window is the default build; `--ui=tauri` is accepted and ignored. The binar
 | `--mock-stems` | Mock stem separator; also `OPENMIXER_MOCK_STEMS`. |
 | `--demo-lighting` | Demo run that streams WLED output to a stand-in strip on loopback. |
 | `--video-output` | Open the video output window at start. |
+| `--midi-list` | List every MIDI input, then exit. |
+| `--midi-capture[=MATCH]` | Record one MIDI input's messages until Enter (`--midi-capture-out=PATH` writes them to a file); see [recording and simulating MIDI hardware](features/mapping-editor.md#recording-and-simulating-midi-hardware). |
+| `--midi-sim=PATH` | Play a recorded MIDI trace into the window in place of MIDI hardware. |
 | `--hid-list` | List every HID interface, then exit. |
 | `--hid-capture=VID:PID[:INTERFACE]` | Record a device's report descriptor and input reports until Ctrl-C (`--hid-capture-out=PATH` writes them to a file). |
 | `--smoke` | Window smoke check: exits 0 after the front end has painted and received a snapshot; with a demo library it also checks the deck A play round trip. Needs a built `web/dist`. |

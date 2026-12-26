@@ -39,7 +39,10 @@ fn main() -> ExitCode {
     // The window is the default build; the old opt-in flag is dropped so scripts that pass it still run.
     args.retain(|a| a != "--ui=tauri");
     if headless && args.iter().any(|a| is_window_only(a)) {
-        eprintln!("openmixer: --ui-bench, --ui-fps-cap and --ui-drive-out need the window");
+        eprintln!(
+            "openmixer: --midi-sim, --video-output, --ui-bench, --ui-fps-cap and --ui-drive-out \
+             need the window"
+        );
         return ExitCode::FAILURE;
     }
     if args.iter().any(|a| a == "--version") {
@@ -50,6 +53,22 @@ fn main() -> ExitCode {
         Ok(None) => {}
         Ok(Some(command)) => {
             return match openmixer::hid_tool::run(&command) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("openmixer: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Err(message) => {
+            eprintln!("openmixer: {message}");
+            return ExitCode::FAILURE;
+        }
+    }
+    match openmixer::midi_tool::command(&args) {
+        Ok(None) => {}
+        Ok(Some(command)) => {
+            return match openmixer::midi_tool::run(&command) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("openmixer: {error}");
@@ -89,7 +108,8 @@ fn main() -> ExitCode {
         },
         _ => {
             eprintln!(
-                "usage: openmixer --headless --smoke | --version (the window is the default build)"
+                "usage: openmixer --headless --smoke | --version | --midi-list | \
+                 --midi-capture[=MATCH] [--midi-capture-out=PATH] (the window is the default build)"
             );
             ExitCode::FAILURE
         }
@@ -103,6 +123,7 @@ fn is_window_only(arg: &str) -> bool {
         "--ui-fps-cap",
         "--ui-drive-out",
         "--video-output",
+        "--midi-sim",
     ]
     .iter()
     .any(|flag| arg.starts_with(flag))
@@ -172,6 +193,7 @@ mod tests {
             "--ui-fps-cap=30",
             "--ui-drive-out=/tmp/d.json",
             "--ui-drive-out",
+            "--midi-sim=take.json",
         ] {
             assert!(is_window_only(arg), "{arg}");
         }

@@ -32,6 +32,8 @@ pub mod live_setup;
 pub mod live_stems;
 pub mod logging;
 pub mod midi;
+pub mod midi_sim;
+pub mod midi_tool;
 pub mod net_output;
 pub mod offline_hold;
 pub mod osc_service;
