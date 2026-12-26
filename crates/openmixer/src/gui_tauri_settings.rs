@@ -550,6 +550,7 @@ impl SettingsHost for TauriSettings {
                 DvsChange::Deck(v) => page.set_deck(*v),
                 DvsChange::InputDevice(v) => page.set_input_device(v),
                 DvsChange::VinylLengthSeconds(v) => page.set_vinyl_length_seconds(*v),
+                DvsChange::LatencyOffsetMs(v) => page.set_latency_offset_ms(*v),
             }
             .map_err(|e| e.to_string())?
         };
@@ -786,6 +787,10 @@ fn dvs_page(d: &om_ui::preferences::DvsPrefs, decks: usize) -> DvsPage {
         input_device: d.input_device.clone(),
         vinyl_length_seconds: d.vinyl_length_seconds,
         vinyl_min_seconds: MIN_DVS_VINYL_SECONDS,
+        export_sample_rates: om_ui::settings::EXPORT_SAMPLE_RATES.to_vec(),
+        latency_offset_ms: d.latency_offset_ms,
+        latency_min_ms: om_ui::preferences::MIN_DVS_LATENCY_MS,
+        latency_max_ms: om_ui::preferences::MAX_DVS_LATENCY_MS,
         vinyl_max_seconds: MAX_DVS_VINYL_SECONDS,
     }
 }

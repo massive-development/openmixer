@@ -603,6 +603,16 @@ pub fn dvs_change(change: DvsChange) -> Result<DvsPage, String> {
 }
 
 /// The live DVS status, for the page's polling.
+/// Writes the timecode WAV on a blocking thread; a long side takes a moment.
+#[tauri::command]
+pub async fn dvs_export(path: String, seconds: u32, sample_rate: u32) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        om_ui::settings::export_timecode(std::path::Path::new(&path), seconds, sample_rate)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub fn dvs_status() -> Result<DvsStatus, String> {
     with_host(|host| host.dvs_status())

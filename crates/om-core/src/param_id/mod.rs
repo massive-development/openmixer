@@ -177,6 +177,8 @@ pub enum DeckParam {
     Cue,
     Rate,
     Keylock,
+    /// Play backwards at the rate's speed while on (a turntable spun back).
+    Reverse,
     Seek,
     LoopExit,
     LoopReloop,
@@ -391,6 +393,7 @@ impl fmt::Display for DeckParam {
             Self::Cue => f.write_str("cue"),
             Self::Rate => f.write_str("rate"),
             Self::Keylock => f.write_str("keylock"),
+            Self::Reverse => f.write_str("reverse"),
             Self::Seek => f.write_str("seek"),
             Self::LoopExit => f.write_str("loop.exit"),
             Self::LoopReloop => f.write_str("loop.reloop"),

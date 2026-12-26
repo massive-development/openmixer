@@ -157,13 +157,55 @@ fn absolute_mode_follows_position_speed_needle_drops_and_reverse() {
 
     let before = rig.deck_seconds();
     rig.play_vinyl(-1.0, 1.0);
-    assert!(!rig.playing(), "reverse pauses and seeks");
+    assert!(
+        rig.playing() && rig.engine.deck(0).is_reverse(),
+        "plays backwards"
+    );
     near(rig.deck_seconds(), before - 1.0, 0.3);
 
     rig.play_vinyl(1.0, 0.5);
     assert!(rig.playing(), "forward again resumes");
+    assert!(!rig.engine.deck(0).is_reverse());
     rig.play_vinyl(0.0, 0.5);
     assert!(!rig.playing(), "a stopped record pauses the deck");
+}
+
+#[test]
+fn a_backspin_is_heard_and_dvs_off_sets_the_deck_forwards_again() {
+    let mut rig = Rig::new(&prefs("absolute"));
+    let track = rig._dir.path().join("tone.wav");
+    write_float_wav(
+        &track,
+        2,
+        RATE,
+        &vec![0.25; TRACK_SECONDS * RATE as usize * 2],
+    );
+    rig.engine.deck(0).load(&track).unwrap();
+    rig.tick(None);
+    rig.vinyl.set_position(5.0);
+    rig.play_vinyl(1.0, 1.5);
+    rig.play_vinyl(-2.0, 0.5);
+    assert!(rig.engine.deck(0).is_reverse());
+    assert!(rig.master_peak > 0.1, "{}", rig.master_peak);
+
+    rig.router.set_parameter("dvs.enable", 0.0);
+    rig.tick(None);
+    assert!(!rig.engine.deck(0).is_reverse());
+}
+
+#[test]
+fn the_deck_leads_the_needle_by_the_latency() {
+    for (offset_ms, lead) in [(0, 0.02), (150, 0.17)] {
+        let mut rig = Rig::new(&DvsPrefs {
+            latency_offset_ms: offset_ms,
+            ..prefs("absolute")
+        });
+        rig.tick(None);
+        rig.vinyl.set_position(5.0);
+        // Long enough for drift corrections to close what the first seek left.
+        rig.play_vinyl(1.0, 4.0);
+        near(rig.deck_seconds() - rig.vinyl.position(), lead, 0.03);
+    }
 }
 
 #[test]
