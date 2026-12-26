@@ -6,6 +6,7 @@
 use super::{set_if_changed, SettingsResult};
 use crate::preferences::{valid_live_tier, valid_stem_device, Preferences, STEM_DEVICES};
 use crate::stems::{LiveStemsState, ModelState, StemHost};
+use om_stems::Device;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -168,7 +169,7 @@ pub struct LiveChoice {
     pub note: Option<&'static str>,
 }
 
-/// Why a graphics device cannot be picked: no execution provider is built in yet (ADR 0010).
+/// Why a graphics device cannot be picked: this build does not register its provider (ADR 0010).
 pub const GPU_NOTE: &str = "Graphics card options need a build that supports them.";
 /// Why a tier without a hosted model cannot be picked.
 pub const UNHOSTED_NOTE: &str = "not available yet";
@@ -194,13 +195,13 @@ const TIER_LABELS: [(&str, &str, &str); 2] = [
     ),
 ];
 
-/// The device choices: automatic and CPU; the graphics devices are listed but cannot be picked
-/// until a build carries their execution providers.
+/// The device choices: automatic, CPU, and the graphics devices this build registers. The rest are
+/// listed but cannot be picked.
 pub fn live_device_choices() -> Vec<LiveChoice> {
     DEVICE_LABELS
         .iter()
         .map(|&(id, label)| {
-            let available = matches!(id, "auto" | "cpu");
+            let available = device_available(id);
             LiveChoice {
                 id,
                 label,
@@ -209,6 +210,14 @@ pub fn live_device_choices() -> Vec<LiveChoice> {
             }
         })
         .collect()
+}
+
+/// `gpu` is the platform's provider; only Linux's (CUDA) is registered anywhere so far.
+fn device_available(id: &str) -> bool {
+    match id {
+        "gpu" => cfg!(target_os = "linux") && Device::Cuda.is_wired(),
+        _ => id.parse().is_ok_and(Device::is_wired),
+    }
 }
 
 /// The quality choices: automatic, full (the model the app has a manifest for), and the shorter
@@ -350,9 +359,11 @@ mod tests {
         let ids: Vec<&str> = choices.iter().map(|c| c.id).collect();
         assert_eq!(ids, STEM_DEVICES);
         for choice in &choices {
-            let cpu = matches!(choice.id, "auto" | "cpu");
-            assert_eq!(choice.available, cpu, "{}", choice.id);
-            assert_eq!(choice.note.is_some(), !cpu);
+            // A CUDA build (`ep-cuda`, Linux) also offers CUDA and the generic graphics card.
+            let cuda = matches!(choice.id, "gpu" | "cuda") && Device::Cuda.is_wired();
+            let want = cuda || matches!(choice.id, "auto" | "cpu");
+            assert_eq!(choice.available, want, "{}", choice.id);
+            assert_eq!(choice.note.is_some(), !want);
         }
         assert_eq!(device_words("cpu"), "CPU");
         assert_eq!(device_words("npu"), "npu");

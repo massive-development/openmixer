@@ -101,12 +101,16 @@ impl OrtInference {
         options: &OrtOptions,
         device: Device,
     ) -> Result<Self, StemError> {
-        // A provider is registered on the builder here once wired; none is yet (CPU only first).
         device
             .check_supported()
             .map_err(|e| StemError::Inference(e.to_string()))?;
-        let session = builder(options)?.commit_from_file(model).map_err(ort_err)?;
+        let session = builder(options, device)?
+            .commit_from_file(model)
+            .map_err(ort_err)?;
         check_io(&session, &contract)?;
+        if device != Device::Cpu {
+            tracing::info!(device = %device, "stems: execution provider registered");
+        }
         let stop = Arc::new(OrtStop(run_options(options)?));
         Ok(Self {
             session,
@@ -117,8 +121,22 @@ impl OrtInference {
     }
 }
 
+/// The providers to register for `device`, most preferred first. CPU is always last: it runs the
+/// operators a GPU provider does not support.
+fn providers(
+    device: Device,
+    cpu: ep::ExecutionProviderDispatch,
+) -> Vec<ep::ExecutionProviderDispatch> {
+    match device {
+        // `error_on_failure` or ort would carry on silently on CPU and report a GPU session.
+        #[cfg(all(feature = "ep-cuda", target_os = "linux"))]
+        Device::Cuda => vec![ep::CUDA::default().build().error_on_failure(), cpu],
+        _ => vec![cpu],
+    }
+}
+
 /// A session builder with `options` applied.
-fn builder(options: &OrtOptions) -> Result<SessionBuilder, StemError> {
+fn builder(options: &OrtOptions, device: Device) -> Result<SessionBuilder, StemError> {
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let threads = options
         .threads
@@ -136,7 +154,7 @@ fn builder(options: &OrtOptions) -> Result<SessionBuilder, StemError> {
         .map_err(ort_err)?
         .with_memory_pattern(options.memory_pattern)
         .map_err(ort_err)?
-        .with_execution_providers([cpu])
+        .with_execution_providers(providers(device, cpu))
         .map_err(ort_err)?;
     if options.device_allocator_for_initializers {
         return builder

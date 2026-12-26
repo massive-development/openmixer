@@ -44,6 +44,8 @@ om-ui-bridge = { workspace = true, optional = true }
 default = ["gui-tauri", "realtime-dbus"]
 # Real stem separation through ONNX Runtime (see om-stems). Off by default: no runtime, no network.
 onnx = ["om-stems/onnx"]
+# CUDA for stem separation on Linux (falls back to CPU). See docs/features/stems.md.
+ep-cuda = ["onnx", "om-stems/ep-cuda"]
 # Decode fallback that runs the `ffmpeg` executable for formats symphonia lacks (see om-engine). Off by default.
 ffmpeg = ["om-engine/ffmpeg"]
 # CLAP plugin hosting (ADR 0007): the Plugins page can open a CLAP plugin's own window. Off by default.

@@ -209,9 +209,10 @@ mod tests {
             None,
             "a new device measures again"
         );
-        assert!(
+        assert_eq!(
             cache.get(&key(6).on_device(Device::Auto)).is_some(),
-            "auto runs on CPU in this build"
+            Device::Auto.resolve() == Device::Cpu,
+            "auto shares the key of the device it resolves to"
         );
     }
 

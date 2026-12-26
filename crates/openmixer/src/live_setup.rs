@@ -481,8 +481,8 @@ mod tests {
         assert_eq!(device_from_pref("nonsense"), Device::Auto);
         let gpu = device_from_pref("gpu");
         assert!(gpu.cargo_feature().is_some(), "gpu names a provider: {gpu}");
-        // Not built in (CPU only first): building on it fails, so the network falls back to CPU.
-        assert!(gpu.check_supported().is_err());
+        // Only a CUDA build on Linux registers it; otherwise building on it falls back to CPU.
+        assert_eq!(gpu.check_supported().is_ok(), gpu.is_wired());
         for name in om_ui::preferences::STEM_DEVICES {
             let device = device_from_pref(name);
             assert!(name == "auto" || device != Device::Auto, "{name} parses");

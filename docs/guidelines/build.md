@@ -67,7 +67,7 @@ cargo test -p openmixer --test ui_gate -- --ignored --nocapture
 valgrind --leak-check=full ./target/debug/openmixer --headless --smoke
 ```
 
-Cargo features of the `openmixer` binary. Off by default: `clap` (CLAP plugin hosting, ADR 0007), `onnx` (real stem separation through ONNX Runtime), `ffmpeg` (decode fallback). On by default: `gui-tauri` (the Tauri window) and `realtime-dbus` (real-time priority for the audio callback on Linux). `--no-default-features` turns both off and leaves the headless binary.
+Cargo features of the `openmixer` binary. Off by default: `clap` (CLAP plugin hosting, ADR 0007), `onnx` (real stem separation through ONNX Runtime), `ep-cuda` (`onnx` plus CUDA on Linux, see [stems](../features/stems.md)), `ffmpeg` (decode fallback). On by default: `gui-tauri` (the Tauri window) and `realtime-dbus` (real-time priority for the audio callback on Linux). `--no-default-features` turns both off and leaves the headless binary.
 
 Environment variables: `OPENMIXER_PREFS` (preferences file), `OPENMIXER_LIBRARY_DB` (library database), `OPENMIXER_THEME` (theme id), `OPENMIXER_MOCK_STEMS` (mock stem separator), `OPENMIXER_DEMO_TRACK` (a real file for `--demo-scene=track`), `OPENMIXER_BENCH_OUT` (the `--ui-bench` report file) and `OPENMIXER_FFMPEG` (the `ffmpeg` executable).
 
