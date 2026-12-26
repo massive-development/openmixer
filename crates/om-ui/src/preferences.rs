@@ -239,6 +239,9 @@ pub fn check_connector_field(edit: impl FnOnce(&mut ConnectorConfig)) -> Result<
 pub const DEFAULT_DVS_VINYL_SECONDS: u32 = 900;
 pub const MIN_DVS_VINYL_SECONDS: u32 = 30;
 pub const MAX_DVS_VINYL_SECONDS: u32 = 3_600;
+/// Range of the latency correction the user adds to what DVS measures.
+pub const MIN_DVS_LATENCY_MS: i32 = -100;
+pub const MAX_DVS_LATENCY_MS: i32 = 200;
 /// Decks DVS can control (the grammar's `deck.0` to `deck.3`).
 pub const DVS_DECKS: u8 = om_core::param_id::MAX_DECKS;
 
@@ -253,6 +256,8 @@ pub struct DvsPrefs {
     /// Input device name; empty is the system default.
     pub input_device: String,
     pub vinyl_length_seconds: u32,
+    /// Added to the measured latency, for device buffering nothing reports.
+    pub latency_offset_ms: i32,
 }
 
 impl Default for DvsPrefs {
@@ -263,6 +268,7 @@ impl Default for DvsPrefs {
             deck: 0,
             input_device: String::new(),
             vinyl_length_seconds: DEFAULT_DVS_VINYL_SECONDS,
+            latency_offset_ms: 0,
         }
     }
 }
@@ -1157,6 +1163,7 @@ fn write_dvs(d: &DvsPrefs) -> Map<String, Value> {
     m.insert("deck".into(), d.deck.into());
     m.insert("inputDevice".into(), d.input_device.clone().into());
     m.insert("vinylLengthSeconds".into(), d.vinyl_length_seconds.into());
+    m.insert("latencyOffsetMs".into(), d.latency_offset_ms.into());
     m
 }
 
@@ -1175,6 +1182,12 @@ fn read_dvs(s: &Map<String, Value>, d: &mut DvsPrefs) {
         d.vinyl_length_seconds =
             seconds.clamp(MIN_DVS_VINYL_SECONDS.into(), MAX_DVS_VINYL_SECONDS.into()) as u32;
     }
+    d.latency_offset_ms = int_or(
+        s.get("latencyOffsetMs"),
+        MIN_DVS_LATENCY_MS.into(),
+        MAX_DVS_LATENCY_MS.into(),
+        d.latency_offset_ms.into(),
+    ) as i32;
 }
 
 fn section<'a>(root: &'a Map<String, Value>, name: &str) -> &'a Map<String, Value> {
@@ -1405,6 +1418,7 @@ mod tests {
                 deck: 1,
                 input_device: "Phono".into(),
                 vinyl_length_seconds: 600,
+                latency_offset_ms: 25,
             },
             video: VideoPrefs {
                 enabled: true,
@@ -1507,13 +1521,14 @@ mod tests {
 
         let hostile = Preferences::from_json(
             r#"{"version":7,"dvs":{"enabled":"yes","mode":"warp","deck":4,"inputDevice":3,
-                "vinylLengthSeconds":5}}"#,
+                "vinylLengthSeconds":5,"latencyOffsetMs":-9999}}"#,
         )
         .unwrap();
         let expected = DvsPrefs {
             vinyl_length_seconds: MIN_DVS_VINYL_SECONDS,
             ..DvsPrefs::default()
         };
+        // An out-of-range latency correction falls back to none.
         assert_eq!(hostile.dvs, expected);
         let long = Preferences::from_json(r#"{"version":7,"dvs":{"vinylLengthSeconds":99999}}"#);
         assert_eq!(long.unwrap().dvs.vinyl_length_seconds, 3_600);
@@ -1524,6 +1539,7 @@ mod tests {
             deck: 3,
             input_device: "USB Phono".into(),
             vinyl_length_seconds: 1_200,
+            latency_offset_ms: -40,
         };
         let p = Preferences {
             dvs: set.clone(),

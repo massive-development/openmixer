@@ -61,6 +61,8 @@ pub(super) struct Shared {
     pub end_of_stream: AtomicBool,
     pub stop: AtomicBool,
     pub keylock: AtomicBool,
+    /// Play backwards at the effective rate.
+    pub reverse: AtomicBool,
     /// Set when the decoder thread panicked. The deck renders silence from then on.
     pub errored: AtomicBool,
 
@@ -137,6 +139,7 @@ impl Shared {
             end_of_stream: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             keylock: AtomicBool::new(false),
+            reverse: AtomicBool::new(false),
             errored: AtomicBool::new(false),
             rate: AtomicF64::new(1.0),
             rate_correction: AtomicF64::new(1.0),

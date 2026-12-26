@@ -14,6 +14,8 @@ pub(crate) mod live_stems;
 #[cfg(test)]
 mod loops;
 #[cfg(test)]
+mod reverse;
+#[cfg(test)]
 pub(crate) mod stems;
 #[cfg(test)]
 mod varispeed;

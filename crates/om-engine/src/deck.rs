@@ -171,6 +171,7 @@ impl Deck {
         sh.file_sample_rate.store(info.sample_rate);
         sh.length_frames.store(info.length_frames, Relaxed);
         sh.rate_correction.store(1.0);
+        sh.reverse.store(false, Relaxed);
         sh.loop_state.store(LoopSnapshot::default());
         sh.hotcues.clear_all();
         sh.main_cue.clear();
@@ -304,6 +305,7 @@ impl Deck {
         sh.loaded.store(false, Relaxed);
         sh.length_frames.store(0, Relaxed);
         sh.rate_correction.store(1.0);
+        sh.reverse.store(false, Relaxed);
         sh.loop_state.store(LoopSnapshot::default());
         sh.hotcues.clear_all();
         sh.main_cue.clear();
@@ -680,6 +682,18 @@ impl Deck {
         true
     }
 
+    /// Plays backwards at the effective rate, from the recent audio the deck keeps (about 22 s,
+    /// re-read as it runs out). Needs [`DeckAudio::prepare`] first; silent without it.
+    pub fn set_reverse(&self, on: bool) {
+        if self.shared.reverse.swap(on, Relaxed) != on {
+            self.shared.control_revision.fetch_add(1, Release);
+        }
+    }
+
+    pub fn is_reverse(&self) -> bool {
+        self.shared.reverse.load(Relaxed)
+    }
+
     /// Key-lock: tempo follows rate while pitch stays put. Needs [`DeckAudio::prepare`] first.
     pub fn set_keylock(&self, enabled: bool) {
         self.shared.keylock.store(enabled, Relaxed);
@@ -743,6 +757,7 @@ impl DeckAudio {
         self.playback
             .prepare_keylock(rate as u32, max_block_size.max(1));
         self.playback.set_varispeed_quality(self.varispeed);
+        self.playback.prepare_reverse();
     }
 
     /// Chooses how rate changes are interpolated (default: [`VarispeedQuality::Sinc`]). Takes
@@ -811,6 +826,7 @@ impl Deck {
                 self.set_rate(value);
             }
             DeckParam::Keylock => self.set_keylock(value >= 0.5),
+            DeckParam::Reverse => self.set_reverse(value >= 0.5),
             DeckParam::LoopExit => {
                 if value >= 0.5 {
                     self.exit_loop();

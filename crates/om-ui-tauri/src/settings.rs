@@ -301,6 +301,11 @@ pub struct DvsPage {
     pub vinyl_length_seconds: u32,
     pub vinyl_min_seconds: u32,
     pub vinyl_max_seconds: u32,
+    /// Sample rates the timecode export offers.
+    pub export_sample_rates: Vec<u32>,
+    pub latency_offset_ms: i32,
+    pub latency_min_ms: i32,
+    pub latency_max_ms: i32,
 }
 
 /// One edit of the DVS page.
@@ -312,6 +317,7 @@ pub enum DvsChange {
     Deck(u8),
     InputDevice(String),
     VinylLengthSeconds(u32),
+    LatencyOffsetMs(i32),
 }
 
 /// One calibration finding with its fix-it sentence.

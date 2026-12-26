@@ -1,4 +1,4 @@
-use om_dvs::DvsAction::{SeekSeconds, SetPlaying, SetRate, Thru};
+use om_dvs::DvsAction::{SeekSeconds, SetPlaying, SetRate, SetReverse, Thru};
 use om_dvs::{DvsAction, DvsController, DvsMode, DvsReading};
 
 const DT: f64 = 0.01;
@@ -17,6 +17,14 @@ fn controller(mode: DvsMode) -> DvsController {
     DvsController::new(1, mode, 900.0).unwrap()
 }
 
+/// A single rate change, to the precision of the arithmetic.
+fn assert_rate(actions: Vec<DvsAction>, rate: f64) {
+    assert!(
+        matches!(actions[..], [SetRate(r)] if (r - rate).abs() < 1e-9),
+        "{actions:?}"
+    );
+}
+
 fn actions(c: &mut DvsController, r: DvsReading, deck: f64) -> Vec<DvsAction> {
     let update = c.update(&r, deck, DT);
     assert_eq!(update.deck, 1);
@@ -24,7 +32,7 @@ fn actions(c: &mut DvsController, r: DvsReading, deck: f64) -> Vec<DvsAction> {
 }
 
 #[test]
-fn absolute_follows_with_throttled_seeks() {
+fn absolute_seeks_needle_drops_and_nudges_drift() {
     let mut c = controller(DvsMode::Absolute);
     assert_eq!(
         actions(&mut c, reading(1.0, 100.0), 0.0),
@@ -32,39 +40,61 @@ fn absolute_follows_with_throttled_seeks() {
     );
     assert_eq!(c.remaining_seconds(), 800.0);
     // Jitter and small drift are ignored.
-    assert_eq!(actions(&mut c, reading(1.001, 100.02), 100.01), []);
-    // Drift waits for the seek interval.
-    assert_eq!(actions(&mut c, reading(1.0, 100.1), 100.0), []);
-    let seeks = (0..20)
-        .flat_map(|_| actions(&mut c, reading(1.0, 100.1), 100.0))
-        .count();
-    assert_eq!(seeks, 2);
+    assert_eq!(actions(&mut c, reading(1.001, 100.01), 100.0), []);
+    // A deck behind the needle speeds up, without seeking.
+    assert_rate(actions(&mut c, reading(1.0, 100.1), 100.0), 1.2);
+    assert_eq!(actions(&mut c, reading(1.0, 100.1), 100.1), [SetRate(1.0)]);
+    // The nudge is bounded.
+    assert_eq!(actions(&mut c, reading(1.0, 100.4), 100.0), [SetRate(1.25)]);
     // A needle drop seeks at once.
     assert_eq!(
         actions(&mut c, reading(1.0, 400.0), 100.0),
-        [SeekSeconds(400.0)]
-    );
-    assert_eq!(
-        actions(&mut c, reading(1.05, 400.0), 400.0),
-        [SetRate(1.05)]
+        [SetRate(1.0), SeekSeconds(400.0)]
     );
 }
 
 #[test]
-fn absolute_walks_backwards_and_pauses_on_loss() {
+fn backwards_plays_in_reverse_and_nudges_the_right_way() {
     let mut c = controller(DvsMode::Absolute);
     actions(&mut c, reading(1.0, 100.0), 100.0);
     assert_eq!(
-        actions(&mut c, reading(-1.0, 99.9), 100.0),
-        [SetPlaying(false), SeekSeconds(99.9)]
+        actions(&mut c, reading(-2.0, 99.99), 100.0),
+        [SetReverse(true), SetRate(2.0),]
     );
-    assert_eq!(actions(&mut c, reading(-1.0, 99.8), 99.9), []);
+    // Behind in the direction of travel (needle further back): faster.
+    assert_rate(actions(&mut c, reading(-2.0, 99.9), 100.0), 2.2);
     assert_eq!(
-        actions(&mut c, reading(1.0, 99.8), 99.8),
-        [SetPlaying(true)]
+        actions(&mut c, reading(1.0, 99.9), 99.9),
+        [SetReverse(false), SetRate(1.0)]
     );
+}
+
+#[test]
+fn absolute_aims_ahead_of_the_needle_by_the_latency() {
+    let mut c = controller(DvsMode::Absolute);
+    c.set_latency(0.6);
+    // Clamped to 0.5 s of lead, ten times that at 2x backwards would be 1 s of travel.
+    assert_eq!(
+        actions(&mut c, reading(1.0, 100.0), 0.0),
+        [SetRate(1.0), SeekSeconds(100.5), SetPlaying(true)]
+    );
+    c.set_latency(f64::NAN);
+    assert_eq!(
+        actions(&mut c, reading(-2.0, 200.0), 0.0),
+        [SetReverse(true), SetRate(2.0), SeekSeconds(199.0)]
+    );
+}
+
+#[test]
+fn lost_signal_pauses_and_clears_reverse() {
+    let mut c = controller(DvsMode::Absolute);
+    actions(&mut c, reading(1.0, 100.0), 100.0);
+    actions(&mut c, reading(-1.0, 100.0), 100.0);
     let lost = DvsReading::default();
-    assert_eq!(actions(&mut c, lost, 99.8), [SetPlaying(false)]);
+    assert_eq!(
+        actions(&mut c, lost, 99.8),
+        [SetPlaying(false), SetReverse(false)]
+    );
     assert_eq!(actions(&mut c, lost, 99.8), []);
 }
 
@@ -90,12 +120,12 @@ fn relative_accumulates_from_the_deck_position() {
     // A hotcue re-anchors.
     assert_eq!(actions(&mut c, reading(1.0, 5.0), 90.0), []);
     assert_eq!(c.relative_position(), Some(90.0));
-    let back = (0..10)
-        .flat_map(|_| actions(&mut c, reading(-1.0, 5.0), 90.0))
-        .collect::<Vec<_>>();
-    assert_eq!(back[0], SetPlaying(false));
-    assert!(back.len() > 2 && back.len() < 8);
-    assert!((c.relative_position().unwrap() - 89.9).abs() < 1e-9);
+    // Backwards the deck plays in reverse from the same accumulator.
+    assert_eq!(
+        actions(&mut c, reading(-1.0, 5.0), 90.0),
+        [SetReverse(true)]
+    );
+    assert!((c.relative_position().unwrap() - 89.99).abs() < 1e-9);
 }
 
 #[test]

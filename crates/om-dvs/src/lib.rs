@@ -27,6 +27,7 @@ mod calibration;
 mod controller;
 mod decoder;
 mod error;
+mod export;
 mod generator;
 mod input;
 mod mode;
@@ -37,6 +38,7 @@ pub use calibration::{CalibrationIssue, CalibrationReport, Channel, ChannelMeasu
 pub use controller::{DvsAction, DvsActions, DvsController, DvsUpdate, MAX_DECK_RATE};
 pub use decoder::{DvsReading, SignalState, TimecodeDecoder, MAX_SPEED, MIN_SPEED};
 pub use error::DvsError;
+pub use export::{export_wav, ExportError, EXPORT_SAMPLE_RATES};
 pub use generator::TimecodeGenerator;
 pub use input::{DvsInput, DvsInputConsumer, DvsInputTap, INPUT_RING_SAMPLES};
 pub use mode::DvsMode;
