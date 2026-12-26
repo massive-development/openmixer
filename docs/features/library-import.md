@@ -104,8 +104,8 @@ anchors are kept.
 ## Not read
 
 - **iTunes:** the plist has no beat-grid or track-colour field in the data read here.
-- **Engine DJ:** see [engine-import.md](engine-import.md); no public prose description of its
-  beat-grid blob or a track-colour column was found, so neither is read.
+- **Engine DJ:** see [engine-import.md](engine-import.md); no cleared description of its
+  beat-grid blob was found, and the format has no track colour.
 - **Serato:** beat grids and track colours are read from the documented `Serato BeatGrid` and
   `Serato Markers2` tags; see [serato-import.md](serato-import.md).
 - **Traktor track colour:** palette index with no public mapping (above).
