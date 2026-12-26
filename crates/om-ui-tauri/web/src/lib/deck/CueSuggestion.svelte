@@ -61,7 +61,7 @@
     min-width: 0;
     overflow: hidden;
     padding-left: var(--om-inner-gap);
-    border-left: var(--om-cue-marker-width) dashed var(--om-vocal-region);
+    border-left: var(--om-cue-marker-width) dashed var(--om-text-primary);
     text-overflow: ellipsis;
     white-space: nowrap;
   }

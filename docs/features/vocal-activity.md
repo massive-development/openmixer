@@ -172,7 +172,7 @@ The loaded deck offers a cue where the vocals come in. Nothing is written until 
   dismissed suggestion is not offered.
 
 **On screen.** The overview marks every waiting suggestion with a broken line in the
-`vocalRegion` colour. Under the hot cue pads, the Cues tab shows the first one
+primary text colour, so it never reads as a set cue. Under the hot cue pads, the Cues tab shows the first one
 (`Vocal at 01:05.0 +2`) with **Add cue** and **Dismiss**.
 
 - **Add cue** saves it on the first empty pad, labelled `Vocal`. Existing cues, their names and

@@ -417,7 +417,7 @@
     position: absolute;
     top: 0;
     height: 100%;
-    border-left: var(--om-cue-marker-width) dashed var(--om-vocal-region);
+    border-left: var(--om-cue-marker-width) dashed var(--om-text-primary);
     pointer-events: none;
   }
   .cue {
