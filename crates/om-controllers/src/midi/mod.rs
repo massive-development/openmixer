@@ -20,6 +20,7 @@ mod midir_backend;
 mod mock;
 mod output_router;
 mod output_rule;
+mod sim;
 mod trace;
 mod writer;
 
@@ -48,4 +49,5 @@ pub use midir_backend::MidirBackend;
 pub use mock::MockBackend;
 pub use output_router::{pair_outputs, MidiOutputRouter, MidiOutputSink};
 pub use output_rule::{Blink, OutputKind, OutputMode, OutputRule};
-pub use trace::{parse_hex, replay_trace, MidiTrace, TimedMidi};
+pub use sim::replay_trace_to_mock;
+pub use trace::{parse_hex, replay_trace, MidiTrace, TimedMidi, TRACE_VERSION};

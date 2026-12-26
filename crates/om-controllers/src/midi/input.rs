@@ -24,18 +24,35 @@ struct Shared {
 impl Shared {
     /// One message from the input `port` (None when it is not from a device). An echo of
     /// feedback sent to that port is dropped before recording or routing.
-    fn handle(&self, port: Option<&str>, bytes: &[u8]) -> usize {
+    fn handle(&self, port: Option<&MidiPortInfo>, bytes: &[u8]) -> usize {
         if let Some(port) = port {
-            if self.echo.is_echo(port, bytes, Instant::now()) {
+            if self.echo.is_echo(&port.id, bytes, Instant::now()) {
                 return 0;
             }
         }
+        self.record(port, bytes);
+        self.mapper.handle_message(bytes)
+    }
+
+    fn record(&self, port: Option<&MidiPortInfo>, bytes: &[u8]) {
         if let Some(rec) = lock(&self.recording).as_mut() {
+            // A trace names one device: the first one heard.
+            if let (true, Some(port)) = (rec.trace.device.is_empty(), port) {
+                rec.trace.device = display_name(port).to_owned();
+            }
             // Debug use only: allocates.
             rec.trace
                 .add(rec.started.elapsed().as_secs_f64(), bytes.to_vec());
         }
-        self.mapper.handle_message(bytes)
+    }
+}
+
+/// The id stands in when the host gives a port no name.
+fn display_name(port: &MidiPortInfo) -> &str {
+    if port.name.is_empty() {
+        &port.id
+    } else {
+        &port.name
     }
 }
 
@@ -126,7 +143,7 @@ impl MidiInputRouter {
         let selection = open.selection.clone();
         let mut report = EnableReport::default();
         for port in inputs.iter().filter(|p| selection.selects(p)) {
-            match self.open_one(backend, &port.id) {
+            match self.open_one(backend, port) {
                 Ok(connection) => {
                     open.connections.push((port.id.clone(), connection));
                     report.opened += 1;
@@ -168,7 +185,7 @@ impl MidiInputRouter {
             if open.connections.iter().any(|(id, _)| *id == port.id) {
                 continue;
             }
-            if let Ok(connection) = self.open_one(backend, &port.id) {
+            if let Ok(connection) = self.open_one(backend, port) {
                 open.connections.push((port.id.clone(), connection));
                 changed = true;
             }
@@ -179,14 +196,14 @@ impl MidiInputRouter {
     fn open_one(
         &self,
         backend: &mut dyn MidiBackend,
-        id: &str,
+        port: &MidiPortInfo,
     ) -> Result<Box<dyn MidiInputConnection>, MidiError> {
         let shared = Arc::clone(&self.shared);
-        let port = id.to_owned();
+        let source = port.clone();
         backend.open_input(
-            id,
+            &port.id,
             Box::new(move |bytes: &[u8]| {
-                shared.handle(Some(&port), bytes);
+                shared.handle(Some(&source), bytes);
             }),
         )
     }

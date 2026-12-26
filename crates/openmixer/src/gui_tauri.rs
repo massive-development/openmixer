@@ -40,6 +40,7 @@ use openmixer::dmx_service::DmxService;
 use openmixer::dvs_service;
 use openmixer::flags::DemoScene;
 use openmixer::lighting_service::LightingService;
+use openmixer::midi_sim::MidiSim;
 use openmixer::osc_service::OscService;
 use openmixer::secret_store::KeyringStore;
 use openmixer::startup::{
@@ -125,6 +126,13 @@ pub fn main(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let sim = match MidiSim::from_args(args) {
+        Ok(sim) => sim,
+        Err(message) => {
+            eprintln!("openmixer: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
     let out = bench_out(
         std::env::var_os(BENCH_OUT_ENV),
         &library_smoke::scratch_dir(),
@@ -145,7 +153,7 @@ pub fn main(args: &[String]) -> ExitCode {
         video_output: openmixer::flags::video_output(args),
     };
     let device = device_of(args, smoke, demo.is_some());
-    let result = run_window(window, device, demo, scratch.as_deref());
+    let result = run_window(window, device, demo, sim, scratch.as_deref());
     // The library closed with the control thread; the scratch folder goes with the run, unless
     // it holds the bench report.
     let keep =
@@ -303,6 +311,7 @@ fn run_window(
     window: Window,
     device: Device,
     demo: Option<Demo>,
+    sim: Option<MidiSim>,
     scratch: Option<&Path>,
 ) -> ExitCode {
     let mut composition = AppComposition::with_defaults();
@@ -318,7 +327,7 @@ fn run_window(
         }
     }
     // Before the audio start, so the first preferences push opens the stored inputs.
-    attach_midi(&mut composition, &device);
+    attach_midi(&mut composition, &device, sim.as_ref());
     attach_hid(&mut composition, &device);
     let Some((output, banner)) = start_audio(&mut composition, &device) else {
         return ExitCode::FAILURE;
@@ -397,7 +406,9 @@ fn run_window(
     let connector = start_connector(&composition, &prefs_file, unattended);
     let discord = start_discord(&composition, unattended);
     let lighting = start_lighting(&composition, unattended);
-    let timecode = start_timecode(&composition, &output, device.mock, unattended);
+    // A simulated controller keeps the whole run off MIDI hardware, timecode output included.
+    let mock_midi = device.mock || sim.is_some();
+    let timecode = start_timecode(&composition, &output, mock_midi, unattended);
     let laser = Arc::clone(&composition.laser);
     if device.mock {
         // Demo and check runs never reach a projector.
@@ -419,6 +430,12 @@ fn run_window(
         device.mock,
         engine.num_decks(),
     ));
+    // After the preferences push, so the map is loaded and the input is open.
+    let replay = sim.and_then(|sim| {
+        sim.start()
+            .map_err(|error| eprintln!("openmixer: MIDI simulation: {error}"))
+            .ok()
+    });
     let result = om_ui_tauri::run(
         Arc::clone(&engine),
         router,
@@ -429,6 +446,7 @@ fn run_window(
         options,
     );
     let played = round_trip.then(|| deck_a_playing(&engine));
+    drop(replay);
     if recording {
         // Finishes the WAV headers of the demo recording.
         record_service.stop();
@@ -660,9 +678,21 @@ fn deck_a_playing(engine: &DjEngine) -> bool {
 }
 
 /// MIDI: the system backend on a real run; a mock controller on the runs that stay off hardware
-/// (`--mock-device`, checks and demos), so none of them opens a device.
-fn attach_midi(composition: &mut AppComposition, device: &Device) {
-    if device.mock {
+/// (`--mock-device`, checks and demos), so none of them opens a device. `--midi-sim` replaces
+/// either with the recorded device.
+fn attach_midi(composition: &mut AppComposition, device: &Device, sim: Option<&MidiSim>) {
+    if let Some(sim) = sim {
+        composition.attach_midi(sim.backend());
+        if let Some(midi) = composition.services.midi.as_deref() {
+            sim.connect(midi);
+        }
+        eprintln!(
+            "openmixer: MIDI is simulated: device {:?}, trace {:?} ({} messages)",
+            sim.device(),
+            sim.trace().name,
+            sim.trace().events.len()
+        );
+    } else if device.mock {
         let midi = om_controllers::midi::MockBackend::new();
         midi.add_input("Mock controller");
         composition.attach_midi(Box::new(midi));

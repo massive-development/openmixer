@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "name": "Simulated mixer: channel fader throw, PFL tap, deck 0 play, crossfader",
+  "device": "Generic 4 Channel Mixer",
+  "events": [
+    { "time": 0.000, "bytes": "B0 10 00" },
+    { "time": 0.008, "bytes": "B0 10 7F" },
+    { "time": 0.019, "bytes": "B0 11 00" },
+    { "time": 0.031, "bytes": "90 00 7F" },
+    { "time": 0.044, "bytes": "80 00 00" },
+    { "time": 0.052, "bytes": "90 30 64" },
+    { "time": 0.063, "bytes": "80 30 00" },
+    { "time": 0.075, "bytes": "B0 28 7F" }
+  ]
+}
