@@ -348,6 +348,5 @@
 
   input[type='range'] {
     min-width: 0;
-    accent-color: var(--om-accent-0);
   }
 </style>

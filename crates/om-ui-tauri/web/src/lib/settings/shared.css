@@ -91,10 +91,6 @@ select.s-field {
   padding-right: 28px;
 }
 
-.s-check input {
-  accent-color: var(--om-accent-0);
-}
-
 .s-check {
   display: inline-flex;
   align-items: center;

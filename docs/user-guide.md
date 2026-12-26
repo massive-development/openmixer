@@ -72,7 +72,7 @@ A plain run opens the stored audio output (or the system default). If no device 
 `--demo-library` and `--demo-scene=NAME` use a scratch library, samples, stems and preferences under the temp directory (`openmixer-smoke-<pid>`), run on the silent mock device and never touch your library or preferences; that scratch folder is removed when the window closes unless it holds a bench report. Any `--demo-*` flag redirects preference saves to a scratch path and suppresses the mock-device notice.
 
 - `--demo-library`: loads two generated tracks into decks A and B and eight generated samples into the sampler, on the silent mock device.
-- `--demo-scene=NAME`: stages a scene on deck A and implies the demo library. Names: `sampler`, `cues`, `meters`, `stems`, `platter`, `fx`, and `track`. `track` plays a real file named by `OPENMIXER_DEMO_TRACK`; `stems` uses the mock stem separator.
+- `--demo-scene=NAME`: stages a scene on deck A and implies the demo library. Names: `sampler`, `cues`, `meters`, `stems`, `fx`, and `track`. `track` plays a real file named by `OPENMIXER_DEMO_TRACK`; `stems` uses the mock stem separator.
 - `--demo-map`: attaches a mock MIDI controller and loads the demo controller map into the scratch map folder. It does not by itself select the silent mock audio device or a scratch library; combine with `--mock-device` for silent audio, and use `OPENMIXER_LIBRARY_DB` and `OPENMIXER_PREFS` if you want a scratch library and preferences.
 - `--mock-stems`: uses the mock stem separator (no model, no ONNX Runtime), as does a non-empty `OPENMIXER_MOCK_STEMS`.
 - `--demo-automix` and `--demo-record`: present in the flag list but stage nothing in the Tauri window.
@@ -85,7 +85,7 @@ The window is the default build; `--ui=tauri` is accepted and ignored. The binar
 |---|---|
 | `--mock-device` | Silent mock audio device; shows the demo-mode notice. |
 | `--demo-library` | Generated tracks and samples in a scratch library; silent mock. |
-| `--demo-scene=NAME` | Stage deck A as `sampler`, `cues`, `meters`, `stems`, `platter`, `fx`, or `track` (needs `OPENMIXER_DEMO_TRACK`); implies `--demo-library`. |
+| `--demo-scene=NAME` | Stage deck A as `sampler`, `cues`, `meters`, `stems`, `fx`, or `track` (needs `OPENMIXER_DEMO_TRACK`); implies `--demo-library`. |
 | `--demo-map` | Mock MIDI controller plus the demo map in the scratch folder. |
 | `--mock-stems` | Mock stem separator; also `OPENMIXER_MOCK_STEMS`. |
 | `--smoke` | Window smoke check: exits 0 after the front end has painted and received a snapshot; with a demo library it also checks the deck A play round trip. Needs a built `web/dist`. |
