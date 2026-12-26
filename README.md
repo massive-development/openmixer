@@ -1,6 +1,6 @@
 # OpenMixer DJ
 
-OpenMixer DJ is a free, open-source DJ application: Linux first, with Windows and macOS to follow. Website: [openmixer.dev](https://openmixer.dev).
+OpenMixer DJ is a free, open-source DJ application for Linux, Windows and macOS. Linux is the main development and test platform; the packaging workflow builds installers for all three, but Windows and macOS have not been hand-verified. Website: [openmixer.dev](https://openmixer.dev).
 
 OpenMixer DJ is not affiliated with [openmixer.org](https://openmixer.org), a live-sound mixing console, or with the OpenMixer routing mixer from Stanford's CCRMA.
 
