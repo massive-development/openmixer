@@ -1,7 +1,7 @@
 //! The mapping editor over the attached MIDI service: an edit reaches the running mapper at once,
 //! Save writes the effective map file, and the unsaved guard reports edits. Mock device only.
 
-use om_midi::MockBackend;
+use om_controllers::midi::MockBackend;
 use openmixer::composition::AppComposition;
 
 fn composition(scratch: &std::path::Path) -> AppComposition {

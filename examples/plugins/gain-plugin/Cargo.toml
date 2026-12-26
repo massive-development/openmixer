@@ -17,4 +17,4 @@ om-engine.workspace = true
 om-plugins.workspace = true
 
 [dev-dependencies]
-om-midi.workspace = true
+om-controllers.workspace = true

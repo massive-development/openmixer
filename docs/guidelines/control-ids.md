@@ -26,7 +26,7 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 ## Broadcast ids
 
 - `broadcast.start | stop | toggle`: a value of 0.5 or more triggers. `broadcast` is a reserved namespace; the target is `openmixer::broadcast_service::BroadcastService`.
-- Read-only `broadcast.live | state | elapsed | bytes | dropped`; `state` is 0 off, 1 connecting, 2 live, 3 error. See [broadcasting](../features/broadcasting.md).
+- Read-only `broadcast.live | state | elapsed | bytes | dropped`; `state` is 0 off, 1 connecting or reconnecting, 2 live, 3 error. See [broadcasting](../features/broadcasting.md).
 
 ## DVS ids
 

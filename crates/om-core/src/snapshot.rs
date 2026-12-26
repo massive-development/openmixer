@@ -594,6 +594,8 @@ pub struct BroadcastSnapshot {
     pub live: bool,
     /// The server connection is still being set up.
     pub connecting: bool,
+    /// The connection dropped and is being set up again; `connecting` is also set.
+    pub reconnecting: bool,
     /// The sender stopped itself with an error.
     pub failed: bool,
     pub elapsed_s: f64,

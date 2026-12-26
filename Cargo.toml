@@ -7,7 +7,7 @@ members = [
     "crates/om-analysis",
     "crates/om-automix",
     "crates/om-library",
-    "crates/om-midi",
+    "crates/om-controllers",
     "crates/om-stretch",
     "crates/om-audio",
     "crates/om-ui",
@@ -43,7 +43,7 @@ om-core = { path = "crates/om-core" }
 om-dsp = { path = "crates/om-dsp" }
 om-engine = { path = "crates/om-engine" }
 om-library = { path = "crates/om-library" }
-om-midi = { path = "crates/om-midi" }
+om-controllers = { path = "crates/om-controllers" }
 om-plugins = { path = "crates/om-plugins" }
 om-stems = { path = "crates/om-stems" }
 om-automix = { path = "crates/om-automix" }
