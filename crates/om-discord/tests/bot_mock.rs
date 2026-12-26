@@ -163,6 +163,129 @@ fn reconnects_and_resumes_after_the_gateway_drops() {
     );
 }
 
+fn voice_identify(discord: &mut Discord) -> serde_json::Value {
+    discord.expect("voice identify", |s| match s {
+        Seen::VoiceIdentify(d) => Some(d.clone()),
+        _ => None,
+    })
+}
+
+fn speaking(discord: &mut Discord) {
+    discord.expect("speaking", |s| matches!(s, Seen::Speaking(_)).then_some(()));
+}
+
+// A bot that is up and has sent one packet.
+fn streaming(voice: Voice) -> (Discord, Bot) {
+    let mut discord = Discord::start(discord_api, voice);
+    let bot = Bot::start(discord.endpoints.clone());
+    bot.packets.send(b"before".to_vec()).unwrap();
+    assert_eq!(rtp(&mut discord).payload, b"before");
+    assert_eq!(join(&mut discord).as_deref(), Some(CHANNEL));
+    voice_identify(&mut discord);
+    speaking(&mut discord);
+    (discord, bot)
+}
+
+fn resumes_after(fault: Option<u16>) {
+    let (mut discord, bot) = streaming(Voice::Normal);
+    *discord.fail_voice.lock().unwrap() = Some(fault);
+    let resume = discord.expect("a voice resume", |s| match s {
+        Seen::VoiceResume(d) => Some(d.clone()),
+        _ => None,
+    });
+    assert_eq!(resume["server_id"], GUILD);
+    assert_eq!(resume["session_id"], "voice-session");
+    assert_eq!(resume["token"], "voice-token");
+    assert_eq!(resume["seq_ack"], 2);
+    speaking(&mut discord);
+    bot.packets.send(b"after".to_vec()).unwrap();
+    assert_eq!(rtp(&mut discord).payload, b"after");
+
+    let (result, statuses) = bot.stop();
+    assert!(result.is_ok(), "{result:?}");
+    use BotPhase::*;
+    assert_eq!(
+        phases(&statuses),
+        [
+            Connecting,
+            JoiningVoice,
+            Streaming,
+            Reconnecting,
+            Streaming,
+            Stopped
+        ]
+    );
+    // No second join: only the leave on the way out.
+    assert_eq!(join(&mut discord), None);
+}
+
+#[test]
+fn a_dropped_voice_link_is_resumed() {
+    resumes_after(None);
+}
+
+#[test]
+fn a_crashed_voice_server_is_resumed() {
+    resumes_after(Some(4015));
+}
+
+#[test]
+fn a_refused_resume_joins_again() {
+    let (mut discord, bot) = streaming(Voice::RefusesResume);
+    *discord.fail_voice.lock().unwrap() = Some(None);
+    assert_eq!(join(&mut discord), None, "leaves before joining again");
+    assert_eq!(join(&mut discord).as_deref(), Some(CHANNEL));
+    voice_identify(&mut discord);
+    speaking(&mut discord);
+    bot.packets.send(b"after".to_vec()).unwrap();
+    assert_eq!(rtp(&mut discord).payload, b"after");
+    let (result, _) = bot.stop();
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn a_moved_bot_follows_to_the_new_channel_and_stays_there() {
+    let (mut discord, bot) = streaming(Voice::Normal);
+    *discord.move_bot.lock().unwrap() = Some(Some("250".into()));
+    assert_eq!(voice_identify(&mut discord)["channel_id"], "250");
+    speaking(&mut discord);
+    bot.packets.send(b"there".to_vec()).unwrap();
+    assert_eq!(rtp(&mut discord).payload, b"there");
+
+    // A later rejoin goes to where the bot was put.
+    discord
+        .drop_gateway
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(join(&mut discord), None);
+    assert_eq!(join(&mut discord).as_deref(), Some("250"));
+    let (result, _) = bot.stop();
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn a_disconnect_that_turns_out_to_be_a_move_is_followed() {
+    let (mut discord, bot) = streaming(Voice::Normal);
+    // The old link's close overtakes the news of where the bot went.
+    *discord.fail_voice.lock().unwrap() = Some(Some(4014));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    *discord.move_bot.lock().unwrap() = Some(Some("250".into()));
+    assert_eq!(voice_identify(&mut discord)["channel_id"], "250");
+    let (result, _) = bot.stop();
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn a_kicked_bot_stops() {
+    let (discord, bot) = streaming(Voice::Normal);
+    *discord.move_bot.lock().unwrap() = Some(None);
+    let (result, statuses) = bot.join();
+    assert!(
+        matches!(result, Err(DiscordError::Rejected { code: 4014, .. })),
+        "{result:?}"
+    );
+    assert!(statuses.last().unwrap().message.contains("removed"));
+}
+
 // Joins an encrypted call and streams: plain until the server says to switch, then end to end.
 fn encrypted_call(voice: Voice) {
     let mut discord = Discord::start(discord_api, voice);

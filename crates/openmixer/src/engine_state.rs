@@ -47,8 +47,8 @@ impl StateReader for EngineStateReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use om_controllers::midi::{MapMode, Mapping, MidiEvent, MidiKind, MidiMapper};
     use om_core::{ParameterTarget, StateId};
-    use om_midi::{MapMode, Mapping, MidiEvent, MidiKind, MidiMapper};
 
     struct ToMixer(Arc<DjEngine>);
 

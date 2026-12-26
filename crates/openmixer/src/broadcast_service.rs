@@ -3,12 +3,16 @@
 //! The broadcaster itself lives in the engine (`om_broadcast`, tapped from the master output); it
 //! owns a sender thread and the socket, so the app composition holds the settings and turns
 //! `broadcast.start | stop | toggle` into calls on it. A value of 0.5 or more triggers. The password
-//! never reaches a log or an error message.
+//! never reaches a log or an error message. The sender reconnects by itself; this only tells it
+//! what is playing.
 
-use om_broadcast::{BroadcastConfig, BroadcastControl, BroadcastError, BroadcastState};
+mod now_playing;
+
+use crate::connector_service::TrackLookup;
+use om_broadcast::{BroadcastConfig, BroadcastControl, BroadcastError, BroadcastState, TrackTags};
 use om_core::param_id::BroadcastParam;
 use om_core::sync::LockExt;
-use om_core::{ParamId, ParamTarget};
+use om_core::{EngineSnapshot, ParamId, ParamTarget};
 use om_ui::preferences::BroadcastPrefs;
 use om_ui::settings::BroadcastHost;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +28,8 @@ pub struct BroadcastService {
     last_error: Arc<Mutex<String>>,
     /// A helper thread is joining the sender; presses are ignored until it is done.
     stopping: Arc<AtomicBool>,
+    /// The deck whose title the server has.
+    on_air: Mutex<Option<usize>>,
 }
 
 fn report(last_error: &Mutex<String>, error: String) {
@@ -40,6 +46,7 @@ impl BroadcastService {
             config: Mutex::new(prefs.config()),
             last_error: Arc::default(),
             stopping: Arc::default(),
+            on_air: Mutex::default(),
         })
     }
 
@@ -52,6 +59,21 @@ impl BroadcastService {
         self.control
             .error_message()
             .unwrap_or_else(|| self.last_error.lock_unpoisoned().clone())
+    }
+
+    /// Keeps the server's title on the deck the audience hears; call it every control tick.
+    /// With nothing audible the last title stays.
+    pub fn follow(&self, engine: &EngineSnapshot, tracks: &TrackLookup) {
+        let mut on_air = self.on_air.lock_unpoisoned();
+        let Some(deck) = now_playing::on_air(engine, *on_air) else {
+            return;
+        };
+        *on_air = Some(deck);
+        let tags = tracks(deck)
+            .filter(|_| engine.decks.get(deck).is_some_and(|d| d.loaded))
+            .map(|meta| TrackTags::new(&meta.title, &meta.artist))
+            .unwrap_or_default();
+        self.control.set_track(tags);
     }
 
     /// New settings take effect at the next start; a running broadcast keeps its own.
@@ -108,9 +130,10 @@ impl BroadcastService {
         // Error means the sender gave up; a toggle collects it rather than reconnecting.
         match self.control.state() {
             BroadcastState::Idle => self.start(),
-            BroadcastState::Connecting | BroadcastState::Streaming | BroadcastState::Error => {
-                self.stop()
-            }
+            BroadcastState::Connecting
+            | BroadcastState::Streaming
+            | BroadcastState::Reconnecting
+            | BroadcastState::Error => self.stop(),
         }
     }
 }
@@ -227,6 +250,39 @@ mod tests {
         assert!(router.set_parameter("broadcast.stop", 1.0), "idle stop");
         wait_stopped(&service);
         thread.join().unwrap();
+    }
+
+    #[test]
+    fn the_audible_decks_title_goes_to_the_server() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let body = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.write_all(b"HTTP/1.0 200 OK\r\n\r\n").unwrap();
+            let mut body = Vec::new();
+            socket.read_to_end(&mut body).unwrap();
+            String::from_utf8_lossy(&body).into_owned()
+        });
+        let (engine, _audio) = prepared();
+        let service = BroadcastService::new(engine.broadcast_handle(), &prefs(&url));
+        let mut mix = engine.snapshot();
+        mix.decks[1].loaded = true;
+        mix.decks[1].playing = true;
+        mix.mixer.channels[1].fader = 1.0;
+        let tracks: TrackLookup = Arc::new(|deck| {
+            (deck == 1).then(|| om_connector::TrackMeta {
+                title: "Song".into(),
+                artist: "Ann".into(),
+                ..Default::default()
+            })
+        });
+        service.follow(&mix, &tracks);
+        service.start();
+        wait_for(&engine, BroadcastState::Streaming);
+        service.stop();
+        wait_stopped(&service);
+        let body = body.join().unwrap();
+        assert!(body.contains("TITLE=Song") && body.contains("ARTIST=Ann"));
     }
 
     #[test]

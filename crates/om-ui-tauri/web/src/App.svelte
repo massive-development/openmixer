@@ -267,7 +267,13 @@
       </button>
       {#if header.state}<AutomixBar bar={header.state.automix} {header} />{/if}
       <Button on={libraryShown} pressed={libraryShown} onpress={() => (libraryShown = !libraryShown)}>Library</Button>
-      {#if banner}
+      <!-- Desktop notifications can be off or hidden behind a full screen; this cannot. -->
+      {#if header.state && (header.state.broadcast.reconnecting || header.state.broadcast.failed)}
+        {@const bar = header.state.broadcast}
+        <p class="notice alert" role="alert" title={bar.error}>
+          {bar.failed ? `Broadcast failed: ${bar.error}` : 'Broadcast connection lost. Reconnecting…'}
+        </p>
+      {:else if banner}
         <p class="notice" role="status" title={banner}>{banner}</p>
       {/if}
       <!-- A frame counter for whoever tunes the window, not part of the instrument. -->
@@ -441,6 +447,11 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+  .alert {
+    border-color: var(--om-meter-high);
+    color: var(--om-meter-high);
+  }
+
 
   .drawer-toggle {
     margin-left: var(--om-gap);

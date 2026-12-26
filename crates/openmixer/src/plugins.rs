@@ -330,8 +330,8 @@ impl PluginHost for AppComposition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use om_controllers::midi::MockBackend;
     use om_core::ParameterTarget;
-    use om_midi::MockBackend;
     use om_plugins::{InsertAt, Plugin, PluginInfo, ProcessStage, StageKind};
     use om_ui::theme::Source;
     use std::sync::Arc;

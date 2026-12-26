@@ -10,6 +10,7 @@ waveform overlay have a shared time map. The analyser is clean-room and runs off
 - **Estimator:** `om_analysis::VocalActivityEstimator` (pure, stateless, deterministic).
 - **Wrapper:** `VocalActivityAnalyzer` implements `Analyzer`; `analyze_with_input` receives the
   decoded full mix plus an optional aligned vocal stem (the default `analyze` is the full-mix path).
+  The job service streams it instead (see below), with the same payload.
 - **Payload:** JSON stored in the existing SQLite result cache under
   `(content_hash, "vocal-activity", version)`:
 
@@ -61,17 +62,37 @@ the fallback is a best effort until stems are prepared.
 
 - Analysis runs on the existing `WorkerPool` worker threads; nothing here is called from the audio
   thread. The estimator is stateless and `Send + Sync`; cancellation and progress are checked at
-  the start, every 256 frames during envelope extraction, and every 256 regions/steps while
-  extracting and merging the final regions (raw scan, merge, confidence pass).
+  the start, between audio blocks, and every 256 regions/steps while extracting and merging the
+  final regions (raw scan, merge, confidence pass).
 - Frames are 20 ms at any sample rate; the same input always gives the same regions and confidence.
   The clip decoder caps input at four hours and the estimator applies the same cap
   (`capped_sample_count`).
-- Memory: the estimator itself holds `f64` frame vectors (about 29 MB at four hours and 44.1 kHz).
-  The larger bound is the decoder, which holds the decoded mono `f32` clips: about 2.54 GB for a
-  four-hour mix and another 2.54 GB for a four-hour stem at 44.1 kHz (about four times that at
-  96 kHz). `FileClipSource` grows its buffers through `try_reserve`, so an allocation that cannot
-  be satisfied fails the decode with `None` rather than aborting; there is no streaming decoder for
-  the full mix or stem yet. Invalid sample rates give an empty result instead of arithmetic errors.
+- Invalid sample rates give an empty result instead of arithmetic errors.
+
+## Streaming decode and memory
+
+Neither the mix nor the stem is loaded whole for this analyser.
+
+- **Seam.** `ClipSource::open_mix_stream` / `open_vocal_stem_stream` return a `ClipStream`: mono
+  blocks of at most `STREAM_BLOCK_FRAMES` (65,536) frames. `FileClipSource` decodes on demand with
+  the deck's reader; `ClipSource::load` collects the same stream, so both apply one length cap and
+  one truncation rule. Sources that do not override these methods decode whole and hand it out in
+  blocks.
+- **Analyser side.** An `Analyzer` opts in with `supports_streaming` and `begin_stream`, which
+  returns a `StreamingAnalysis` (`push_mix`, `push_stem`, `finish`). The default is off, so other
+  analysers and third-party ones keep receiving whole clips.
+- **What is kept.** One block per stream plus per-20 ms-frame energies (full mix, vocal band,
+  stem): about 17 MB of `f64` at the four-hour cap, plus smoothed copies while regions are found.
+- **Alignment is judged on decoded frames.** A wrong-rate stem is not read. The length rule is
+  applied after both streams end, and the mix's fallback energies are collected in the same pass,
+  so a misaligned or damaged stem falls back without decoding anything again. A damaged mix fails
+  the job and caches nothing.
+- **Limits.** The default prep queue also runs BPM, key, waveform and structure analysis, which
+  still need the whole mix (about 2.54 GB for four hours at 44.1 kHz). When they run in the same
+  job the mix is decoded once and reused here; only the stem is streamed. A job with just this
+  analyser (the refresh after stem separation, when everything else is cached) streams both.
+  Formats that need the `ffmpeg` fallback are still decoded to memory by the deck reader, within
+  its 256 MiB cap.
 
 ## Pipeline and APIs
 
@@ -87,7 +108,7 @@ the fallback is a best effort until stems are prepared.
   `FileClipSource::with_vocal_stem`. Live stems are not used: they exist only as a deck's streaming
   window, not as a cached whole-track vocal file.
 - **Cache precedence and convergence.** `Analyzer::uses_vocal_stem` makes the job runner probe and
-  decode the stem only for analysers that ask. `ClipSource::vocal_stem_id` is a cheap readable-file
+  read the stem only for analysers that ask. `ClipSource::vocal_stem_id` is a cheap readable-file
   probe; the decode itself proves the rest and the runner drops a stem that breaks the
   `AnalysisInput` alignment contract. `cached_result_usable` compares the result's `stemId` with
   the current stem identity: a missing result or a new stem/separator identity is re-analysed and
@@ -160,6 +181,11 @@ The 250 Hz..3.5 kHz voice band is a general acoustics choice, not taken from ano
 - `crates/om-analysis/src/service/tests.rs`: registry/cache integration: fallback cached first,
   upgraded on a stem-bearing source, served from cache without downgrade, newer stem identity
   replacing an older separator's result, and a misaligned stem falling back and converging.
+- `crates/om-analysis/src/streaming_tests.rs`: any block size gives the whole-clip payload, a
+  two-hour track analysed from streams alone (whole-clip loads panic), the four-hour cap, the
+  16-frame alignment boundary, wrong-rate and damaged stems falling back, a damaged or truncated
+  mix failing without a cache row, bounded `FileClipSource` blocks matching `load`, and a clip
+  decoded for another analyser being reused.
 - `crates/om-analysis/src/registry/tests.rs`: built-in id list includes `vocal-activity`.
 - `crates/om-analysis/src/clip_source/tests.rs`: readable vs corrupt stem identity probe, and the
   decode cap/overflow arithmetic (`cap_frames`, lying headers).

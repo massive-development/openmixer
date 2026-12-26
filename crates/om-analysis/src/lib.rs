@@ -13,7 +13,9 @@ mod change_points;
 mod chromagram;
 mod clip;
 mod clip_source;
+mod clip_stream;
 mod context;
+mod grid_follow;
 mod job;
 mod job_runner;
 mod key;
@@ -42,20 +44,23 @@ mod waveform_demo;
 mod test_signals;
 
 pub use analyzer::{
-    stem_is_aligned, AnalysisInput, Analyzer, INTERFACE_VERSION, MAX_STEM_FRAME_DIFF,
+    stem_is_aligned, AnalysisInput, Analyzer, StreamingAnalysis, INTERFACE_VERSION,
+    MAX_STEM_FRAME_DIFF,
 };
 pub use arrangement::{arrange, Arrangement};
 pub use beat_grid::{
     make_engine_grid, AnalysedBeatGrid, BeatGridModel, TempoMarker, MAX_GRID_BPM, MIN_GRID_BPM,
 };
-pub use bpm::{BpmAnalyzer, BpmEstimator, BpmOptions, BpmResult};
+pub use bpm::{BpmAnalyzer, BpmEstimator, BpmOptions, BpmResult, LEGACY_BPM_VERSION};
 pub use change_points::ChangePoint;
 pub use chromagram::{compute_chroma, Chroma, ChromaOptions};
 pub use clip::AudioClip;
 pub use clip_source::{
     hash_clip, hash_file_content, ClipSource, FileClipSource, MemoryClipSource, VocalStemFile,
 };
+pub use clip_stream::{ClipStream, TruncatedClip, STREAM_BLOCK_FRAMES};
 pub use context::{AnalysisContext, NullAnalysisContext, SubProgressContext};
+pub use grid_follow::{follow_frame, follow_loop};
 pub use job::{AnalysisJob, JobStatus};
 pub use job_runner::run_analysis_job;
 pub use key::{KeyAnalyzer, KeyEstimator, KeyResult};
@@ -73,7 +78,7 @@ pub use result_cache::ResultCache;
 pub use segmenter::{compute_energy_curve, EnergyCurve, Section, SegmentOptions};
 pub use service::{AnalysisService, Listener};
 pub use spectrum::{CENTROID_MIN_HZ, CENTROID_OCTAVES, SPREAD_MAX_OCTAVES};
-pub use sqlite_cache::{CacheError, SqliteResultCache, SCHEMA_VERSION};
+pub use sqlite_cache::{CacheError, SqliteResultCache, PREVIOUS_BPM_ID, SCHEMA_VERSION};
 pub use stft::MagnitudeStft;
 pub use structure::{
     StructureAnalyzer, StructureEstimator, StructureResult, LEGACY_STRUCTURE_VERSION,
@@ -97,3 +102,6 @@ pub use waveform_demo::{breakdown_bars, demo_loop};
 pub(crate) fn jlimit(lo: f64, hi: f64, value: f64) -> f64 {
     value.max(lo).min(hi)
 }
+
+#[cfg(test)]
+mod streaming_tests;

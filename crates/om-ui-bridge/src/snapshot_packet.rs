@@ -6,12 +6,12 @@ use om_core::{ChannelSnapshot, DeckSnapshot, EngineSnapshot, MixerSnapshot};
 /// `OMS1`: lets the front end reject a packet from another protocol.
 pub const PACKET_MAGIC: u32 = 0x4F4D_5331;
 /// Bumped whenever the layout changes.
-pub const PACKET_VERSION: u16 = 3;
+pub const PACKET_VERSION: u16 = 4;
 
 const HEADER_LEN: usize = 24;
 const DECK_LEN: usize = 64;
-const CHANNEL_LEN: usize = 32;
-const MASTER_LEN: usize = 16;
+const CHANNEL_LEN: usize = 36;
+const MASTER_LEN: usize = 24;
 const DECK_PAD: [u8; 7] = [0; 7];
 /// Largest deck or channel count the one-byte header fields hold.
 const MAX_COUNT: usize = u8::MAX as usize;
@@ -79,6 +79,8 @@ fn deck_flags(deck: &DeckSnapshot) -> u8 {
 fn put_channel(ch: &ChannelSnapshot, out: &mut Vec<u8>) {
     let values = [ch.peak_left, ch.peak_right, ch.fader, ch.trim, ch.filter];
     put_f32s(values.iter().chain(ch.eq.iter()), out);
+    // Headphone cue on as 1, off as 0, so a channel block stays all `f32`.
+    put_f32s([f32::from(u8::from(ch.pfl))].iter(), out);
 }
 
 fn put_master(mixer: &MixerSnapshot, out: &mut Vec<u8>) {
@@ -87,6 +89,8 @@ fn put_master(mixer: &MixerSnapshot, out: &mut Vec<u8>) {
         mixer.master_peak_right,
         mixer.master_gain,
         mixer.crossfader,
+        mixer.cue_level,
+        mixer.cue_mix,
     ];
     put_f32s(values.iter(), out);
 }
@@ -120,6 +124,7 @@ mod tests {
             peak_left: 0.5,
             peak_right: 0.25,
             fader: 0.85,
+            pfl: true,
             ..ChannelSnapshot::default()
         };
         EngineSnapshot {
@@ -129,6 +134,8 @@ mod tests {
             mixer: MixerSnapshot {
                 channels: vec![ch0, ChannelSnapshot::default()],
                 crossfader: 0.5,
+                cue_level: 1.5,
+                cue_mix: 0.25,
                 master_peak_left: 0.75,
                 master_peak_right: 0.6,
                 ..MixerSnapshot::default()
@@ -146,19 +153,19 @@ mod tests {
 
     #[test]
     fn packet_len_two_decks_two_channels() {
-        assert_eq!(packet_len(2, 2), 232);
+        assert_eq!(packet_len(2, 2), 248);
     }
 
     #[test]
     fn header_fields() {
         let mut out = Vec::new();
         pack_snapshot(&fixture(), 2.5, &mut out);
-        assert_eq!(out.len(), 232);
+        assert_eq!(out.len(), 248);
         assert_eq!(
             u32::from_le_bytes(out[0..4].try_into().unwrap()),
             PACKET_MAGIC
         );
-        assert_eq!(u16::from_le_bytes(out[4..6].try_into().unwrap()), 3);
+        assert_eq!(u16::from_le_bytes(out[4..6].try_into().unwrap()), 4);
         assert_eq!((out[6], out[7]), (2, 2));
         assert_eq!(f32::from_le_bytes(out[16..20].try_into().unwrap()), 2.5);
     }
@@ -187,14 +194,16 @@ mod tests {
         pack_snapshot(&fixture(), 0.0, &mut out);
         let f = |o: usize| f32::from_le_bytes(out[o..o + 4].try_into().unwrap());
         assert_eq!((f(152), f(156), f(160)), (0.5, 0.25, 0.85)); // channel 0: peaks, fader
-        assert_eq!((f(216), f(220), f(224), f(228)), (0.75, 0.6, 0.0, 0.5));
+        assert_eq!((f(184), f(220)), (1.0, 0.0)); // headphone cue of channels 0 and 1
+        assert_eq!((f(224), f(228), f(232), f(236)), (0.75, 0.6, 0.0, 0.5));
+        assert_eq!((f(240), f(244)), (1.5, 0.25)); // cue level and mix
     }
 
     #[test]
     fn reuses_the_buffer() {
         let mut out = vec![9u8; 500];
         pack_snapshot(&fixture(), 0.0, &mut out);
-        assert_eq!(out.len(), 232);
+        assert_eq!(out.len(), 248);
     }
 
     #[test]
@@ -213,7 +222,7 @@ mod tests {
         pack_snapshot(&fixture(), 2.5, &mut out);
         assert_eq!(
             out,
-            include_bytes!("../../../fixtures/ui-bridge/snapshot-v3.bin")
+            include_bytes!("../../../fixtures/ui-bridge/snapshot-v4.bin")
         );
     }
 
@@ -224,7 +233,7 @@ mod tests {
         pack_snapshot(&fixture(), 2.5, &mut out);
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/ui-bridge/snapshot-v3.bin"
+            "/../../fixtures/ui-bridge/snapshot-v4.bin"
         );
         std::fs::write(path, out).unwrap();
     }

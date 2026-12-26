@@ -13,7 +13,7 @@
   // A failed sender is only cleared by a press; the next press goes live again.
   const name = $derived(on ? 'Stop broadcasting' : bar.failed ? 'Clear the broadcast error' : 'Go live');
   const hint = $derived(bar.error !== '' ? bar.error : on ? `${name}: ${bar.detail}` : name);
-  const said = $derived(bar.live ? 'On air' : bar.connecting ? 'Connecting to the broadcast server' : bar.error !== '' ? `Broadcast: ${bar.error}` : '');
+  const said = $derived(bar.live ? 'On air' : bar.reconnecting ? 'Broadcast connection lost, reconnecting' : bar.connecting ? 'Connecting to the broadcast server' : bar.error !== '' ? `Broadcast: ${bar.error}` : '');
 </script>
 
 <!-- The ring of the dot fills while on air, amber while connecting. Red stays for recording. -->

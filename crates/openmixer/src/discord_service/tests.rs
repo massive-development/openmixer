@@ -392,7 +392,7 @@ fn read_request(stream: &mut TcpStream) -> (String, String, String) {
 
 /// Plays both the connector (`/state`, `/audio.ogg`) and Discord's REST API, which only fails for
 /// the channel lookup so that the bot keeps retrying. Posted messages come out of the channel.
-fn fake_services() -> (String, mpsc::Receiver<(String, String)>) {
+fn fake_services(state: &'static str) -> (String, mpsc::Receiver<(String, String)>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let (posted, messages) = mpsc::channel();
@@ -412,11 +412,7 @@ fn fake_services() -> (String, mpsc::Receiver<(String, String)>) {
                 streams.push(stream);
                 continue;
             } else if first.starts_with("GET /state") {
-                reply(
-                    "200 OK",
-                    r#"{"decks":[{"deck":"A","state":"playing",
-                        "track":{"id":1,"title":"Song","artist":"Someone"}}]}"#,
-                )
+                reply("200 OK", state)
             } else if first.starts_with("POST /channels/222/messages") {
                 let _ = posted.send((auth, body));
                 reply("200 OK", "{}")
@@ -429,22 +425,19 @@ fn fake_services() -> (String, mpsc::Receiver<(String, String)>) {
     (base, messages)
 }
 
-#[test]
-fn the_real_threads_announce_and_stop_promptly() {
-    let (base, messages) = fake_services();
+const PLAYING: &str = r#"{"decks":[{"deck":"A","state":"playing",
+    "track":{"id":1,"title":"Song","artist":"Someone"}}]}"#;
+const SET_PAUSED: &str = r#"{"set":{"active":true,"startedAtMs":1,"endedAtMs":null},
+    "decks":[{"deck":"A","state":"paused"}]}"#;
+
+/// The real threads against fake services, announcing to channel 222.
+fn real_bot(base: String, events: BotEvents) -> Box<dyn RunningBot> {
     let starter = NetworkStarter {
         endpoints: om_discord::BotEndpoints {
             api_base: base.clone(),
             gateway_url: "ws://127.0.0.1:1".into(),
             voice_ws_override: None,
         },
-    };
-    let (phases, seen) = mpsc::channel();
-    let events = BotEvents {
-        status: Arc::new(move |status| {
-            let _ = phases.send(status.phase);
-        }),
-        ended: Box::new(|_| {}),
     };
     let run = BotRun {
         config: DiscordConfig {
@@ -457,7 +450,35 @@ fn the_real_threads_announce_and_stop_promptly() {
             token: "connector-token".into(),
         },
     };
-    let bot = starter.start(run, events).unwrap();
+    starter.start(run, events).unwrap()
+}
+
+#[test]
+fn the_real_threads_post_the_start_and_end_of_a_set() {
+    let (base, messages) = fake_services(SET_PAUSED);
+    let events = BotEvents {
+        status: Arc::new(|_| {}),
+        ended: Box::new(|_| {}),
+    };
+    let bot = real_bot(base, events);
+    let (_, body) = messages.recv_timeout(WAIT).unwrap();
+    assert!(body.contains("Set started."), "{body}");
+    bot.stop();
+    let (_, body) = messages.recv_timeout(WAIT).unwrap();
+    assert!(body.contains("Set ended."), "{body}");
+}
+
+#[test]
+fn the_real_threads_announce_and_stop_promptly() {
+    let (base, messages) = fake_services(PLAYING);
+    let (phases, seen) = mpsc::channel();
+    let events = BotEvents {
+        status: Arc::new(move |status| {
+            let _ = phases.send(status.phase);
+        }),
+        ended: Box::new(|_| {}),
+    };
+    let bot = real_bot(base, events);
     let (auth, body) = messages.recv_timeout(WAIT).unwrap();
     assert_eq!(auth, format!("Bot {TOKEN}"));
     assert!(

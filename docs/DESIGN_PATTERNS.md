@@ -15,7 +15,7 @@ Entries describe the Rust design. Entries marked **(planned)** were written as d
 ## Current patterns
 
 ### Trait + mock implementation (Strategy / Adapter)
-- **Where:** `om-audio` (`AudioDevice` trait with a `cpal` backend and a mock device; MIDI uses `MidiBackend` in `om-midi`)
+- **Where:** `om-audio` (`AudioDevice` trait with a `cpal` backend and a mock device; MIDI and HID use `MidiBackend` and `HidBackend` in `om-controllers`)
 - **Why:** swap hardware backends and run headless in CI.
 - **Reuse when:** wrapping any external I/O (MIDI input, file/network, HID) so tests need no hardware.
 - **Notes:** callers depend on the trait only.
@@ -87,7 +87,7 @@ pub trait AudioCallback: Send {
 - **Reuse when:** a unit is made of smaller units with their own state. Store them as fields and give each a `process` method.
 
 ### Data-driven map + trace replay harness
-- **Where:** `om-midi` (`map.rs` JSON mapping, `mapper.rs`, `trace.rs` replay and `writer.rs` recording)
+- **Where:** `om-controllers` (`midi/map.rs` JSON mapping, `mapper.rs`, `trace.rs` replay and `writer.rs` recording; `hid/map.rs` report maps and `hid/capture.rs`; `mapping/` shared by both)
 - **Why:** controller mappings are user files, not code; mappings are tested by replaying recorded MIDI with no hardware.
 - **Reuse when:** any user-editable config or hardware-driven feature (HID, OSC): parse into a plain struct, apply through the command enum, test with recorded input.
 - **Stem ids (Wave 7):** a map may target `stem.<deck>.<stem>.volume` (gain 0..1.5), `stem.<deck>.<stem>.mute` (on from 0.5) and `stem.<deck>.<stem>.filter` (-1..1), with deck 0..3 and stem 0..3 (drums, bass, vocals, other). Example map: `fixtures/controllers/stem_map.json`. **Sampler ids (Wave 7):** `sampler.pad<0..7>.trigger` (velocity 0..1, 0 releases gate voices only; a second trigger stops a loop pad), `.gate` (on from 0.5, off releases), `.volume` (0..1.5), `.pitch` (-12..12), `.mode` (0 one-shot, 1 gate, 2 loop; nearest mode, clamped); example `fixtures/controllers/sampler_map.json`. The learnable list offers the mute of every stem and each sampler pad's trigger, gate, volume, pitch and mode; solo and all-on are UI-only and are not MIDI targets.
@@ -196,6 +196,11 @@ pub trait AudioCallback: Send {
 - **Where:** `om-analysis` (`AnalysisInput` with `vocal_stem_id`, `ClipSource::vocal_stem_id`/`load_vocal_stem`, `Analyzer::analyze_with_input`/`cached_result_usable`) and `om-ui` `LibraryServices`'s prep source factory
 - **Why:** an analyser can improve when a separated stem exists, without making every analysis depend on stems or letting a cached full-mix fallback mask the better stem result when it arrives later.
 - **Reuse when:** an analyser has a cheap fallback path and a source-dependent better path whose cache row must upgrade but never downgrade. The source reports a stable stem identity first, the job runner decodes the auxiliary clip only for analysers that ask and enforces its alignment contract, and the analyser compares the identity recorded in its payload with the current one so upgrades happen and a failed stem converges.
+
+### Opt-in streaming analyser
+- **Where:** `om-analysis` (`clip_stream.rs` `ClipStream`, `ClipSource::open_mix_stream`, `Analyzer::begin_stream` -> `StreamingAnalysis`, fed by `job_runner.rs`)
+- **Why:** a long file need not be held in memory by an analyser that only keeps per-frame summaries.
+- **Reuse when:** an analyser's state grows with frames, not samples. Keep whole-clip and streamed paths one implementation so their payloads cannot differ.
 
 ### Pyramid of levels (multi-resolution data)
 - **Where:** `om-analysis` waveform data (`waveform_data.rs`, `WaveformData` with levels built by `WaveformPoint::merge`, the same rule the strip columns use)
@@ -319,6 +324,12 @@ pub trait AudioCallback: Send {
 - **Reuse when:** storing other library-owned data that automatic analysis may only fill when absent.
 - **Notes:** importers produce an importer-neutral grid in seconds (`ImportedBeatGrid`); the writer converts it to the frame-based `BeatGridModel` at the track's sample rate (validated finite 8 kHz to 384 kHz, 0 unknown falls back to 44100, out-of-range refused) and stores it as JSON in `tracks.beat_grid`, marked manual. An imported grid that cannot be built is counted in `ImportReport::errors` with the track path instead of being dropped silently. Track colour is an opaque ARGB value in `tracks.colour_argb` (0 = none; any source alpha is replaced by `0xFF`). **Precedence decision:** a stored library grid wins over automatic analysis: `analysis_for`, `has_beat_grid` and `phrase_for` read it before the cached analysed grid, and `apply_prep_results` keeps its BPM while still writing key. Analysis still runs for waveform/key/structure. **BPM rule:** `tracks.bpm` follows the grid actually persisted on the row (writer, insert, `set_colour_and_grid`, merge and scan refresh); `update()` does not write grid columns, so it derives BPM only from the stored grid, else the incoming BPM. Narrow analysis writers write the stored grid BPM even when BPM is NULL or inconsistent, repairing the row. A source's separate BPM tag only fills a row without a usable grid. `TrackAnalysis::analysed` treats a valid stored grid as satisfying tempo once a waveform exists, so imported-grid tracks are not re-queued for tempo alone; a missing waveform still triggers analysis, and prep-queue discovery selects tracks with no BPM or a stored grid and no queue row. Import merge fills colour and grid only when the local row has none (local data wins). Migration 9 adds both columns with defaults, so schema-8 databases open unchanged.
 
+### Following a replaced beat grid
+- **Where:** `om-analysis` (`grid_follow.rs`, `sqlite_cache.rs` `PREVIOUS_BPM_ID`), `om-library` (`cue_follow.rs`), `om-ui` (`library/services/grid_reanalysis.rs`, `LibraryEvent::CuesMoved`)
+- **Why:** saved positions are audio frames, so a new grid must move only what was anchored to the old one, and the cache otherwise drops the old grid when it stores the new one.
+- **Reuse when:** an analyser version changes something user data was placed against.
+- **Notes:** keep the replaced result under a second cache id, apply the move on the owner thread when the new result lands, in one library transaction, then record a marker so it runs once. The rule is idempotent, so a crash between the two is safe.
+
 ### Two-phase library import with owner-granted writes
 - **Where:** `om-ui` library services (`library/import_job.rs`, `library/services.rs`)
 - **Why:** large foreign-library reads must not block the 30 Hz control loop, but the atomic merge must coordinate with writes from that loop.
@@ -374,7 +385,7 @@ pub trait AudioCallback: Send {
 - **Notes:** the gate uses the same composition root as the binary, so window wiring is never duplicated in the rig. Runs: `cargo test -p openmixer --test ui_gate` (about 8 s), `-- --ignored` (10 minutes), and `openmixer --smoke` for the window.
 
 ### Typed error enums per crate, AppError at the composition root
-- **Where:** each crate's error type, next to the code that fails: `om-core` (`ParamError`, `CommandError`), `om-audio` (`AudioError`), `om-midi` (`MidiError`, `TraceError`), `om-library` (`LibraryError`, `ImportError`), `om-analysis` (`RegistryError`, `CacheError`), `om-engine` (`SourceError`), `om-stretch` (`StretchError`), `om-stems` (`ManifestError`, `WeightError`, `StemError`), `om-plugins` (`PluginError`), `om-ui` (`SettingsError`, `LoadError`, `LayoutError`, `PreferencesError`, `ThemeError`), and `openmixer/src/error.rs` (`AppError`).
+- **Where:** each crate's error type, next to the code that fails: `om-core` (`ParamError`, `CommandError`), `om-audio` (`AudioError`), `om-controllers` (`MidiError`, `TraceError`, `HidError`), `om-library` (`LibraryError`, `ImportError`), `om-analysis` (`RegistryError`, `CacheError`), `om-engine` (`SourceError`), `om-stretch` (`StretchError`), `om-stems` (`ManifestError`, `WeightError`, `StemError`), `om-plugins` (`PluginError`), `om-ui` (`SettingsError`, `LoadError`, `LayoutError`, `PreferencesError`, `ThemeError`), and `openmixer/src/error.rs` (`AppError`).
 - **Why:** callers match on causes instead of strings, and status lines show the `Display` text of the enum. A `String` error loses the cause and cannot be matched.
 - **Reuse when:** a function can fail. Return a `thiserror` enum from the crate, never `Result<_, String>`. The composition root converts subsystem errors into `AppError` with `#[from]`, so `?` works across the composition.
 - **Notes:** subsystem variants use `#[error(transparent)]`, so their text reaches the status line unchanged. `AppError` also carries composition-only failures (for example no audio device open, or a device restore that failed). The binary does not use `anyhow`. A failed lookup is an error, never a "not found" default (see the importer entry).
@@ -460,8 +471,8 @@ pub trait AudioCallback: Send {
 - **Where:** `om-ui-bridge` (toolkit-free) and `om-ui-tauri` (the Tauri v2 window and its Svelte front end in `web/`), behind the `gui-tauri` feature of `openmixer`. The binary's `gui_tauri.rs` composes the window from the start-up steps in `openmixer::startup`. Full description: `docs/features/tauri-trial.md`.
 - **Why:** a web front end must not reach into the engine or restate what Rust already knows. `om-ui-bridge` turns engine state into wire formats (`pack_snapshot`, `pack_peaks`, `theme_css`), lists the front end's controls with ids and ranges read off the `om-ui` widget models (`slice_controls`, `fx_controls`), and turns (id, value) into one `ParamId` dispatch (`dispatch_control`). `om-ui-tauri` is a thin shell: the window, the Tauri commands, the stream thread, the control and library-import threads, the artwork worker, and the detached media and notification workers.
 - **Reuse when:** any window needs engine state or sends controls; put the conversion in `om-ui-bridge` and keep the shell thin. When the front end needs a value the app already computes (a range, a band height, a meter scale, a lane colour), take it from the `om-ui` model that computes it, never a copy typed in TypeScript.
-- **Rule:** `om-ui-bridge` has no window dependency (no Tauri, no webview) and is tested headless. Shared formats are pinned by fixtures both sides test: `fixtures/ui-bridge/snapshot-v3.bin` (packet), `fixtures/ui-bridge/meter-table.txt` (meter scale), `fixtures/ui-bridge/fader-law.txt` (fader taper) and `fixtures/ui-bridge/knob-text.txt` (knob captions).
-- **Notes:** data flows one way in each direction. Out: the `om-ui-stream` thread reads `DjEngine::snapshot()` at 30 Hz and sends a little-endian binary packet (version 3) through a Tauri channel; the front end interpolates between packets using the effective rate. Bulk data is sent on request: peaks (four bytes per point) and track info when `deck-changed` fires, the theme CSS and lane ink once at start. In: the front end sends (id, value); the `control` command parses the id with `ParamId` and dispatches it, on Tauri's main thread, never the audio thread. Unknown ids and non-finite values are refused with an error and nothing is dispatched.
+- **Rule:** `om-ui-bridge` has no window dependency (no Tauri, no webview) and is tested headless. Shared formats are pinned by fixtures both sides test: `fixtures/ui-bridge/snapshot-v4.bin` (packet), `fixtures/ui-bridge/meter-table.txt` (meter scale), `fixtures/ui-bridge/fader-law.txt` (fader taper) and `fixtures/ui-bridge/knob-text.txt` (knob captions).
+- **Notes:** data flows one way in each direction. Out: the `om-ui-stream` thread reads `DjEngine::snapshot()` at 30 Hz and sends a little-endian binary packet (version 4) through a Tauri channel; the front end interpolates between packets using the effective rate. Bulk data is sent on request: peaks (four bytes per point) and track info when `deck-changed` fires, the theme CSS and lane ink once at start. In: the front end sends (id, value); the `control` command parses the id with `ParamId` and dispatches it, on Tauri's main thread, never the audio thread. Unknown ids and non-finite values are refused with an error and nothing is dispatched.
 
 ## Idioms and their Rust equivalents
 
