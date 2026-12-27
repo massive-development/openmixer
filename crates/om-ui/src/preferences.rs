@@ -26,8 +26,10 @@ use std::sync::Mutex;
 use thiserror::Error;
 
 mod laser;
+mod link;
 mod timecode;
 pub use laser::LaserPrefs;
+pub use link::{LinkPrefs, MAX_LINK_OFFSET_MS};
 pub use timecode::{
     TimecodePrefs, MAX_LTC_CHANNEL, MAX_TIMECODE_LEAD, MAX_TIMECODE_OFFSET_SECONDS,
 };
@@ -45,8 +47,8 @@ pub use timecode::{
 /// mixing). 9 adds `connector` (the local connector service). 10 adds `discord` (the built-in bot;
 /// its token is not stored here). 11 adds `lighting` (WLED lighting output). 12 adds `dmx` (Art-Net
 /// and sACN output) and `osc` (OSC output).
-/// 13 adds `timecode` (MTC and LTC) and `laser`.
-pub const PREFERENCES_VERSION: i64 = 13;
+/// 13 adds `timecode` (MTC and LTC) and `laser`. 14 adds `link` (Ableton Link output).
+pub const PREFERENCES_VERSION: i64 = 14;
 
 /// Longest clip offset, in seconds of deck position.
 pub const MAX_VIDEO_OFFSET_SECONDS: f64 = 86_400.0;
@@ -645,6 +647,7 @@ pub struct Preferences {
     pub laser: LaserPrefs,
     pub dmx: DmxPrefs,
     pub osc: OscPrefs,
+    pub link: LinkPrefs,
 }
 
 impl Default for Preferences {
@@ -671,6 +674,7 @@ impl Default for Preferences {
             laser: LaserPrefs::default(),
             dmx: DmxPrefs::default(),
             osc: OscPrefs::default(),
+            link: LinkPrefs::default(),
         }
     }
 }
@@ -842,6 +846,7 @@ impl Preferences {
         root.insert("dmx".into(), Value::Object(outputs::write_dmx(&self.dmx)));
         root.insert("osc".into(), Value::Object(outputs::write_osc(&self.osc)));
         root.insert("laser".into(), Value::Object(laser::write(&self.laser)));
+        root.insert("link".into(), Value::Object(link::write(&self.link)));
         root.insert(
             "timecode".into(),
             Value::Object(timecode::write(&self.timecode)),
@@ -896,6 +901,7 @@ impl Preferences {
         outputs::read_osc(section(root, "osc"), &mut p.osc);
         timecode::read(section(root, "timecode"), &mut p.timecode);
         laser::read(section(root, "laser"), &mut p.laser);
+        link::read(section(root, "link"), &mut p.link);
         Ok(p)
     }
 
@@ -1491,6 +1497,7 @@ mod tests {
             },
             dmx: DmxPrefs::default(),
             osc: OscPrefs::default(),
+            link: LinkPrefs::default(),
         }
     }
 
@@ -2067,7 +2074,7 @@ mod tests {
             "[]",
             "{}",
             r#"{"version":0}"#,
-            r#"{"version":14}"#,
+            r#"{"version":15}"#,
             r#"{"version":"1"}"#,
         ] {
             assert!(Preferences::from_json(bad).is_err(), "{bad}");

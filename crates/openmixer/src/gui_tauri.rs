@@ -40,6 +40,7 @@ use openmixer::dmx_service::DmxService;
 use openmixer::dvs_service;
 use openmixer::flags::DemoScene;
 use openmixer::lighting_service::LightingService;
+use openmixer::link_service::LinkService;
 use openmixer::midi_sim::MidiSim;
 use openmixer::osc_service::OscService;
 use openmixer::secret_store::KeyringStore;
@@ -419,6 +420,7 @@ fn run_window(
         }));
     }
     let (dmx, osc) = start_outputs(&composition, unattended);
+    let link = start_link(&composition, &output, unattended);
     let store = Rc::new(PrefsStore::new(
         Rc::new(RefCell::new(composition)),
         output.clone(),
@@ -460,6 +462,7 @@ fn run_window(
     laser.disarm();
     dmx.shutdown();
     osc.shutdown();
+    link.shutdown();
     output.lock().stop();
     if result.is_ok() && window.frames.bench_seconds.is_some() {
         println!("openmixer tauri bench written to {}", window.out.display());
@@ -633,6 +636,21 @@ fn start_timecode(
         timecode.apply();
     }
     timecode
+}
+
+/// Gives Link the output's latency and joins the session when its setting is on. Checks and demos
+/// join nothing.
+fn start_link(
+    composition: &AppComposition,
+    output: &SharedOutput,
+    unattended: bool,
+) -> Arc<LinkService> {
+    let link = Arc::clone(&composition.link);
+    link.attach(output.clone());
+    if !unattended {
+        link.start_if_enabled();
+    }
+    link
 }
 
 /// Starts the DMX and OSC outputs when their settings are on. Checks and demos send nothing.

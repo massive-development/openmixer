@@ -1,0 +1,6 @@
+{
+  "enabled": false,
+  "offsetMs": 0,
+  "maxOffsetMs": 500,
+  "status": { "running": false, "peers": 0, "bpm": 0.0, "deck": null, "error": null }
+}

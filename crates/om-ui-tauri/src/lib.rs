@@ -82,6 +82,7 @@ pub use settings::{
     VideoStatus,
 };
 pub use settings::{LaserChange, LaserPage, LaserPhaseDto, LaserStatusDto};
+pub use settings::{LinkChange, LinkPage, LinkStatusDto};
 pub use settings::{TimecodeChange, TimecodeDeck, TimecodePage, TimecodePort, TimecodeStatusDto};
 pub use smoke::{bench_timeout, SMOKE_TIMEOUT};
 pub use stream::{run_stream, spawn_stream, PacketSink, StreamConfig, STREAM_THREAD};
@@ -583,6 +584,9 @@ fn build_app(
             commands::osc_settings,
             commands::osc_change,
             commands::osc_status,
+            commands::link_settings,
+            commands::link_change,
+            commands::link_status,
             commands::lighting_settings,
             commands::lighting_change,
             commands::lighting_status,

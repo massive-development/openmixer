@@ -1439,6 +1439,31 @@ export const oscSettings = (): Promise<OscPage> => invoke<OscPage>('osc_settings
 export const oscChange = (change: OscChange): Promise<OscPage> => invoke<OscPage>('osc_change', { change });
 export const oscStatus = (): Promise<OutputStatus> => invoke<OutputStatus>('osc_status');
 
+/** What the Ableton Link output is doing; mirrors `LinkStatusDto`. */
+export interface LinkStatus {
+  running: boolean;
+  /** Other apps in the session. */
+  peers: number;
+  bpm: number;
+  /** 1-based deck leading the session. */
+  deck: number | null;
+  error: string | null;
+}
+
+export interface LinkPage {
+  enabled: boolean;
+  /** Milliseconds the beat is moved later (negative = earlier). */
+  offsetMs: number;
+  maxOffsetMs: number;
+  status: LinkStatus;
+}
+
+export type LinkChange = { field: 'enable'; value: boolean } | { field: 'offset'; value: number };
+
+export const linkSettings = (): Promise<LinkPage> => invoke<LinkPage>('link_settings');
+export const linkChange = (change: LinkChange): Promise<LinkPage> => invoke<LinkPage>('link_change', { change });
+export const linkStatus = (): Promise<LinkStatus> => invoke<LinkStatus>('link_status');
+
 export function acceptCueSuggestion(deck: number, trackId: number, frame: number): Promise<void> {
   return invoke('cue_suggestion_accept', { deck, trackId, frame });
 }

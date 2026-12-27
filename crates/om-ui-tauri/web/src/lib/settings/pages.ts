@@ -21,6 +21,7 @@ export const SETTINGS_PAGES: readonly SettingsPageChoice[] = [
   { id: 'laser', label: 'Laser' },
   { id: 'dmx', label: 'DMX' },
   { id: 'osc', label: 'OSC' },
+  { id: 'link', label: 'Link' },
   { id: 'midi', label: 'MIDI' },
   { id: 'mapping', label: 'Mapping' },
   { id: 'plugins', label: 'Plugins' },

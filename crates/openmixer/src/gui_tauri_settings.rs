@@ -14,19 +14,20 @@ use om_lighting::{band_label, BAND_COUNT, MAX_LED_COUNT};
 use om_ui::preferences::RECORD_FORMATS;
 use om_ui::preferences::{
     valid_live_tier, valid_stem_device, AutomixPrefs, DmxPrefs, LibraryPrefs, LightingPrefs,
-    OscPrefs, Preferences, DVS_DECKS, MAX_BPM_GAP_PERCENT, MAX_CONNECTOR_CLIENTS, MAX_DMX_PRIORITY,
-    MAX_DVS_VINYL_SECONDS, MAX_LIGHTING_FPS, MAX_LIGHTING_GAMMA, MAX_LIGHTING_SENSITIVITY,
-    MAX_OSC_RATE, MAX_VIDEO_FPS, MAX_VIDEO_HEIGHT, MAX_VIDEO_OFFSET_SECONDS, MAX_VIDEO_WIDTH,
-    MIN_DMX_FPS, MIN_DVS_VINYL_SECONDS, MIN_LIGHTING_FPS, MIN_LIGHTING_GAMMA,
-    MIN_LIGHTING_SENSITIVITY, MIN_OSC_RATE, MIN_VIDEO_FPS, MIN_VIDEO_HEIGHT, MIN_VIDEO_WIDTH,
+    LinkPrefs, OscPrefs, Preferences, DVS_DECKS, MAX_BPM_GAP_PERCENT, MAX_CONNECTOR_CLIENTS,
+    MAX_DMX_PRIORITY, MAX_DVS_VINYL_SECONDS, MAX_LIGHTING_FPS, MAX_LIGHTING_GAMMA,
+    MAX_LIGHTING_SENSITIVITY, MAX_LINK_OFFSET_MS, MAX_OSC_RATE, MAX_VIDEO_FPS, MAX_VIDEO_HEIGHT,
+    MAX_VIDEO_OFFSET_SECONDS, MAX_VIDEO_WIDTH, MIN_DMX_FPS, MIN_DVS_VINYL_SECONDS,
+    MIN_LIGHTING_FPS, MIN_LIGHTING_GAMMA, MIN_LIGHTING_SENSITIVITY, MIN_OSC_RATE, MIN_VIDEO_FPS,
+    MIN_VIDEO_HEIGHT, MIN_VIDEO_WIDTH,
 };
 use om_ui::settings::{
     length_label, stats_text, sync_mode_label, sync_mode_note, AppearanceSettingsPage,
     AudioSettingsModel, AudioSettingsPage, AutomixSettingsPage, BroadcastSettingsPage,
     ConnectorSettingsPage, DiscordSettingsPage, DmxSettingsPage, DvsSettingsPage, KeepEvent,
-    LibrarySettingsPage, LightingSettingsPage, OscSettingsPage, QueueChoice, RecordSettingsPage,
-    SettingsResult, StemsSettingsPage, VideoSettingsPage, BITRATE_CHOICES, LENGTH_CHOICES,
-    RECORD_FORMAT_LABELS, STYLE_LABELS, SYNC_MODE_ORDER,
+    LibrarySettingsPage, LightingSettingsPage, LinkSettingsPage, OscSettingsPage, QueueChoice,
+    RecordSettingsPage, SettingsResult, StemsSettingsPage, VideoSettingsPage, BITRATE_CHOICES,
+    LENGTH_CHOICES, RECORD_FORMAT_LABELS, STYLE_LABELS, SYNC_MODE_ORDER,
 };
 use om_ui::theme::DensityChoice;
 use om_ui_tauri::{
@@ -42,6 +43,7 @@ use om_ui_tauri::{
     VideoPage, VideoStatus,
 };
 use om_ui_tauri::{LaserChange, LaserPage, LaserStatusDto};
+use om_ui_tauri::{LinkChange, LinkPage, LinkStatusDto};
 use om_ui_tauri::{TimecodeChange, TimecodePage, TimecodeStatusDto};
 use openmixer::app_targets::AudioDeviceControl;
 use openmixer::audio_settings::SharedOutput;
@@ -53,6 +55,7 @@ use openmixer::discord_service::{AppDiscordHost, DiscordBotService};
 use openmixer::dmx_service::{AppDmxHost, DmxService};
 use openmixer::dvs_service::{self, AppDvsHost};
 use openmixer::lighting_service::{self, AppLightingHost, LightingService};
+use openmixer::link_service::{AppLinkHost, LinkService, LinkStatus};
 use openmixer::net_output::NetStatus;
 use openmixer::osc_service::{AppOscHost, OscService};
 use openmixer::record_service::{default_folder, AppRecordHost};
@@ -537,6 +540,28 @@ impl SettingsHost for TauriSettings {
 
     fn osc_status(&self) -> OutputStatus {
         output_status(self.composition().osc.status())
+    }
+
+    fn link(&self) -> LinkPage {
+        let composition = self.composition();
+        link_page(&composition.prefs.link, &composition.link)
+    }
+
+    fn change_link(&self, change: LinkChange) -> Result<LinkPage, String> {
+        let mut composition = self.composition();
+        let mut host = AppLinkHost(composition.link.clone());
+        let changed = {
+            let mut page = LinkSettingsPage::new(&mut composition.prefs, &mut host);
+            edit_link(&mut page, change).map_err(|e| e.to_string())?
+        };
+        if changed {
+            self.store.save_and_apply(&mut composition);
+        }
+        Ok(link_page(&composition.prefs.link, &composition.link))
+    }
+
+    fn link_status(&self) -> LinkStatusDto {
+        link_status_dto(self.composition().link.status())
     }
 
     fn lighting(&self) -> LightingPage {
@@ -1096,6 +1121,33 @@ fn edit_osc(page: &mut OscSettingsPage<'_>, change: OscChange) -> SettingsResult
     }
 }
 
+fn edit_link(page: &mut LinkSettingsPage<'_>, change: LinkChange) -> SettingsResult<bool> {
+    match change {
+        LinkChange::Enable { value } => page.set_enabled(value),
+        LinkChange::Offset { value } => page.set_offset_ms(value),
+    }
+}
+
+/// The Link page: the stored settings, with the switch as the service has it.
+fn link_page(l: &LinkPrefs, service: &LinkService) -> LinkPage {
+    LinkPage {
+        enabled: service.is_enabled(),
+        offset_ms: l.offset_ms,
+        max_offset_ms: MAX_LINK_OFFSET_MS,
+        status: link_status_dto(service.status()),
+    }
+}
+
+fn link_status_dto(s: LinkStatus) -> LinkStatusDto {
+    LinkStatusDto {
+        running: s.running,
+        peers: s.peers,
+        bpm: s.bpm,
+        deck: s.deck,
+        error: s.error,
+    }
+}
+
 /// The DMX page: the stored settings, with the switch as the service has it.
 fn dmx_page(d: &DmxPrefs, service: &DmxService) -> DmxPage {
     DmxPage {
@@ -1489,6 +1541,7 @@ mod tests {
         let engine = Arc::new(engine);
         let prefs = Preferences::default();
         let dmx = DmxService::new(Arc::clone(&engine), &prefs.dmx);
+        let link = LinkService::new(Arc::clone(&engine), &prefs.link);
         let osc = OscService::new(engine, Arc::<DeckTracks>::default().lookup(), &prefs.osc);
         let fixture = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
         assert_eq!(
@@ -1498,6 +1551,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(osc_page(&prefs.osc, &osc)).unwrap(),
             fixture(include_str!("../../../fixtures/ui-bridge/osc-page.json"))
+        );
+        assert_eq!(
+            serde_json::to_value(link_page(&prefs.link, &link)).unwrap(),
+            fixture(include_str!("../../../fixtures/ui-bridge/link-page.json"))
         );
     }
 
@@ -1582,6 +1639,28 @@ mod tests {
         assert!(edit_osc(&mut page, off).unwrap());
         assert!(!osc_page(&prefs.osc, &service).status.running);
         service.shutdown();
+    }
+
+    #[test]
+    fn every_link_edit_lands_in_its_own_setting() {
+        let (engine, _audio) = om_engine::DjEngine::new(2);
+        let mut prefs = Preferences::default();
+        let service =
+            LinkService::with_session(Arc::new(engine), &prefs.link, om_link::LinkOutput::offline);
+        let mut host = AppLinkHost(service.clone());
+        let mut page = LinkSettingsPage::new(&mut prefs, &mut host);
+        for change in [
+            LinkChange::Offset { value: -20 },
+            LinkChange::Enable { value: true },
+        ] {
+            assert!(edit_link(&mut page, change.clone()).unwrap(), "{change:?}");
+        }
+        assert!(edit_link(&mut page, LinkChange::Offset { value: 501 }).is_err());
+        let shown = link_page(&prefs.link, &service);
+        assert!(shown.enabled && shown.status.running);
+        assert_eq!(shown.offset_ms, -20);
+        service.shutdown();
+        assert!(!link_page(&prefs.link, &service).status.running);
     }
 
     #[test]

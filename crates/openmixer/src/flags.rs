@@ -2,7 +2,7 @@
 //! `--demo-*`.
 
 /// The tabs `--settings=TAB` accepts, in the Tauri settings overlay's nav order (page ids).
-const TABS: [&str; 20] = [
+const TABS: [&str; 21] = [
     "audio",
     "appearance",
     "library",
@@ -19,6 +19,7 @@ const TABS: [&str; 20] = [
     "laser",
     "dmx",
     "osc",
+    "link",
     "midi",
     "mapping",
     "plugins",

@@ -6,6 +6,9 @@
 ## `rubberband-sys` fails with a missing `libclang`
 **Solution:** Install `libclang-dev` (bindgen needs it)
 
+## `rusty_link` fails with `is cmake not installed?`
+**Solution:** Install CMake (`cmake` on Linux, `brew install cmake` on macOS, the installer or Visual Studio's CMake component on Windows)
+
 ## `libdbus-1` not found
 **Solution:** Install `libdbus-1-dev`; the default `realtime-dbus` feature of `openmixer` needs it. Build with `--no-default-features` to go without it
 

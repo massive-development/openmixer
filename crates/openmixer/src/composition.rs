@@ -24,6 +24,7 @@ use crate::error::AppError;
 use crate::hid_service::{self, HidService};
 use crate::laser_service::LaserService;
 use crate::lighting_service::LightingService;
+use crate::link_service::LinkService;
 use crate::live_setup::{LiveSettings, RateSource};
 use crate::midi::{FeedbackThread, MidiService};
 use crate::osc_service::OscService;
@@ -190,6 +191,8 @@ pub struct AppComposition {
     pub dmx: Arc<DmxService>,
     /// OSC state output, likewise.
     pub osc: Arc<OscService>,
+    /// Ableton Link beat output, likewise.
+    pub link: Arc<LinkService>,
     /// Each deck's track text for the connector; the window's control thread refreshes it.
     pub deck_tracks: Arc<DeckTracks>,
     /// DVS: the `dvs.*` target is registered with the router. The window attaches the input.
@@ -272,6 +275,7 @@ impl AppComposition {
         let laser = LaserService::new(master_level(&engine), &prefs.laser);
         let dmx = DmxService::new(Arc::clone(&engine), &prefs.dmx);
         let osc = OscService::new(Arc::clone(&engine), deck_tracks.lookup(), &prefs.osc);
+        let link = LinkService::new(Arc::clone(&engine), &prefs.link);
         let automix = AutomixShared::new();
         router.register_typed(Namespace::Automix, automix.control());
         // User input (any control, MIDI, string targets) reaches the controller through the
@@ -305,6 +309,7 @@ impl AppComposition {
             laser,
             dmx,
             osc,
+            link,
             deck_tracks,
             dvs,
             video,

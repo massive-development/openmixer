@@ -4,7 +4,7 @@
 FROM node:22-bookworm
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libasound2-dev pkg-config libclang-dev clang libdbus-1-dev libssl-dev \
+        libasound2-dev pkg-config libclang-dev clang cmake libdbus-1-dev libssl-dev \
         libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev \
         file xdg-utils rpm \
     && rm -rf /var/lib/apt/lists/*
