@@ -31,7 +31,8 @@ git commit -s -m "fix: describe the change"
 The full rules are in [docs/guidelines/rust.md](docs/guidelines/rust.md). In short:
 
 - **Real-time safety.** Code on the audio thread does not allocate, lock, block or perform I/O. It talks to the rest of the app through `rtrb` queues and atomics.
-- **Unsafe code** is allowed only in per-module exceptions, each `unsafe` block carries a `// SAFETY:` comment, and any new FFI or plugin load path needs a leak check.
+- **Libraries first.** Use a maintained library before writing your own. If a rule here rules out a good one, ask in the issue or PR; rules can be adjusted.
+- **Unsafe code** in our own crates (not in dependencies) is allowed only in per-module exceptions, each `unsafe` block carries a `// SAFETY:` comment, and any new FFI or plugin load path needs a leak check.
 - **No warnings.** `cargo clippy --workspace --all-targets -- -D warnings` must pass. An `#[allow]` needs its reason written next to it.
 - **Errors** use `thiserror` in library crates. Avoid `unwrap()` and `expect()` outside tests.
 - **Comments** are short and say why, not what. A function that needs a long comment should be split.
