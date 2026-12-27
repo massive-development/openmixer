@@ -76,7 +76,8 @@ changed, and it stays on when the bot is switched off.
   Keychain on macOS, Credential Manager on Windows), under service `openmixer`,
   account `discord-bot-token`. It is not written to the preferences, sent back
   to the settings page, or logged. If the keychain refuses it, the token is used
-  for this session only and the page says so.
+  for this session only and the page says so. On Linux every read or write opens
+  its own D-Bus connection, so a lost one does not last.
 - Demo runs and automated checks use an in-memory store and never touch the
   user's keychain or start the bot on their own.
 - The other settings are in the preferences file's `discord` section

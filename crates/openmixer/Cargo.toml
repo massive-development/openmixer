@@ -34,11 +34,16 @@ base64 = "0.22"
 # The Discord bot (optional at runtime, off by default) and the OS keychain that holds its token.
 om-discord.workspace = true
 keyring = "4"
+keyring-core = "1"
 # The example plugin, compiled in as a built-in the Plugins page can load and unload.
 gain-plugin = { path = "../../examples/plugins/gain-plugin" }
 # The Tauri window (ADR 0009), on by default; `--no-default-features` builds the headless binary.
 om-ui-tauri = { workspace = true, optional = true }
 om-ui-bridge = { workspace = true, optional = true }
+
+# `keyring`'s own Linux store, used directly so that every call gets a new D-Bus connection.
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
+zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 
 [features]
 default = ["gui-tauri", "realtime-dbus"]
