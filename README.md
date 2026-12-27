@@ -1,6 +1,6 @@
 # OpenMixer DJ
 
-OpenMixer DJ is a free, open-source DJ application: Linux first, with Windows and macOS to follow. Website: [openmixer.dev](https://openmixer.dev).
+OpenMixer DJ is a free, open-source DJ application for Linux, Windows and macOS. Linux is the main development and test platform; the packaging workflow builds installers for all three, but Windows and macOS have not been hand-verified. No packaged release is published yet: the only published release is the source-only `v0.1.0-alpha.1`, and packages arrive with `v0.1.0-alpha.2`. Website: [openmixer.dev](https://openmixer.dev).
 
 OpenMixer DJ is not affiliated with [openmixer.org](https://openmixer.org), a live-sound mixing console, or with the OpenMixer routing mixer from Stanford's CCRMA.
 
@@ -29,6 +29,8 @@ sudo apt-get install build-essential pkg-config libasound2-dev libclang-dev libd
 ```
 
 `build-essential` provides the C compiler and libm development files (`om-plugins` tests build the C ABI example plugin, and native crates compile C code).
+
+On Windows and macOS, installers are built with `tools/package.sh`; see [docs/packaging.md](docs/packaging.md) and **Getting OpenMixer** in [docs/user-guide.md](docs/user-guide.md#getting-openmixer). Those platforms are not yet hand-verified.
 
 ```bash
 git clone https://github.com/massive-development/openmixer.git

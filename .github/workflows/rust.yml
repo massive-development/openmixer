@@ -20,9 +20,8 @@ permissions:
 
 jobs:
   # Split in two so the lint and the tests build in parallel. Together they took 29 minutes of a 30
-  # minute limit, so slow runs were cancelled by the timeout, not by a failure. Linux only for now;
-  # macOS and Windows return in the porting phase (see openmixer-workbench/docs/spikes/DECISIONS.md
-  # "CI status by platform").
+  # minute limit, so slow runs were cancelled by the timeout, not by a failure. Tests run on Linux
+  # only for now; packaging builds installers for Linux, Windows and macOS (package.yml).
   lint:
     name: lint (ubuntu-24.04)
     timeout-minutes: 45
