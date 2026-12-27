@@ -25,10 +25,13 @@ Per-crate detail: [docs/crates.md](docs/crates.md). Features: [sampler](docs/fea
 
 ## Hard rules
 
+These are strong defaults, not absolutes. When one blocks a good library or the goal, don't work around it or break it: pause, say what it costs, and ask the maintainer whether to adjust it.
+
+- **Libraries first:** use a maintained library before hand-rolling one, including C/C++ libraries through a binding crate. [Details](docs/guidelines/rust.md).
 - **PRs only.** Never push or merge to `main`. Branch from `main`, `gh pr create --base main`, merge commits (no squash); the description has Summary, Changes, Testing and Follow-ups, and states whether it touches an extension point. Fix stale docs (`README.md` too) in the same PR. Workflow changes need a local `act` run. [Details](docs/guidelines/pull-requests.md).
 - **Audio thread:** no allocation, locks, blocking calls, I/O or logging; no string ids parsed there. Writers never write engine state directly; readers pull an `EngineSnapshot`. Guard with `assert_no_alloc` tests.
 - **Plugin targets:** `set_parameter` must never block; hand work to a thread and return `true`.
-- **Rust:** `unsafe` only in the listed per-module exceptions with `// SAFETY:` and a leak check; no `unwrap`/`expect` on file, MIDI or user input; `thiserror` in libraries, `AppError` in the binary; `tracing` for logs. [Full standards](docs/guidelines/rust.md).
+- **Rust:** in our own code (not dependencies), `unsafe` only in the listed per-module exceptions with `// SAFETY:` and a leak check; no `unwrap`/`expect` on file, MIDI or user input; `thiserror` in libraries, `AppError` in the binary; `tracing` for logs. [Full standards](docs/guidelines/rust.md).
 - **Style of code:** one-line comments that say why; small functions (about 10 lines); one responsibility per module; engine, analysis, library and MIDI crates testable headless.
 - **Large new subsystem:** read and update `docs/DESIGN_PATTERNS.md` first.
 - **UI:** colours, sizes and fonts come from theme tokens, never literals; A UI change needs a screenshot you have looked at, judged as a DJ would. [Styling](docs/styling.md), [experience bar](docs/guidelines/experience-bar.md).
