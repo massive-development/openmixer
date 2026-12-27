@@ -73,6 +73,7 @@ The nine implementation waves below are stable identifiers for the tasks in `ope
     - Built, opt-in and off by default: WLED output ([docs](docs/features/lighting.md)) with WLED's own effects or OpenMixer-drawn pixels, on-request mDNS device search, `lighting.*` control ids and MIDI learn. Not yet tried on real WLED hardware.
     - Built, opt-in and off by default: MTC and LTC timecode ([docs](docs/features/timecode.md), not yet tried with a desk) and laser figures over IDN or Ether Dream, disarmed until armed ([docs](docs/features/laser.md), not tried on any hardware; not a safety system).
     - Built, opt-in and off by default: DMX over Art-Net and sACN ([docs](docs/features/dmx.md)) and OSC output ([docs](docs/features/osc.md)). Not yet tried on real nodes or visuals software.
+    - Built, opt-in and off by default: Ableton Link output ([docs](docs/features/link.md)), sharing the heard deck's tempo and bar. Not yet tried with real show software.
 
 ## Current Status
 

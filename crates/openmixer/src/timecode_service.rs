@@ -239,13 +239,14 @@ impl Port {
 
 /// The deck clock carried forward between audio blocks.
 #[derive(Default)]
-struct Extrapolation {
+pub(crate) struct Extrapolation {
     block: u64,
     at: Option<Instant>,
 }
 
 impl Extrapolation {
-    fn now(&mut self, clock: TimecodeClock) -> (f64, bool) {
+    /// The clock's seconds right now, and whether it is still running.
+    pub(crate) fn now(&mut self, clock: TimecodeClock) -> (f64, bool) {
         if self.at.is_none() || self.block != clock.block {
             self.block = clock.block;
             self.at = Some(Instant::now());

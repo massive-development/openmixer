@@ -28,6 +28,7 @@ pub mod hid_tool;
 pub mod laser_service;
 pub mod library_smoke;
 pub mod lighting_service;
+pub mod link_service;
 pub mod live_setup;
 pub mod live_stems;
 pub mod logging;

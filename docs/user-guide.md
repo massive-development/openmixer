@@ -155,7 +155,7 @@ Automix is described under [Automix](#automix). The Record button writes a strea
 
 ## Settings
 
-Open **Settings** in the top bar. The overlay has these pages, in this order: Audio, Appearance, Library, Sync, Automix, Recording, Broadcast, Turntables, Video, Connector, Discord, Lighting, Timecode, Laser, DMX, OSC, MIDI, Mapping, Plugins, Stems. Close with Escape, the Close button or a click on the scrim. Changes are saved to the preferences file and pushed to the running app where the subsystem allows it. On launch, `--settings[=TAB]` opens the overlay at the named page (for example `--settings=midi` or `--settings=lighting`; the Turntables page is `dvs`); the Settings button also works.
+Open **Settings** in the top bar. The overlay has these pages, in this order: Audio, Appearance, Library, Sync, Automix, Recording, Broadcast, Turntables, Video, Connector, Discord, Lighting, Timecode, Laser, DMX, OSC, Link, MIDI, Mapping, Plugins, Stems. Close with Escape, the Close button or a click on the scrim. Changes are saved to the preferences file and pushed to the running app where the subsystem allows it. On launch, `--settings[=TAB]` opens the overlay at the named page (for example `--settings=midi` or `--settings=lighting`; the Turntables page is `dvs`); the Settings button also works.
 
 The show-output pages are all off by default and none has been tried on real hardware or receiving software:
 
@@ -164,6 +164,7 @@ The show-output pages are all off by default and none has been tried on real har
 - **Laser:** figures over IDN or Ether Dream, disarmed until you arm it. It is not a safety system; read [laser](features/laser.md) first.
 - **DMX:** Art-Net or sACN ([DMX](features/dmx.md)).
 - **OSC:** performance state as OSC messages, output only ([OSC](features/osc.md)).
+- **Link:** your tempo and bar over Ableton Link, for software that supports it. Turning it on moves every app in the session to your beat ([Ableton Link](features/link.md)).
 
 USB HID controllers have no settings page: you write a report map for your device and put it in the `hid-maps` folder ([HID controllers](features/hid-controllers.md)).
 

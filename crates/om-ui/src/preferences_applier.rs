@@ -108,6 +108,7 @@ mod tests {
             laser: Default::default(),
             dmx: Default::default(),
             osc: Default::default(),
+            link: Default::default(),
             sync: Default::default(),
         }
     }
