@@ -22,6 +22,7 @@ use crate::settings::{
     VideoFrameDto, VideoPage, VideoStatus,
 };
 use crate::settings::{LaserChange, LaserPage, LaserStatusDto};
+use crate::settings::{LinkChange, LinkPage, LinkStatusDto};
 use crate::settings::{TimecodeChange, TimecodePage, TimecodeStatusDto};
 use crate::stream::{PacketSink, StreamConfig};
 use crate::stream_slot::StreamSlot;
@@ -562,6 +563,24 @@ pub fn osc_change(change: OscChange) -> Result<OscPage, String> {
 #[tauri::command]
 pub fn osc_status() -> Result<OutputStatus, String> {
     with_host(|host| host.osc_status())
+}
+
+/// The Link settings page as it stands.
+#[tauri::command]
+pub fn link_settings() -> Result<LinkPage, String> {
+    with_host(|host| host.link())
+}
+
+/// One edit of the Link page: stored, followed by the output and saved.
+#[tauri::command]
+pub fn link_change(change: LinkChange) -> Result<LinkPage, String> {
+    with_host(|host| host.change_link(change))?
+}
+
+/// The live Link status, for the page's polling.
+#[tauri::command]
+pub fn link_status() -> Result<LinkStatusDto, String> {
+    with_host(|host| host.link_status())
 }
 
 /// The Lighting settings page as it stands.

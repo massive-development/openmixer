@@ -6,9 +6,11 @@ mod laser;
 mod timecode;
 pub use laser::{LaserChange, LaserPage, LaserPhaseDto, LaserStatusDto};
 pub use timecode::{TimecodeChange, TimecodeDeck, TimecodePage, TimecodePort, TimecodeStatusDto};
+mod link;
 mod outputs;
 
 use crate::devices::DevicesHost;
+pub use link::{LinkChange, LinkPage, LinkStatusDto};
 use om_lighting::{LightingMode, LightingPattern};
 use om_ui::preferences::AutomixPrefs;
 pub use outputs::{DmxChange, DmxLimits, DmxPage, OscChange, OscLimits, OscPage, OutputStatus};
@@ -848,6 +850,12 @@ pub trait SettingsHost {
     fn change_osc(&self, change: OscChange) -> Result<OscPage, String>;
     /// What the OSC output is doing, for the page's polling.
     fn osc_status(&self) -> OutputStatus;
+    /// The Link page as it stands.
+    fn link(&self) -> LinkPage;
+    /// Applies one edit (saved; a running output follows it), or why it was refused.
+    fn change_link(&self, change: LinkChange) -> Result<LinkPage, String>;
+    /// The live Link status, for the page's polling.
+    fn link_status(&self) -> LinkStatusDto;
     /// The Lighting page as it stands.
     fn lighting(&self) -> LightingPage;
     /// Applies one edit (saved; running lighting follows it), or why it was refused.

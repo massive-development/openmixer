@@ -62,6 +62,8 @@ pub struct DjEngine {
     lighting_audio: LightingFeed,
     /// Timecode switches and the published lead clock, for the app's timecode service.
     timecode: Arc<TimecodeLink>,
+    /// The heard deck's clock for the beat output, without timecode's offsets or fixed deck.
+    beat_clock: Arc<TimecodeLink>,
     /// A second lighting tap, for the DMX output, so each reader has its own ring.
     dmx_audio: LightingFeed,
     /// DVS status and the thru switch.
@@ -97,6 +99,7 @@ pub struct DjEngineAudio {
     lighting: LightingTap,
     /// Lead-deck clock and LTC (off until enabled).
     timecode: TimecodeTap,
+    beat_clock: TimecodeTap,
     /// Taps it for DMX lighting (off until enabled).
     dmx: LightingTap,
     /// Mixes the DVS input into master while thru is on.
@@ -155,6 +158,7 @@ impl DjEngine {
         let (connector_tap, connector_audio) = ConnectorTap::channel();
         let (lighting_tap, lighting_audio) = LightingTap::channel();
         let timecode = Arc::new(TimecodeLink::default());
+        let beat_clock = Arc::new(TimecodeLink::default());
         let (dmx_tap, dmx_audio) = LightingTap::channel();
         let (dvs_tap, dvs_audio, dvs) = crate::dvs::create();
         let engine = Self {
@@ -172,6 +176,7 @@ impl DjEngine {
             connector_audio,
             lighting_audio,
             timecode: Arc::clone(&timecode),
+            beat_clock: Arc::clone(&beat_clock),
             dmx_audio,
             dvs,
             dvs_tap: Mutex::new(Some(dvs_tap)),
@@ -192,6 +197,7 @@ impl DjEngine {
             connector: connector_tap,
             lighting: lighting_tap,
             timecode: TimecodeTap::new(Arc::clone(&timecode)),
+            beat_clock: TimecodeTap::new(Arc::clone(&beat_clock)),
             dmx: dmx_tap,
             dvs: dvs_audio,
             max_block: 0,
@@ -301,6 +307,11 @@ impl DjEngine {
     /// MTC/LTC timecode; inactive until the app turns an output on.
     pub fn timecode(&self) -> Arc<TimecodeLink> {
         Arc::clone(&self.timecode)
+    }
+
+    /// The heard deck's media clock for beat outputs (Ableton Link); inactive until one is on.
+    pub fn beat_clock(&self) -> Arc<TimecodeLink> {
+        Arc::clone(&self.beat_clock)
     }
 
     /// The master output for WLED lighting; off until the reader enables it.
@@ -616,7 +627,7 @@ impl DjEngineAudio {
             .process(&self.master.left[..n], &self.master.right[..n]);
 
         let mut decks = [(DeckTime::default(), 0.0); MAX_CHANNELS];
-        if self.timecode.active() {
+        if self.timecode.active() || self.beat_clock.active() {
             for (ch, (slot, deck)) in decks.iter_mut().zip(&self.decks).enumerate() {
                 *slot = (deck.timecode_state(), self.mixer.channel_gain(ch));
             }
@@ -624,6 +635,8 @@ impl DjEngineAudio {
         // Timecode is read off the deck clocks, which lead the outputs by the plugin delay.
         self.timecode.set_delay(self.mixer.plugin_delay());
         let ltc = self.timecode.process(&decks[..count], n);
+        self.beat_clock.set_delay(self.mixer.plugin_delay());
+        self.beat_clock.process(&decks[..count], n);
 
         let channels = outputs.len();
         for (c, out) in outputs.iter_mut().enumerate() {
@@ -667,6 +680,7 @@ impl AudioCallback for DjEngineAudio {
         self.connector.prepare(sample_rate);
         self.lighting.prepare(sample_rate);
         self.timecode.prepare(sample_rate, max_block_size);
+        self.beat_clock.prepare(sample_rate, max_block_size);
         self.dmx.prepare(sample_rate);
         self.dvs.prepare(sample_rate, self.max_block);
         for buf in &mut self.deck_buffers {

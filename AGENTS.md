@@ -14,13 +14,14 @@ Dependencies point toward `om-core`: `openmixer` -> `om-ui`/`om-audio` -> `om-li
 - `om-discord`: the optional built-in Discord bot's protocol client (REST, gateway, voice, DAVE encryption), user's own token.
 - `om-lighting`: optional lighting outputs: WLED (master tap, 16-band spectrum, sound-sync and DDP packets, pixel patterns, HTTP client) and DMX over Art-Net and sACN.
 - `om-timecode`: MTC and LTC (pure); `om-laser`: Ether Dream/IDN output with its safety gate (disarmed until armed; read [laser](docs/features/laser.md) before touching it).
+- `om-link`: Ableton Link beat output (wraps `rusty_link`; OpenMixer leads, never follows).
 - `om-dvs`: digital vinyl system (OpenMixer timecode codec, calibration, mode controller).
 - `om-video`: video frames, mixing and clip sync (PNG and external ffmpeg); the app runs it off the control loop.
 - `om-controllers` (MIDI and HID), `om-analysis`, `om-library`, `om-plugins`, `om-stems`, `om-automix`: control-side services.
 - `om-ui` (no window), `openmixer` (binary, composition root).
 - `om-ui-bridge` (headless wire formats for a web front end), `om-ui-tauri` (Tauri v2 window and Svelte front end in `web/`): ADR 0009 (accepted; the only window), `gui-tauri` feature, on by default.
 
-Per-crate detail: [docs/crates.md](docs/crates.md). Features: [sampler](docs/features/sampler.md), [stems](docs/features/stems.md), [sync](docs/features/sync.md), [recording](docs/features/recording.md), [broadcasting](docs/features/broadcasting.md), [DVS](docs/features/dvs.md), [HID controllers](docs/features/hid-controllers.md), [video](docs/features/video.md), [Discord bot](docs/features/discord-bot.md), [lighting](docs/features/lighting.md), [timecode](docs/features/timecode.md), [laser](docs/features/laser.md), [DMX](docs/features/dmx.md), [OSC](docs/features/osc.md), [automix](docs/features/automix.md), [mapping editor](docs/features/mapping-editor.md), [Engine DJ import](docs/features/engine-import.md), [Serato import](docs/features/serato-import.md), [web front end](docs/features/tauri-trial.md). Control paths, adding a control id, demo flags: [docs/guidelines/control-ids.md](docs/guidelines/control-ids.md).
+Per-crate detail: [docs/crates.md](docs/crates.md). Features: [sampler](docs/features/sampler.md), [stems](docs/features/stems.md), [sync](docs/features/sync.md), [recording](docs/features/recording.md), [broadcasting](docs/features/broadcasting.md), [DVS](docs/features/dvs.md), [HID controllers](docs/features/hid-controllers.md), [video](docs/features/video.md), [Discord bot](docs/features/discord-bot.md), [lighting](docs/features/lighting.md), [timecode](docs/features/timecode.md), [laser](docs/features/laser.md), [DMX](docs/features/dmx.md), [OSC](docs/features/osc.md), [Ableton Link](docs/features/link.md), [automix](docs/features/automix.md), [mapping editor](docs/features/mapping-editor.md), [Engine DJ import](docs/features/engine-import.md), [Serato import](docs/features/serato-import.md), [web front end](docs/features/tauri-trial.md). Control paths, adding a control id, demo flags: [docs/guidelines/control-ids.md](docs/guidelines/control-ids.md).
 
 ## Hard rules
 
@@ -39,7 +40,7 @@ Per-crate detail: [docs/crates.md](docs/crates.md). Features: [sampler](docs/fea
 
 ## Build and test
 
-Linux needs `libasound2-dev pkg-config libclang-dev libdbus-1-dev`, and `libwebkit2gtk-4.1-dev` because `om-ui-tauri` is a workspace member. Everything else (soak, benches, optional features, sccache, test helpers in `om-testing`): [docs/guidelines/build.md](docs/guidelines/build.md).
+Every platform needs CMake (Ableton Link). Linux needs `libasound2-dev pkg-config libclang-dev libdbus-1-dev`, and `libwebkit2gtk-4.1-dev` because `om-ui-tauri` is a workspace member. Everything else (soak, benches, optional features, sccache, test helpers in `om-testing`): [docs/guidelines/build.md](docs/guidelines/build.md).
 
 ```bash
 cargo check -p <crate>                      # while working
