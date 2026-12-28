@@ -3,6 +3,11 @@
 //!
 //! Keychain calls can block (D-Bus, a locked keyring), so callers run them off the UI threads.
 
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+use keyring_core::api::CredentialStoreApi;
 use om_core::sync::LockExt;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -29,8 +34,27 @@ impl Default for KeyringStore {
 }
 
 impl KeyringStore {
-    fn entry(&self, key: &str) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(self.service, key).map_err(describe)
+    /// A new connection every time: `keyring` keeps its first one for good, so a D-Bus connection
+    /// lost once (RUSTSEC-2026-0724, a restarted bus) would fail every later call.
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    ))]
+    fn entry(&self, key: &str) -> Result<keyring_core::Entry, String> {
+        let store = zbus_secret_service_keyring_store::Store::new().map_err(|error| {
+            tracing::debug!(%error, "no Secret Service");
+            describe(keyring::Error::NoDefaultStore)
+        })?;
+        store.build(self.service, key, None).map_err(describe)
+    }
+
+    #[cfg(not(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    )))]
+    fn entry(&self, key: &str) -> Result<keyring_core::Entry, String> {
+        let entry = keyring::Entry::new(self.service, key).map_err(describe)?;
+        Ok(entry.inner)
     }
 }
 
@@ -97,6 +121,21 @@ mod tests {
     fn memory_store_saves_loads_and_deletes() {
         let store = MemoryStore::default();
         assert_eq!(store.load("k"), Ok(None));
+        store.save("k", "v").unwrap();
+        assert_eq!(store.load("k"), Ok(Some("v".to_owned())));
+        store.delete("k").unwrap();
+        store.delete("k").unwrap();
+        assert_eq!(store.load("k"), Ok(None));
+    }
+
+    /// Run by hand on a private session bus with a Secret Service. Each call must bring its own
+    /// connection: the bus sees none of ours between them.
+    #[test]
+    #[ignore = "needs a private session bus with an unlocked keyring"]
+    fn the_keychain_saves_loads_and_deletes() {
+        let store = KeyringStore {
+            service: "openmixer-test",
+        };
         store.save("k", "v").unwrap();
         assert_eq!(store.load("k"), Ok(Some("v".to_owned())));
         store.delete("k").unwrap();

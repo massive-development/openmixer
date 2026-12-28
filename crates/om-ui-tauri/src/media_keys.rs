@@ -5,17 +5,32 @@
 //! The OS backend lives on its own thread ([`MEDIA_THREAD`]): creating or calling it can block on
 //! the desktop service, so the control loop only drains queued key commands and hands over the
 //! latest now-playing state over channels. Starting is fail-soft: with no session bus (a container,
-//! `--smoke`, a bare window manager) the worker logs why and the app runs without media keys; on
-//! Linux a late bus loss or name race after the probe can still panic in souvlaki's service thread.
+//! `--smoke`, a bare window manager) the worker logs why and the app runs without media keys. On
+//! Linux a bus loss or name race after that can still end souvlaki's service thread, which never
+//! reconnects, so the worker checks every [`CHECK_EVERY`] that it answers and attaches again.
 
 use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, PlatformConfig};
 #[cfg(windows)]
 use std::ffi::c_void;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 /// Name of the worker thread that owns the OS media backend.
 pub(crate) const MEDIA_THREAD: &str = "om-ui-media";
+
+/// How often the worker checks that the desktop can still reach us.
+const CHECK_EVERY: Duration = Duration::from_secs(5);
+
+/// Whether the backend can lose its connection for good: only the D-Bus one.
+const CAN_LOSE_BUS: bool = cfg!(all(
+    unix,
+    not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    ))
+));
 
 /// What the lead deck should do for a media-key press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,24 +158,38 @@ impl MediaWorker {
     }
 
     fn run(self, hwnd: Option<usize>) {
-        let controls = match attach(hwnd, self.commands) {
+        let controls = match attach(hwnd, self.commands.clone()) {
             Ok(controls) => controls,
             Err(reason) => {
                 tracing::warn!(%reason, "media keys are off");
                 return;
             }
         };
-        serve(SouvlakiBackend { controls }, self.requests, self.failures);
+        let backend = SouvlakiBackend {
+            controls,
+            hwnd,
+            commands: self.commands,
+            broken: false,
+        };
+        serve(backend, self.requests, self.failures, CHECK_EVERY);
     }
 }
 
-/// The one platform call the worker makes; hidden behind a trait so tests can record it.
+/// The platform calls the worker makes; hidden behind a trait so tests can record them.
 trait Backend: Send {
     fn publish(&mut self, now: &NowPlaying) -> Result<(), String>;
+    /// Whether key presses can still reach us.
+    fn healthy(&mut self) -> bool;
+    /// Replaces a dead backend; the widget is empty until the next publish.
+    fn reconnect(&mut self) -> Result<(), String>;
 }
 
 struct SouvlakiBackend {
     controls: MediaControls,
+    hwnd: Option<usize>,
+    commands: Sender<MediaCommand>,
+    /// The service thread is known to be gone, whoever else may answer to our name.
+    broken: bool,
 }
 
 impl Backend for SouvlakiBackend {
@@ -182,7 +211,22 @@ impl Backend for SouvlakiBackend {
                 failure = Some(format!("playback: {error}"));
             }
         }
+        self.broken = failure.is_some();
         failure.map_or(Ok(()), Err)
+    }
+
+    fn healthy(&mut self) -> bool {
+        !CAN_LOSE_BUS || (!self.broken && media_service_answers())
+    }
+
+    fn reconnect(&mut self) -> Result<(), String> {
+        self.broken = true;
+        // Dropping without this would leave the old service thread spinning and owning our name. It
+        // fails when that thread has already panicked, which is as good.
+        let _ = self.controls.detach();
+        self.controls = attach(self.hwnd, self.commands.clone())?;
+        self.broken = false;
+        Ok(())
     }
 }
 
@@ -198,13 +242,33 @@ fn metadata_for(now: &NowPlaying, clear_empty: bool) -> MediaMetadata<'_> {
     }
 }
 
-/// Applies only the latest queued state, so a slow desktop service never replays stale tracks.
-fn serve<B: Backend>(mut backend: B, requests: Receiver<NowPlaying>, failures: Sender<NowPlaying>) {
+/// Applies only the latest queued state, so a slow desktop service never replays stale tracks, and
+/// replaces a backend that has stopped answering.
+fn serve<B: Backend>(
+    mut backend: B,
+    requests: Receiver<NowPlaying>,
+    failures: Sender<NowPlaying>,
+    check_every: Duration,
+) {
     let mut was_failing = false;
-    while let Ok(mut now) = requests.recv() {
+    let mut was_lost = false;
+    let mut last = None;
+    let mut check_at = Instant::now() + check_every;
+    loop {
+        if Instant::now() >= check_at {
+            check(&mut backend, last.as_ref(), &mut was_lost);
+            check_at = Instant::now() + check_every;
+        }
+        let wait = check_at.saturating_duration_since(Instant::now());
+        let mut now = match requests.recv_timeout(wait) {
+            Ok(now) => now,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
         while let Ok(newer) = requests.try_recv() {
             now = newer;
         }
+        last = Some(now.clone());
         match backend.publish(&now) {
             Ok(()) => {
                 if was_failing {
@@ -222,6 +286,28 @@ fn serve<B: Backend>(mut backend: B, requests: Receiver<NowPlaying>, failures: S
                 // The control loop clears its dedupe entry for this state and retries it.
                 let _ = failures.send(now);
             }
+        }
+    }
+}
+
+/// Reconnects a backend that no longer answers and shows it the current track again. A failure is
+/// logged once and tried again at the next check.
+fn check<B: Backend>(backend: &mut B, last: Option<&NowPlaying>, was_lost: &mut bool) {
+    if backend.healthy() {
+        return;
+    }
+    let restored = backend
+        .reconnect()
+        .and_then(|()| last.map_or(Ok(()), |now| backend.publish(now)));
+    match restored {
+        Ok(()) => {
+            tracing::info!("media keys reconnected");
+            *was_lost = false;
+        }
+        Err(reason) if *was_lost => tracing::debug!(%reason, "media keys still off"),
+        Err(reason) => {
+            tracing::warn!(%reason, "media keys lost the desktop; retrying");
+            *was_lost = true;
         }
     }
 }
@@ -261,7 +347,8 @@ fn platform_config(hwnd: Option<usize>) -> Result<PlatformConfig<'static>, Strin
 
 /// The Linux media service must exist and have no other `org.mpris.MediaPlayer2.openmixer` owner.
 /// `souvlaki`'s zbus backend panics inside its own service thread on either failure, so probe both
-/// before attaching. A name race or bus loss after the probe can still hit that upstream panic.
+/// before attaching. A name race or bus loss after the probe can still hit that upstream panic,
+/// which [`check`] then notices.
 #[cfg(all(
     unix,
     not(any(target_os = "macos", target_os = "ios", target_os = "android"))
@@ -296,6 +383,36 @@ fn media_service_ready() -> Result<(), String> {
     Ok(())
 }
 
+/// Whether our media service answers a ping from a connection of its own. A lost one keeps its name
+/// on the bus and only stops answering (RUSTSEC-2026-0724).
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+fn media_service_answers() -> bool {
+    let ping = || {
+        zbus::blocking::connection::Builder::session()?
+            .method_timeout(Duration::from_secs(2))
+            .build()?
+            .call_method(
+                Some(MPRIS_BUS_NAME),
+                "/org/mpris/MediaPlayer2",
+                Some("org.freedesktop.DBus.Peer"),
+                "Ping",
+                &(),
+            )
+    };
+    ping().is_ok()
+}
+
+#[cfg(not(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+)))]
+fn media_service_answers() -> bool {
+    true
+}
+
 /// The Win32 window handle `souvlaki` needs to attach to, from the Tauri main window. Only Windows
 /// needs a handle.
 #[cfg(windows)]
@@ -328,6 +445,39 @@ mod tests {
             self.0.lock().unwrap().push(now.clone());
             Ok(())
         }
+
+        fn healthy(&mut self) -> bool {
+            true
+        }
+
+        fn reconnect(&mut self) -> Result<(), String> {
+            unreachable!("healthy")
+        }
+    }
+
+    /// Loses its connection at once and needs two attempts to get it back.
+    struct Lossy {
+        shown: Arc<Mutex<Vec<NowPlaying>>>,
+        attempts: usize,
+    }
+
+    impl Backend for Lossy {
+        fn publish(&mut self, now: &NowPlaying) -> Result<(), String> {
+            self.shown.lock().unwrap().push(now.clone());
+            Ok(())
+        }
+
+        fn healthy(&mut self) -> bool {
+            self.attempts >= 2
+        }
+
+        fn reconnect(&mut self) -> Result<(), String> {
+            self.attempts += 1;
+            if self.attempts < 2 {
+                return Err("no session bus".to_owned());
+            }
+            Ok(())
+        }
     }
 
     struct FailOnce(Arc<Mutex<usize>>);
@@ -341,6 +491,14 @@ mod tests {
             } else {
                 Ok(())
             }
+        }
+
+        fn healthy(&mut self) -> bool {
+            true
+        }
+
+        fn reconnect(&mut self) -> Result<(), String> {
+            unreachable!("healthy")
         }
     }
 
@@ -386,6 +544,7 @@ mod tests {
             Recorded(Arc::clone(&seen)),
             worker.requests,
             worker.failures,
+            CHECK_EVERY,
         );
         assert_eq!(
             *seen.lock().unwrap(),
@@ -465,9 +624,42 @@ mod tests {
         requests_tx.send(state.clone()).unwrap();
         drop(requests_tx);
         let calls = Arc::new(Mutex::new(0));
-        serve(FailOnce(Arc::clone(&calls)), requests, failures);
+        serve(
+            FailOnce(Arc::clone(&calls)),
+            requests,
+            failures,
+            CHECK_EVERY,
+        );
         assert_eq!(*calls.lock().unwrap(), 1);
         assert_eq!(failures_rx.try_recv().unwrap(), state);
+    }
+
+    #[test]
+    fn a_lost_backend_is_replaced_and_shown_the_track_again() {
+        let (requests_tx, requests) = std::sync::mpsc::channel();
+        let (failures, _failures_rx) = std::sync::mpsc::channel();
+        let state = NowPlaying {
+            title: "Title".to_owned(),
+            artist: "Artist".to_owned(),
+            playing: true,
+        };
+        requests_tx.send(state.clone()).unwrap();
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let backend = Lossy {
+            shown: Arc::clone(&shown),
+            attempts: 0,
+        };
+        let worker =
+            thread::spawn(move || serve(backend, requests, failures, Duration::from_millis(5)));
+        let restored = om_testing::wait::wait_until(
+            Duration::from_secs(10),
+            om_testing::wait::DEFAULT_POLL,
+            || shown.lock().unwrap().len() == 2,
+        );
+        drop(requests_tx);
+        worker.join().unwrap();
+        assert!(restored);
+        assert_eq!(*shown.lock().unwrap(), [state.clone(), state]);
     }
 
     #[test]
@@ -499,6 +691,86 @@ mod tests {
         }
         let (session, worker) = MediaSession::split();
         let handle = worker.spawn(None).unwrap();
+        drop(session);
+        handle.join().unwrap();
+    }
+
+    /// Cuts `name` off its bus as RUSTSEC-2026-0724 describes: one message with a header flag that
+    /// zbus 5 does not know, from a raw client because zbus will not write one.
+    #[cfg(target_os = "linux")]
+    fn cut_off(name: &str) {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::MetadataExt;
+
+        let address = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap();
+        let path = address.strip_prefix("unix:path=").unwrap();
+        let mut bus =
+            std::os::unix::net::UnixStream::connect(path.split(',').next().unwrap()).unwrap();
+        let uid = std::fs::metadata("/proc/self").unwrap().uid().to_string();
+        let uid: String = uid.bytes().map(|b| format!("{b:02x}")).collect();
+        write!(bus, "\0AUTH EXTERNAL {uid}\r\n").unwrap();
+        let mut reply = [0; 256];
+        let n = bus.read(&mut reply).unwrap();
+        assert!(reply[..n].starts_with(b"OK"));
+        bus.write_all(b"BEGIN\r\n").unwrap();
+
+        let call = |path: &'static str, to: &str, interface: &'static str, member: &'static str| {
+            zbus::Message::method_call(path, member)
+                .unwrap()
+                .destination(to.to_owned())
+                .unwrap()
+                .interface(interface)
+                .unwrap()
+                .build(&())
+                .unwrap()
+                .data()
+                .to_vec()
+        };
+        let dbus = "org.freedesktop.DBus";
+        bus.write_all(&call("/org/freedesktop/DBus", dbus, dbus, "Hello"))
+            .unwrap();
+        let peer = "org.freedesktop.DBus.Peer";
+        let mut poison = call("/org/mpris/MediaPlayer2", name, peer, "Ping");
+        poison[2] |= 0x40;
+        bus.write_all(&poison).unwrap();
+        // The bus drops what a client that has left sent, so stay until it is delivered.
+        thread::sleep(Duration::from_millis(500));
+    }
+
+    /// Run with `dbus-run-session -- cargo test -p om-ui-tauri --lib media_keys -- --ignored`.
+    #[test]
+    #[ignore = "needs a private session bus"]
+    #[cfg(target_os = "linux")]
+    fn media_keys_come_back_after_the_bus_connection_is_cut() {
+        let answers = || {
+            om_testing::wait::wait_until(
+                Duration::from_secs(20),
+                Duration::from_millis(100),
+                media_service_answers,
+            )
+        };
+        let (mut session, worker) = MediaSession::split();
+        let handle = worker.spawn(None).unwrap();
+        session.publish("Title", "Artist", true);
+        assert!(answers(), "never attached");
+
+        cut_off(MPRIS_BUS_NAME);
+        assert!(!media_service_answers(), "the message did no harm");
+        assert!(answers(), "did not come back");
+
+        let bus = zbus::blocking::Connection::session().unwrap();
+        let player = (Some(MPRIS_BUS_NAME), "/org/mpris/MediaPlayer2");
+        let press = || {
+            let interface = Some("org.mpris.MediaPlayer2.Player");
+            bus.call_method(player.0, player.1, interface, "PlayPause", &())
+                .unwrap();
+        };
+        press();
+        let pressed =
+            om_testing::wait::wait_until(Duration::from_secs(5), Duration::from_millis(20), || {
+                session.drain() == [MediaCommand::PlayPause]
+            });
+        assert!(pressed, "the key press was lost");
         drop(session);
         handle.join().unwrap();
     }

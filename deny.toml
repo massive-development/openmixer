@@ -23,6 +23,12 @@ ignore = [
     # branches in some big-int operations are a remote timing side channel in principle. Accepted
     # interim risk for the voice handshake only; tracked for removal when davey bumps openmls.
     { id = "RUSTSEC-2026-0387", reason = "p256 handshake timing side channel accepted until davey updates" },
+    # zbus 5: one malformed message cuts a program off from D-Bus (Linux only; no data is exposed).
+    # Fixed in 6.9.0 only, which notify-rust uses; souvlaki, secret-service and the keyring store
+    # still require 5. The media keys reconnect by themselves and the keychain opens a connection
+    # per call, so nothing stays cut off. Remove once no zbus 5 without the fix is in the tree
+    # (https://github.com/z-galaxy/zbus/issues/2264). It covers zbus 6 too: keep that at 6.9.0 or later.
+    { id = "RUSTSEC-2026-0724", reason = "no fixed zbus 5; its users here reconnect" },
 ]
 
 [licenses]
