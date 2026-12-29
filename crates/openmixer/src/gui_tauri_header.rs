@@ -85,6 +85,10 @@ impl HeaderHost for TauriHeader {
         self.output.lock().stats()
     }
 
+    fn audio_notice(&self) -> Option<String> {
+        self.output.lock().notice()
+    }
+
     fn loudness(&self) -> LoudnessReading {
         self.engine.loudness().reading()
     }

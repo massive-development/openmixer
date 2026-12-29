@@ -8,12 +8,12 @@
 //! The device generates no sound itself. Nothing here writes audio other than what the callback
 //! renders; tests open a device only with a callback that writes zeros.
 
-use crate::device::{AudioDevice, AudioError, StartError};
+use crate::device::{AudioDevice, AudioError, StartError, StreamHealth};
 use crate::identity::match_device;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, ErrorKind, OutputCallbackInfo, Stream, StreamConfig};
 use om_engine::{AudioCallback, LatencyMonitor, OutputPairs, OutputRouter};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -180,10 +180,40 @@ fn describe(device: &cpal::Device) -> Option<OutputDeviceInfo> {
     })
 }
 
+/// What the stream's error callback saw. It only stores: on some hosts it runs on the audio thread.
 #[derive(Default)]
 struct Counters {
     xruns: AtomicU64,
     stream_errors: AtomicU64,
+    lost: AtomicBool,
+    realtime_refused: AtomicBool,
+}
+
+impl Counters {
+    fn note(&self, kind: ErrorKind) {
+        match kind {
+            ErrorKind::Xrun => {
+                self.xruns.fetch_add(1, Relaxed);
+            }
+            ErrorKind::RealtimeDenied => self.realtime_refused.store(true, Relaxed),
+            // The stream renders nothing after these; every other error leaves it running.
+            ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated => {
+                self.lost.store(true, Relaxed);
+            }
+            _ => {
+                self.stream_errors.fetch_add(1, Relaxed);
+            }
+        }
+    }
+
+    fn health(&self) -> StreamHealth {
+        StreamHealth {
+            lost: self.lost.load(Relaxed),
+            xruns: self.xruns.load(Relaxed),
+            errors: self.stream_errors.load(Relaxed),
+            realtime_refused: self.realtime_refused.load(Relaxed),
+        }
+    }
 }
 
 pub struct CpalAudioDevice {
@@ -291,16 +321,6 @@ impl CpalAudioDevice {
         self.pairs.clone()
     }
 
-    /// Xruns reported by the backend (cpal `ErrorKind::Xrun`).
-    pub fn xrun_count(&self) -> u64 {
-        self.counters.xruns.load(Relaxed)
-    }
-
-    /// Other backend stream errors since the device was opened.
-    pub fn stream_error_count(&self) -> u64 {
-        self.counters.stream_errors.load(Relaxed)
-    }
-
     /// What the data callback owns, and the ring that returns the engine when it is dropped.
     fn render_state(
         &self,
@@ -339,15 +359,7 @@ impl CpalAudioDevice {
                     render.note_device_latency(data.len() / channels, info);
                     render.run(data);
                 },
-                move |err: cpal::Error| match err.kind() {
-                    ErrorKind::Xrun => {
-                        counters.xruns.fetch_add(1, Relaxed);
-                    }
-                    _ => {
-                        counters.stream_errors.fetch_add(1, Relaxed);
-                        tracing::warn!(error = %err, "audio stream error");
-                    }
-                },
+                move |err: cpal::Error| counters.note(err.kind()),
                 None,
             )
             .map_err(|e| AudioError::Stream(e.to_string()))?;
@@ -544,6 +556,10 @@ impl AudioDevice for CpalAudioDevice {
         self.stream.is_some()
     }
 
+    fn health(&self) -> StreamHealth {
+        self.counters.health()
+    }
+
     fn name(&self) -> String {
         self.name.clone()
     }
@@ -582,6 +598,10 @@ impl Drop for CpalAudioDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use assert_no_alloc::{assert_no_alloc, AllocDisabler};
+
+    #[global_allocator]
+    static ALLOCATOR: AllocDisabler = AllocDisabler;
 
     /// Writes channel c as the constant c + 1, so routing is visible in the interleaved output.
     struct Constants;
@@ -649,6 +669,29 @@ mod tests {
         let stats = monitor.stats();
         assert_eq!(stats.buffer_size, 256);
         assert!((stats.budget_us - 1.0e6 * 256.0 / 48_000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn only_a_gone_stream_counts_as_lost() {
+        let counters = Counters::default();
+        // Some hosts report errors on the audio thread.
+        assert_no_alloc(|| {
+            counters.note(ErrorKind::Xrun);
+            counters.note(ErrorKind::RealtimeDenied);
+            counters.note(ErrorKind::BackendError);
+        });
+        let expected = StreamHealth {
+            lost: false,
+            xruns: 1,
+            errors: 1,
+            realtime_refused: true,
+        };
+        assert_eq!(counters.health(), expected);
+        for gone in [ErrorKind::DeviceNotAvailable, ErrorKind::StreamInvalidated] {
+            let counters = Counters::default();
+            counters.note(gone);
+            assert!(counters.health().lost, "{gone:?}");
+        }
     }
 
     #[test]

@@ -104,9 +104,9 @@
   // A banner up while no device runs says why, so it goes once one does.
   let silent = false;
   $effect(() => {
-    const label = header.state?.audio.label;
-    if (label === 'No audio') silent = true;
-    else if (label && silent) banner = null;
+    const running = header.state?.audio.running;
+    if (running === false) silent = true;
+    else if (running && silent) banner = null;
   });
   // Each lane's keyboard slider follows its deck's overview in the tab order.
   const sliders = new LaneSliders();
@@ -279,11 +279,17 @@
       {#if header.state}<AutomixBar bar={header.state.automix} {header} />{/if}
       <Button on={libraryShown} pressed={libraryShown} onpress={() => (libraryShown = !libraryShown)}>Library</Button>
       <!-- Desktop notifications can be off or hidden behind a full screen; this cannot. -->
-      {#if header.state && (header.state.broadcast.reconnecting || header.state.broadcast.failed)}
+      {#if header.state?.audio.notice && !header.state.audio.running}
+        <!-- No sound at all comes before anything else. -->
+        {@const lost = header.state.audio.notice}
+        <p class="notice alert" role="alert" title={lost}>{lost}</p>
+      {:else if header.state && (header.state.broadcast.reconnecting || header.state.broadcast.failed)}
         {@const bar = header.state.broadcast}
         <p class="notice alert" role="alert" title={bar.error}>
           {bar.failed ? `Broadcast failed: ${bar.error}` : 'Broadcast connection lost. Reconnecting…'}
         </p>
+      {:else if header.state?.audio.notice}
+        <p class="notice alert" role="status" title={header.state.audio.notice}>{header.state.audio.notice}</p>
       {:else if banner}
         <p class="notice" role="status" title={banner}>{banner}</p>
       {/if}

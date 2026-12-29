@@ -428,6 +428,10 @@ export interface AudioBarState {
   detail: string;
   /** Dropouts since the device was opened, or no device at all. */
   alert: boolean;
+  /** A device is open and playing. */
+  running: boolean;
+  /** What is wrong with the output (lost, or a stand-in device); empty for nothing. */
+  notice: string;
 }
 
 /** The master's loudness; levels come printed (an em dash for nothing measured yet). */

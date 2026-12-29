@@ -8,11 +8,16 @@
 //! channel the card really has is opened (up to [`MAX_OUTPUTS`]; a sound server's default count),
 //! so the master and cue pair choice happens in the routing, not in the device.
 //!
-//! Tests use [`MockBackend`] only. [`CpalBackend`] is the real one, used by the binary.
+//! Tests use [`MockBackend`] only. [`CpalBackend`] is the real one, used by the binary. A device
+//! that goes away is reopened by [`OutputWatch`] (see `recovery`); no other device is chosen.
+
+mod recovery;
+pub use recovery::{OutputWatch, RETRY_INTERVAL};
 
 use crate::app_targets::AudioDeviceControl;
 use crate::device_choices;
 use crate::error::AppError;
+use om_audio::StreamHealth;
 use om_audio::{
     hosts, output_devices_on, AudioCallback, AudioDevice, AudioError, CpalAudioDevice,
     LatencyStats, MockAudioDevice, OutputDeviceInfo, OutputPairs, OutputRequest, OutputRouter,
@@ -24,6 +29,7 @@ use om_ui::settings::{
 };
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 /// Outputs the device is opened with.
 pub const MAX_OUTPUTS: u16 = 8;
@@ -261,6 +267,10 @@ pub struct OutputSettings {
     notice: Option<String>,
     /// False for the mock: what is chosen there is not stored.
     remember: bool,
+    /// The device being waited for after it went away.
+    lost: Option<recovery::Lost>,
+    /// The open device's health as last logged.
+    seen: StreamHealth,
 }
 
 impl OutputSettings {
@@ -277,6 +287,8 @@ impl OutputSettings {
             listed_host: String::new(),
             notice: None,
             remember: true,
+            lost: None,
+            seen: StreamHealth::default(),
         }
     }
 
@@ -286,8 +298,12 @@ impl OutputSettings {
         self
     }
 
-    pub fn notice(&self) -> Option<&str> {
-        self.notice.as_deref()
+    /// What is wrong with the output, in words for the window.
+    pub fn notice(&self) -> Option<String> {
+        match &self.lost {
+            Some(lost) => Some(format!("{} disconnected. Reconnecting…", lost.setup.device)),
+            None => self.notice.clone(),
+        }
     }
 
     /// The routing handle shared by every device this model opens.
@@ -374,18 +390,30 @@ impl OutputSettings {
         running.or_else(|| self.parked.take())
     }
 
-    /// Ends the output for good. Only this releases the callback.
+    /// Ends the output for good. Only this releases the callback; no device is open or waited
+    /// for afterwards.
     pub fn shutdown(&mut self) {
-        if let Some(mut callback) = self.stop() {
+        let engine = self.stop();
+        self.device = None;
+        self.current = None;
+        self.lost = None;
+        if let Some(mut callback) = engine {
             callback.release();
         }
     }
 
-    /// The latency and load readout for the settings page. Zero sample rate when nothing is open.
+    /// The latency and load readout for the header and settings page. Zero sample rate when
+    /// nothing plays: no device, or a lost one.
     pub fn stats(&self) -> AudioStats {
+        let health = self.health();
         match self.device.as_deref() {
-            None => AudioStats::default(),
-            Some(device) => to_stats(&device.latency_stats()),
+            Some(device) if !health.lost => {
+                let mut stats = to_stats(&device.latency_stats());
+                // Late callbacks and the underruns only the backend sees.
+                stats.xrun_count += health.xruns;
+                stats
+            }
+            _ => AudioStats::default(),
         }
     }
 
@@ -434,10 +462,13 @@ impl OutputSettings {
         if self.current.as_ref().map(|c| c.host.as_str()) != Some(host.as_str()) {
             self.list(host);
         }
+        // A device that just went away is waited for, not restored.
+        self.note_loss(Instant::now());
         let previous = self.current.clone();
         self.close();
         let Err(error) = self.open(&request) else {
             self.notice = None;
+            self.lost = None;
             return Ok(());
         };
         let Some(previous) = previous else {
@@ -445,7 +476,10 @@ impl OutputSettings {
         };
         match self.open(&previous.request()) {
             Ok(()) => Err(error.into()),
-            Err(restore) => Err(AppError::AudioRestore { error, restore }),
+            Err(restore) => {
+                self.wait_for(previous, Instant::now());
+                Err(AppError::AudioRestore { error, restore })
+            }
         }
     }
 
@@ -474,7 +508,8 @@ impl OutputSettings {
             self.list(host.clone());
         }
         let request = OutputRequest {
-            channels: self.channels_for(request),
+            // An unlisted device keeps the count asked for.
+            channels: self.channels_for(request).or(request.channels),
             ..request.clone()
         };
         let mut device = self.backend.open(&request, &self.pairs)?;
@@ -488,6 +523,7 @@ impl OutputSettings {
             channels: device.output_channels(),
         });
         self.device = Some(device);
+        self.seen = StreamHealth::default();
         Ok(())
     }
 

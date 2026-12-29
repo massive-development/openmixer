@@ -19,7 +19,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 # Real-time priority for cpal's callback thread: cpal promotes it itself and reports a refusal on
-# the error callback (logged and counted by `cpal_device`); the stream then plays at normal
+# the error callback (flagged by `cpal_device`, logged by the app); the stream then plays at normal
 # priority. On Windows the plain `realtime` feature is enough and needs no system library.
 [target.'cfg(windows)'.dependencies]
 cpal = { version = "0.18", features = ["realtime"] }
@@ -34,3 +34,4 @@ realtime-dbus = ["cpal/realtime-dbus"]
 om-core.workspace = true
 om-stems.workspace = true
 om-testing.workspace = true
+assert_no_alloc = "1.1"

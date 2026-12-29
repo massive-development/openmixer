@@ -32,6 +32,18 @@ impl std::fmt::Debug for StartError {
     }
 }
 
+/// What the backend has reported about a stream since its device was opened.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct StreamHealth {
+    /// The device went away and renders nothing more; reopen it to get sound back.
+    pub lost: bool,
+    pub xruns: u64,
+    /// Other errors that left the stream running.
+    pub errors: u64,
+    /// The callback thread runs at normal priority.
+    pub realtime_refused: bool,
+}
+
 pub trait AudioDevice: Send {
     /// Prepares `callback` for the device's rate and block size and starts driving it. Fails when
     /// the device is already running or cannot start; the callback is then handed back unreleased.
@@ -43,6 +55,10 @@ pub trait AudioDevice: Send {
     fn stop(&mut self) -> Option<Box<dyn AudioCallback>>;
 
     fn is_running(&self) -> bool;
+
+    fn health(&self) -> StreamHealth {
+        StreamHealth::default()
+    }
 
     fn name(&self) -> String;
 

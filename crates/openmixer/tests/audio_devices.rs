@@ -170,7 +170,7 @@ fn a_fallback_names_both_devices_and_keeps_the_stored_choice() {
 
     assert_eq!(banner, None);
     assert_eq!(
-        output.lock().notice(),
+        output.lock().notice().as_deref(),
         Some("Second is not available. Using First.")
     );
     assert_eq!(composition.prefs.audio.device_state, stored);

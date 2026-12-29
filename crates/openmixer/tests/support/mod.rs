@@ -5,7 +5,7 @@
 
 use om_audio::{
     match_device, open_channels, AudioCallback, AudioDevice, AudioError, LatencyMonitor,
-    MockAudioDevice, OutputDeviceInfo, OutputPairs, OutputRequest, StartError,
+    MockAudioDevice, OutputDeviceInfo, OutputPairs, OutputRequest, StartError, StreamHealth,
 };
 use om_testing::wait::{wait_until, DEFAULT_POLL};
 use openmixer::audio_settings::{OutputBackend, OutputSettings, SharedOutput};
@@ -43,6 +43,8 @@ pub struct Host {
     pub refuse_start: Vec<String>,
     /// Every open asked of the backend.
     pub requests: Vec<OutputRequest>,
+    /// The health of the device opened last; tests write it as a stream would.
+    pub health: Arc<Mutex<StreamHealth>>,
 }
 
 #[derive(Clone)]
@@ -70,6 +72,22 @@ impl FakeBackend {
 
     pub fn host(&self) -> MutexGuard<'_, Host> {
         self.0.lock().expect("fake host")
+    }
+
+    /// What the open device's stream reports.
+    pub fn report(&self, health: StreamHealth) {
+        *self.host().health.lock().expect("health") = health;
+    }
+
+    /// The open device goes away: its stream says so and its card is gone.
+    pub fn unplug(&self, id: &str) -> Card {
+        self.report(StreamHealth {
+            lost: true,
+            ..StreamHealth::default()
+        });
+        let mut host = self.host();
+        let index = host.cards.iter().position(|c| c.id == id).expect("card");
+        host.cards.remove(index)
     }
 
     pub fn refuse(&self, open: &[&str], start: &[&str]) {
@@ -133,9 +151,11 @@ impl OutputBackend for FakeBackend {
         if channels == 0 || channels > card.max_channels {
             return Err(AudioError::Unsupported(format!("{channels} channels")));
         }
+        host.health = Arc::default();
         let rate = f64::from(request.sample_rate.unwrap_or(48_000));
         let block = request.buffer_size.unwrap_or(256) as usize;
         Ok(Box::new(FakeDevice {
+            health: Arc::clone(&host.health),
             mock: MockAudioDevice::new(rate, block, 0, usize::from(channels)),
             refuses_start: host.refuse_start.contains(&card.name),
             id: card.id,
@@ -146,6 +166,7 @@ impl OutputBackend for FakeBackend {
 
 /// A mock that renders on its own thread once started, or refuses to start.
 struct FakeDevice {
+    health: Arc<Mutex<StreamHealth>>,
     mock: MockAudioDevice,
     id: String,
     name: String,
@@ -189,6 +210,10 @@ impl AudioDevice for FakeDevice {
 
     fn buffer_size(&self) -> usize {
         self.mock.buffer_size()
+    }
+
+    fn health(&self) -> StreamHealth {
+        *self.health.lock().expect("health")
     }
 
     fn latency_monitor(&self) -> &LatencyMonitor {
