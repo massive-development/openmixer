@@ -46,7 +46,7 @@ use openmixer::osc_service::OscService;
 use openmixer::secret_store::KeyringStore;
 use openmixer::startup::{
     demo_user_track, ingest_demo_tracks, load_demo_deck_b, open_output, scope_demo_writes,
-    stage_demo_lighting, start_output,
+    stage_demo_lighting, start_or_stay_silent,
 };
 use openmixer::stems_host::StemsHost;
 use openmixer::timecode_service::{MidiFactory, TimecodeService};
@@ -330,7 +330,7 @@ fn run_window(
     // Before the audio start, so the first preferences push opens the stored inputs.
     attach_midi(&mut composition, &device, sim.as_ref());
     attach_hid(&mut composition, &device);
-    let Some((output, banner)) = start_audio(&mut composition, &device) else {
+    let Some((output, banner)) = start_audio(&mut composition, &device, window.smoke) else {
         return ExitCode::FAILURE;
     };
     // After the audio start, so the input can match the output rate. Mock and demo runs stay off
@@ -343,8 +343,7 @@ fn run_window(
     composition.dvs.start();
     composition.video.start();
     let record_service = Arc::clone(&composition.record);
-    let recording = demo.as_ref().is_some_and(|d| d.record);
-    if recording {
+    if demo.as_ref().is_some_and(|d| d.record) {
         composition.record.start();
     }
     let engine = Arc::clone(&composition.engine);
@@ -449,10 +448,8 @@ fn run_window(
     );
     let played = round_trip.then(|| deck_a_playing(&engine));
     drop(replay);
-    if recording {
-        // Finishes the WAV headers of the demo recording.
-        record_service.stop();
-    }
+    // Finishes the files of a recording still running, so a quit never leaves one broken.
+    record_service.stop();
     // The bot first: it reads from the connector.
     discord.shutdown();
     connector.shutdown();
@@ -463,7 +460,7 @@ fn run_window(
     dmx.shutdown();
     osc.shutdown();
     link.shutdown();
-    output.lock().stop();
+    output.lock().shutdown();
     if result.is_ok() && window.frames.bench_seconds.is_some() {
         println!("openmixer tauri bench written to {}", window.out.display());
     }
@@ -737,6 +734,7 @@ fn attach_hid(composition: &mut AppComposition, device: &Device) {
 fn start_audio(
     composition: &mut AppComposition,
     device: &Device,
+    smoke: bool,
 ) -> Option<(SharedOutput, Option<String>)> {
     let Some(audio) = composition.take_audio() else {
         eprintln!("openmixer: the audio side was already taken");
@@ -744,14 +742,9 @@ fn start_audio(
     };
     let stored = composition.prefs.audio.device_state.clone();
     let opened = open_output(device.mock, device.demo_run, &stored);
-    let started_with = opened.started_with.as_deref();
-    match start_output(composition, &opened.output, audio, started_with) {
-        Ok(()) => Some((opened.output, opened.banner)),
-        Err(error) => {
-            eprintln!("openmixer: could not start the audio device: {error}");
-            None
-        }
-    }
+    start_or_stay_silent(composition, opened, audio, smoke)
+        .map_err(|error| eprintln!("openmixer: could not start the audio device: {error}"))
+        .ok()
 }
 
 /// Opens the scratch library and loads the demo decks, on the window's control thread (the

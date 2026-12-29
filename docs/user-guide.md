@@ -65,7 +65,7 @@ See [docs/packaging.md](packaging.md) for the full signing matrix and release pr
 
 ## First run and the mock device
 
-A plain run opens the stored audio output (or the system default). If no device can be opened, the window still starts on the silent mock device and shows **"No audio device: running silent."** in the top bar; open **Settings → Audio** to pick an output.
+A plain run opens the stored audio output (or the system default). If no device can be opened, the window still starts on the silent mock device and shows **"No audio device: running silent."** in the top bar; open **Settings → Audio** to pick an output. If a device opens but does not start, the window starts without sound, the top bar says why, and picking another device under **Settings → Audio** brings sound back without a restart.
 
 `--mock-device` always uses the silent mock device and shows **"Demo mode: no audio output. Choose an output in Settings."** The Audio settings page notes that choices do not reach a sound card in a mock run; changes are saved for the next normal run. Nothing in the mock path plays audio.
 
@@ -171,6 +171,7 @@ USB HID controllers have no settings page: you write a report map for your devic
 ### Audio
 
 - **Audio system** (host), **Output device**, **Sample rate**, **Buffer size**, **Master output** pair (`Outputs 1-2`, `Outputs 3-4`, …), **Headphone cue output** (`None` or an output pair).
+- A change the device refuses keeps the previous setup. If that cannot be reopened either (an unplugged interface), sound stops until you pick a device that works.
 - The stats line shows latency, round trip, sample rate/buffer, CPU load, peak callback time against budget, and dropouts. With no device open it shows the setup error or "No audio device running".
 - In a `--mock-device` run a note says choices do not reach a sound card; they are saved for the next real run.
 
@@ -204,7 +205,7 @@ Off by default; nothing is mixed automatically until you turn it on.
 ### Recording
 
 - **Folder** (typed or Browse; empty means the default `<music folder or home>/OpenMixer Recordings`), **Format** (16-bit, 24-bit default, 32-bit float), **Stop a recording that runs the disk below 200 MB** (on by default).
-- Changes apply to the next recording, not one in progress. Recordings are WAV files, split into `-partN.wav` parts before the 4 GiB WAV limit and where the sample rate changes; stopping sends a desktop notification with the path/parts or error.
+- Changes apply to the next recording, not one in progress. Recordings are WAV files, split into `-partN.wav` parts before the 4 GiB WAV limit and where the sample rate changes; stopping sends a desktop notification with the path/parts or error. Quitting stops and finishes a recording that is still running.
 
 ### Video
 

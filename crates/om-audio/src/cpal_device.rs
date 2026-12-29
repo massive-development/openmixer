@@ -8,7 +8,7 @@
 //! The device generates no sound itself. Nothing here writes audio other than what the callback
 //! renders; tests open a device only with a callback that writes zeros.
 
-use crate::device::{AudioDevice, AudioError};
+use crate::device::{AudioDevice, AudioError, StartError};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, ErrorKind, OutputCallbackInfo, Stream, StreamConfig};
 use om_engine::{AudioCallback, LatencyMonitor, OutputPairs, OutputRouter};
@@ -263,6 +263,71 @@ impl CpalAudioDevice {
     pub fn stream_error_count(&self) -> u64 {
         self.counters.stream_errors.load(Relaxed)
     }
+
+    /// What the data callback owns, and the ring that returns the engine when it is dropped.
+    fn render_state(
+        &self,
+        engine: Box<dyn AudioCallback>,
+    ) -> (Render, rtrb::Consumer<Box<dyn AudioCallback>>) {
+        let sample_rate = f64::from(self.config.sample_rate);
+        let channels = self.config.channels as usize;
+        let mut router = OutputRouter::with_pairs(&self.pairs);
+        router.prepare(self.block);
+        self.monitor.reset();
+        self.monitor.configure(sample_rate, self.block);
+        let (handback, returned) = rtrb::RingBuffer::new(1);
+        let render = Render {
+            router,
+            engine,
+            scratch: vec![vec![0.0; self.block]; channels],
+            block: self.block,
+            channels,
+            monitor: Arc::clone(&self.monitor),
+            handback,
+            sample_rate,
+            configured_frames: self.block,
+        };
+        (render, returned)
+    }
+
+    /// Builds the stream and plays it. On failure `render` is dropped before this returns.
+    fn play_stream(&self, mut render: Render) -> Result<Stream, AudioError> {
+        let channels = render.channels;
+        let counters = Arc::clone(&self.counters);
+        let stream = self
+            .device
+            .build_output_stream::<f32, _, _>(
+                self.config,
+                move |data: &mut [f32], info: &OutputCallbackInfo| {
+                    render.note_device_latency(data.len() / channels, info);
+                    render.run(data);
+                },
+                move |err: cpal::Error| match err.kind() {
+                    ErrorKind::Xrun => {
+                        counters.xruns.fetch_add(1, Relaxed);
+                    }
+                    _ => {
+                        counters.stream_errors.fetch_add(1, Relaxed);
+                        tracing::warn!(error = %err, "audio stream error");
+                    }
+                },
+                None,
+            )
+            .map_err(|e| AudioError::Stream(e.to_string()))?;
+        stream
+            .play()
+            .map_err(|e| AudioError::Stream(e.to_string()))?;
+        Ok(stream)
+    }
+}
+
+/// The engine a dropped render state returned. The ALSA, WASAPI and CoreAudio backends drop the
+/// data callback with a failed stream; one that kept it would leave only silence to hand on.
+fn reclaim(handback: &mut rtrb::Consumer<Box<dyn AudioCallback>>) -> Box<dyn AudioCallback> {
+    handback.pop().unwrap_or_else(|_| {
+        tracing::error!("the audio backend kept the engine; restart OpenMixer to get sound");
+        Box::new(Idle)
+    })
 }
 
 fn host_by_name(name: Option<&str>) -> Result<cpal::Host, AudioError> {
@@ -372,57 +437,25 @@ impl Drop for Render {
 }
 
 impl AudioDevice for CpalAudioDevice {
-    fn start(&mut self, mut callback: Box<dyn AudioCallback>) -> Result<(), AudioError> {
+    fn start(&mut self, mut callback: Box<dyn AudioCallback>) -> Result<(), StartError> {
         if self.stream.is_some() {
-            return Err(AudioError::AlreadyRunning);
+            let error = AudioError::AlreadyRunning;
+            return Err(StartError { error, callback });
         }
-        let sample_rate = f64::from(self.config.sample_rate);
-        let channels = self.config.channels as usize;
-        callback.prepare(sample_rate, self.block);
-        let mut router = OutputRouter::with_pairs(&self.pairs);
-        router.prepare(self.block);
-        self.monitor.reset();
-        self.monitor.configure(sample_rate, self.block);
-
-        let (handback_tx, handback_rx) = rtrb::RingBuffer::new(1);
-        let mut render = Render {
-            router,
-            engine: callback,
-            scratch: vec![vec![0.0; self.block]; channels],
-            block: self.block,
-            channels,
-            monitor: Arc::clone(&self.monitor),
-            handback: handback_tx,
-            sample_rate,
-            configured_frames: self.block,
-        };
-        let counters = Arc::clone(&self.counters);
-        let stream = self
-            .device
-            .build_output_stream::<f32, _, _>(
-                self.config,
-                move |data: &mut [f32], info: &OutputCallbackInfo| {
-                    render.note_device_latency(data.len() / channels, info);
-                    render.run(data);
-                },
-                move |err: cpal::Error| match err.kind() {
-                    ErrorKind::Xrun => {
-                        counters.xruns.fetch_add(1, Relaxed);
-                    }
-                    _ => {
-                        counters.stream_errors.fetch_add(1, Relaxed);
-                        tracing::warn!(error = %err, "audio stream error");
-                    }
-                },
-                None,
-            )
-            .map_err(|e| AudioError::Stream(e.to_string()))?;
-        stream
-            .play()
-            .map_err(|e| AudioError::Stream(e.to_string()))?;
-        self.stream = Some(stream);
-        self.handback = Some(handback_rx);
-        Ok(())
+        callback.prepare(f64::from(self.config.sample_rate), self.block);
+        let (render, mut handback) = self.render_state(callback);
+        match self.play_stream(render) {
+            Ok(stream) => {
+                self.stream = Some(stream);
+                self.handback = Some(handback);
+                Ok(())
+            }
+            // The failed stream is gone by now, so its render state has handed the engine back.
+            Err(error) => Err(StartError {
+                error,
+                callback: reclaim(&mut handback),
+            }),
+        }
     }
 
     fn stop(&mut self) -> Option<Box<dyn AudioCallback>> {
@@ -440,6 +473,10 @@ impl AudioDevice for CpalAudioDevice {
 
     fn name(&self) -> String {
         self.name.clone()
+    }
+
+    fn output_channels(&self) -> u16 {
+        self.config.channels
     }
 
     fn sample_rate(&self) -> f64 {
@@ -580,7 +617,7 @@ mod tests {
             !released.load(Relaxed),
             "dropping the render state does not release"
         );
-        let mut engine = handback_rx.pop().expect("the engine is handed back");
+        let mut engine = reclaim(&mut handback_rx);
         engine.release();
         assert!(released.load(Relaxed));
     }

@@ -18,10 +18,24 @@ pub enum AudioError {
     Stream(String),
 }
 
+/// A start that failed. The callback comes back, so the same engine can be started elsewhere.
+#[derive(Error)]
+#[error("{error}")]
+pub struct StartError {
+    pub error: AudioError,
+    pub callback: Box<dyn AudioCallback>,
+}
+
+impl std::fmt::Debug for StartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("StartError").field(&self.error).finish()
+    }
+}
+
 pub trait AudioDevice: Send {
     /// Prepares `callback` for the device's rate and block size and starts driving it. Fails when
-    /// the device is already running.
-    fn start(&mut self, callback: Box<dyn AudioCallback>) -> Result<(), AudioError>;
+    /// the device is already running or cannot start; the callback is then handed back unreleased.
+    fn start(&mut self, callback: Box<dyn AudioCallback>) -> Result<(), StartError>;
 
     /// Returns once no callback is in flight, and hands the callback back to the caller so the
     /// same engine state can be started again. `None` when the device was not running. The device
@@ -31,6 +45,9 @@ pub trait AudioDevice: Send {
     fn is_running(&self) -> bool;
 
     fn name(&self) -> String;
+
+    /// Output channels the device was opened with.
+    fn output_channels(&self) -> u16;
 
     fn sample_rate(&self) -> f64;
 

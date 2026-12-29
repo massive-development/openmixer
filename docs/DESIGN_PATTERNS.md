@@ -18,11 +18,11 @@ Entries describe the Rust design. Entries marked **(planned)** were written as d
 - **Where:** `om-audio` (`AudioDevice` trait with a `cpal` backend and a mock device; MIDI and HID use `MidiBackend` and `HidBackend` in `om-controllers`)
 - **Why:** swap hardware backends and run headless in CI.
 - **Reuse when:** wrapping any external I/O (MIDI input, file/network, HID) so tests need no hardware.
-- **Notes:** callers depend on the trait only.
+- **Notes:** callers depend on the trait only. Anything that takes the engine by value gives it back when it fails (`StartError`), so its owner can try another device.
 
 ```rust
 pub trait AudioDevice: Send {
-    fn start(&mut self, callback: Box<dyn AudioCallback>) -> Result<(), AudioError>;
+    fn start(&mut self, callback: Box<dyn AudioCallback>) -> Result<(), StartError>;
     fn stop(&mut self) -> Option<Box<dyn AudioCallback>>;
 }
 ```
