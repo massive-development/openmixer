@@ -40,7 +40,7 @@
 <g><title>#205 F35 E1 brand tokens, Inter font, deck-header readouts: Verified (closed)</title><rect x="706" y="80" width="54" height="30" rx="4" fill="#2da44e"/><text x="733.0" y="99.0" font-size="10" text-anchor="middle" fill="#ffffff">F35</text></g>
 <g><title>#206 F36 E3 partial: key relation and BPM-distance row tint: Verified (closed)</title><rect x="764" y="80" width="54" height="30" rx="4" fill="#2da44e"/><text x="791.0" y="99.0" font-size="10" text-anchor="middle" fill="#ffffff">F36</text></g>
 <text x="16" y="147.0" font-size="12" font-weight="600" fill="#1f2328">alpha</text>
-<text x="16" y="163.0" font-size="11" fill="#57606a">8/21 verified</text>
+<text x="16" y="163.0" font-size="11" fill="#57606a">8/22 verified</text>
 <g><title>#128 A1 Alpha gate (tracking issue): Partial</title><rect x="126" y="128" width="54" height="30" rx="4" fill="#bf8700"/><text x="153.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">A1</text></g>
 <g><title>#129 A2 Export htdemucs.onnx and check it against the ModelContract: Verified (closed)</title><rect x="184" y="128" width="54" height="30" rx="4" fill="#2da44e"/><text x="211.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">A2</text></g>
 <g><title>#130 A3 Run the real model through StemService and check CPU share: Verified (closed)</title><rect x="242" y="128" width="54" height="30" rx="4" fill="#2da44e"/><text x="269.0" y="147.0" font-size="10" text-anchor="middle" fill="#ffffff">A3</text></g>
@@ -62,8 +62,9 @@
 <g><title>#449 Main window: the crossfader does nothing, key lock has no button, and the library is cut off on small screens: Not started</title><rect x="1170" y="128" width="54" height="30" rx="4" fill="#d0d7de"/><text x="1197.0" y="147.0" font-size="10" text-anchor="middle" fill="#57606a">Main</text></g>
 <g><title>#450 Sound: key lock plays old audio after a jump, the filter thumps, and the master has no limiter: Not started</title><rect x="1228" y="128" width="54" height="30" rx="4" fill="#d0d7de"/><text x="1255.0" y="147.0" font-size="10" text-anchor="middle" fill="#57606a">Sound:</text></g>
 <g><title>#451 File formats: AAC (.m4a) and AIFF files are accepted but do not play: Not started</title><rect x="1286" y="128" width="54" height="30" rx="4" fill="#d0d7de"/><text x="1313.0" y="147.0" font-size="10" text-anchor="middle" fill="#57606a">File</text></g>
+<g><title>#454 Stems: the pads get stuck when live stems stop, and the alpha guide describes a download that does not exist: Not started</title><rect x="1344" y="128" width="54" height="30" rx="4" fill="#d0d7de"/><text x="1371.0" y="147.0" font-size="10" text-anchor="middle" fill="#57606a">Stems:</text></g>
 <text x="16" y="195.0" font-size="12" font-weight="600" fill="#1f2328">beta</text>
-<text x="16" y="211.0" font-size="11" fill="#57606a">24/34 verified</text>
+<text x="16" y="211.0" font-size="11" fill="#57606a">24/35 verified</text>
 <g><title>#143 B1 Unpark HID: hidapi backend and output reports: Built, unverified</title><rect x="126" y="176" width="54" height="30" rx="4" fill="#0969da"/><text x="153.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B1</text></g>
 <g><title>#144 B2 Merge om-midi and om-hid into om-controllers: Verified (closed)</title><rect x="184" y="176" width="54" height="30" rx="4" fill="#2da44e"/><text x="211.0" y="195.0" font-size="10" text-anchor="middle" fill="#ffffff">B2</text></g>
 <g><title>#145 B3 Traktor Kontrol S3 map from own captures: Not started</title><rect x="242" y="176" width="54" height="30" rx="4" fill="#d0d7de"/><text x="269.0" y="195.0" font-size="10" text-anchor="middle" fill="#57606a">B3</text></g>
@@ -98,8 +99,9 @@
 <g><title>#427 Visual design decisions still open in the Tauri window: Verified (closed)</title><rect x="532" y="210" width="54" height="30" rx="4" fill="#2da44e"/><text x="559.0" y="229.0" font-size="10" text-anchor="middle" fill="#ffffff">Visual</text></g>
 <g><title>#428 --demo-scene=platter shows no platter in the Tauri window: Verified (closed)</title><rect x="590" y="210" width="54" height="30" rx="4" fill="#2da44e"/><text x="617.0" y="229.0" font-size="10" text-anchor="middle" fill="#ffffff">--demo-scene=platter</text></g>
 <g><title>#452 Controllers: Learn can overwrite a saved map, and the built-in maps have wrong ranges and never load: Not started</title><rect x="648" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="675.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">Controllers:</text></g>
+<g><title>#453 Library and analysis: moved files lose their cues, imported keys are overwritten, and beat grids cannot be corrected: Not started</title><rect x="706" y="210" width="54" height="30" rx="4" fill="#d0d7de"/><text x="733.0" y="229.0" font-size="10" text-anchor="middle" fill="#57606a">Library</text></g>
 <text x="16" y="277.0" font-size="12" font-weight="600" fill="#1f2328">1.0</text>
-<text x="16" y="293.0" font-size="11" fill="#57606a">16/21 verified</text>
+<text x="16" y="293.0" font-size="11" fill="#57606a">16/22 verified</text>
 <g><title>#164 C1 macOS and Windows port and CI matrix legs: Partial</title><rect x="126" y="258" width="54" height="30" rx="4" fill="#bf8700"/><text x="153.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">C1</text></g>
 <g><title>#168 C5 Legal audit, trademark check: Not started</title><rect x="184" y="258" width="54" height="30" rx="4" fill="#d0d7de"/><text x="211.0" y="277.0" font-size="10" text-anchor="middle" fill="#57606a">C5</text></g>
 <g><title>#169 C6 Packaging, documentation: Partial</title><rect x="242" y="258" width="54" height="30" rx="4" fill="#bf8700"/><text x="269.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">C6</text></g>
@@ -121,6 +123,7 @@
 <g><title>#388 Automix: explicit entry and exit windows in the planner: Verified (closed)</title><rect x="1170" y="258" width="54" height="30" rx="4" fill="#2da44e"/><text x="1197.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Automix:</text></g>
 <g><title>#389 Automix: queue visibility and control: Verified (closed)</title><rect x="1228" y="258" width="54" height="30" rx="4" fill="#2da44e"/><text x="1255.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Automix:</text></g>
 <g><title>#390 Automix: recipe model for hand-over strategies: Verified (closed)</title><rect x="1286" y="258" width="54" height="30" rx="4" fill="#2da44e"/><text x="1313.0" y="277.0" font-size="10" text-anchor="middle" fill="#ffffff">Automix:</text></g>
+<g><title>#455 Installers and release: the Windows app needs a runtime it does not ship, and packages leave out the licence texts: Not started</title><rect x="1344" y="258" width="54" height="30" rx="4" fill="#d0d7de"/><text x="1371.0" y="277.0" font-size="10" text-anchor="middle" fill="#57606a">Installers</text></g>
 <text x="16" y="325.0" font-size="12" font-weight="600" fill="#1f2328">1.x</text>
 <text x="16" y="341.0" font-size="11" fill="#57606a">7/12 verified</text>
 <g><title>#165 C2 Broadcasting: Built, unverified</title><rect x="126" y="306" width="54" height="30" rx="4" fill="#0969da"/><text x="153.0" y="325.0" font-size="10" text-anchor="middle" fill="#ffffff">C2</text></g>
@@ -151,5 +154,5 @@
 <rect x="126" y="402" width="14" height="14" rx="3" fill="#2da44e"/><text x="146" y="414" font-size="12" fill="#1f2328">Verified (closed) (98)</text>
 <rect x="316" y="402" width="14" height="14" rx="3" fill="#0969da"/><text x="336" y="414" font-size="12" fill="#1f2328">Built, unverified (15)</text>
 <rect x="506" y="402" width="14" height="14" rx="3" fill="#bf8700"/><text x="526" y="414" font-size="12" fill="#1f2328">Partial (11)</text>
-<rect x="696" y="402" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="414" font-size="12" fill="#1f2328">Not started (11)</text>
+<rect x="696" y="402" width="14" height="14" rx="3" fill="#d0d7de"/><text x="716" y="414" font-size="12" fill="#1f2328">Not started (14)</text>
 </svg>
