@@ -15,15 +15,12 @@ use std::str::FromStr;
 pub enum Notice {
     /// `--mock-device`: the silent demo output.
     Demo,
-    /// The audio device could not be opened; the app runs silent.
-    NoDevice,
 }
 
 /// The text of a header notice.
 pub fn notice_text(notice: Notice) -> &'static str {
     match notice {
         Notice::Demo => "Demo mode: no audio output. Choose an output in Settings.",
-        Notice::NoDevice => "No audio device: running silent.",
     }
 }
 
@@ -317,17 +314,12 @@ mod tests {
             notice_text(Notice::Demo),
             "Demo mode: no audio output. Choose an output in Settings."
         );
-        assert_eq!(
-            notice_text(Notice::NoDevice),
-            "No audio device: running silent."
-        );
     }
 
     #[test]
     fn no_label_leaks_a_flag_or_an_id() {
         let mut texts = vec![
             notice_text(Notice::Demo).to_owned(),
-            notice_text(Notice::NoDevice).to_owned(),
             output_pair_label(3),
             latency_text(4.2, 0),
             load_to_deck(1),

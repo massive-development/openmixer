@@ -25,6 +25,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// Outputs the device is opened with.
 pub const MAX_OUTPUTS: u16 = 8;
 
+/// The host name of the silent mock. Its setups never replace a stored real one.
+const MOCK_HOST: &str = "Mock";
+
 /// Enumerates and opens output devices. Listing must not open anything.
 pub trait OutputBackend: Send {
     /// Device types (hosts), the default first.
@@ -69,7 +72,7 @@ pub struct MockBackend {
 impl Default for MockBackend {
     fn default() -> Self {
         Self {
-            host: "Mock".to_owned(),
+            host: MOCK_HOST.to_owned(),
             devices: vec![
                 OutputDeviceInfo {
                     name: "Mock Output".to_owned(),
@@ -238,6 +241,10 @@ pub struct OutputSettings {
     /// Devices of `listed_host`, refreshed when the host changes and by [`Self::refresh`].
     listing: Vec<OutputDeviceInfo>,
     listed_host: String,
+    /// What the DJ should know about the output, until they choose one.
+    notice: Option<String>,
+    /// False for the mock: what is chosen there is not stored.
+    remember: bool,
 }
 
 impl OutputSettings {
@@ -252,7 +259,19 @@ impl OutputSettings {
             parked: None,
             listing: Vec::new(),
             listed_host: String::new(),
+            notice: None,
+            remember: true,
         }
+    }
+
+    /// Keeps choices made here out of the stored state (the `--mock-device` output).
+    pub fn without_memory(mut self) -> Self {
+        self.remember = false;
+        self
+    }
+
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
     }
 
     /// The routing handle shared by every device this model opens.
@@ -278,16 +297,33 @@ impl OutputSettings {
         self.listed_host = host;
     }
 
-    /// Opens the stored setup when `saved` decodes and opens, else the default output. Returns
-    /// the error of the default open when both fail.
+    /// Opens the stored setup when `saved` decodes and opens, else the default output, saying
+    /// which device is missing. Returns the error of the default open when both fail.
     pub fn start_up(&mut self, saved: &str) -> Result<(), AppError> {
-        if let Some(stored) = Current::decode(saved) {
+        let stored = Current::decode(saved).filter(|s| self.could_exist(s));
+        if let Some(stored) = &stored {
             if self.change(stored.request()).is_ok() {
                 return Ok(());
             }
         }
         let request = self.request_for(&self.default_host(), None, None, None);
-        self.change(request)
+        self.change(request)?;
+        self.notice = stored.and_then(|s| self.fallback_notice(&s.device));
+        Ok(())
+    }
+
+    /// A mock setup stored by an earlier version means nothing to real hardware.
+    fn could_exist(&self, stored: &Current) -> bool {
+        stored.host != MOCK_HOST || self.backend.hosts().iter().any(|h| h == MOCK_HOST)
+    }
+
+    fn fallback_notice(&self, wanted: &str) -> Option<String> {
+        let used = &self.current.as_ref()?.device;
+        Some(if used == wanted {
+            format!("{wanted} did not open as saved. Using its own settings.")
+        } else {
+            format!("{wanted} is not available. Using {used}.")
+        })
     }
 
     /// Starts the callback on the open device. When none is open or it cannot start, the device is
@@ -384,6 +420,7 @@ impl OutputSettings {
         let previous = self.current.clone();
         self.close();
         let Err(error) = self.open(&request) else {
+            self.notice = None;
             return Ok(());
         };
         let Some(previous) = previous else {
@@ -586,6 +623,10 @@ impl AudioSettingsModel for SharedOutput {
     }
 
     fn state_string(&self) -> String {
-        self.lock().current_state()
+        let settings = self.lock();
+        if !settings.remember {
+            return String::new();
+        }
+        settings.current_state()
     }
 }

@@ -24,7 +24,7 @@ pub trait AudioSettingsModel {
 
     /// Channels of the open device; 0 when none is open.
     fn output_channels(&self) -> usize;
-    /// Restorable device state, stored in `AudioPrefs::device_state`.
+    /// Restorable device state, stored in `AudioPrefs::device_state`; empty stores nothing.
     fn state_string(&self) -> String;
 }
 
@@ -132,6 +132,10 @@ impl<'a> AudioSettingsPage<'a> {
 
     fn store_state(&mut self) -> SettingsResult {
         let state = self.model.state_string();
+        // An output that keeps nothing (the mock) leaves the stored choice alone.
+        if state.is_empty() {
+            return Ok(false);
+        }
         Ok(set_if_changed(&mut self.prefs.audio.device_state, state))
     }
 

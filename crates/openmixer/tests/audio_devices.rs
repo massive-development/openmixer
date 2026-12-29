@@ -3,8 +3,13 @@
 mod support;
 
 use om_audio::{open_channels, OutputRouter};
-use om_ui::settings::AudioSettingsModel;
+use om_testing::wait::{wait_until, DEFAULT_POLL};
+use om_ui::preferences::Preferences;
+use om_ui::settings::{AudioSettingsModel, AudioSettingsPage};
 use openmixer::audio_settings::SharedOutput;
+use openmixer::composition::AppComposition;
+use openmixer::startup::{mock_output, open_on, start_or_stay_silent, OpenedOutput};
+use std::time::Duration;
 use support::{card, Engine, FakeBackend};
 
 const SERVER: &str = "Default ALSA Output (currently PipeWire Media Server)";
@@ -88,4 +93,100 @@ fn only_a_direct_card_is_trusted_with_its_maximum_on_alsa() {
     assert_eq!(open_channels("alsa:hw:CARD=1,DEV=0", 2, 4), 4);
     assert_eq!(open_channels("coreaudio:BuiltIn", 2, 10), 10);
     assert_eq!(open_channels("wasapi:{0.0.0}", 2, 6), 6);
+}
+
+/// The window's launch with the app's own engine and `stored` as the device preference.
+fn launch(
+    backend: &FakeBackend,
+    stored: &str,
+) -> (AppComposition, SharedOutput, Option<String>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut composition = AppComposition::new(&dir.path().join("preferences.json"), None);
+    composition.prefs.audio.device_state = stored.to_owned();
+    let audio = composition.take_audio().expect("audio side");
+    let opened: OpenedOutput = open_on(Box::new(backend.clone()), stored);
+    let (output, banner) =
+        start_or_stay_silent(&mut composition, opened, audio, false).expect("the window opens");
+    (composition, output, banner, dir)
+}
+
+fn stored_for(device: &str) -> String {
+    format!(
+        r#"{{"host":"Fake","device":"{device}","sampleRate":48000,"bufferSize":256,"channels":2}}"#
+    )
+}
+
+#[test]
+fn with_no_device_at_launch_one_chosen_later_plays_the_same_engine() {
+    let backend = FakeBackend::with(Vec::new(), None);
+    let (_composition, mut output, banner, _dir) = launch(&backend, "");
+
+    assert!(banner.is_some_and(|b| b.starts_with("No sound:")));
+    assert_eq!(output.device_type(), "Fake", "the real backend stays");
+    assert!(output.lock().device().is_none());
+
+    backend.host().cards.push(card("fake:Late", "Late", 4));
+    output.set_output_device("Late").expect("opens");
+
+    // A device only renders if it was given the engine kept from the launch.
+    assert!(wait_until(Duration::from_secs(5), DEFAULT_POLL, || {
+        output
+            .lock()
+            .device()
+            .is_some_and(|d| d.latency_stats().callback_count > 0)
+    }));
+}
+
+#[test]
+fn a_mock_choice_is_never_stored() {
+    let real = stored_for("First");
+    let mut prefs = Preferences::default();
+    prefs.audio.device_state.clone_from(&real);
+    let mut output = mock_output();
+    let mut page = AudioSettingsPage::new(&mut prefs, &mut output);
+
+    page.set_output_device("Mock Stereo").expect("opens");
+    page.set_sample_rate(48_000).expect("reopens");
+
+    assert_eq!(prefs.audio.device_state, real);
+}
+
+#[test]
+fn a_fallback_names_both_devices_and_keeps_the_stored_choice() {
+    let backend = FakeBackend::default();
+    backend.refuse(&["Second"], &[]);
+    let stored = stored_for("Second");
+
+    let (composition, output, banner, _dir) = launch(&backend, &stored);
+
+    assert_eq!(banner, None);
+    assert_eq!(
+        output.lock().notice(),
+        Some("Second is not available. Using First.")
+    );
+    assert_eq!(composition.prefs.audio.device_state, stored);
+    let asked = backend.host().requests.len();
+    assert_eq!(asked, 2, "the stored device is not tried a second time");
+}
+
+#[test]
+fn choosing_a_device_clears_the_fallback_notice() {
+    let backend = FakeBackend::default();
+    let mut output = backend.output();
+    output.lock().start_up(&stored_for("Gone")).expect("opens");
+    assert!(output.lock().notice().is_some());
+
+    output.set_output_device("Second").expect("opens");
+
+    assert_eq!(output.lock().notice(), None);
+}
+
+#[test]
+fn a_mock_setup_stored_by_an_earlier_version_is_ignored_without_a_notice() {
+    let output = FakeBackend::default().output();
+    let stored = r#"{"host":"Mock","device":"Mock Output","sampleRate":48000,"bufferSize":512,"channels":4}"#;
+
+    output.lock().start_up(stored).expect("opens");
+
+    assert_eq!(output.lock().notice(), None);
 }
