@@ -343,8 +343,7 @@ fn run_window(
     composition.dvs.start();
     composition.video.start();
     let record_service = Arc::clone(&composition.record);
-    let recording = demo.as_ref().is_some_and(|d| d.record);
-    if recording {
+    if demo.as_ref().is_some_and(|d| d.record) {
         composition.record.start();
     }
     let engine = Arc::clone(&composition.engine);
@@ -449,10 +448,8 @@ fn run_window(
     );
     let played = round_trip.then(|| deck_a_playing(&engine));
     drop(replay);
-    if recording {
-        // Finishes the WAV headers of the demo recording.
-        record_service.stop();
-    }
+    // Finishes the files of a recording still running, so a quit never leaves one broken.
+    record_service.stop();
     // The bot first: it reads from the connector.
     discord.shutdown();
     connector.shutdown();
