@@ -132,6 +132,7 @@ pub struct ThemeTokens {
     pub pad_loop: Colour,
     /// Sync engaged.
     pub sync_on: Colour,
+    /// Something needs attention: failures, dropouts, low disk. Amber, never the playhead's red.
     pub warning: Colour,
     /// Clip, error and record.
     pub danger: Colour,
@@ -306,7 +307,7 @@ impl ThemeTokens {
     pub fn builtin_dark() -> Self {
         Self {
             // DESIGN.md front matter (dark). Semantic roles it does not name (cue, loop, sync,
-            // warning, master, popup, drop target) reuse its neutrals until Phases 3 and 4.
+            // master, popup, drop target) reuse its neutrals until Phases 3 and 4.
             ground: Colour::from_argb(0xFF12_1211),
             surface: Colour::from_argb(0xFF18_1816),
             surface_raised: Colour::from_argb(0xFF22_211E),
@@ -334,7 +335,8 @@ impl ThemeTokens {
             pad_gate: Colour::from_argb(0xFFD6_D265),
             pad_loop: Colour::from_argb(0xFF4F_C4B8),
             sync_on: Colour::from_argb(0xFFEC_E8DF),
-            warning: Colour::from_argb(0xFFEC_E8DF),
+            // The meters' amber: a warning in the text colour did not stand out.
+            warning: Colour::from_argb(0xFFF0_C23B),
             danger: Colour::from_argb(0xFFEF_5A3F),
             master: Colour::from_argb(0xFFEC_E8DF),
             popup: Colour::from_argb(0xFF22_211E),

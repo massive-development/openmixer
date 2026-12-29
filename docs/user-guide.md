@@ -112,7 +112,7 @@ The window has two decks (A and B), a mixer, waveform lanes, an optional sampler
 - **AUTOMIX** has Off/On, a transition-length chip, the next track/state, a progress bar, and Start/Skip/Cancel when available.
 - **Library** toggles the library band so the stage can take its height.
 - The notice area shows the mock-device or no-device message when there is one.
-- **Latency** shows output latency and dropouts (for example `11 ms 0 dropouts`); it turns to the warning colour after a dropout or when no audio device is open.
+- **Latency** shows output latency and dropouts (for example `11 ms 0 dropouts`); it turns amber after a dropout or when no audio device is open.
 - **LUFS** opens the master loudness panel: momentary and short-term loudness, integrated loudness, loudness range, true peak, an **OVER** lamp above -1 dBTP, dropped-frame warning and Reset.
 - **Record** starts and stops mix recording; `R` does the same when you are not typing in a text field. While recording it shows elapsed time, and an amber "Low disk" when less than 1 GB is left; a failure shows "Recording stopped" with the reason.
 - **Settings** opens the settings overlay.
