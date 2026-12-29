@@ -5,7 +5,7 @@
 //! The render state sits behind a mutex. That is fine for a test double; the real device path
 //! (`CpalAudioDevice`) takes no lock on its audio thread.
 
-use crate::device::{AudioDevice, AudioError};
+use crate::device::{AudioDevice, AudioError, StartError};
 use om_core::sync::LockExt;
 use om_engine::{AudioCallback, LatencyMonitor};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -190,9 +190,10 @@ impl MockAudioDevice {
 }
 
 impl AudioDevice for MockAudioDevice {
-    fn start(&mut self, mut callback: Box<dyn AudioCallback>) -> Result<(), AudioError> {
+    fn start(&mut self, mut callback: Box<dyn AudioCallback>) -> Result<(), StartError> {
         if self.running {
-            return Err(AudioError::AlreadyRunning);
+            let error = AudioError::AlreadyRunning;
+            return Err(StartError { error, callback });
         }
         self.shared.monitor.reset();
         callback.prepare(self.shared.sample_rate, self.shared.buffer_size);
@@ -215,6 +216,10 @@ impl AudioDevice for MockAudioDevice {
 
     fn name(&self) -> String {
         "Mock Audio Device".to_owned()
+    }
+
+    fn output_channels(&self) -> u16 {
+        u16::try_from(self.shared.lock().outputs.len()).unwrap_or(u16::MAX)
     }
 
     fn sample_rate(&self) -> f64 {

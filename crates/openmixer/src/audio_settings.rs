@@ -3,8 +3,10 @@
 //!
 //! [`OutputSettings`] owns the open device and its callback. A change (device type, output device,
 //! rate, buffer) stops the device, takes the callback back, opens the new setup and starts the
-//! callback again. If the new setup fails the previous one is reopened. A failed setup leaves the device unchanged. Every output channel of the device is opened (up to
-//! [`MAX_OUTPUTS`]), so the master and cue pair choice happens in the routing, not in the device.
+//! callback again. If the new setup fails to open or start, the previous one is reopened. If that
+//! fails too, the callback is kept and the next device that opens is started with it. Every output
+//! channel of the device is opened (up to [`MAX_OUTPUTS`]), so the master and cue pair choice
+//! happens in the routing, not in the device.
 //!
 //! Tests use [`MockBackend`] only. [`CpalBackend`] is the real one, used by the binary.
 
@@ -13,7 +15,7 @@ use crate::error::AppError;
 use om_audio::{
     default_output_name, hosts, output_devices_on, AudioCallback, AudioDevice, AudioError,
     CpalAudioDevice, LatencyStats, MockAudioDevice, OutputDeviceInfo, OutputPairs, OutputRequest,
-    OutputRouter,
+    OutputRouter, StartError,
 };
 use om_core::sync::LockExt;
 use om_ui::settings::{AudioSettingsModel, AudioStats, SettingsError, SettingsResult};
@@ -152,7 +154,7 @@ struct Paced {
 }
 
 impl AudioDevice for Paced {
-    fn start(&mut self, callback: Box<dyn AudioCallback>) -> Result<(), AudioError> {
+    fn start(&mut self, callback: Box<dyn AudioCallback>) -> Result<(), StartError> {
         self.inner.start(callback)?;
         self.inner.start_realtime();
         Ok(())
@@ -169,6 +171,10 @@ impl AudioDevice for Paced {
 
     fn name(&self) -> String {
         self.name.clone()
+    }
+
+    fn output_channels(&self) -> u16 {
+        self.inner.output_channels()
     }
 
     fn sample_rate(&self) -> f64 {
@@ -227,7 +233,8 @@ impl Current {
             device: Some(self.device.clone()),
             sample_rate: Some(self.sample_rate),
             buffer_size: Some(self.buffer_size),
-            channels: Some(self.channels),
+            // A stored 0 is from an older first start; it takes the device's own count.
+            channels: (self.channels > 0).then_some(self.channels),
         }
     }
 }
@@ -238,8 +245,11 @@ pub struct OutputSettings {
     pairs: OutputPairs,
     device: Option<Box<dyn AudioDevice>>,
     current: Option<Current>,
-    /// Devices of the selected host, refreshed when the host changes and by [`Self::refresh`].
+    /// The callback while no device runs it, kept for the next one that opens.
+    parked: Option<Box<dyn AudioCallback>>,
+    /// Devices of `listed_host`, refreshed when the host changes and by [`Self::refresh`].
     listing: Vec<OutputDeviceInfo>,
+    listed_host: String,
 }
 
 impl OutputSettings {
@@ -251,7 +261,9 @@ impl OutputSettings {
             pairs: OutputRouter::new().1,
             device: None,
             current: None,
+            parked: None,
             listing: Vec::new(),
+            listed_host: String::new(),
         }
     }
 
@@ -270,8 +282,12 @@ impl OutputSettings {
 
     /// Re-reads the device list of the selected host (called when the settings panel opens).
     pub fn refresh(&mut self) {
-        let host = self.selected_host();
+        self.list(self.selected_host());
+    }
+
+    fn list(&mut self, host: String) {
         self.listing = self.backend.devices(&host).unwrap_or_default();
+        self.listed_host = host;
     }
 
     /// Opens the stored setup when `saved` decodes and opens, else the default output. Returns
@@ -282,21 +298,39 @@ impl OutputSettings {
                 return Ok(());
             }
         }
-        let host = self.selected_host();
+        let host = self.default_host();
         let device = self.backend.default_device(&host);
         let request = self.request_for(&host, device, None, None);
         self.change(request)
     }
 
-    /// Starts the callback on the open device. Fails when no device is open.
+    /// Starts the callback on the open device. When none is open or it cannot start, the device is
+    /// closed and the callback kept for the next one.
     pub fn start(&mut self, callback: Box<dyn AudioCallback>) -> Result<(), AppError> {
-        let device = self.device.as_mut().ok_or(AppError::NoAudioDevice)?;
-        Ok(device.start(callback)?)
+        if self.device.as_ref().is_some_and(|d| d.is_running()) {
+            return Err(AudioError::AlreadyRunning.into());
+        }
+        self.parked = Some(callback);
+        let mut device = self.device.take().ok_or(AppError::NoAudioDevice)?;
+        if let Err(error) = self.start_parked(device.as_mut()) {
+            self.current = None;
+            return Err(error.into());
+        }
+        self.device = Some(device);
+        Ok(())
     }
 
     /// Stops the device and hands the callback back, for the owner to release or restart.
     pub fn stop(&mut self) -> Option<Box<dyn AudioCallback>> {
-        self.device.as_mut().and_then(|d| d.stop())
+        let running = self.device.as_mut().and_then(|d| d.stop());
+        running.or_else(|| self.parked.take())
+    }
+
+    /// Ends the output for good. Only this releases the callback.
+    pub fn shutdown(&mut self) {
+        if let Some(mut callback) = self.stop() {
+            callback.release();
+        }
     }
 
     /// The latency and load readout for the settings page. Zero sample rate when nothing is open.
@@ -312,12 +346,17 @@ impl OutputSettings {
         self.current.as_ref().map_or(0, |c| usize::from(c.channels))
     }
 
-    /// The host the settings name, the open one or else the backend default.
+    /// The host the settings name: the open one, else the last one listed.
     fn selected_host(&self) -> String {
         match &self.current {
             Some(c) => c.host.clone(),
-            None => self.backend.hosts().into_iter().next().unwrap_or_default(),
+            None if !self.listed_host.is_empty() => self.listed_host.clone(),
+            None => self.default_host(),
         }
+    }
+
+    fn default_host(&self) -> String {
+        self.backend.hosts().into_iter().next().unwrap_or_default()
     }
 
     fn info_for(&self, name: &str) -> Option<&OutputDeviceInfo> {
@@ -351,58 +390,63 @@ impl OutputSettings {
     fn change(&mut self, request: OutputRequest) -> Result<(), AppError> {
         let host = request.host.clone().unwrap_or_default();
         if self.current.as_ref().map(|c| c.host.as_str()) != Some(host.as_str()) {
-            self.listing = self.backend.devices(&host).unwrap_or_default();
+            self.list(host);
         }
         let previous = self.current.clone();
-        let callback = self.stop();
-        self.device = None;
-        self.current = None;
-        match self.open(&request, callback) {
-            Ok(()) => Ok(()),
-            Err((error, callback)) => {
-                let Some(previous) = previous else {
-                    if let Some(mut callback) = callback {
-                        callback.release();
-                    }
-                    return Err(error.into());
-                };
-                match self.open(&previous.request(), callback) {
-                    Ok(()) => Err(error.into()),
-                    Err((restore, callback)) => {
-                        if let Some(mut callback) = callback {
-                            callback.release();
-                        }
-                        Err(AppError::AudioRestore { error, restore })
-                    }
-                }
-            }
+        self.close();
+        let Err(error) = self.open(&request) else {
+            return Ok(());
+        };
+        let Some(previous) = previous else {
+            return Err(error.into());
+        };
+        match self.open(&previous.request()) {
+            Ok(()) => Err(error.into()),
+            Err(restore) => Err(AppError::AudioRestore { error, restore }),
         }
     }
 
-    /// Opens `request` and, when a callback is given, starts it. On failure the callback comes back.
-    fn open(
-        &mut self,
-        request: &OutputRequest,
-        callback: Option<Box<dyn AudioCallback>>,
-    ) -> Result<(), (AudioError, Option<Box<dyn AudioCallback>>)> {
-        let mut device = match self.backend.open(request, &self.pairs) {
-            Ok(device) => device,
-            Err(error) => return Err((error, callback)),
-        };
-        if let Some(callback) = callback {
-            if let Err(error) = device.start(callback) {
-                return Err((error, None));
-            }
+    /// Stops and closes the open device, keeping its callback.
+    fn close(&mut self) {
+        self.parked = self.stop();
+        self.device = None;
+        self.current = None;
+    }
+
+    /// Opens `request` and starts the kept callback on it, if there is one.
+    fn open(&mut self, request: &OutputRequest) -> Result<(), AudioError> {
+        let mut device = self.backend.open(request, &self.pairs)?;
+        self.start_parked(device.as_mut())?;
+        let host = request.host.clone().unwrap_or_default();
+        if host != self.listed_host {
+            self.list(host.clone());
         }
         self.current = Some(Current {
-            host: request.host.clone().unwrap_or_default(),
+            host,
             device: device.name(),
             sample_rate: device.sample_rate().round() as u32,
             buffer_size: u32::try_from(device.buffer_size()).unwrap_or(u32::MAX),
-            channels: request.channels.unwrap_or(0),
+            channels: device.output_channels(),
         });
         self.device = Some(device);
         Ok(())
+    }
+
+    /// Starts the kept callback on `device`; on failure it stays kept.
+    fn start_parked(&mut self, device: &mut dyn AudioDevice) -> Result<(), AudioError> {
+        let Some(callback) = self.parked.take() else {
+            return Ok(());
+        };
+        device.start(callback).map_err(|failed| {
+            self.parked = Some(failed.callback);
+            failed.error
+        })
+    }
+}
+
+impl Drop for OutputSettings {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 

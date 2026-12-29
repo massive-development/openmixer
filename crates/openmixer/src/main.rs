@@ -142,7 +142,7 @@ fn headless_smoke(mock_stems: bool) -> Result<(), AppError> {
     midi.add_device("Smoke Controller");
     composition.attach_midi(Box::new(midi));
     let mut device = MockAudioDevice::new(SMOKE_RATE, SMOKE_BLOCK, 0, 4);
-    device.start(Box::new(audio))?;
+    device.start(Box::new(audio)).map_err(|e| e.error)?;
 
     // The mock has no output router, so the pair selection goes to a detached one.
     let (_router, pairs) = OutputRouter::new();

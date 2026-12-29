@@ -73,12 +73,21 @@ fn mock_device_lifecycle_and_block_rendering() {
     assert!(!dev.render_block(), "cannot render before start");
     dev.start(Box::new(GainCallback::new(&probe)))
         .expect("start");
-    assert_eq!(
-        dev.start(Box::new(GainCallback::new(&probe))),
-        Err(AudioError::AlreadyRunning),
-        "double start rejected"
-    );
+    let refused = dev
+        .start(Box::new(GainCallback::new(&probe)))
+        .expect_err("double start rejected");
+    assert_eq!(refused.error, AudioError::AlreadyRunning);
     assert_eq!(probe.prepared.load(Relaxed), 1);
+    assert_eq!(probe.released.load(Relaxed), 0, "handed back, not released");
+    let mut other = MockAudioDevice::new(44_100.0, 128, 0, 2);
+    other
+        .start(refused.callback)
+        .expect("the callback runs elsewhere");
+    assert!(other.render_block());
+    assert_eq!(dev.output_channels(), 2);
+    drop(other.stop());
+    probe.prepared.store(1, Relaxed);
+    probe.calls.store(0, Relaxed);
     assert_eq!(probe.sample_rate.load(), 44_100.0);
     assert_eq!(probe.block.load(Relaxed), 128);
 

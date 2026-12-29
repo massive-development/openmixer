@@ -15,7 +15,7 @@ pub use cpal_device::{
     default_output_name, hosts, output_devices, output_devices_on, CpalAudioDevice,
     OutputDeviceInfo, OutputRequest, COMMON_BUFFERS, COMMON_RATES,
 };
-pub use device::{AudioDevice, AudioError};
+pub use device::{AudioDevice, AudioError, StartError};
 pub use input::{input_device_names, open_input, InputStream};
 pub use mock::MockAudioDevice;
 pub use om_engine::{
