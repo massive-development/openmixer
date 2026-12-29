@@ -11,14 +11,17 @@
 //! Tests use [`MockBackend`] only. [`CpalBackend`] is the real one, used by the binary.
 
 use crate::app_targets::AudioDeviceControl;
+use crate::device_choices;
 use crate::error::AppError;
 use om_audio::{
-    hosts, output_devices_on, AudioCallback, AudioDevice, AudioError,
-    CpalAudioDevice, LatencyStats, MockAudioDevice, OutputDeviceInfo, OutputPairs, OutputRequest,
-    OutputRouter, StartError,
+    hosts, output_devices_on, AudioCallback, AudioDevice, AudioError, CpalAudioDevice,
+    LatencyStats, MockAudioDevice, OutputDeviceInfo, OutputPairs, OutputRequest, OutputRouter,
+    StartError,
 };
 use om_core::sync::LockExt;
-use om_ui::settings::{AudioSettingsModel, AudioStats, SettingsError, SettingsResult};
+use om_ui::settings::{
+    AudioSettingsModel, AudioStats, DeviceChoice, SettingsError, SettingsResult,
+};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -75,6 +78,7 @@ impl Default for MockBackend {
             host: MOCK_HOST.to_owned(),
             devices: vec![
                 OutputDeviceInfo {
+                    id: "Mock Output".to_owned(),
                     name: "Mock Output".to_owned(),
                     channels: 4,
                     default_sample_rate: 48_000,
@@ -82,6 +86,7 @@ impl Default for MockBackend {
                     buffer_sizes: vec![128, 256, 512, 1024],
                 },
                 OutputDeviceInfo {
+                    id: "Mock Stereo".to_owned(),
                     name: "Mock Stereo".to_owned(),
                     channels: 2,
                     default_sample_rate: 44_100,
@@ -114,11 +119,11 @@ impl OutputBackend for MockBackend {
         if request.host.as_deref().is_some_and(|h| h != self.host) {
             return Err(AudioError::NoDevice);
         }
-        let info = self
-            .devices
-            .iter()
-            .find(|d| request.device.as_deref().is_none_or(|n| n == d.name))
-            .ok_or(AudioError::NoDevice)?;
+        let info = match request.device.as_deref() {
+            None => self.devices.first(),
+            Some(name) => device_choices::find(&self.devices, request.device_id.as_deref(), name),
+        }
+        .ok_or(AudioError::NoDevice)?;
         let rate = request.sample_rate.unwrap_or(info.default_sample_rate);
         if !info.sample_rates.contains(&rate) {
             return Err(AudioError::Unsupported(format!("{rate} Hz")));
@@ -133,6 +138,7 @@ impl OutputBackend for MockBackend {
         }
         Ok(Box::new(Paced {
             inner: MockAudioDevice::new(f64::from(rate), buffer as usize, 0, usize::from(channels)),
+            id: info.id.clone(),
             name: info.name.clone(),
         }))
     }
@@ -141,6 +147,7 @@ impl OutputBackend for MockBackend {
 /// The mock, paced in real time into memory when started. Nothing reaches a sound card.
 struct Paced {
     inner: MockAudioDevice,
+    id: String,
     name: String,
 }
 
@@ -162,6 +169,10 @@ impl AudioDevice for Paced {
 
     fn name(&self) -> String {
         self.name.clone()
+    }
+
+    fn id(&self) -> String {
+        self.id.clone()
     }
 
     fn output_channels(&self) -> u16 {
@@ -186,6 +197,8 @@ impl AudioDevice for Paced {
 pub struct Current {
     pub host: String,
     pub device: String,
+    /// Which of the devices of that name; empty in states stored by earlier versions.
+    pub device_id: String,
     pub sample_rate: u32,
     pub buffer_size: u32,
     pub channels: u16,
@@ -197,6 +210,7 @@ impl Current {
         json!({
             "host": self.host,
             "device": self.device,
+            "deviceId": self.device_id,
             "sampleRate": self.sample_rate,
             "bufferSize": self.buffer_size,
             "channels": self.channels,
@@ -212,6 +226,7 @@ impl Current {
         Some(Self {
             host: text("host")?,
             device: text("device")?,
+            device_id: text("deviceId").unwrap_or_default(),
             sample_rate: u32::try_from(num("sampleRate")?).ok()?,
             buffer_size: u32::try_from(num("bufferSize")?).ok()?,
             channels: u16::try_from(num("channels")?).ok()?,
@@ -223,6 +238,7 @@ impl Current {
         OutputRequest {
             host: Some(self.host.clone()),
             device: Some(self.device.clone()),
+            device_id: (!self.device_id.is_empty()).then(|| self.device_id.clone()),
             sample_rate: Some(self.sample_rate),
             buffer_size: Some(self.buffer_size),
             channels: None,
@@ -287,13 +303,24 @@ impl OutputSettings {
         self.current.as_ref()
     }
 
-    /// Re-reads the device list of the selected host (called when the settings panel opens).
+    /// Re-reads the device list of the selected host (called when the Audio page opens).
     pub fn refresh(&mut self) {
         self.list(self.selected_host());
     }
 
     fn list(&mut self, host: String) {
-        self.listing = self.backend.devices(&host).unwrap_or_default();
+        let mut listing = self.backend.devices(&host).unwrap_or_default();
+        // A busy card cannot be asked about itself, so keep the open one in a fresh list.
+        let open = self.current.as_ref().filter(|c| c.host == host);
+        if let Some(open) = open.and_then(|c| self.info_for(c)) {
+            if !listing
+                .iter()
+                .any(|d| device_choices::key(d) == device_choices::key(open))
+            {
+                listing.push(open.clone());
+            }
+        }
+        self.listing = listing;
         self.listed_host = host;
     }
 
@@ -306,8 +333,7 @@ impl OutputSettings {
                 return Ok(());
             }
         }
-        let request = self.request_for(&self.default_host(), None, None, None);
-        self.change(request)?;
+        self.change(Self::default_of(self.default_host()))?;
         self.notice = stored.and_then(|s| self.fallback_notice(&s.device));
         Ok(())
     }
@@ -381,32 +407,23 @@ impl OutputSettings {
         self.backend.hosts().into_iter().next().unwrap_or_default()
     }
 
-    fn info_for(&self, name: &str) -> Option<&OutputDeviceInfo> {
-        self.listing.iter().find(|d| d.name == name)
+    fn info_for(&self, current: &Current) -> Option<&OutputDeviceInfo> {
+        let id = Some(&*current.device_id).filter(|id| !id.is_empty());
+        device_choices::find(&self.listing, id, &current.device)
     }
 
-    /// Request for `host` and `device` (the default device when `None`), with the rate and buffer
-    /// asked for or the device defaults. The channel count is filled in when it is opened.
-    fn request_for(
-        &self,
-        host: &str,
-        device: Option<String>,
-        rate: Option<u32>,
-        buffer: Option<u32>,
-    ) -> OutputRequest {
+    /// The request for `host`'s default output.
+    fn default_of(host: String) -> OutputRequest {
         OutputRequest {
-            host: Some(host.to_owned()),
-            device,
-            sample_rate: rate,
-            buffer_size: buffer,
-            channels: None,
+            host: Some(host),
+            ..OutputRequest::default()
         }
     }
 
     /// The count to open a listed device with; the default device keeps its own.
-    fn channels_for(&self, device: Option<&str>) -> Option<u16> {
-        device
-            .and_then(|name| self.info_for(name))
+    fn channels_for(&self, request: &OutputRequest) -> Option<u16> {
+        let name = request.device.as_deref()?;
+        device_choices::find(&self.listing, request.device_id.as_deref(), name)
             .map(|info| info.channels.min(MAX_OUTPUTS))
     }
 
@@ -432,6 +449,17 @@ impl OutputSettings {
         }
     }
 
+    /// Reopens the open device with one thing `edit`ed.
+    fn reopen(&mut self, edit: impl FnOnce(&mut OutputRequest)) -> SettingsResult<()> {
+        let current = self
+            .current
+            .as_ref()
+            .ok_or_else(|| audio_refused(AppError::NoAudioDevice))?;
+        let mut request = current.request();
+        edit(&mut request);
+        self.change(request).map_err(audio_refused)
+    }
+
     /// Stops and closes the open device, keeping its callback.
     fn close(&mut self) {
         self.parked = self.stop();
@@ -446,7 +474,7 @@ impl OutputSettings {
             self.list(host.clone());
         }
         let request = OutputRequest {
-            channels: self.channels_for(request.device.as_deref()),
+            channels: self.channels_for(request),
             ..request.clone()
         };
         let mut device = self.backend.open(&request, &self.pairs)?;
@@ -454,6 +482,7 @@ impl OutputSettings {
         self.current = Some(Current {
             host,
             device: device.name(),
+            device_id: device.id(),
             sample_rate: device.sample_rate().round() as u32,
             buffer_size: u32::try_from(device.buffer_size()).unwrap_or(u32::MAX),
             channels: device.output_channels(),
@@ -543,34 +572,51 @@ impl AudioSettingsModel for SharedOutput {
                 device_type.to_owned(),
             )));
         }
-        let request = settings.request_for(device_type, None, None, None);
+        let request = OutputSettings::default_of(device_type.to_owned());
         settings.change(request).map_err(audio_refused)
     }
 
-    fn output_devices(&self) -> Vec<String> {
-        self.lock().listing.iter().map(|d| d.name.clone()).collect()
+    fn output_devices(&self) -> Vec<DeviceChoice> {
+        device_choices::choices(&self.lock().listing)
     }
 
     fn output_device(&self) -> String {
-        self.lock()
-            .current
-            .as_ref()
-            .map(|c| c.device.clone())
-            .unwrap_or_default()
+        let settings = self.lock();
+        let Some(current) = &settings.current else {
+            return String::new();
+        };
+        match settings.info_for(current) {
+            Some(listed) => device_choices::key(listed).to_owned(),
+            None => current.device.clone(),
+        }
     }
 
-    fn set_output_device(&mut self, name: &str) -> SettingsResult<()> {
+    fn set_output_device(&mut self, key: &str) -> SettingsResult<()> {
         let mut settings = self.lock();
-        let host = settings.selected_host();
-        let request = settings.request_for(&host, Some(name.to_owned()), None, None);
+        let listed = settings
+            .listing
+            .iter()
+            .find(|d| device_choices::key(d) == key);
+        let (device, device_id) = match listed {
+            Some(d) => (
+                d.name.clone(),
+                Some(d.id.clone()).filter(|id| !id.is_empty()),
+            ),
+            None => (key.to_owned(), None),
+        };
+        let request = OutputRequest {
+            device: Some(device),
+            device_id,
+            ..OutputSettings::default_of(settings.selected_host())
+        };
         settings.change(request).map_err(audio_refused)
     }
 
     fn sample_rates(&self) -> Vec<u32> {
         let settings = self.lock();
-        let name = settings.current.as_ref().map(|c| c.device.clone());
-        name.and_then(|n| settings.info_for(&n).map(|i| i.sample_rates.clone()))
-            .unwrap_or_default()
+        let current = settings.current.as_ref();
+        let info = current.and_then(|c| settings.info_for(c));
+        info.map(|i| i.sample_rates.clone()).unwrap_or_default()
     }
 
     fn sample_rate(&self) -> u32 {
@@ -578,25 +624,15 @@ impl AudioSettingsModel for SharedOutput {
     }
 
     fn set_sample_rate(&mut self, rate: u32) -> SettingsResult<()> {
-        let mut settings = self.lock();
-        let current = settings
-            .current
-            .clone()
-            .ok_or_else(|| audio_refused(AppError::NoAudioDevice))?;
-        let request = settings.request_for(
-            &current.host,
-            Some(current.device),
-            Some(rate),
-            Some(current.buffer_size),
-        );
-        settings.change(request).map_err(audio_refused)
+        self.lock()
+            .reopen(|request| request.sample_rate = Some(rate))
     }
 
     fn buffer_sizes(&self) -> Vec<u32> {
         let settings = self.lock();
-        let name = settings.current.as_ref().map(|c| c.device.clone());
-        name.and_then(|n| settings.info_for(&n).map(|i| i.buffer_sizes.clone()))
-            .unwrap_or_default()
+        let current = settings.current.as_ref();
+        let info = current.and_then(|c| settings.info_for(c));
+        info.map(|i| i.buffer_sizes.clone()).unwrap_or_default()
     }
 
     fn buffer_size(&self) -> u32 {
@@ -604,18 +640,8 @@ impl AudioSettingsModel for SharedOutput {
     }
 
     fn set_buffer_size(&mut self, samples: u32) -> SettingsResult<()> {
-        let mut settings = self.lock();
-        let current = settings
-            .current
-            .clone()
-            .ok_or_else(|| audio_refused(AppError::NoAudioDevice))?;
-        let request = settings.request_for(
-            &current.host,
-            Some(current.device),
-            Some(current.sample_rate),
-            Some(samples),
-        );
-        settings.change(request).map_err(audio_refused)
+        self.lock()
+            .reopen(|request| request.buffer_size = Some(samples))
     }
 
     fn output_channels(&self) -> usize {

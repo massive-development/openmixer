@@ -20,6 +20,7 @@ pub mod composition;
 pub mod control_timer;
 pub mod demo_map;
 pub mod demo_scene;
+pub mod device_choices;
 pub mod dmx_service;
 pub mod dvs_service;
 pub mod engine_state;

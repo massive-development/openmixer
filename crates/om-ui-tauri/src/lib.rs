@@ -70,16 +70,16 @@ pub use library::{
 };
 pub use live_dto::{reason_id, ChoiceDto, LiveDeckDto, LiveFactsDto, LiveReadyDto};
 pub use settings::{
-    AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
-    AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage, ConnectorStatus,
-    DiscordChange, DiscordPage, DiscordStatus, DmxChange, DmxLimits, DmxPage, DvsChange, DvsIssue,
-    DvsPage, DvsStatus, FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange,
-    LibraryPrefsPage, LightingChange, LightingDiscovery, LightingEffectiveMode, LightingFound,
-    LightingLimits, LightingPage, LightingPhase, LightingSearch, LightingSetup, LightingStatus,
-    OscChange, OscLimits, OscPage, OutputStatus, QueueSource, RecordChange, RecordPage,
-    SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage,
-    ThemeChoice, VideoChange, VideoDeckPage, VideoDeckStatus, VideoFeed, VideoFrameDto, VideoPage,
-    VideoStatus,
+    AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioDeviceEntry, AudioPage,
+    AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage,
+    ConnectorStatus, DiscordChange, DiscordPage, DiscordStatus, DmxChange, DmxLimits, DmxPage,
+    DvsChange, DvsIssue, DvsPage, DvsStatus, FormatChoice, KeepChoice, LengthChoice,
+    LibraryPrefsChange, LibraryPrefsPage, LightingChange, LightingDiscovery, LightingEffectiveMode,
+    LightingFound, LightingLimits, LightingPage, LightingPhase, LightingSearch, LightingSetup,
+    LightingStatus, OscChange, OscLimits, OscPage, OutputStatus, QueueSource, RecordChange,
+    RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice,
+    SyncPage, ThemeChoice, VideoChange, VideoDeckPage, VideoDeckStatus, VideoFeed, VideoFrameDto,
+    VideoPage, VideoStatus,
 };
 pub use settings::{LaserChange, LaserPage, LaserPhaseDto, LaserStatusDto};
 pub use settings::{LinkChange, LinkPage, LinkStatusDto};

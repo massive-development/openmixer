@@ -75,7 +75,8 @@ pub struct AudioPage {
     /// Audio host kinds (ALSA, JACK, WASAPI, ...); empty on the silent mock.
     pub device_types: Vec<String>,
     pub device_type: String,
-    pub devices: Vec<String>,
+    pub devices: Vec<AudioDeviceEntry>,
+    /// The `id` of the open device; empty when none is open.
     pub device: String,
     pub sample_rates: Vec<u32>,
     pub sample_rate: u32,
@@ -90,6 +91,13 @@ pub struct AudioPage {
     pub stats: String,
     /// The silent mock is running: no change reaches a sound card.
     pub mock: bool,
+}
+
+/// One output to choose.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AudioDeviceEntry {
+    pub id: String,
+    pub label: String,
 }
 
 /// One edit of the audio page.

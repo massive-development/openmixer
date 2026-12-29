@@ -101,6 +101,7 @@ fn a_stored_count_of_zero_channels_recovers_on_the_same_device() {
     let stored = Current {
         host: "Fake".to_owned(),
         device: "Second".to_owned(),
+        device_id: String::new(),
         sample_rate: 44_100,
         buffer_size: 512,
         channels: 0,
@@ -111,6 +112,7 @@ fn a_stored_count_of_zero_channels_recovers_on_the_same_device() {
     let now = output.lock().current().cloned().expect("open");
     let expected = Current {
         channels: 8, // the card's own count, from the list
+        device_id: "Second".to_owned(),
         ..stored
     };
     assert_eq!(now, expected);

@@ -9,6 +9,7 @@
 //! renders; tests open a device only with a callback that writes zeros.
 
 use crate::device::{AudioDevice, AudioError, StartError};
+use crate::identity::match_device;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, ErrorKind, OutputCallbackInfo, Stream, StreamConfig};
 use om_engine::{AudioCallback, LatencyMonitor, OutputPairs, OutputRouter};
@@ -31,6 +32,8 @@ pub const COMMON_BUFFERS: [u32; 7] = [64, 128, 256, 512, 1024, 2048, 4096];
 /// Summary of one output device, for the settings UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputDeviceInfo {
+    /// Unique among the host's devices, unlike the name; empty when the device cannot say.
+    pub id: String,
     pub name: String,
     /// Channels the device is opened with: see [`open_channels`].
     pub channels: u16,
@@ -48,6 +51,8 @@ pub struct OutputRequest {
     pub host: Option<String>,
     /// Device name as listed by [`output_devices`]. `None` uses the default output.
     pub device: Option<String>,
+    /// The listed id, to pick among devices of that name (see [`match_device`]).
+    pub device_id: Option<String>,
     pub sample_rate: Option<u32>,
     pub buffer_size: Option<u32>,
     pub channels: Option<u16>,
@@ -109,12 +114,7 @@ pub fn open_channels(id: &str, default: u16, max: u16) -> u16 {
 fn count_converting_devices(listed: &mut [(String, OutputDeviceInfo)]) {
     let cards: Vec<(String, u16)> = listed
         .iter()
-        .filter_map(|(id, info)| {
-            Some((
-                id.strip_prefix("alsa:hw:")?.to_owned(),
-                info.channels,
-            ))
-        })
+        .filter_map(|(id, info)| Some((id.strip_prefix("alsa:hw:")?.to_owned(), info.channels)))
         .collect();
     for (id, info) in listed {
         let card = id.strip_prefix("alsa:plughw:");
@@ -171,6 +171,7 @@ fn describe(device: &cpal::Device) -> Option<OutputDeviceInfo> {
     buffer_sizes.sort_unstable();
     buffer_sizes.dedup();
     Some(OutputDeviceInfo {
+        id: device_id(device),
         name,
         channels,
         default_sample_rate: default_rate,
@@ -187,6 +188,7 @@ struct Counters {
 
 pub struct CpalAudioDevice {
     device: cpal::Device,
+    id: String,
     name: String,
     config: StreamConfig,
     block: usize,
@@ -213,7 +215,8 @@ impl CpalAudioDevice {
         pairs: OutputPairs,
     ) -> Result<Self, AudioError> {
         let host = host_by_name(request.host.as_deref())?;
-        let device = pick_device(&host, request.device.as_deref())?;
+        let wanted_id = request.device_id.as_deref();
+        let device = pick_device(&host, wanted_id, request.device.as_deref())?;
         let name = device
             .description()
             .map_err(|e| AudioError::Stream(e.to_string()))?
@@ -270,6 +273,7 @@ impl CpalAudioDevice {
             buffer_size,
         };
         Ok(Self {
+            id: device_id(&device),
             device,
             name,
             config,
@@ -374,16 +378,43 @@ fn host_by_name(name: Option<&str>) -> Result<cpal::Host, AudioError> {
         .and_then(|id| cpal::host_from_id(id).map_err(|e| AudioError::Stream(e.to_string())))
 }
 
-fn pick_device(host: &cpal::Host, name: Option<&str>) -> Result<cpal::Device, AudioError> {
-    let Some(wanted) = name else {
+/// The default output without a name, else the device `id` and `name` mean.
+fn pick_device(
+    host: &cpal::Host,
+    id: Option<&str>,
+    name: Option<&str>,
+) -> Result<cpal::Device, AudioError> {
+    let Some(name) = name else {
         return concrete_default(host).ok_or(AudioError::NoDevice);
     };
-    let named = |d: &cpal::Device| d.description().is_ok_and(|desc| desc.name() == wanted);
-    host.output_devices()
+    // The exact device is found without probing every other one.
+    if let Some(device) = id.and_then(|id| by_id(host, id, name)) {
+        return Ok(device);
+    }
+    let mut devices: Vec<cpal::Device> = host
+        .output_devices()
         .map_err(|e| AudioError::Stream(e.to_string()))?
-        .find(named)
-        .or_else(|| concrete_default(host).filter(named))
-        .ok_or(AudioError::NoDevice)
+        .collect();
+    devices.extend(concrete_default(host));
+    let listed: Vec<(String, String)> = devices
+        .iter()
+        .map(|d| (device_id(d), device_name(d)))
+        .collect();
+    let listed: Vec<(&str, &str)> = listed.iter().map(|(i, n)| (&**i, &**n)).collect();
+    let index = match_device(&listed, id, name).ok_or(AudioError::NoDevice)?;
+    Ok(devices.swap_remove(index))
+}
+
+/// The device with exactly this id, if it still goes by `name`.
+fn by_id(host: &cpal::Host, id: &str, name: &str) -> Option<cpal::Device> {
+    let default = concrete_default(host).filter(|d| device_id(d) == id);
+    let device = default.or_else(|| host.device_by_id(&id.parse().ok()?))?;
+    (device_name(&device) == name).then_some(device)
+}
+
+fn device_name(device: &cpal::Device) -> String {
+    let description = device.description();
+    description.map_or_else(|_| String::new(), |d| d.name().to_owned())
 }
 
 /// The default output as the device it is now, where the host can name it: a stream on the
@@ -515,6 +546,10 @@ impl AudioDevice for CpalAudioDevice {
 
     fn name(&self) -> String {
         self.name.clone()
+    }
+
+    fn id(&self) -> String {
+        self.id.clone()
     }
 
     fn output_channels(&self) -> u16 {

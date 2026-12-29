@@ -88,7 +88,11 @@ fn a_card_with_a_cue_pair_gets_it() {
 #[test]
 fn only_a_direct_card_is_trusted_with_its_maximum_on_alsa() {
     for server in ["default", "pipewire", "pulse", "sysdefault:CARD=PCH"] {
-        assert_eq!(open_channels(&format!("alsa:{server}"), 2, 64), 2, "{server}");
+        assert_eq!(
+            open_channels(&format!("alsa:{server}"), 2, 64),
+            2,
+            "{server}"
+        );
     }
     assert_eq!(open_channels("alsa:hw:CARD=1,DEV=0", 2, 4), 4);
     assert_eq!(open_channels("coreaudio:BuiltIn", 2, 10), 10);
@@ -99,7 +103,12 @@ fn only_a_direct_card_is_trusted_with_its_maximum_on_alsa() {
 fn launch(
     backend: &FakeBackend,
     stored: &str,
-) -> (AppComposition, SharedOutput, Option<String>, tempfile::TempDir) {
+) -> (
+    AppComposition,
+    SharedOutput,
+    Option<String>,
+    tempfile::TempDir,
+) {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut composition = AppComposition::new(&dir.path().join("preferences.json"), None);
     composition.prefs.audio.device_state = stored.to_owned();
@@ -189,4 +198,68 @@ fn a_mock_setup_stored_by_an_earlier_version_is_ignored_without_a_notice() {
     output.lock().start_up(stored).expect("opens");
 
     assert_eq!(output.lock().notice(), None);
+}
+
+/// Two identical interfaces, as ALSA lists them.
+fn twins() -> FakeBackend {
+    FakeBackend::with(
+        vec![
+            card("alsa:hw:CARD=1,DEV=0", "DJ Interface", 4),
+            card("alsa:hw:CARD=2,DEV=0", "DJ Interface", 4),
+        ],
+        None,
+    )
+}
+
+#[test]
+fn each_of_two_devices_with_one_name_can_be_chosen_and_restored() {
+    let backend = twins();
+    let mut output = backend.output();
+    output.lock().refresh();
+    let choices = output.output_devices();
+    let labels: Vec<&str> = choices.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, ["DJ Interface (hw:1,0)", "DJ Interface (hw:2,0)"]);
+    let engine = Engine::default();
+    let _ = output.lock().start(Box::new(engine.clone()));
+
+    for choice in &choices {
+        output.set_output_device(&choice.id).expect("opens");
+        assert_eq!(output.output_device(), choice.id);
+
+        let restored = backend.output();
+        restored
+            .lock()
+            .start_up(&output.state_string())
+            .expect("opens");
+        assert_eq!(restored.output_device(), choice.id);
+        assert_eq!(restored.lock().notice(), None);
+    }
+    assert!(engine.is_rendering());
+}
+
+#[test]
+fn a_stored_state_with_only_a_name_still_opens() {
+    let output = twins().output();
+    let stored = stored_for("DJ Interface");
+
+    output.lock().start_up(&stored).expect("opens");
+
+    assert_eq!(output.output_device(), "alsa:hw:CARD=1,DEV=0");
+    assert_eq!(output.lock().notice(), None);
+}
+
+#[test]
+fn a_refresh_lists_what_was_plugged_in_and_keeps_the_busy_open_device() {
+    let backend = FakeBackend::default();
+    let output = backend.output();
+    output.lock().start_up("").expect("opens");
+
+    // The open card is busy, so it no longer answers a probe.
+    backend.host().cards = vec![card("Late", "Late", 4)];
+    output.lock().refresh();
+
+    let ids: Vec<String> = output.output_devices().into_iter().map(|c| c.id).collect();
+    assert_eq!(ids, ["Late", "First"]);
+    assert_eq!(output.output_device(), "First");
+    assert_eq!(output.sample_rates(), [44_100, 48_000]);
 }

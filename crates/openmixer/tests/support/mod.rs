@@ -4,8 +4,8 @@
 #![allow(dead_code)] // why: each test binary uses its own part
 
 use om_audio::{
-    open_channels, AudioCallback, AudioDevice, AudioError, LatencyMonitor, MockAudioDevice,
-    OutputDeviceInfo, OutputPairs, OutputRequest, StartError,
+    match_device, open_channels, AudioCallback, AudioDevice, AudioError, LatencyMonitor,
+    MockAudioDevice, OutputDeviceInfo, OutputPairs, OutputRequest, StartError,
 };
 use om_testing::wait::{wait_until, DEFAULT_POLL};
 use openmixer::audio_settings::{OutputBackend, OutputSettings, SharedOutput};
@@ -53,7 +53,7 @@ impl Default for FakeBackend {
     fn default() -> Self {
         let cards: Vec<Card> = ["First", "Second", "Third"]
             .iter()
-            .map(|name| card(&format!("fake:{name}"), name, 8))
+            .map(|name| card(name, name, 8))
             .collect();
         Self::with(cards.clone(), cards.first().cloned())
     }
@@ -87,7 +87,12 @@ impl Host {
     fn pick(&self, request: &OutputRequest) -> Option<&Card> {
         match request.device.as_deref() {
             None => self.default.as_ref(),
-            Some(wanted) => self.cards.iter().find(|c| c.name == wanted),
+            Some(name) => {
+                let listed: Vec<(&str, &str)> =
+                    self.cards.iter().map(|c| (&*c.id, &*c.name)).collect();
+                let index = match_device(&listed, request.device_id.as_deref(), name)?;
+                self.cards.get(index)
+            }
         }
     }
 }
@@ -103,6 +108,7 @@ impl OutputBackend for FakeBackend {
             .cards
             .iter()
             .map(|card| OutputDeviceInfo {
+                id: card.id.clone(),
                 name: card.name.clone(),
                 channels: open_channels(&card.id, card.default_channels, card.max_channels),
                 default_sample_rate: 48_000,
@@ -132,6 +138,7 @@ impl OutputBackend for FakeBackend {
         Ok(Box::new(FakeDevice {
             mock: MockAudioDevice::new(rate, block, 0, usize::from(channels)),
             refuses_start: host.refuse_start.contains(&card.name),
+            id: card.id,
             name: card.name,
         }))
     }
@@ -140,6 +147,7 @@ impl OutputBackend for FakeBackend {
 /// A mock that renders on its own thread once started, or refuses to start.
 struct FakeDevice {
     mock: MockAudioDevice,
+    id: String,
     name: String,
     refuses_start: bool,
 }
@@ -165,6 +173,10 @@ impl AudioDevice for FakeDevice {
 
     fn name(&self) -> String {
         self.name.clone()
+    }
+
+    fn id(&self) -> String {
+        self.id.clone()
     }
 
     fn output_channels(&self) -> u16 {

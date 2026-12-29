@@ -46,6 +46,11 @@ pub trait AudioDevice: Send {
 
     fn name(&self) -> String;
 
+    /// Tells devices of one name apart; empty where there is nothing to tell them by.
+    fn id(&self) -> String {
+        String::new()
+    }
+
     /// Output channels the device was opened with.
     fn output_channels(&self) -> u16;
 

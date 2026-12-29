@@ -171,6 +171,7 @@ USB HID controllers have no settings page: you write a report map for your devic
 ### Audio
 
 - **Audio system** (host), **Output device**, **Sample rate**, **Buffer size**, **Master output** pair (`Outputs 1-2`, `Outputs 3-4`, …), **Headphone cue output** (`None` or an output pair).
+- The device list is read again each time the page opens, so a device plugged in meanwhile appears. Devices that share a name are marked apart (on ALSA with their address, such as `hw:1,0`); the choice is remembered by device, not only by name.
 - A change the device refuses keeps the previous setup. If that cannot be reopened either (an unplugged interface), sound stops until you pick a device that works.
 - The stats line shows latency, round trip, sample rate/buffer, CPU load, peak callback time against budget, and dropouts. With no device open it shows the setup error or "No audio device running".
 - In a `--mock-device` run a note says choices do not reach a sound card.
