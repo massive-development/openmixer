@@ -9,9 +9,13 @@
 //! renders; tests open a device only with a callback that writes zeros.
 
 use crate::device::{AudioDevice, AudioError, StartError, StreamHealth};
+use crate::format::{best_range, rank, to_device};
 use crate::identity::match_device;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{BufferSize, ErrorKind, OutputCallbackInfo, Stream, StreamConfig};
+use cpal::{
+    BufferSize, ErrorKind, FromSample, OutputCallbackInfo, SampleFormat, SizedSample, Stream,
+    StreamConfig, I24,
+};
 use om_engine::{AudioCallback, LatencyMonitor, OutputPairs, OutputRouter};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
@@ -135,11 +139,11 @@ fn describe(device: &cpal::Device) -> Option<OutputDeviceInfo> {
         .max()
         .unwrap_or(default.channels());
     let channels = open_channels(&device_id(device), default.channels(), max_channels);
-    // Rates and buffers are offered for the f32 ranges of the default channel count, the ones
-    // `open` can use with the default request.
+    // Rates and buffers are offered for the ranges of the default channel count in a format the
+    // callback fills, the ones `open` can use with the default request.
     let usable: Vec<&cpal::SupportedStreamConfigRange> = ranges
         .iter()
-        .filter(|r| r.sample_format() == cpal::SampleFormat::F32)
+        .filter(|r| rank(r.sample_format()).is_some())
         .filter(|r| r.channels() == default.channels())
         .collect();
     let mut sample_rates: Vec<u32> = COMMON_RATES
@@ -221,6 +225,7 @@ pub struct CpalAudioDevice {
     id: String,
     name: String,
     config: StreamConfig,
+    format: SampleFormat,
     block: usize,
     pairs: OutputPairs,
     monitor: Arc<LatencyMonitor>,
@@ -232,7 +237,7 @@ pub struct CpalAudioDevice {
 
 impl CpalAudioDevice {
     /// Opens the requested output on the default host. Fails when no device matches, when the
-    /// device has no f32 configuration for the request, or when it has more than
+    /// device has no configuration in a supported format for the request, or when it asks for more than
     /// [`MAX_DEVICE_CHANNELS`] channels. Does not start the stream.
     pub fn open(request: &OutputRequest) -> Result<Self, AudioError> {
         Self::open_with_pairs(request, OutputRouter::new().1)
@@ -260,17 +265,12 @@ impl CpalAudioDevice {
             return Err(AudioError::Unsupported(format!("{channels} channels")));
         }
         let rate = request.sample_rate.unwrap_or(default.sample_rate());
-        let range = device
+        let ranges = device
             .supported_output_configs()
-            .map_err(|e| AudioError::Unsupported(e.to_string()))?
-            .find(|r| {
-                r.channels() == channels
-                    && r.sample_format() == cpal::SampleFormat::F32
-                    && (r.min_sample_rate()..=r.max_sample_rate()).contains(&rate)
-            })
-            .ok_or_else(|| {
-                AudioError::Unsupported(format!("no f32 config for {channels} ch at {rate} Hz"))
-            })?;
+            .map_err(|e| AudioError::Unsupported(e.to_string()))?;
+        let range = best_range(ranges, channels, rate).ok_or_else(|| {
+            AudioError::Unsupported(format!("no usable config for {channels} ch at {rate} Hz"))
+        })?;
         let supported = range.with_sample_rate(rate);
         let (buffer_size, block) = match (request.buffer_size, supported.buffer_size()) {
             (Some(frames), cpal::SupportedBufferSize::Range { min, max })
@@ -307,6 +307,7 @@ impl CpalAudioDevice {
             device,
             name,
             config,
+            format: supported.sample_format(),
             block,
             pairs,
             monitor: Arc::new(LatencyMonitor::default()),
@@ -348,25 +349,38 @@ impl CpalAudioDevice {
     }
 
     /// Builds the stream and plays it. On failure `render` is dropped before this returns.
-    fn play_stream(&self, mut render: Render) -> Result<Stream, AudioError> {
+    fn play_stream(&self, render: Render) -> Result<Stream, AudioError> {
+        let stream = match self.format {
+            SampleFormat::I32 => self.build_stream::<i32>(render),
+            SampleFormat::I24 => self.build_stream::<I24>(render),
+            SampleFormat::I16 => self.build_stream::<i16>(render),
+            SampleFormat::U16 => self.build_stream::<u16>(render),
+            // `open` only takes a ranked format, so this is f32.
+            _ => self.build_stream::<f32>(render),
+        }?;
+        stream
+            .play()
+            .map_err(|e| AudioError::Stream(e.to_string()))?;
+        Ok(stream)
+    }
+
+    fn build_stream<T>(&self, mut render: Render) -> Result<Stream, AudioError>
+    where
+        T: SizedSample + FromSample<f32>,
+    {
         let channels = render.channels;
         let counters = Arc::clone(&self.counters);
-        let stream = self
-            .device
-            .build_output_stream::<f32, _, _>(
+        self.device
+            .build_output_stream::<T, _, _>(
                 self.config,
-                move |data: &mut [f32], info: &OutputCallbackInfo| {
+                move |data: &mut [T], info: &OutputCallbackInfo| {
                     render.note_device_latency(data.len() / channels, info);
                     render.run(data);
                 },
                 move |err: cpal::Error| counters.note(err.kind()),
                 None,
             )
-            .map_err(|e| AudioError::Stream(e.to_string()))?;
-        stream
-            .play()
-            .map_err(|e| AudioError::Stream(e.to_string()))?;
-        Ok(stream)
+            .map_err(|e| AudioError::Stream(e.to_string()))
     }
 }
 
@@ -475,7 +489,7 @@ impl Render {
     }
 
     /// Audio thread. Renders `data` (interleaved) in blocks of at most `self.block` frames.
-    fn run(&mut self, data: &mut [f32]) {
+    fn run<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T]) {
         let started = Instant::now();
         let channels = self.channels;
         let frames = data.len() / channels;
@@ -503,7 +517,7 @@ impl Render {
             }
             for (c, buf) in self.scratch.iter().enumerate() {
                 for (i, sample) in buf[..n].iter().enumerate() {
-                    data[(done + i) * channels + c] = *sample;
+                    data[(done + i) * channels + c] = to_device(*sample);
                 }
             }
             done += n;
@@ -641,6 +655,32 @@ mod tests {
         for frame in data.chunks(4) {
             assert_eq!(frame, [1.0, 2.0, 3.0, 4.0]);
         }
+    }
+
+    #[test]
+    fn integer_output_is_converted_without_allocating() {
+        let (_, pairs) = OutputRouter::new();
+        let mut router = OutputRouter::with_pairs(&pairs);
+        router.prepare(32);
+        let mut render = Render {
+            router,
+            engine: Box::new(Constants),
+            scratch: vec![vec![0.0; 32]; 2],
+            block: 32,
+            channels: 2,
+            monitor: Arc::new(LatencyMonitor::default()),
+            handback: rtrb::RingBuffer::new(1).0,
+            sample_rate: 48_000.0,
+            configured_frames: 32,
+        };
+        let (mut short, mut packed) = ([7_i16; 200], [I24::new_unchecked(7); 200]);
+        assert_no_alloc(|| {
+            render.run(&mut short);
+            render.run(&mut packed);
+        });
+        // The master is 1.0 and 2.0, both at or past full scale.
+        assert!(short.iter().all(|&s| s == i16::MAX));
+        assert!(packed.iter().all(|s| s.inner() == 8_388_607));
     }
 
     #[test]

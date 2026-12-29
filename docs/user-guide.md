@@ -171,6 +171,7 @@ USB HID controllers have no settings page: you write a report map for your devic
 ### Audio
 
 - **Audio system** (host), **Output device**, **Sample rate**, **Buffer size**, **Master output** pair (`Outputs 1-2`, `Outputs 3-4`, …), **Headphone cue output** (`None` or an output pair).
+- Up to 16 outputs of an interface are opened; the ones not chosen for master or headphones stay silent. Devices that take only integer samples (16, 24 or 32 bit) work as well.
 - The device list is read again each time the page opens, so a device plugged in meanwhile appears. Devices that share a name are marked apart (on ALSA with their address, such as `hw:1,0`); the choice is remembered by device, not only by name.
 - A change the device refuses keeps the previous setup. If that cannot be reopened either, sound stops and that device is retried (see below) while you pick one that works.
 - **Unplugged output:** the top bar says **"… disconnected. Reconnecting…"** and the latency readout shows **No audio**. The same device is retried every two seconds and, once it is back, plays on from where the music stopped. OpenMixer never moves to another output by itself; pick one here to stop waiting.

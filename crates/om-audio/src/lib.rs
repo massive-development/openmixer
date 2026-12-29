@@ -8,13 +8,14 @@
 
 mod cpal_device;
 mod device;
+mod format;
 mod identity;
 mod input;
 mod mock;
 
 pub use cpal_device::{
     hosts, open_channels, output_devices, output_devices_on, CpalAudioDevice, OutputDeviceInfo,
-    OutputRequest, COMMON_BUFFERS, COMMON_RATES,
+    OutputRequest, COMMON_BUFFERS, COMMON_RATES, MAX_DEVICE_CHANNELS,
 };
 pub use device::{AudioDevice, AudioError, StartError, StreamHealth};
 pub use identity::match_device;
