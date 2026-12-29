@@ -393,6 +393,8 @@ export interface RecordBarState {
   size: string;
   /** `12 frames dropped`; empty when none were. */
   warning: string;
+  /** `Low disk`, or empty. */
+  lowDisk: string;
   droppedFrames: number;
   peakLeft: number;
   peakRight: number;

@@ -7,20 +7,26 @@
 //! into a preallocated `rtrb` ring; when the ring is full the frames are dropped and counted, never
 //! waited for. The writer thread drains the ring into a streaming WAV file (see `wav`), flushes about
 //! once a second, and rewrites the header sizes every few seconds so a crash leaves a playable file.
-//! A file is split into `-partN` files before the 4 GiB WAV limit without losing a frame.
+//! A file is split into `-partN` files before the 4 GiB WAV limit without losing a frame, and at
+//! the exact frame where the device's sample rate changes (see `feed`).
 //!
 //! Threads: `RecorderTap::process` on the audio thread only; everything else on control threads.
 
+mod feed;
 mod wav;
 mod writer;
 
 use om_core::atomic::{AtomicF32, AtomicF64};
 use om_core::sync::LockExt;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicU64, AtomicU8,
+    Ordering::{Acquire, Relaxed, Release},
+};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
+pub use wav::RecordFile;
 use wav::WavOut;
 
 /// Ring size in samples: two seconds of stereo at 96 kHz.
@@ -98,19 +104,13 @@ pub enum RecordError {
 /// Free bytes on the volume holding the path, or `None` when unknown (the check is then skipped).
 pub type FreeSpaceFn = Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
 
-/// Free space through the platform's `df` (no unsafe code, no extra dependency). `None` when `df`
-/// is missing or its output is unparseable.
-pub fn free_space_df(path: &Path) -> Option<u64> {
-    let out = std::process::Command::new("df")
-        .arg("-Pk")
-        .arg(path)
-        .output()
-        .ok()?;
-    let text = String::from_utf8(out.stdout).ok()?;
-    let line = text.lines().nth(1)?;
-    let kb: u64 = line.split_whitespace().nth(3)?.parse().ok()?;
-    kb.checked_mul(1024)
+/// Bytes this user may still write on the volume holding `path`; `None` when it cannot be read.
+pub fn free_space(path: &Path) -> Option<u64> {
+    fs4::available_space(path).ok()
 }
+
+/// Creates one part's file, failing if it exists. Injectable so tests can make writes fail.
+pub type OpenFn = Arc<dyn Fn(&Path) -> std::io::Result<Box<dyn RecordFile>> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct RecordSettings {
@@ -122,6 +122,7 @@ pub struct RecordSettings {
     pub header_interval: Duration,
     pub flush_interval: Duration,
     pub free_space: FreeSpaceFn,
+    pub open: OpenFn,
     /// Test hook: the writer thread does not drain while this is set.
     pub stall: Option<Arc<AtomicBool>>,
     /// Optional file stem (sanitised); the default is `OpenMixer-YYYY-MM-DD-HHMMSS` (UTC).
@@ -137,7 +138,8 @@ impl RecordSettings {
             max_data_bytes: DEFAULT_MAX_DATA_BYTES,
             header_interval: Duration::from_secs(5),
             flush_interval: Duration::from_secs(1),
-            free_space: Arc::new(free_space_df),
+            free_space: Arc::new(free_space),
+            open: Arc::new(wav::create_file),
             stall: None,
             file_stem: None,
         }
@@ -173,11 +175,14 @@ pub struct RecordSummary {
 
 #[derive(Default)]
 pub(crate) struct Shared {
-    enabled: AtomicBool,
+    /// Number of the running recording, 0 when off.
+    recording: AtomicU64,
     state: AtomicU8,
+    /// The device's rate, for the first part of the next recording.
     rate: AtomicF64,
     dropped: AtomicU64,
-    frames: AtomicU64,
+    /// Seconds of audio written; parts may differ in rate.
+    elapsed: AtomicF64,
     bytes: AtomicU64,
     peak_l: AtomicF32,
     peak_r: AtomicF32,
@@ -191,19 +196,22 @@ pub(crate) struct Shared {
 /// Audio half. Part of `DjEngineAudio`.
 pub struct RecorderTap {
     shared: Arc<Shared>,
-    tx: rtrb::Producer<f32>,
+    tx: feed::FeedTx,
+    rate: u32,
 }
 
 struct Running {
     handle: JoinHandle<writer::Outcome>,
     stop: Arc<AtomicBool>,
     abort: Arc<AtomicBool>,
-    rx_back: std::sync::mpsc::Receiver<rtrb::Consumer<f32>>,
+    rx_back: std::sync::mpsc::Receiver<feed::FeedRx>,
 }
 
 struct Inner {
-    rx: Option<rtrb::Consumer<f32>>,
+    rx: Option<feed::FeedRx>,
     running: Option<Running>,
+    /// Recordings started, to number the next one.
+    started: u64,
 }
 
 /// Control half. Methods take `&self`.
@@ -218,17 +226,19 @@ pub struct Recorder;
 impl Recorder {
     pub fn create() -> (RecorderTap, RecorderControl) {
         let shared = Arc::new(Shared::default());
-        let (tx, rx) = rtrb::RingBuffer::new(RING_SAMPLES);
+        let (tx, rx) = feed::feed(RING_SAMPLES);
         (
             RecorderTap {
                 shared: Arc::clone(&shared),
                 tx,
+                rate: 0,
             },
             RecorderControl {
                 shared,
                 inner: Mutex::new(Inner {
                     rx: Some(rx),
                     running: None,
+                    started: 0,
                 }),
             },
         )
@@ -236,14 +246,16 @@ impl Recorder {
 }
 
 impl RecorderTap {
-    /// Records the sample rate the file will carry. Control/prepare time.
+    /// Records the sample rate of the audio that follows. Control/prepare time.
     pub fn prepare(&mut self, sample_rate: f64) {
+        self.rate = whole_rate(sample_rate);
         self.shared.rate.store(sample_rate);
     }
 
     /// Audio thread. `left` and `right` have equal length. Never blocks or allocates.
     pub fn process(&mut self, left: &[f32], right: &[f32]) {
-        if !self.shared.enabled.load(Relaxed) {
+        let recording = self.shared.recording.load(Acquire);
+        if recording == 0 {
             return;
         }
         let (mut pl, mut pr) = (0.0_f32, 0.0_f32);
@@ -259,15 +271,7 @@ impl RecorderTap {
             .peak_r
             .store(pr.max(self.shared.peak_r.load() * 0.9));
 
-        let frames = left.len().min(right.len());
-        let take = (frames * 2).min(self.tx.slots()) & !1;
-        if take > 0 {
-            if let Ok(chunk) = self.tx.write_chunk_uninit(take) {
-                let it = left.iter().zip(right).flat_map(|(l, r)| [*l, *r]);
-                chunk.fill_from_iter(it);
-            }
-        }
-        let lost = (frames - take / 2) as u64;
+        let lost = self.tx.push(recording, self.rate, left, right) as u64;
         if lost > 0 {
             self.shared.dropped.fetch_add(lost, Relaxed);
         }
@@ -300,18 +304,16 @@ impl RecorderControl {
             None => default_stem(),
         };
         let stem = unique_stem(&folder, &stem);
-        let first = WavOut::create(&part_path(&folder, &stem, 1), settings.format, rate as u32)
+        let path = part_path(&folder, &stem, 1);
+        let first = WavOut::create(&settings.open, &path, settings.format, whole_rate(rate))
             .map_err(|e| RecordError::BadFolder(format!("{}: {e}", folder.display())))?;
 
         let mut rx = inner.rx.take().ok_or(RecordError::AlreadyRecording)?;
         // Frames from before this recording are stale.
-        let stale = rx.slots();
-        if let Ok(chunk) = rx.read_chunk(stale) {
-            chunk.commit_all();
-        }
+        rx.discard();
         let sh = &self.shared;
         sh.dropped.store(0, Relaxed);
-        sh.frames.store(0, Relaxed);
+        sh.elapsed.store(0.0);
         sh.bytes.store(wav::HEADER_LEN, Relaxed);
         sh.peak_l.store(0.0);
         sh.peak_r.store(0.0);
@@ -330,16 +332,14 @@ impl RecorderControl {
             settings: settings.clone(),
             folder,
             stem,
-            rate: rate as u32,
-            first: Some(first),
-            rx,
+            feed: rx,
             stop: Arc::clone(&stop),
             abort: Arc::clone(&abort),
             back: back_tx,
         };
         let handle = std::thread::Builder::new()
             .name("om-record-writer".into())
-            .spawn(move || writer::run(ctx))
+            .spawn(move || writer::run(ctx, first))
             .map_err(RecordError::Io)?;
         inner.running = Some(Running {
             handle,
@@ -347,7 +347,8 @@ impl RecorderControl {
             abort,
             rx_back,
         });
-        sh.enabled.store(true, Relaxed);
+        inner.started += 1;
+        sh.recording.store(inner.started, Release);
         Ok(())
     }
 
@@ -355,7 +356,7 @@ impl RecorderControl {
     pub fn stop(&self) -> Result<RecordSummary, RecordError> {
         let mut inner = self.inner.lock_unpoisoned();
         let running = inner.running.take().ok_or(RecordError::NotRecording)?;
-        self.shared.enabled.store(false, Relaxed);
+        self.shared.recording.store(0, Relaxed);
         running.stop.store(true, Relaxed);
         Ok(self.join(&mut inner, running))
     }
@@ -365,7 +366,7 @@ impl RecorderControl {
     pub fn crash_for_test(&self) {
         let mut inner = self.inner.lock_unpoisoned();
         if let Some(running) = inner.running.take() {
-            self.shared.enabled.store(false, Relaxed);
+            self.shared.recording.store(0, Relaxed);
             running.abort.store(true, Relaxed);
             self.join(&mut inner, running);
         }
@@ -378,13 +379,12 @@ impl RecorderControl {
         });
         inner.rx = running.rx_back.recv().ok();
         self.shared.state.store(0, Relaxed);
-        let rate = self.shared.rate.load().max(1.0);
         RecordSummary {
             files: outcome.files,
             frames: outcome.frames,
             bytes: outcome.bytes,
             dropped_frames: self.shared.dropped.load(Relaxed),
-            duration_s: outcome.frames as f64 / rate,
+            duration_s: outcome.seconds,
             error: outcome.error,
         }
     }
@@ -413,19 +413,19 @@ impl RecorderControl {
         om_core::RecordSnapshot {
             recording: state == RecordState::Recording,
             failed: state == RecordState::Error,
-            elapsed_s: self.shared.frames.load(Relaxed) as f64 / self.shared.rate.load().max(1.0),
+            elapsed_s: self.shared.elapsed.load(),
             bytes: self.shared.bytes.load(Relaxed),
             dropped_frames: self.shared.dropped.load(Relaxed),
             peak_left: self.shared.peak_l.load(),
             peak_right: self.shared.peak_r.load(),
+            low_disk: state == RecordState::Recording && self.shared.low_disk.load(Relaxed),
         }
     }
 
     pub fn status(&self) -> RecordStatus {
-        let rate = self.shared.rate.load().max(1.0);
         RecordStatus {
             state: self.state(),
-            elapsed_s: self.shared.frames.load(Relaxed) as f64 / rate,
+            elapsed_s: self.shared.elapsed.load(),
             bytes: self.shared.bytes.load(Relaxed),
             dropped_frames: self.shared.dropped.load(Relaxed),
             peak_l: self.shared.peak_l.load(),
@@ -466,6 +466,11 @@ fn sanitise_stem(s: &str) -> String {
     } else {
         clean
     }
+}
+
+/// The integer rate a WAV header holds.
+fn whole_rate(rate: f64) -> u32 {
+    rate.round() as u32
 }
 
 fn part_path(folder: &Path, stem: &str, part: u32) -> PathBuf {

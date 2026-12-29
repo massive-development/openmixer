@@ -519,6 +519,8 @@ pub struct RecordSnapshot {
     pub dropped_frames: u64,
     pub peak_left: f32,
     pub peak_right: f32,
+    /// Recording with less than 1 GiB of disk space left.
+    pub low_disk: bool,
 }
 
 impl RecordSnapshot {
