@@ -113,6 +113,8 @@ pub struct RecordBarDto {
     pub size: String,
     /// `12 frames dropped`; empty when none were.
     pub warning: String,
+    /// `Low disk`, or empty.
+    pub low_disk: String,
     pub dropped_frames: u64,
     pub peak_left: f32,
     pub peak_right: f32,
@@ -220,6 +222,7 @@ pub fn record_dto(snapshot: &RecordSnapshot, error: &str) -> RecordBarDto {
         label: bar.label,
         size: bar.size,
         warning: bar.warning,
+        low_disk: bar.low_disk,
         dropped_frames: snapshot.dropped_frames,
         peak_left: bar.peak_left,
         peak_right: bar.peak_right,
@@ -584,6 +587,17 @@ mod tests {
             ..AutomixPrefs::default()
         };
         assert_eq!(automix_dto(&running(), &prefs).length_label, "16 beats");
+    }
+
+    #[test]
+    fn the_record_button_carries_the_low_disk_warning() {
+        let low = RecordSnapshot {
+            recording: true,
+            low_disk: true,
+            ..Default::default()
+        };
+        assert_eq!(record_dto(&low, "").low_disk, "Low disk");
+        assert_eq!(record_dto(&RecordSnapshot::default(), "").low_disk, "");
     }
 
     #[test]

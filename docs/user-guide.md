@@ -114,7 +114,7 @@ The window has two decks (A and B), a mixer, waveform lanes, an optional sampler
 - The notice area shows the mock-device or no-device message when there is one.
 - **Latency** shows output latency and dropouts (for example `11 ms 0 dropouts`); it turns to the warning colour after a dropout or when no audio device is open.
 - **LUFS** opens the master loudness panel: momentary and short-term loudness, integrated loudness, loudness range, true peak, an **OVER** lamp above -1 dBTP, dropped-frame warning and Reset.
-- **Record** starts and stops mix recording; `R` does the same when you are not typing in a text field. While recording it shows elapsed time; a failure shows "Recording stopped" with the reason.
+- **Record** starts and stops mix recording; `R` does the same when you are not typing in a text field. While recording it shows elapsed time, and an amber "Low disk" when less than 1 GB is left; a failure shows "Recording stopped" with the reason.
 - **Settings** opens the settings overlay.
 
 ### Decks
@@ -151,7 +151,7 @@ The top-bar **FX** button opens racks for **Channel A**, **Master** and **Channe
 
 ### Automix and recording in the top bar
 
-Automix is described under [Automix](#automix). The Record button writes a streaming WAV of the master output; long recordings split before the 4 GiB WAV limit into `-partN` files without dropping a frame. A desktop notification reports the saved path (or part count and folder) when a recording stops, or the failure reason. Recording, Automix, stems, live stems and notifications are unverified by ear or on real desktops.
+Automix is described under [Automix](#automix). The Record button writes a streaming WAV of the master output; long recordings split before the 4 GiB WAV limit into `-partN` files without dropping a frame. Changing to an audio device with another sample rate while recording also starts a new part, at the new rate. After a write error (a full or unplugged disk) the files are closed with everything that reached them. A desktop notification reports the saved path (or part count and folder) when a recording stops, or the failure reason. Recording, Automix, stems, live stems and notifications are unverified by ear or on real desktops.
 
 ## Settings
 
@@ -204,7 +204,7 @@ Off by default; nothing is mixed automatically until you turn it on.
 ### Recording
 
 - **Folder** (typed or Browse; empty means the default `<music folder or home>/OpenMixer Recordings`), **Format** (16-bit, 24-bit default, 32-bit float), **Stop a recording that runs the disk below 200 MB** (on by default).
-- Changes apply to the next recording, not one in progress. Recordings are WAV files, split into `-partN.wav` parts before the 4 GiB WAV limit; stopping sends a desktop notification with the path/parts or error.
+- Changes apply to the next recording, not one in progress. Recordings are WAV files, split into `-partN.wav` parts before the 4 GiB WAV limit and where the sample rate changes; stopping sends a desktop notification with the path/parts or error.
 
 ### Video
 

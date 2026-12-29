@@ -20,6 +20,8 @@ pub struct RecordBar {
     pub size: String,
     /// `12 frames dropped`; empty when none were.
     pub warning: String,
+    /// `Low disk` while recording onto a nearly full disk; empty otherwise.
+    pub low_disk: String,
     /// Peaks, clamped to `0..=1`.
     pub peak_left: f32,
     pub peak_right: f32,
@@ -49,6 +51,7 @@ impl RecordBar {
             label,
             size: size_text(snapshot.bytes),
             warning: dropped_text(snapshot.dropped_frames),
+            low_disk: low_disk_text(snapshot.low_disk),
             peak_left: clamp(snapshot.peak_left),
             peak_right: clamp(snapshot.peak_right),
             error: error.to_owned(),
@@ -82,6 +85,15 @@ pub fn dropped_text(frames: u64) -> String {
         0 => String::new(),
         1 => "1 frame dropped".to_owned(),
         n => format!("{n} frames dropped"),
+    }
+}
+
+/// `Low disk`, or empty.
+pub fn low_disk_text(low: bool) -> String {
+    if low {
+        "Low disk".to_owned()
+    } else {
+        String::new()
     }
 }
 
@@ -181,5 +193,16 @@ mod tests {
             assert_eq!(record.w, RECORD_WIDTH);
         }
         assert!(record_rect(200, 0, m, true).is_none());
+    }
+
+    #[test]
+    fn low_disk_is_said_only_when_it_is_true() {
+        assert_eq!(RecordBar::new(&RecordSnapshot::default(), "").low_disk, "");
+        let low = RecordSnapshot {
+            recording: true,
+            low_disk: true,
+            ..Default::default()
+        };
+        assert_eq!(RecordBar::new(&low, "").low_disk, "Low disk");
     }
 }
