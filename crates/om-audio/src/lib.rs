@@ -12,7 +12,7 @@ mod input;
 mod mock;
 
 pub use cpal_device::{
-    default_output_name, hosts, output_devices, output_devices_on, CpalAudioDevice,
+    hosts, open_channels, output_devices, output_devices_on, CpalAudioDevice,
     OutputDeviceInfo, OutputRequest, COMMON_BUFFERS, COMMON_RATES,
 };
 pub use device::{AudioDevice, AudioError, StartError};

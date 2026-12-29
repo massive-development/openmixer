@@ -5,15 +5,15 @@
 //! rate, buffer) stops the device, takes the callback back, opens the new setup and starts the
 //! callback again. If the new setup fails to open or start, the previous one is reopened. If that
 //! fails too, the callback is kept and the next device that opens is started with it. Every output
-//! channel of the device is opened (up to [`MAX_OUTPUTS`]), so the master and cue pair choice
-//! happens in the routing, not in the device.
+//! channel the card really has is opened (up to [`MAX_OUTPUTS`]; a sound server's default count),
+//! so the master and cue pair choice happens in the routing, not in the device.
 //!
 //! Tests use [`MockBackend`] only. [`CpalBackend`] is the real one, used by the binary.
 
 use crate::app_targets::AudioDeviceControl;
 use crate::error::AppError;
 use om_audio::{
-    default_output_name, hosts, output_devices_on, AudioCallback, AudioDevice, AudioError,
+    hosts, output_devices_on, AudioCallback, AudioDevice, AudioError,
     CpalAudioDevice, LatencyStats, MockAudioDevice, OutputDeviceInfo, OutputPairs, OutputRequest,
     OutputRouter, StartError,
 };
@@ -29,8 +29,6 @@ pub const MAX_OUTPUTS: u16 = 8;
 pub trait OutputBackend: Send {
     /// Device types (hosts), the default first.
     fn hosts(&self) -> Vec<String>;
-    /// The default output device of `host`, if it has one.
-    fn default_device(&self, host: &str) -> Option<String>;
     fn devices(&self, host: &str) -> Result<Vec<OutputDeviceInfo>, AudioError>;
     /// Opens the device described by `request`, routing through `pairs`. Does not start it.
     fn open(
@@ -46,10 +44,6 @@ pub struct CpalBackend;
 impl OutputBackend for CpalBackend {
     fn hosts(&self) -> Vec<String> {
         hosts()
-    }
-
-    fn default_device(&self, host: &str) -> Option<String> {
-        default_output_name(Some(host))
     }
 
     fn devices(&self, host: &str) -> Result<Vec<OutputDeviceInfo>, AudioError> {
@@ -79,14 +73,14 @@ impl Default for MockBackend {
             devices: vec![
                 OutputDeviceInfo {
                     name: "Mock Output".to_owned(),
-                    max_channels: 4,
+                    channels: 4,
                     default_sample_rate: 48_000,
                     sample_rates: vec![44_100, 48_000, 96_000],
                     buffer_sizes: vec![128, 256, 512, 1024],
                 },
                 OutputDeviceInfo {
                     name: "Mock Stereo".to_owned(),
-                    max_channels: 2,
+                    channels: 2,
                     default_sample_rate: 44_100,
                     sample_rates: vec![44_100, 48_000],
                     buffer_sizes: vec![256, 512],
@@ -99,12 +93,6 @@ impl Default for MockBackend {
 impl OutputBackend for MockBackend {
     fn hosts(&self) -> Vec<String> {
         vec![self.host.clone()]
-    }
-
-    fn default_device(&self, host: &str) -> Option<String> {
-        (host == self.host)
-            .then(|| self.devices.first().map(|d| d.name.clone()))
-            .flatten()
     }
 
     fn devices(&self, host: &str) -> Result<Vec<OutputDeviceInfo>, AudioError> {
@@ -136,8 +124,8 @@ impl OutputBackend for MockBackend {
         if !info.buffer_sizes.contains(&buffer) {
             return Err(AudioError::Unsupported(format!("{buffer} samples")));
         }
-        let channels = request.channels.unwrap_or(info.max_channels);
-        if channels == 0 || channels > info.max_channels {
+        let channels = request.channels.unwrap_or(info.channels);
+        if channels == 0 || channels > info.channels {
             return Err(AudioError::Unsupported(format!("{channels} channels")));
         }
         Ok(Box::new(Paced {
@@ -227,14 +215,14 @@ impl Current {
         })
     }
 
+    /// The channel count is left to the device list: a stored one may be a wrong one.
     fn request(&self) -> OutputRequest {
         OutputRequest {
             host: Some(self.host.clone()),
             device: Some(self.device.clone()),
             sample_rate: Some(self.sample_rate),
             buffer_size: Some(self.buffer_size),
-            // A stored 0 is from an older first start; it takes the device's own count.
-            channels: (self.channels > 0).then_some(self.channels),
+            channels: None,
         }
     }
 }
@@ -298,9 +286,7 @@ impl OutputSettings {
                 return Ok(());
             }
         }
-        let host = self.default_host();
-        let device = self.backend.default_device(&host);
-        let request = self.request_for(&host, device, None, None);
+        let request = self.request_for(&self.default_host(), None, None, None);
         self.change(request)
     }
 
@@ -364,7 +350,7 @@ impl OutputSettings {
     }
 
     /// Request for `host` and `device` (the default device when `None`), with the rate and buffer
-    /// asked for or the device defaults. Every output of the device is requested.
+    /// asked for or the device defaults. The channel count is filled in when it is opened.
     fn request_for(
         &self,
         host: &str,
@@ -372,17 +358,20 @@ impl OutputSettings {
         rate: Option<u32>,
         buffer: Option<u32>,
     ) -> OutputRequest {
-        let channels = device
-            .as_deref()
-            .and_then(|name| self.info_for(name))
-            .map(|info| info.max_channels.min(MAX_OUTPUTS));
         OutputRequest {
             host: Some(host.to_owned()),
             device,
             sample_rate: rate,
             buffer_size: buffer,
-            channels,
+            channels: None,
         }
+    }
+
+    /// The count to open a listed device with; the default device keeps its own.
+    fn channels_for(&self, device: Option<&str>) -> Option<u16> {
+        device
+            .and_then(|name| self.info_for(name))
+            .map(|info| info.channels.min(MAX_OUTPUTS))
     }
 
     /// Stops the open device, opens `request` and restarts the callback there. On failure the
@@ -415,12 +404,16 @@ impl OutputSettings {
 
     /// Opens `request` and starts the kept callback on it, if there is one.
     fn open(&mut self, request: &OutputRequest) -> Result<(), AudioError> {
-        let mut device = self.backend.open(request, &self.pairs)?;
-        self.start_parked(device.as_mut())?;
         let host = request.host.clone().unwrap_or_default();
         if host != self.listed_host {
             self.list(host.clone());
         }
+        let request = OutputRequest {
+            channels: self.channels_for(request.device.as_deref()),
+            ..request.clone()
+        };
+        let mut device = self.backend.open(&request, &self.pairs)?;
+        self.start_parked(device.as_mut())?;
         self.current = Some(Current {
             host,
             device: device.name(),

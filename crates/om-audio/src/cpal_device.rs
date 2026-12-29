@@ -32,7 +32,8 @@ pub const COMMON_BUFFERS: [u32; 7] = [64, 128, 256, 512, 1024, 2048, 4096];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputDeviceInfo {
     pub name: String,
-    pub max_channels: u16,
+    /// Channels the device is opened with: see [`open_channels`].
+    pub channels: u16,
     pub default_sample_rate: u32,
     /// Rates the device accepts for its default channel count, ascending, default included.
     pub sample_rates: Vec<u32>,
@@ -69,27 +70,58 @@ pub fn output_devices() -> Result<Vec<OutputDeviceInfo>, AudioError> {
     output_devices_on(None)
 }
 
-/// Name of the default output device of `host` (`None` for the default host).
-pub fn default_output_name(host: Option<&str>) -> Option<String> {
-    let host = host_by_name(host).ok()?;
-    let device = host.default_output_device()?;
-    device.description().ok().map(|d| d.name().to_owned())
-}
-
 /// Lists the output devices of `host` (`None` for the default host). Lists only; opens nothing.
 pub fn output_devices_on(host: Option<&str>) -> Result<Vec<OutputDeviceInfo>, AudioError> {
     let host = host_by_name(host)?;
     let devices = host
         .output_devices()
         .map_err(|e| AudioError::Stream(e.to_string()))?;
-    let mut out = Vec::new();
-    for device in devices {
-        let Some(info) = describe(&device) else {
-            continue;
-        };
-        out.push(info);
+    let mut listed: Vec<(String, OutputDeviceInfo)> = devices
+        .filter_map(|device| Some((device_id(&device), describe(&device)?)))
+        .collect();
+    // The default may be missing from the list (ALSA's is made up), yet it must be choosable.
+    if let Some(default) = concrete_default(&host) {
+        let id = device_id(&default);
+        if !listed.iter().any(|(other, _)| *other == id) {
+            listed.extend(describe(&default).map(|info| (id, info)));
+        }
     }
-    Ok(out)
+    count_converting_devices(&mut listed);
+    Ok(listed.into_iter().map(|(_, info)| info).collect())
+}
+
+/// cpal's id as `host:device`; empty when the device cannot say.
+fn device_id(device: &cpal::Device) -> String {
+    device.id().map(|id| id.to_string()).unwrap_or_default()
+}
+
+/// Channels to open a device with: all of them where the count is the card's own, else the
+/// default count. A sound server or ALSA plugin takes layouts the card lacks and mixes them down,
+/// which would put the headphone cue into the speakers.
+pub fn open_channels(id: &str, default: u16, max: u16) -> u16 {
+    match id.strip_prefix("alsa:") {
+        Some(pcm) if !pcm.starts_with("hw:") => default,
+        _ => max,
+    }
+}
+
+/// A `plughw:` device converts to any layout, so it takes the count of the card behind it.
+fn count_converting_devices(listed: &mut [(String, OutputDeviceInfo)]) {
+    let cards: Vec<(String, u16)> = listed
+        .iter()
+        .filter_map(|(id, info)| {
+            Some((
+                id.strip_prefix("alsa:hw:")?.to_owned(),
+                info.channels,
+            ))
+        })
+        .collect();
+    for (id, info) in listed {
+        let card = id.strip_prefix("alsa:plughw:");
+        if let Some((_, channels)) = cards.iter().find(|(name, _)| Some(name.as_str()) == card) {
+            info.channels = *channels;
+        }
+    }
 }
 
 fn describe(device: &cpal::Device) -> Option<OutputDeviceInfo> {
@@ -102,6 +134,7 @@ fn describe(device: &cpal::Device) -> Option<OutputDeviceInfo> {
         .map(|range| range.channels())
         .max()
         .unwrap_or(default.channels());
+    let channels = open_channels(&device_id(device), default.channels(), max_channels);
     // Rates and buffers are offered for the f32 ranges of the default channel count, the ones
     // `open` can use with the default request.
     let usable: Vec<&cpal::SupportedStreamConfigRange> = ranges
@@ -139,7 +172,7 @@ fn describe(device: &cpal::Device) -> Option<OutputDeviceInfo> {
     buffer_sizes.dedup();
     Some(OutputDeviceInfo {
         name,
-        max_channels,
+        channels,
         default_sample_rate: default_rate,
         sample_rates,
         buffer_sizes,
@@ -342,14 +375,23 @@ fn host_by_name(name: Option<&str>) -> Result<cpal::Host, AudioError> {
 }
 
 fn pick_device(host: &cpal::Host, name: Option<&str>) -> Result<cpal::Device, AudioError> {
-    match name {
-        None => host.default_output_device().ok_or(AudioError::NoDevice),
-        Some(wanted) => host
-            .output_devices()
-            .map_err(|e| AudioError::Stream(e.to_string()))?
-            .find(|d| d.description().is_ok_and(|desc| desc.name() == wanted))
-            .ok_or(AudioError::NoDevice),
-    }
+    let Some(wanted) = name else {
+        return concrete_default(host).ok_or(AudioError::NoDevice);
+    };
+    let named = |d: &cpal::Device| d.description().is_ok_and(|desc| desc.name() == wanted);
+    host.output_devices()
+        .map_err(|e| AudioError::Stream(e.to_string()))?
+        .find(named)
+        .or_else(|| concrete_default(host).filter(named))
+        .ok_or(AudioError::NoDevice)
+}
+
+/// The default output as the device it is now, where the host can name it: a stream on the
+/// "follow the default" handle would move to another output by itself.
+fn concrete_default(host: &cpal::Host) -> Option<cpal::Device> {
+    let default = host.default_output_device()?;
+    let listed = default.id().ok().and_then(|id| host.device_by_id(&id));
+    Some(listed.unwrap_or(default))
 }
 
 /// Everything the cpal data callback needs. Owned by the stream closure. Dropping it (on stop)
