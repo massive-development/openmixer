@@ -10,7 +10,8 @@
   let { bar, header }: Props = $props();
 
   const name = $derived(bar.recording ? 'Stop recording' : 'Record');
-  const hint = $derived(bar.error !== '' ? bar.error : `${name} (R)`);
+  const low = $derived(bar.lowDisk === '' ? '' : 'Less than 1 GB of disk space left');
+  const hint = $derived(bar.error || low || `${name} (R)`);
 </script>
 
 <!-- A control face with a red ring for a dot while idle; while recording, a filled red dot and a
@@ -35,6 +36,9 @@
   {#if bar.warning !== ''}
     <span class="drops num" title={bar.warning}>!{bar.droppedFrames}</span>
   {/if}
+  {#if bar.lowDisk !== ''}
+    <span class="lowdisk">{bar.lowDisk}</span>
+  {/if}
   {#if bar.recording}
     <span class="peaks" aria-hidden="true">
       <span class="track"><span class="level" style:width="{bar.peakLeft * 100}%"></span></span>
@@ -45,6 +49,9 @@
 {#if bar.recording || bar.failed}
   <!-- Said once when it starts or stops, not on every tick of the clock. -->
   <span class="sr" role="status">{bar.failed ? 'Recording stopped' : 'Recording'}</span>
+{/if}
+{#if low !== ''}
+  <span class="sr" role="status">{low}</span>
 {/if}
 
 <style>
@@ -107,11 +114,19 @@
     color: var(--om-text-secondary);
   }
 
-  .drops {
+  .drops,
+  .lowdisk {
     padding: 0 var(--om-density-space-0);
     border-radius: var(--om-control-radius);
     background: var(--om-meter-mid);
     color: var(--om-on-accent);
+  }
+
+  /* The built-in themes' amber; their `warning` token is off-white. */
+  .lowdisk {
+    padding-inline: var(--om-density-space-1);
+    background: var(--om-meter-high);
+    white-space: nowrap;
   }
 
   .peaks {
