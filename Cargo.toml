@@ -67,6 +67,8 @@ om-ui-tauri = { path = "crates/om-ui-tauri" }
 audioadapter-buffers = "5.1"
 base64 = "0.22"
 ebur128 = "0.1.11"
+# Free disk space for the recorder, portable without our own unsafe code.
+fs4 = "1.1"
 opus-pure = "0.2.6"
 png = "0.18"
 rtrb = "0.4"

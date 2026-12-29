@@ -4,6 +4,7 @@ use super::*;
 use crate::callback::AudioCallback;
 use crate::dj_engine::DjEngine;
 use crate::sampler::Sample;
+use std::io::{self, Seek, Write};
 use std::sync::atomic::AtomicU64;
 use std::time::Instant;
 
@@ -223,7 +224,7 @@ fn off_means_nothing_is_pushed() {
     feed(&mut tap, &signal(10_000));
     assert_eq!(control.status().dropped_frames, 0);
     assert_eq!(control.status().peak_l, 0.0);
-    assert_eq!(tap.tx.slots(), RING_SAMPLES);
+    assert_eq!(tap.tx.free_samples(), RING_SAMPLES);
 }
 
 #[test]
@@ -317,6 +318,7 @@ fn low_disk_refuses_to_start_and_stops_a_running_recording() {
     free.store(500 * 1024 * 1024, Relaxed);
     control.start(&s).unwrap();
     assert!(control.status().low_disk_warning, "warns under 1 GB");
+    assert!(control.snapshot().low_disk, "and the window hears of it");
     feed(&mut tap, &signal(5000));
     free.store(100 * 1024 * 1024, Relaxed);
     assert!(wait(|| control.state() == RecordState::Error));
@@ -329,6 +331,7 @@ fn low_disk_refuses_to_start_and_stops_a_running_recording() {
         "the file was finalised"
     );
     assert_eq!(control.state(), RecordState::Idle);
+    assert!(!control.snapshot().low_disk);
 }
 
 #[test]
@@ -395,4 +398,218 @@ fn recording_equals_the_rendered_master() {
     assert_eq!(summary.dropped_frames, 0);
     let got = read(&summary.files[0]);
     assert!(max_err(&got, &rendered) <= 1.5e-7);
+}
+
+/// The rate in a Float32 file's own header and its samples, without resampling. Checks that both
+/// size fields match the file.
+fn float_wav(path: &Path) -> (u32, Vec<f32>) {
+    let bytes = std::fs::read(path).unwrap();
+    let field = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    assert_eq!(field(40) as usize, bytes.len() - 44, "data size");
+    assert_eq!(field(4) as usize, bytes.len() - 8, "riff size");
+    let samples = bytes[44..]
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+        .collect();
+    (field(24), samples)
+}
+
+fn float_settings(dir: &Path) -> RecordSettings {
+    let mut s = settings(dir);
+    s.format = RecordFormat::Float32;
+    s
+}
+
+#[test]
+fn a_rate_change_splits_the_recording_at_the_exact_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut tap, control) = prepared();
+    // Stalled: every rate is queued before the writer reads, so only the ring can tell them apart.
+    let stall = Arc::new(AtomicBool::new(true));
+    let mut s = float_settings(dir.path());
+    s.stall = Some(Arc::clone(&stall));
+    control.start(&s).unwrap();
+    let input = signal(30_000);
+    feed(&mut tap, &input[..21_000]);
+    tap.prepare(48_000.0);
+    feed(&mut tap, &input[21_000..28_000]);
+    tap.prepare(RATE);
+    feed(&mut tap, &input[28_000..]);
+    stall.store(false, Relaxed);
+    let summary = control.stop().unwrap();
+
+    assert_eq!(summary.error, None);
+    assert_eq!(summary.files.len(), 3);
+    assert_eq!(control.status().parts, 3);
+    let parts: Vec<_> = summary.files.iter().map(|f| float_wav(f)).collect();
+    assert_eq!(
+        parts.iter().map(|p| p.0).collect::<Vec<_>>(),
+        [44_100, 48_000, 44_100]
+    );
+    assert_eq!(parts[0].1, flat(&input[..21_000]));
+    assert_eq!(parts[1].1, flat(&input[21_000..28_000]));
+    assert_eq!(parts[2].1, flat(&input[28_000..]));
+    assert_eq!(summary.frames, 30_000);
+    let seconds = 21_000.0 / RATE + 7_000.0 / 48_000.0 + 2_000.0 / RATE;
+    assert!((summary.duration_s - seconds).abs() < 1e-9);
+    assert!((control.status().elapsed_s - seconds).abs() < 1e-9);
+}
+
+#[test]
+fn a_device_change_with_the_same_rate_keeps_one_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut tap, control) = prepared();
+    control.start(&float_settings(dir.path())).unwrap();
+    let input = signal(3_000);
+    feed(&mut tap, &input[..1_000]);
+    tap.prepare(RATE);
+    feed(&mut tap, &input[1_000..2_000]);
+    // Away and back with no audio in between is no change either.
+    tap.prepare(48_000.0);
+    tap.prepare(RATE);
+    feed(&mut tap, &input[2_000..]);
+    let summary = control.stop().unwrap();
+    assert_eq!(summary.files.len(), 1);
+    assert_eq!(float_wav(&summary.files[0]), (44_100, flat(&input)));
+}
+
+#[test]
+fn a_rate_change_before_the_first_block_gives_one_part_at_the_new_rate() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut tap, control) = prepared();
+    let s = float_settings(dir.path());
+    control.start(&s).unwrap();
+    feed(&mut tap, &signal(500));
+    control.stop().unwrap();
+    // Changed while idle, then again between start and the first block.
+    tap.prepare(96_000.0);
+    control.start(&s).unwrap();
+    tap.prepare(48_000.0);
+    feed(&mut tap, &signal(500));
+    let summary = control.stop().unwrap();
+    assert_eq!(summary.files.len(), 1);
+    assert_eq!(float_wav(&summary.files[0]), (48_000, flat(&signal(500))));
+}
+
+/// A file on a disk that ends at `limit` bytes; its final sync fails too, as a later error.
+struct FullDisk {
+    file: std::fs::File,
+    limit: u64,
+}
+
+impl Write for FullDisk {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let room = self.limit.saturating_sub(self.file.stream_position()?) as usize;
+        if room == 0 {
+            return Err(io::Error::new(io::ErrorKind::StorageFull, "injected: full"));
+        }
+        self.file.write(&buf[..room.min(buf.len())])
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+impl Seek for FullDisk {
+    fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+impl RecordFile for FullDisk {
+    fn truncate(&mut self, len: u64) -> io::Result<()> {
+        self.file.set_len(len)
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        Err(io::Error::other("injected: sync"))
+    }
+}
+
+fn full_disk(limit: u64) -> OpenFn {
+    Arc::new(move |path| {
+        let file = std::fs::File::create_new(path)?;
+        Ok(Box::new(FullDisk { file, limit }) as Box<dyn RecordFile>)
+    })
+}
+
+/// Room for 10 000 Float32 frames and part of one more.
+const FULL_AT: u64 = 44 + 10_000 * 8 + 5;
+
+fn assert_cut_at_10_000_frames(summary: &RecordSummary) {
+    let error = summary.error.as_deref().unwrap();
+    assert!(error.contains("injected: full"), "{error}");
+    assert_eq!(summary.frames, 10_000);
+    assert_eq!(summary.bytes, 44 + 80_000);
+    assert!((summary.duration_s - 10_000.0 / RATE).abs() < 1e-9);
+    let (rate, samples) = float_wav(&summary.files[0]);
+    assert_eq!(rate, 44_100);
+    assert_eq!(samples, flat(&signal(10_000)));
+}
+
+#[test]
+fn a_write_error_leaves_a_readable_file_and_keeps_the_first_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut tap, control) = prepared();
+    let mut s = float_settings(dir.path());
+    s.open = full_disk(FULL_AT);
+    control.start(&s).unwrap();
+    feed(&mut tap, &signal(30_000));
+    assert!(wait(|| control.state() == RecordState::Error));
+    let status = control.status();
+    assert!(status.error.unwrap().contains("injected: full"));
+    assert_eq!(status.bytes, 44 + 80_000);
+    assert_cut_at_10_000_frames(&control.stop().unwrap());
+}
+
+#[test]
+fn a_write_error_while_stopping_reports_the_frames_on_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut tap, control) = prepared();
+    let stall = Arc::new(AtomicBool::new(true));
+    let mut s = float_settings(dir.path());
+    s.open = full_disk(FULL_AT);
+    s.stall = Some(Arc::clone(&stall));
+    // Nothing is flushed before the stop, so the error comes from finalising.
+    s.flush_interval = Duration::from_secs(600);
+    s.header_interval = Duration::from_secs(600);
+    control.start(&s).unwrap();
+    feed(&mut tap, &signal(10_500));
+    control.shared.recording.store(0, Relaxed);
+    stall.store(false, Relaxed);
+    assert_cut_at_10_000_frames(&control.stop().unwrap());
+}
+
+#[test]
+fn a_part_that_cannot_be_created_leaves_the_earlier_part_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut tap, control) = prepared();
+    let mut s = float_settings(dir.path());
+    let opened = AtomicU64::new(0);
+    let real = Arc::clone(&s.open);
+    s.open = Arc::new(move |path| match opened.fetch_add(1, Relaxed) {
+        0 => real(path),
+        _ => Err(io::Error::other("injected: no new file")),
+    });
+    control.start(&s).unwrap();
+    let input = signal(3_000);
+    feed(&mut tap, &input[..2_000]);
+    tap.prepare(48_000.0);
+    feed(&mut tap, &input[2_000..]);
+    let summary = control.stop().unwrap();
+    assert!(summary.error.unwrap().contains("injected: no new file"));
+    assert_eq!(summary.frames, 2_000);
+    assert_eq!(summary.files.len(), 1);
+    assert_eq!(
+        float_wav(&summary.files[0]),
+        (44_100, flat(&input[..2_000]))
+    );
+}
+
+#[test]
+fn free_space_reads_a_real_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(free_space(dir.path()).is_some_and(|bytes| bytes > 0));
+    assert_eq!(free_space(&dir.path().join("missing")), None);
 }

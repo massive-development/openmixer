@@ -19,6 +19,7 @@ om-lighting.workspace = true
 om-timecode.workspace = true
 om-stretch.workspace = true
 ebur128.workspace = true
+fs4.workspace = true
 rtrb.workspace = true
 audioadapter-buffers.workspace = true
 rubato.workspace = true

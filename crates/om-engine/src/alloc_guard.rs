@@ -786,6 +786,13 @@ fn dj_engine_process_does_not_allocate_while_recording() {
         }
     }
     assert!(sounded > 100, "the tone sounded");
+    // A device change to another rate: the first block after it marks the split in the ring.
+    audio.prepare(48_000.0, BLOCK);
+    for _ in 0..20 {
+        let [a, b, c, d] = &mut pump;
+        let mut outs: [&mut [f32]; 4] = [a, b, c, d];
+        assert_no_alloc(|| audio.process(&[], &mut outs));
+    }
     // Writer stalled and the ring overfilled: drops, still no allocation.
     stall.store(true, Ordering::Relaxed);
     for _ in 0..1000 {
@@ -796,6 +803,7 @@ fn dj_engine_process_does_not_allocate_while_recording() {
     stall.store(false, Ordering::Relaxed);
     let summary = engine.recorder().stop().expect("stops");
     assert!(summary.frames > 0);
+    assert_eq!(summary.files.len(), 2, "the rate change split the file");
 }
 
 /// Broadcasting on: the engine pushes the master into the broadcast ring without allocating, and the

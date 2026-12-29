@@ -1,13 +1,36 @@
 //! Streaming RIFF/WAVE writer for the recorder: stereo, 16/24-bit PCM or 32-bit float, canonical
 //! 44-byte header. The sizes in the header are rewritten on [`WavOut::patch`], so a file that was
-//! never finished (a crash) is playable up to the last patch.
+//! never finished (a crash) is playable up to the last patch. After a write error
+//! [`WavOut::finish`] still heads the file with the whole frames that reached it.
 
-use super::RecordFormat;
+use super::{OpenFn, RecordFormat};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub(super) const HEADER_LEN: u64 = 44;
+
+/// What a part of a recording is written to.
+pub trait RecordFile: Write + Seek + Send {
+    fn truncate(&mut self, len: u64) -> io::Result<()>;
+    fn sync(&mut self) -> io::Result<()>;
+}
+
+impl RecordFile for File {
+    fn truncate(&mut self, len: u64) -> io::Result<()> {
+        self.set_len(len)
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        self.sync_all()
+    }
+}
+
+/// Creates `path`, failing if it exists (a recording never overwrites).
+pub(super) fn create_file(path: &Path) -> io::Result<Box<dyn RecordFile>> {
+    let file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    Ok(Box::new(file))
+}
 
 impl RecordFormat {
     pub(super) fn bytes_per_sample(self) -> u64 {
@@ -66,27 +89,43 @@ fn header(format: RecordFormat, rate: u32, data_bytes: u32) -> [u8; HEADER_LEN a
 }
 
 pub(super) struct WavOut {
-    file: File,
+    file: Box<dyn RecordFile>,
     pub(super) path: PathBuf,
     format: RecordFormat,
-    rate: u32,
+    /// The header carries the latest value, so it may change while the part is empty.
+    pub(super) rate: u32,
     buf: Vec<u8>,
-    pub(super) data_bytes: u64,
+    /// Data bytes the file has accepted; `buf` holds the rest.
+    on_disk: u64,
 }
 
 impl WavOut {
-    /// Creates `path`, failing if it exists (a recording never overwrites).
-    pub(super) fn create(path: &Path, format: RecordFormat, rate: u32) -> io::Result<Self> {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-        file.write_all(&header(format, rate, 0))?;
+    pub(super) fn create(
+        open: &OpenFn,
+        path: &Path,
+        format: RecordFormat,
+        rate: u32,
+    ) -> io::Result<Self> {
+        let mut file = open(path)?;
+        if let Err(e) = file.write_all(&header(format, rate, 0)) {
+            drop(file);
+            // It is ours (just created) and holds no audio.
+            let _ = std::fs::remove_file(path);
+            return Err(e);
+        }
         Ok(Self {
             file,
             path: path.to_path_buf(),
             format,
             rate,
             buf: Vec::with_capacity(1 << 16),
-            data_bytes: 0,
+            on_disk: 0,
         })
+    }
+
+    /// Data bytes accepted so far, on disk or still buffered.
+    pub(super) fn data_bytes(&self) -> u64 {
+        self.on_disk + self.buf.len() as u64
     }
 
     /// Appends interleaved L/R samples (an even count).
@@ -94,17 +133,24 @@ impl WavOut {
         for &s in samples {
             self.format.encode(s, &mut self.buf);
         }
-        self.data_bytes += samples.len() as u64 * self.format.bytes_per_sample();
         if self.buf.len() >= 1 << 16 {
             self.flush()?;
         }
         Ok(())
     }
 
+    /// Counts every byte the file takes, so a failure never loses track of what was written.
     pub(super) fn flush(&mut self) -> io::Result<()> {
-        if !self.buf.is_empty() {
-            self.file.write_all(&self.buf)?;
-            self.buf.clear();
+        while !self.buf.is_empty() {
+            match self.file.write(&self.buf) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => {
+                    self.buf.drain(..n);
+                    self.on_disk += n as u64;
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
         }
         Ok(())
     }
@@ -112,15 +158,31 @@ impl WavOut {
     /// Flushes and rewrites the sizes so the file on disk is valid right now.
     pub(super) fn patch(&mut self) -> io::Result<()> {
         self.flush()?;
-        let data = u32::try_from(self.data_bytes).unwrap_or(u32::MAX);
-        self.file.seek(SeekFrom::Start(0))?;
-        self.file.write_all(&header(self.format, self.rate, data))?;
-        self.file.seek(SeekFrom::End(0))?;
-        Ok(())
+        self.write_header(self.on_disk)
     }
 
-    pub(super) fn finish(mut self) -> io::Result<()> {
-        self.patch()?;
-        self.file.sync_all()
+    /// Finishes as well as the disk allows. Returns the data bytes the file holds and the first
+    /// error.
+    pub(super) fn finish(mut self) -> (u64, io::Result<()>) {
+        // A failed header patch can leave the cursor at the front.
+        let flushed = self.seek_to_end().and_then(|()| self.flush());
+        // A partial write can end inside a frame; only whole frames are counted.
+        let data = self.on_disk - self.on_disk % self.format.frame_bytes();
+        let cut = self.file.truncate(HEADER_LEN + data);
+        let headed = self.write_header(data);
+        let synced = self.file.sync();
+        (data, flushed.and(cut).and(headed).and(synced))
+    }
+
+    fn write_header(&mut self, data_bytes: u64) -> io::Result<()> {
+        let data = u32::try_from(data_bytes).unwrap_or(u32::MAX);
+        self.file.seek(SeekFrom::Start(0))?;
+        self.file.write_all(&header(self.format, self.rate, data))?;
+        self.seek_to_end()
+    }
+
+    fn seek_to_end(&mut self) -> io::Result<()> {
+        self.file.seek(SeekFrom::Start(HEADER_LEN + self.on_disk))?;
+        Ok(())
     }
 }
