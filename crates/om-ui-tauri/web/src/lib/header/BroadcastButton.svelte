@@ -93,7 +93,7 @@
   }
 
   .failed .label {
-    color: var(--om-meter-high);
+    color: var(--om-warning);
   }
 
   .num {

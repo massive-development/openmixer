@@ -97,7 +97,7 @@
   }
 
   .failed .label {
-    color: var(--om-meter-high);
+    color: var(--om-warning);
   }
 
   .num {
@@ -122,10 +122,9 @@
     color: var(--om-on-accent);
   }
 
-  /* The built-in themes' amber; their `warning` token is off-white. */
   .lowdisk {
     padding-inline: var(--om-density-space-1);
-    background: var(--om-meter-high);
+    background: var(--om-warning);
     white-space: nowrap;
   }
 

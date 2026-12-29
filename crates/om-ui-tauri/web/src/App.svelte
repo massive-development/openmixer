@@ -464,8 +464,8 @@
     text-overflow: ellipsis;
   }
   .alert {
-    border-color: var(--om-meter-high);
-    color: var(--om-meter-high);
+    border-color: var(--om-warning);
+    color: var(--om-warning);
   }
 
 
