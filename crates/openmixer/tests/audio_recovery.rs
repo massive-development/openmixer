@@ -8,6 +8,8 @@ use om_audio::{
 use om_testing::wait::{wait_until, DEFAULT_POLL};
 use om_ui::settings::AudioSettingsModel;
 use openmixer::audio_settings::{Current, OutputBackend, OutputSettings, SharedOutput};
+use openmixer::composition::AppComposition;
+use openmixer::startup::{start_or_stay_silent, OpenedOutput};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -269,4 +271,45 @@ fn a_stored_count_of_zero_channels_recovers_on_the_same_device() {
         ..stored
     };
     assert_eq!(now, expected);
+}
+
+/// The window's launch: the app's own engine on an output whose default device will not start.
+fn launch(
+    backend: &FakeBackend,
+    must_sound: bool,
+) -> Result<(SharedOutput, Option<String>), String> {
+    backend.refuse(&[], &["First"]);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut composition = AppComposition::new(&dir.path().join("preferences.json"), None);
+    let audio = composition.take_audio().expect("audio side");
+    let output = output(backend);
+    output.lock().start_up("").expect("the device opens");
+    let opened = OpenedOutput {
+        output,
+        banner: None,
+        started_with: None,
+    };
+    start_or_stay_silent(&mut composition, opened, audio, must_sound).map_err(|e| e.to_string())
+}
+
+#[test]
+fn a_failed_start_at_launch_keeps_the_app_up_and_says_why() {
+    let backend = FakeBackend::default();
+
+    let (mut output, banner) = launch(&backend, false).expect("the window opens");
+
+    let banner = banner.expect("a banner");
+    assert!(banner.contains("First will not start"), "{banner}");
+    assert!(output.lock().device().is_none());
+    assert_eq!(output.output_devices().len(), DEVICES.len());
+    output.set_output_device("Second").expect("opens");
+    assert!(output.lock().device().is_some_and(|d| d.is_running()));
+}
+
+#[test]
+fn a_check_fails_when_its_device_will_not_start() {
+    let error = launch(&FakeBackend::default(), true)
+        .err()
+        .expect("a check needs sound");
+    assert!(error.contains("First will not start"), "{error}");
 }

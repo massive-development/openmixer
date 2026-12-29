@@ -81,6 +81,26 @@ pub fn start_output(
     output.lock().start(Box::new(audio))
 }
 
+/// Starts `opened` on `audio` and returns it with its banner. A device that does not start leaves
+/// the window up without sound, saying why; a check (`must_sound`) fails instead.
+pub fn start_or_stay_silent(
+    composition: &mut AppComposition,
+    opened: OpenedOutput,
+    audio: DjEngineAudio,
+    must_sound: bool,
+) -> Result<(SharedOutput, Option<String>), AppError> {
+    let started_with = opened.started_with.as_deref();
+    match start_output(composition, &opened.output, audio, started_with) {
+        Ok(()) => Ok((opened.output, opened.banner)),
+        Err(error) if must_sound => Err(error),
+        Err(error) => {
+            eprintln!("openmixer: could not start the audio device: {error}");
+            let banner = format!("No sound: {error}. Pick a device in Settings, Audio.");
+            Ok((opened.output, Some(banner)))
+        }
+    }
+}
+
 /// Points a demo run's writable paths at `scratch`: the plugin state beside its scratch preferences
 /// file, its recording folder and its controller map. With `with_map`, writes the merged fixture
 /// controller map into the scratch map folder first; otherwise the map path is an absent scratch

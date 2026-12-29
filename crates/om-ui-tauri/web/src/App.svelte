@@ -101,6 +101,13 @@
   };
   // The top bar's Automix strip and Record button.
   const header = new Header();
+  // A banner up while no device runs says why, so it goes once one does.
+  let silent = false;
+  $effect(() => {
+    const label = header.state?.audio.label;
+    if (label === 'No audio') silent = true;
+    else if (label && silent) banner = null;
+  });
   // Each lane's keyboard slider follows its deck's overview in the tab order.
   const sliders = new LaneSliders();
   // The settings overlay.
