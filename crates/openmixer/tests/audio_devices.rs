@@ -263,3 +263,22 @@ fn a_refresh_lists_what_was_plugged_in_and_keeps_the_busy_open_device() {
     assert_eq!(output.output_device(), "First");
     assert_eq!(output.sample_rates(), [44_100, 48_000]);
 }
+
+#[test]
+fn a_ten_output_card_opens_and_survives_a_settings_change() {
+    let mut ten = card("alsa:hw:CARD=1,DEV=0", "Ten", 10);
+    ten.default_channels = 10;
+    let backend = FakeBackend::with(vec![ten.clone()], Some(ten));
+    let mut output = backend.output();
+    output.lock().start_up("").expect("opens");
+
+    output.set_sample_rate(44_100).expect("reopens");
+    output.set_buffer_size(512).expect("reopens");
+
+    assert_eq!(output.output_channels(), 10);
+    output.lock().pairs().set_cue_pair(4);
+    let routed = routed(&output);
+    assert_eq!(routed[..2], [1.0, 2.0]);
+    assert_eq!(routed[2..8], [0.0; 6], "unused outputs stay silent");
+    assert_eq!(routed[8..], [3.0, 4.0]);
+}

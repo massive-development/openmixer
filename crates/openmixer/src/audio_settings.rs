@@ -31,8 +31,8 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
-/// Outputs the device is opened with.
-pub const MAX_OUTPUTS: u16 = 8;
+/// The most outputs a device is opened with; pairs past the chosen ones stay silent.
+pub const MAX_OUTPUTS: u16 = om_audio::MAX_DEVICE_CHANNELS as u16;
 
 /// The host name of the silent mock. Its setups never replace a stored real one.
 const MOCK_HOST: &str = "Mock";
