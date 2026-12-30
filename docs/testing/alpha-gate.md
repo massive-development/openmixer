@@ -64,7 +64,7 @@ Have two or three real tracks of different tempo and key ready (WAV, FLAC or MP3
 
 ## 6. Stems, Automix, sampler, recording and FX (all four are in the Tauri window) (#131, #132, #147, #148)
 
-Stems are in each deck's Stems tab and the sampler is in the drawer; Automix, recording and the FX button are in the top bar. The htdemucs model downloads from Settings, Stems. Needs `cargo run --release -p openmixer --features onnx` and the htdemucs model.
+Stems are in each deck's Stems tab and the sampler is in the drawer; Automix, recording and the FX button are in the top bar. Real stems need a build with `--features onnx` and the htdemucs model. No model or manifest is shipped or hosted, so a plain build offers no download: first follow [Stem model from a source build](#stem-model-from-a-source-build).
 
 - [ ] Stems: separate one real track; listen for seams and clicks, mute and solo each stem.
 - [ ] Live stems: with live stems on, load a decoded track and check the countdown/Live chip and pad changes queued while pending; listen for the change from fallback to separated audio (not yet listened to).
@@ -92,3 +92,33 @@ Stems are in each deck's Stems tab and the sampler is in the drawer; Automix, re
 ## Report
 
 Per failed item: build commit, OS and desktop (X11 or Wayland), sound card, what you heard. Tick the matching boxes in #128 and #263 when done.
+
+## Stem model from a source build
+
+The **Accept licence and download** button in Settings, Stems appears only when `models/htdemucs.manifest.json` lies beside the library file. You make that manifest for a model file you exported yourself. With the scratch variables above the folder is `/tmp/om-check/models`; without them it is normally `~/.config/OpenMixer/models`.
+
+1. In a throwaway Python (3.9 or newer) virtualenv, install `torch`, `demucs`, `onnx` and `onnxscript`, then export the model (about 174 MB). Keep it outside the `models` folder:
+
+   ```bash
+   python3 tools/export_htdemucs.py --out "$HOME/htdemucs.onnx"
+   ```
+
+2. Write the manifest, with the local file as its address. The manifest the export prints has a placeholder address, so do not use that one. Do this before starting the app, which reads it at start-up.
+
+   ```bash
+   mkdir -p /tmp/om-check/models
+   python3 tools/export_htdemucs.py --manifest-only "$HOME/htdemucs.onnx" \
+     --url "file://$HOME/htdemucs.onnx" > /tmp/om-check/models/htdemucs.manifest.json
+   ```
+
+3. Build and start with ONNX Runtime (the build downloads it, so it needs network):
+
+   ```bash
+   cargo run --release -p openmixer --features onnx
+   ```
+
+4. Open Settings, Stems, read the licence and press **Accept licence and download**. The app copies the file, checks its size and SHA-256, and writes `htdemucs.onnx`, `htdemucs.onnx.sha256` and `htdemucs.onnx.license` into `models`. Copying the model there by hand is not enough, because the licence must also be accepted.
+5. Prepared stems: let the track be analysed, select it in the library and press **Split stems** (or `p`). Then use **Load stems** on the deck while it is stopped.
+6. Live stems are on by default. After the install the app measures the computer (the full tier needs 16 GB of memory); then load a track without prepared stems.
+
+`--mock-stems` tries the controls without a model.
