@@ -147,8 +147,8 @@ impl AutomixRunner {
         self.controller.state()
     }
 
-    /// One step at `now` seconds on any monotonic clock. Does nothing without a host, does nothing
-    /// while automix is off and idle, and runs at most once per [`AUTOMIX_PERIOD`] (so the window's
+    /// One step at `now` seconds on any monotonic clock. Does nothing without a host, only
+    /// watches the decks while automix is off and idle, and runs at most once per [`AUTOMIX_PERIOD`] (so the window's
     /// frame rate does not shorten the controller's tick-based grace periods).
     pub fn step(&mut self, engine: &DjEngine, now: f64) {
         if self
@@ -180,6 +180,11 @@ impl AutomixRunner {
                 let snap = engine.snapshot();
                 self.controller.tick(now, &snap, self.sink.as_ref(), host);
             }
+        }
+        if !busy {
+            let decks = 0..engine.num_decks();
+            let decks: Vec<_> = decks.filter_map(|d| engine.deck_snapshot(d)).collect();
+            self.controller.observe(now, &decks);
         }
         let mut latest = self.controller.snapshot();
         // The controller only reads the queue while it runs: the preview is shown when off too.

@@ -42,6 +42,7 @@
 //! never waits. Threads: control thread only.
 
 mod cancel;
+mod history;
 mod host;
 mod readiness;
 mod state;
@@ -124,6 +125,8 @@ pub struct AutomixController {
     /// over only while it still holds that track: a different id (or, without ids, a different
     /// length) means the user loaded it.
     stale_deck: Option<(u8, i64, Option<i64>)>,
+    /// Which decks the user already mixed out of.
+    history: history::History,
     out_cache: Option<(u8, i64, DeckInfo)>,
     /// A negative lookup of the playing deck's analysis: (deck, length, until, control seconds).
     no_analysis: Option<(u8, i64, f64)>,
@@ -175,6 +178,7 @@ impl AutomixController {
             run: None,
             suppressed: None,
             stale_deck: None,
+            history: Default::default(),
             out_cache: None,
             no_analysis: None,
             no_analysis_told: None,
@@ -268,6 +272,12 @@ impl AutomixController {
         }
     }
 
+    /// Watches the decks. [`Self::tick`] does it itself; the host calls this on the steps it leaves
+    /// out while automix is off, so a mix made by hand is known when it is switched on.
+    pub fn observe(&mut self, now: f64, decks: &[DeckSnapshot]) {
+        self.history.observe(now, decks, self.cfg.cue_grace_s);
+    }
+
     /// One control tick. `now` is seconds on any monotonic clock; `snap` is this tick's engine
     /// snapshot.
     pub fn tick(
@@ -277,6 +287,7 @@ impl AutomixController {
         sink: &dyn CommandSink,
         host: &mut dyn AutomixHost,
     ) {
+        self.observe(now, &snap.decks);
         if self.control.take_cancel() {
             self.force_start = false;
             self.abort(CancelReason::UserCancel, snap, sink);

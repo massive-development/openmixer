@@ -1066,6 +1066,8 @@ fn a_same_length_track_the_user_loads_over_the_stopped_deck_is_not_loaded_over()
         s.states.contains(&AutomixState::Cleanup)
     });
     sim.run_until("idle", 10, |s| s.state() == AutomixState::Idle);
+    // Nobody loads within the instant a stopping deck takes to settle.
+    sim.run(10);
     sim.host.queue.push(NextTrack {
         id: 8,
         title: "Third".into(),
@@ -1220,6 +1222,100 @@ fn the_load_may_finish_after_the_planned_start() {
     if sim.state() == AutomixState::Transitioning {
         assert!(sim.ctrl.plan().unwrap().end_beat() <= LENGTH_BEATS);
     }
+}
+
+/// The DJ mixes from deck 0 to deck 1 with automix off, then stops deck 0 `stop` beats in.
+fn mixed_by_hand(stop: f64) -> Sim {
+    let mut sim = Sim::new(stop - 4.0, false);
+    sim.control.set_enabled(false);
+    sim.run(10);
+    sim.snap.decks[1].loaded = true;
+    sim.snap.decks[1].length_frames = beat(LENGTH_BEATS);
+    sim.snap.decks[1].playing = true;
+    sim.host.infos.insert(1, info(1, BPM, "8A", false));
+    sim.run(50);
+    sim.snap.decks[0].playing = false;
+    sim.run(30);
+    sim.host.tracks.insert(7, info(0, BPM, "8A", false));
+    sim
+}
+
+/// Switches automix on with deck 1 due for its mix.
+fn switch_on_near_the_end(sim: &mut Sim) {
+    sim.control.set_enabled(true);
+    sim.snap.decks[1].position_frames = beat(390.0);
+}
+
+#[test]
+fn a_deck_mixed_out_of_by_hand_gets_the_next_track_from_the_queue() {
+    // Stopped in the middle, with plenty of track left.
+    let mut sim = mixed_by_hand(200.0);
+    switch_on_near_the_end(&mut sim);
+    sim.run_until("a load", 60, |s| !s.host.starts.is_empty());
+    assert_eq!(sim.host.starts, vec![(0, 7)]);
+}
+
+/// CUE stops the old deck and sends it back to its cue point: that is no new cue.
+#[test]
+fn a_deck_stopped_with_cue_after_a_mix_by_hand_is_not_mixed_into_again() {
+    let mut sim = mixed_by_hand(200.0);
+    sim.snap.decks[0].playing = true;
+    sim.run(10);
+    sim.snap.decks[0].playing = false;
+    sim.snap.decks[0].position_frames = beat(16.0);
+    sim.run(30);
+    switch_on_near_the_end(&mut sim);
+    sim.run_until("a load", 60, |s| !s.host.starts.is_empty());
+    assert_eq!(sim.host.starts, vec![(0, 7)]);
+}
+
+#[test]
+fn a_played_track_the_user_cues_again_is_mixed_into() {
+    let mut sim = mixed_by_hand(200.0);
+    sim.snap.decks[0].position_frames = beat(32.0);
+    sim.run(10);
+    switch_on_near_the_end(&mut sim);
+    sim.run_until("armed", 60, |s| s.state() == AutomixState::Armed);
+    assert!(sim.host.starts.is_empty(), "no load over the user's track");
+    assert_eq!(sim.ctrl.plan().unwrap().in_cue_beat, 32.0);
+}
+
+/// Listening to the next track while another plays, then leaving it at a point, is a cue.
+#[test]
+fn a_track_previewed_while_another_plays_is_mixed_into() {
+    let mut sim = Sim::new(200.0, false);
+    sim.control.set_enabled(false);
+    sim.run(10);
+    sim.snap.decks[1].loaded = true;
+    sim.snap.decks[1].length_frames = beat(LENGTH_BEATS);
+    sim.snap.decks[1].position_frames = beat(60.0);
+    sim.snap.decks[1].playing = true;
+    sim.host.infos.insert(1, info(1, BPM, "8A", false));
+    sim.run(60);
+    sim.snap.decks[1].playing = false;
+    sim.run(10);
+    sim.control.set_enabled(true);
+    sim.snap.decks[0].position_frames = beat(390.0);
+    sim.run_until("armed", 60, |s| s.state() == AutomixState::Armed);
+    assert!(sim.host.starts.is_empty(), "no load over the user's track");
+}
+
+/// Automix never saw this deck play: only the little that is left tells.
+#[test]
+fn a_deck_left_near_the_end_of_its_track_gets_the_next_one() {
+    let left_at = |at: f64| {
+        let mut sim = Sim::new(380.0, false);
+        sim.snap.decks[1].loaded = true;
+        sim.snap.decks[1].length_frames = beat(LENGTH_BEATS);
+        sim.snap.decks[1].position_frames = beat(at);
+        sim.host.infos.insert(1, info(1, BPM, "8A", false));
+        sim.run_until("a run", 600, |s| s.state() != AutomixState::Idle);
+        sim.run(2);
+        sim.host.starts.len()
+    };
+    assert_eq!(left_at(LENGTH_BEATS - 20.0), 1, "20 beats left");
+    assert_eq!(left_at(LENGTH_BEATS - 0.5), 1, "played out");
+    assert_eq!(left_at(LENGTH_BEATS - 100.0), 0, "a late cue is a cue");
 }
 
 #[test]

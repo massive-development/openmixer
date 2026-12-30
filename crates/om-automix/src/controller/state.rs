@@ -1,4 +1,5 @@
 use super::*;
+use crate::plan::LENGTHS;
 use om_core::{AutomixGateKind as Kind, AutomixGateLevel as Level, AutomixStyle};
 use readiness::plan_gate;
 
@@ -104,7 +105,9 @@ impl AutomixController {
             pick: None,
         };
         let partner = &snap.decks[usize::from(inc)];
-        let stale = self.is_stale(inc, partner.length_frames, host);
+        let stale = self.is_stale(inc, partner.length_frames, host)
+            || self.history.played_out(inc, out)
+            || self.nearly_over(inc, partner, host);
         if partner.loaded && !stale {
             // The user cued a track on the free deck: mix into it as it is.
             run.title = host.deck_title(inc);
@@ -139,6 +142,19 @@ impl AutomixController {
             }
             Err(error) => self.load_failed(&track.title, &error),
         }
+    }
+
+    /// Whether the user left `deck` so near the end of its track that it would run out before the
+    /// mix after the next one. A track still at its start is wanted however short it is.
+    fn nearly_over(&self, deck: u8, at: &DeckSnapshot, host: &mut dyn AutomixHost) -> bool {
+        let longest = LENGTHS.into_iter().fold(0.0, f64::max);
+        let needed = self.cfg.length_beats.unwrap_or(longest)
+            + self.cfg.lead_beats
+            + self.cfg.min_length_beats;
+        at.position_frames > 0
+            && host.deck_info(deck).is_some_and(|info| {
+                beat_of(&info, at).is_some_and(|beat| info.length_beats - beat < needed)
+            })
     }
 
     /// Whether `deck` still holds the track automix stopped on. The track id decides when both
