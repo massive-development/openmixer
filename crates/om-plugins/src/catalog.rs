@@ -143,6 +143,7 @@ impl StageCatalog {
         point: &Arc<dyn InsertPoint>,
         at: InsertAt,
         slot: usize,
+        bypass: bool,
     ) -> Result<(), PluginError> {
         let factory = self
             .factories
@@ -156,6 +157,8 @@ impl StageCatalog {
         }
         let owner = factory.owner.clone();
         let (stage, status) = HostedStage::new((factory.make)());
+        // Before the audio thread sees the stage: a bypassed slot must not process one block.
+        status.set_bypass(bypass);
         point
             .set_insert(at, slot, Some(Box::new(stage)))
             .map_err(|InsertRefused| PluginError::CannotInsert(stage_id.to_owned()))?;

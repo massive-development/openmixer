@@ -6,7 +6,7 @@
 use crate::app_targets::{PluginLoad, PluginSink, PluginTheme};
 use crate::composition::AppComposition;
 use gain_plugin::GainPlugin;
-use om_plugins::{Plugin, PluginRegistry};
+use om_plugins::{Plugin, PluginError, PluginRegistry};
 use om_ui::settings::SettingsError;
 use om_ui::settings::{PluginHost, PluginLatency, PluginParam, SettingsResult};
 #[cfg(feature = "clap")]
@@ -130,6 +130,7 @@ impl PluginSink for PluginRegistry {
     /// the built-in plugins. A library that fails to load is reported in the errors.
     fn load_folder(&mut self, folder: &Path) -> PluginLoad {
         let mut errors = Vec::new();
+        self.set_load_errors(Vec::new());
         #[allow(unused_mut)]
         let mut loaded = self.load_directory(folder, &mut errors);
         // `.clap` files in the folder (and the standard folders, if the user allowed them). Listed
@@ -139,6 +140,7 @@ impl PluginSink for PluginRegistry {
             let home = dirs::home_dir();
             loaded += self.load_clap_folders(folder, home.as_deref(), &mut errors);
         }
+        collect_problems(self, &mut errors);
         PluginLoad {
             loaded,
             errors,
@@ -152,6 +154,23 @@ impl PluginSink for PluginRegistry {
                 .collect(),
         }
     }
+}
+
+/// Adds what the registry noted to a load's `errors` and keeps them all for the Plugins page.
+/// Skipped files are listed by the page itself, with a way to try them again.
+fn collect_problems(registry: &mut PluginRegistry, errors: &mut Vec<String>) {
+    let skipped: Vec<String> = registry
+        .skipped_files()
+        .iter()
+        .map(|f| PluginError::Skipped(f.display().to_string()).to_string())
+        .collect();
+    errors.retain(|e| !skipped.iter().any(|s| e.contains(s)));
+    let mut all = registry.load_errors().to_vec();
+    all.append(errors);
+    all.extend(registry.take_refusals());
+    all.extend(registry.take_state_errors());
+    registry.set_load_errors(all.clone());
+    *errors = all;
 }
 
 /// A CLAP plugin's own window as the Plugins page sees it.
@@ -238,6 +257,9 @@ impl PluginHost for AppComposition {
     }
 
     fn builtins(&self) -> Vec<(String, String)> {
+        if self.plugins.disabled() {
+            return Vec::new();
+        }
         let loaded = self.plugins.plugin_ids();
         builtin_catalog()
             .into_iter()
@@ -251,10 +273,16 @@ impl PluginHost for AppComposition {
             .into_iter()
             .find(|b| b.id == id)
             .ok_or_else(|| SettingsError::NoBuiltinPlugin { id: id.to_owned() })?;
+        if self.plugins.disabled() {
+            let off = PluginError::Rejected("plugins are off for this run (--no-plugins)".into());
+            return Err(SettingsError::Plugin(Box::new(off)));
+        }
         self.plugins
             .add_plugin(builtin.create())
             .map_err(|e| SettingsError::Plugin(Box::new(e)))?;
+        collect_problems(&mut self.plugins, &mut Vec::new());
         self.refresh_plugin_themes();
+        self.sync_plugin_slots();
         Ok(())
     }
 
@@ -262,6 +290,7 @@ impl PluginHost for AppComposition {
         if !self.plugins.unload(id) {
             return Err(SettingsError::PluginNotLoaded { id: id.to_owned() });
         }
+        self.sync_plugin_slots();
         self.persist_plugin_states();
         self.refresh_plugin_themes();
         Ok(())
@@ -332,7 +361,7 @@ mod tests {
     use super::*;
     use om_controllers::midi::MockBackend;
     use om_core::ParameterTarget;
-    use om_plugins::{InsertAt, Plugin, PluginInfo, ProcessStage, StageKind};
+    use om_plugins::{InsertAt, Plugin, PluginInfo, ProcessStage, StageKind, FIRST_PLUGIN_SLOT};
     use om_ui::theme::Source;
     use std::sync::Arc;
 
@@ -398,7 +427,12 @@ mod tests {
         app.plugins.add_plugin(Box::new(DemoPlugin)).expect("loads");
 
         assert!(app.router.set_parameter("demo.level", 0.5));
-        app.attach_plugin_stage("demo.silence", InsertAt::Master, 0)
+        assert!(
+            app.attach_plugin_stage("demo.silence", InsertAt::Master, 0)
+                .is_err(),
+            "slot 0 is the FX rack"
+        );
+        app.attach_plugin_stage("demo.silence", InsertAt::Master, FIRST_PLUGIN_SLOT)
             .expect("attaches");
         assert!(app.plugins.themes().iter().any(|t| t.id == "demo.theme"));
 
@@ -418,7 +452,7 @@ mod tests {
             1
         );
 
-        app.detach_plugin_stage(InsertAt::Master, 0);
+        app.detach_plugin_stage(InsertAt::Master, FIRST_PLUGIN_SLOT);
         app.plugins.unload(ID);
         assert!(!app.router.set_parameter("demo.level", 0.5));
         assert!(app.plugins.stage_ids(None).is_empty());

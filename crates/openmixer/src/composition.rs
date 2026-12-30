@@ -30,6 +30,7 @@ use crate::live_setup::{LiveSettings, RateSource};
 use crate::midi::{FeedbackThread, MidiService};
 use crate::offline_hold::HoldCheck;
 use crate::osc_service::OscService;
+use crate::plugin_slots::PluginHealth;
 use crate::plugin_state::{state_file_for, PluginStateStore};
 use crate::record_service::RecordService;
 use crate::stems_host::StemsHost;
@@ -41,7 +42,7 @@ use om_controllers::midi::MidiBackend;
 use om_core::param_id::Namespace;
 use om_core::sync::LockExt;
 use om_core::{AutomixSink, CommandSink, ParamId, ParameterRouter, StateReader};
-use om_plugins::{InsertAt, InsertPoint, PluginError, PluginRegistry};
+use om_plugins::{InsertAt, InsertPoint, LoadGuard, PluginError, PluginRegistry};
 use om_stems::{ModelManifest, StemSeparator, StemService, WeightManager};
 use om_ui::library::{default_options, LibraryServices, Options};
 use om_ui::mapping_editor::MappingEditorPage;
@@ -50,6 +51,7 @@ use om_ui::preferences_applier::PreferencesApplier;
 use om_ui::sample_bank::{self, SampleBank};
 use om_ui::settings::{MidiHost, PluginHost};
 use om_ui::theme::{default_user_directory, session_theme_override, Source, ThemeRegistry};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -170,6 +172,11 @@ pub struct AppComposition {
     pub plugins: PluginRegistry,
     /// Where the plugins' saved state lives (`plugin-state.json` beside the preferences).
     plugin_state: PluginStateStore,
+    /// Where the plugin load marker goes; taken when the guard is installed, before the first load.
+    guard_dir: Option<PathBuf>,
+    pub(crate) plugin_health: Arc<PluginHealth>,
+    /// Why a slot could not be filled on the last sync, for the Plugins page.
+    pub(crate) slot_errors: BTreeMap<Option<usize>, String>,
     /// Automix: the `automix.*` target is registered with the router. The window steps the
     /// controller (an [`AutomixRunner`]) once it has a host.
     pub automix: Arc<AutomixShared>,
@@ -337,6 +344,9 @@ impl AppComposition {
             services: Services::default(),
             plugins,
             plugin_state,
+            guard_dir: prefs_file.parent().map(PathBuf::from),
+            plugin_health: Arc::default(),
+            slot_errors: BTreeMap::new(),
             midi_feedback: None,
             hid: None,
             hid_report: SharedHidReport::default(),
@@ -500,6 +510,7 @@ impl AppComposition {
         device: Option<&mut dyn AudioDeviceControl>,
         started_with: Option<&str>,
     ) -> usize {
+        self.install_load_guard();
         let plugins: &mut dyn PluginSink = &mut self.plugins;
         let mut targets = AppPreferencesTargets::new(
             &mut self.targets,
@@ -520,6 +531,7 @@ impl AppComposition {
                 eprintln!("openmixer: {THEME_ENV} theme '{theme}' not found");
             }
         }
+        self.sync_plugin_slots();
         pushed
     }
 
@@ -642,7 +654,31 @@ impl AppComposition {
             Some(&mut self.plugins),
         );
         targets.reload_plugins();
+        self.sync_plugin_slots();
         self.persist_plugin_states();
+    }
+
+    /// Keeps the plugin load marker in `dir` (a demo run points it at its scratch folder). Call
+    /// before the first preferences apply.
+    pub fn use_load_guard_dir(&mut self, dir: PathBuf) {
+        self.guard_dir = Some(dir);
+    }
+
+    /// Only a run that is about to load installs the guard, so merely composing writes nothing.
+    fn install_load_guard(&mut self) {
+        let Some(dir) = self.guard_dir.take() else {
+            return;
+        };
+        let (guard, issues) = LoadGuard::open(&dir);
+        for issue in &issues {
+            eprintln!("openmixer: {issue}");
+        }
+        self.plugins.set_load_guard(Some(guard));
+    }
+
+    /// `--no-plugins`: nothing is loaded this run. Stored slots and states are left as they are.
+    pub fn disable_plugins(&mut self) {
+        self.plugins.set_disabled(true);
     }
 }
 

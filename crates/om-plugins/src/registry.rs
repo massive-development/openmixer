@@ -637,7 +637,7 @@ impl PluginRegistry {
         at: InsertAt,
         slot: usize,
     ) -> Result<(), PluginError> {
-        self.regs.stages.attach(stage_id, point, at, slot)
+        self.regs.stages.attach(stage_id, point, at, slot, false)
     }
 
     /// Attaches the first stage of plugin `id` to `at`/`slot`. Creating it opens plugin code, so it
@@ -648,6 +648,7 @@ impl PluginRegistry {
         point: &Arc<dyn InsertPoint>,
         at: InsertAt,
         slot: usize,
+        bypass: bool,
     ) -> Result<(), PluginError> {
         let stage = self
             .regs
@@ -661,8 +662,10 @@ impl PluginRegistry {
             .find(|e| e.id == id)
             .and_then(|e| e.file.clone())
         {
-            Some(file) => self.guarded(&file, |r| r.attach_stage(&stage, point, at, slot)),
-            None => self.attach_stage(&stage, point, at, slot),
+            Some(file) => self.guarded(&file, |r| {
+                r.regs.stages.attach(&stage, point, at, slot, bypass)
+            }),
+            None => self.regs.stages.attach(&stage, point, at, slot, bypass),
         }
     }
 

@@ -40,6 +40,7 @@ pub mod midi_tool;
 pub mod net_output;
 pub mod offline_hold;
 pub mod osc_service;
+pub mod plugin_slots;
 pub mod plugin_state;
 pub mod plugins;
 pub mod record_service;
