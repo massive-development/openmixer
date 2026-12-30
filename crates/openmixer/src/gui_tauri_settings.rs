@@ -11,6 +11,7 @@ use om_dvs::{CalibrationIssue, Channel, SignalState};
 use om_engine::{SyncMode, SyncSettings};
 use om_lighting::dmx::{MAX_DMX_FPS, MAX_FIXTURES, MAX_FIXTURE_COUNT, MAX_UNIVERSE};
 use om_lighting::{band_label, BAND_COUNT, MAX_LED_COUNT};
+use om_ui::main_layout::resolve_density;
 use om_ui::preferences::RECORD_FORMATS;
 use om_ui::preferences::{
     valid_live_tier, valid_stem_device, AutomixPrefs, DmxPrefs, LibraryPrefs, LightingPrefs,
@@ -29,7 +30,7 @@ use om_ui::settings::{
     RecordSettingsPage, SettingsResult, StemsSettingsPage, VideoSettingsPage, BITRATE_CHOICES,
     LENGTH_CHOICES, RECORD_FORMAT_LABELS, STYLE_LABELS, SYNC_MODE_ORDER,
 };
-use om_ui::theme::DensityChoice;
+use om_ui::theme::{Density, DensityChoice};
 use om_ui_tauri::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioDeviceEntry, AudioPage,
     AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage,
@@ -38,9 +39,9 @@ use om_ui_tauri::{
     LibraryPrefsChange, LibraryPrefsPage, LightingChange, LightingDiscovery, LightingEffectiveMode,
     LightingFound, LightingLimits, LightingPage, LightingPhase, LightingSearch, LightingSetup,
     LightingStatus, OscChange, OscLimits, OscPage, OutputStatus, QueueSource, RecordChange,
-    RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice,
-    SyncPage, ThemeChoice, VideoChange, VideoDeckPage, VideoDeckStatus, VideoFeed, VideoFrameDto,
-    VideoPage, VideoStatus,
+    RecordPage, SettingsHost, ShellTheme, StemsPrefsChange, StemsPrefsPage, SyncChange,
+    SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckPage, VideoDeckStatus, VideoFeed,
+    VideoFrameDto, VideoPage, VideoStatus,
 };
 use om_ui_tauri::{LaserChange, LaserPage, LaserStatusDto};
 use om_ui_tauri::{LinkChange, LinkPage, LinkStatusDto};
@@ -61,7 +62,7 @@ use openmixer::osc_service::{AppOscHost, OscService};
 use openmixer::record_service::{default_folder, AppRecordHost};
 use openmixer::video_service::VideoService;
 use openmixer::video_service::{self, AppVideoHost};
-use std::cell::{RefCell, RefMut};
+use std::cell::{Cell, RefCell, RefMut};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -77,6 +78,8 @@ pub struct PrefsStore {
     composition: Rc<RefCell<AppComposition>>,
     output: SharedOutput,
     prefs_file: PathBuf,
+    /// Why the last save did not happen; `None` once one succeeds.
+    save_problem: RefCell<Option<String>>,
 }
 
 impl PrefsStore {
@@ -89,7 +92,12 @@ impl PrefsStore {
             composition,
             output,
             prefs_file,
+            save_problem: RefCell::new(None),
         }
+    }
+
+    pub fn save_problem(&self) -> Option<String> {
+        self.save_problem.borrow().clone()
     }
 
     /// The folder of the preferences file, where the app's other user files go.
@@ -115,14 +123,15 @@ impl PrefsStore {
         // The connector may have generated its token since these preferences were loaded.
         let connector = &composition.connector;
         connector.keep_token(&mut composition.prefs.connector);
-        if !composition.prefs_replaceable {
-            eprintln!(
-                "openmixer: not saving preferences: {} could not be read, so it is left as it is",
-                self.prefs_file.display()
-            );
-        } else if let Err(error) = composition.prefs.save(&self.prefs_file) {
-            eprintln!("openmixer: could not save preferences: {error}");
+        let saved = openmixer::wiring::save_prefs(
+            &composition.prefs,
+            composition.prefs_replaceable,
+            &self.prefs_file,
+        );
+        if let Err(problem) = &saved {
+            eprintln!("openmixer: {problem}");
         }
+        self.save_problem.replace(saved.err());
         let mut settings = self.output.lock();
         let pairs = settings.pairs();
         let device: &mut dyn AudioDeviceControl = &mut *settings;
@@ -136,6 +145,8 @@ pub struct TauriSettings {
     mock: bool,
     decks: usize,
     devices: Devices,
+    /// The window's logical size, which an `Automatic` density follows.
+    window: Cell<(i32, i32)>,
 }
 
 impl TauriSettings {
@@ -147,7 +158,25 @@ impl TauriSettings {
             mock,
             decks,
             devices,
+            window: Cell::new(crate::gui_tauri::WINDOW_SIZE),
         }
+    }
+
+    /// The size the window opens at, until the front end reports the real one.
+    pub fn opening_at(self, size: (i32, i32)) -> Self {
+        self.window.set(size);
+        self
+    }
+
+    fn density(&self) -> Density {
+        let composition = self.store.composition().borrow();
+        let tokens = composition.themes.current();
+        resolve_density(composition.prefs.density, tokens, self.window.get())
+    }
+
+    fn theme(&self) -> ShellTheme {
+        let composition = self.store.composition().borrow();
+        crate::gui_tauri::shell_theme(&composition, self.decks, self.window.get())
     }
 
     fn composition(&self) -> RefMut<'_, AppComposition> {
@@ -302,12 +331,22 @@ impl SettingsHost for TauriSettings {
                 self.edit_appearance(|page| Ok(page.pick_density(choice)))?;
             }
         }
-        let theme = crate::gui_tauri::shell_theme(&self.store.composition().borrow(), self.decks);
+        let theme = self.theme();
         Ok(AppearanceResult {
             page: self.appearance_page(),
             css: theme.css,
             strip_inks: theme.strip_inks,
         })
+    }
+
+    fn window_resized(&self, size: (i32, i32)) -> Option<ShellTheme> {
+        let before = self.density();
+        self.window.set(size);
+        (self.density() != before).then(|| self.theme())
+    }
+
+    fn save_notice(&self) -> Option<String> {
+        self.store.save_problem()
     }
 
     fn stems_prefs(&self) -> StemsPrefsPage {

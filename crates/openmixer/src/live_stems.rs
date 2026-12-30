@@ -214,6 +214,11 @@ impl LiveStems {
         let Phase::Running(r) = &mut run.phase else {
             return;
         };
+        // While a lower tier waits to start, the load measured is still the old tier's: judging
+        // it again would step past the tier never tried, or stop live stems.
+        if r.step_down.is_some() {
+            return;
+        }
         let check = LoadCheck::from_stats(&r.service.stats(), max_rate);
         match r.monitor.observe(check) {
             DowngradeDecision::Keep => {}
@@ -522,7 +527,7 @@ impl LiveStemProvider for LiveStems {
             },
         };
         let why = LiveUnavailable::Failed(failed);
-        tracing::warn!(reason = %why.line(), "live stems: the worker stopped");
+        tracing::warn!(reason = %why.line(), "live stems: stopped");
         run.phase = Phase::Unavailable {
             why: why.clone(),
             recheck: false,
@@ -551,6 +556,16 @@ impl LiveStemProvider for LiveStems {
             id,
             window: deck.window,
         })
+    }
+
+    fn is_live(&self, id: u64) -> bool {
+        // Locks in the order `take_step_down` takes them.
+        let run = self.inner.run.lock_unpoisoned();
+        let Phase::Running(r) = &run.phase else {
+            return false;
+        };
+        !matches!(r.service.state(), LiveServiceState::Unavailable(_))
+            && self.inner.ids.lock_unpoisoned().contains_key(&id)
     }
 
     fn unregister(&self, id: u64) {

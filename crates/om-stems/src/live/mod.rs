@@ -281,6 +281,7 @@ impl LiveStemService {
             return Ok(());
         }
         slot.wanted = device;
+        slot.demoted = None;
         self.shared.reload.store(true, Release);
         drop(slot);
         self.shared.wake.notify();

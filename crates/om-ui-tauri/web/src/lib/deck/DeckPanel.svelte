@@ -7,9 +7,11 @@
   import type { Snapshot } from '../packet';
   import { ticker } from '../ticker';
   import CueSuggestion from './CueSuggestion.svelte';
+  import DeckModes from './DeckModes.svelte';
   import DeckTag from './DeckTag.svelte';
   import HotcuePads from './HotcuePads.svelte';
   import LoopRow from './LoopRow.svelte';
+  import Nudge from './Nudge.svelte';
   import StemsPanel from './StemsPanel.svelte';
   import Transport from './Transport.svelte';
 
@@ -43,6 +45,11 @@
   const bpm = $derived(loaded && info?.bpm && frame ? formatBpm(info.bpm * frame.effectiveRate) : '--');
   const pitch = $derived(formatPitch(rate));
   const tempoKey = $derived(`deck${deck}.tempo`);
+  // One arrow press changes the tempo by 0.05 %; Shift and the page keys by ten times that.
+  const TEMPO_KEY_STEP = 0.0005;
+  const tempoStep = $derived(
+    controls[tempoKey] ? TEMPO_KEY_STEP / (controls[tempoKey].max - controls[tempoKey].min) : TEMPO_KEY_STEP,
+  );
 
   $effect(() => {
     if (snapshot) ticker.wake(step);
@@ -68,7 +75,17 @@
     <div class="tempo">
       <!-- As in GPUI: an accidental double-click mid-mix must not jump the tempo. -->
       <!-- The pitch shows once, in the read-out row beside the BPM, as GPUI shows it. -->
-      <Fader key={tempoKey} spec={controls[tempoKey]} value={rate} stamp={snapshot?.receivedAt ?? 0} resettable={false} />
+      <!-- A press never jumps the tempo: drag from where it is, Shift for a tenth of the travel. -->
+      <Fader
+        key={tempoKey}
+        spec={controls[tempoKey]}
+        value={rate}
+        stamp={snapshot?.receivedAt ?? 0}
+        resettable={false}
+        relative
+        keyStep={tempoStep}
+      />
+      <Nudge {deck} {controls} {loaded} />
     </div>
   {/if}
   <div class="main">
@@ -106,7 +123,10 @@
         <LoopRow {deck} {controls} {info} {frame} />
       </div>
     </div>
-    <Transport {deck} {controls} {frame} {mirrored} />
+    <div class="foot">
+      <DeckModes {deck} {controls} {frame} />
+      <Transport {deck} {controls} {frame} {mirrored} />
+    </div>
   </div>
 </div>
 
@@ -131,7 +151,8 @@
   .tempo {
     grid-area: tempo;
     display: grid;
-    grid-template-rows: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: var(--om-inner-gap);
     justify-items: center;
     min-height: 0;
   }
@@ -148,6 +169,12 @@
     min-width: 0;
     min-height: 0;
     container-type: inline-size;
+  }
+
+  .foot {
+    display: grid;
+    gap: var(--om-inner-gap);
+    min-width: 0;
   }
 
   /* The open tab over the loop row. */
@@ -266,5 +293,26 @@
     color: var(--om-readout-dim);
     font-size: var(--om-type-numeral);
     font-weight: 400;
+  }
+
+  /* A short window: tighter gaps, so the pads, loops and transport keep clear of each other. */
+  @media (max-height: 899px) {
+    .main,
+    .drawer,
+    .foot {
+      gap: var(--om-inset-large);
+    }
+
+    @container (max-width: 400px) {
+      .readouts {
+        row-gap: var(--om-inset-small);
+        margin-bottom: 0;
+        padding-bottom: var(--om-inset-small);
+      }
+
+      .drawer {
+        margin-bottom: 0;
+      }
+    }
   }
 </style>

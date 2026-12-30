@@ -33,7 +33,7 @@ Have two or three real tracks of different tempo and key ready (WAV, FLAC or MP3
 - [ ] `cargo run --release -p openmixer -- --version` prints the version you expect.
 - [ ] `cargo run --release -p openmixer -- --headless --smoke` exits 0.
 - [ ] The window opens with no "mock device" banner. If the banner shows, note the message: the output did not open (#135).
-- [ ] The window opens at 1600 x 960 and fits a 1080p display without clipping.
+- [ ] The window opens at 1600 x 960 and fits a 1080p display without clipping; at its smallest size (1280 x 720) the library still shows its search row and at least four tracks.
 
 ## 2. Two decks to a real device (#135, #128)
 
@@ -48,7 +48,7 @@ Have two or three real tracks of different tempo and key ready (WAV, FLAC or MP3
 - [ ] Crossfader and channel faders move the right deck; the meters follow.
 - [ ] EQ low, mid and high kill their bands; filter sweeps cleanly, no zipper noise.
 - [ ] Pitch fader changes speed; key-lock on keeps the pitch steady and keeps the displayed position and sync aligned across loops, seeks and rate changes.
-- [ ] Sync two tracks: beats stay locked for a full minute. Nudge and listen for flams.
+- [ ] Sync two tracks: beats stay locked for a full minute. Then turn Sync off on one deck, push and pull it with the − and + nudge buttons under its tempo fader, and listen for flams.
 - [ ] On Settings → Sync, try Beat, Bar, Phrase and Tempo-only modes; phrase mode moves to the phrase in one step.
 - [ ] Hot cues and loops: set, trigger, and loop wrap are seamless.
 - [ ] Waveform scrolls smoothly (no stutter) with both decks playing.

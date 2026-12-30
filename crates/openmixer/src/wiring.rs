@@ -93,6 +93,19 @@ pub fn automix_runner_over(
     runner
 }
 
+/// Writes the preferences, or says why the change will not survive a restart.
+pub fn save_prefs(prefs: &Preferences, replaceable: bool, file: &Path) -> Result<(), String> {
+    if !replaceable {
+        return Err(format!(
+            "Settings are not saved: {} could not be read, so it is left as it is.",
+            file.display()
+        ));
+    }
+    prefs
+        .save(file)
+        .map_err(|error| format!("Settings could not be saved: {error}"))
+}
+
 /// A saved change from the settings overlay: keep the composition's copy, save the file, and push
 /// the sections that changed into the subsystems.
 pub fn apply_changes(
@@ -103,13 +116,8 @@ pub fn apply_changes(
 ) {
     let mut composition = composition.borrow_mut();
     composition.prefs = prefs.clone();
-    if !composition.prefs_replaceable {
-        eprintln!(
-            "openmixer: not saving preferences: {} could not be read, so it is left as it is",
-            prefs_file.display()
-        );
-    } else if let Err(error) = prefs.save(prefs_file) {
-        eprintln!("openmixer: could not save preferences: {error}");
+    if let Err(problem) = save_prefs(prefs, composition.prefs_replaceable, prefs_file) {
+        eprintln!("openmixer: {problem}");
     }
     let mut settings = output.lock();
     let pairs = settings.pairs();

@@ -4,7 +4,7 @@
 //!
 //! Grammar (segments split on `.`):
 //! ```text
-//! deck.<d>.play | loaded | keylock | loop | cue | sync | sync.master | sync.state | slip | quantize | rate | position
+//! deck.<d>.play | loaded | keylock | reverse | loop | cue | sync | sync.master | sync.state | slip | quantize | rate | position
 //! deck.<d>.sync.state: 0 off, 1 armed, 2 tempo-matched, 3 locked
 //! deck.<d>.hotcue<k>.set          k: any index; past the bank (8) reads as unset
 //! mixer.ch<c>.pfl | fader | trim | filter | level | xfader   (xfader: 0 thru, 1 left, 2 right)
@@ -121,6 +121,7 @@ pub enum DeckState {
     Playing,
     Loaded,
     Keylock,
+    Reverse,
     Looping,
     /// Loaded and stopped.
     Cue,
@@ -242,6 +243,7 @@ fn deck_state(rest: &[&str]) -> Option<DeckState> {
         ["play"] => DeckState::Playing,
         ["loaded"] => DeckState::Loaded,
         ["keylock"] => DeckState::Keylock,
+        ["reverse"] => DeckState::Reverse,
         ["loop"] => DeckState::Looping,
         ["cue"] => DeckState::Cue,
         ["sync"] => DeckState::Sync,

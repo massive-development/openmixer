@@ -14,8 +14,11 @@ const FIRST_WINDOW: RowWindow = { first: 0, count: 30 };
  */
 export class LibraryBrowser {
   view: LibraryView | null = $state.raw(null);
-  /** Why there is no view (no library is open), in words. */
+  /** Why the last request failed, in words; the next answer clears it. */
   problem: string | null = $state(null);
+  /** Why the last action failed, kept past the polls until an action succeeds. */
+  failure: string | null = $state(null);
+  private pending = 0;
   private window: RowWindow = FIRST_WINDOW;
   private guard = new ReplyGuard();
 
@@ -38,38 +41,47 @@ export class LibraryBrowser {
 
   /** Asks again; resolves once the answer is applied. */
   refresh(): Promise<void> {
-    return this.run((w) => libraryView(w));
+    return this.send(async (w) => [null, await libraryView(w)], false).then(() => undefined);
   }
 
   /** Runs one action with the current window and applies its answer. */
   async run(call: (window: RowWindow) => Promise<LibraryView>): Promise<void> {
-    const request = this.guard.next();
-    try {
-      const view = await call(this.window);
-      if (this.guard.accept(request)) this.apply(view);
-    } catch (error) {
-      if (this.guard.accept(request)) this.problem = String(error);
-    }
+    await this.send(async (w) => [null, await call(w)], true);
   }
 
   /** Like `run`, for an action whose answer carries more than the view. */
-  async runWith<T>(call: (window: RowWindow) => Promise<[T, LibraryView]>): Promise<T | null> {
+  runWith<T>(call: (window: RowWindow) => Promise<[T, LibraryView]>): Promise<T | null> {
+    return this.send(call, true);
+  }
+
+  /**
+   * Follows the library until the returned call is made. A tick is skipped while a request is
+   * unanswered: asking again would drop that answer, and slow replies would then never show.
+   */
+  start(): () => void {
+    void this.refresh();
+    const timer = setInterval(() => {
+      if (this.pending === 0) void this.refresh();
+    }, POLL_MS);
+    return () => clearInterval(timer);
+  }
+
+  private async send<T>(call: (window: RowWindow) => Promise<[T, LibraryView]>, action: boolean): Promise<T | null> {
     const request = this.guard.next();
+    this.pending += 1;
     try {
       const [extra, view] = await call(this.window);
+      if (action) this.failure = null;
       if (this.guard.accept(request)) this.apply(view);
       return extra;
     } catch (error) {
+      // A failed action is worth saying even when a newer request has overtaken it.
+      if (action) this.failure = String(error);
       if (this.guard.accept(request)) this.problem = String(error);
       return null;
+    } finally {
+      this.pending -= 1;
     }
-  }
-
-  /** Follows the library until the returned call is made. */
-  start(): () => void {
-    void this.refresh();
-    const timer = setInterval(() => void this.refresh(), POLL_MS);
-    return () => clearInterval(timer);
   }
 
   private apply(view: LibraryView): void {

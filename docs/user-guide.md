@@ -115,14 +115,16 @@ The window has two decks (A and B), a mixer, waveform lanes, an optional sampler
 - **Latency** shows output latency and dropouts (for example `11 ms 0 dropouts`); it turns amber after a dropout or when no audio device is open.
 - **LUFS** opens the master loudness panel: momentary and short-term loudness, integrated loudness, loudness range, true peak, an **OVER** lamp above -1 dBTP, dropped-frame warning and Reset.
 - **Record** starts and stops mix recording; `R` does the same when you are not typing in a text field. While recording it shows elapsed time, and an amber "Low disk" when less than 1 GB is left; a failure shows "Recording stopped" with the reason.
-- **Settings** opens the settings overlay.
+- **Settings** opens the settings overlay; while it is open the mixer behind it takes no clicks or keys.
+- Closing the window while a deck plays, or while recording or on air, asks first.
 
 ### Decks
 
 - **Load** opens the system file dialog; files can also be dropped from the desktop onto a deck (its header, panel or waveform lane decides the deck; elsewhere the half of the window decides it). A file from a library is added and analysed first; a playing deck refuses a load, and the reason a load failed shows in the deck header for a few seconds.
 - The header shows cover art, title, artist, key, BPM, the bar and beat under the playhead (`bar.beat`, `--` without a beat grid) and remaining time. The deck you last clicked or tabbed into is outlined.
 - The overview bar seeks by click or drag. The waveform lane scrubs by drag and zooms with the mouse wheel between 1 and 64 seconds (default 8 seconds); clicking or dragging the overview also seeks. Focused lanes accept Left/Right (one beat, Shift four beats) or 0.5 s without a grid, Home/End, `+`/`=` and `-` to zoom, and `0` to reset zoom.
-- The tempo fader spans 0.92 to 1.08 (default 1.0) and does not reset on double-click. Read-outs show BPM, Pitch and Elapsed.
+- The tempo fader spans 0.92 to 1.08 (default 1.0), drags from where it is (hold Shift for fine moves), moves 0.05% per arrow key and does not reset on double-click. Hold **−** or **+** under it to nudge the deck slower or faster for beatmatching by ear. Read-outs show BPM, Pitch and Elapsed.
+- **Key Lock** keeps the pitch while the tempo changes, **Snap** puts cues and loops on the beat, **Slip** carries the track's position on underneath loops and reverse, **Rev** plays backwards, **Lead** makes this deck the tempo leader, and **Reloop** (left of the loop sizes) returns to the last loop.
 - **Cues** tab: eight hot-cue pads. Click an empty pad to set it at the playhead or a set pad to jump to it; Shift-click, Alt-click, Ctrl-click or Delete/Backspace on a focused pad clears it. Loop sizes run from 1/4, 1/2, 1, 2, 4, 8, 16 to 32 beats (on narrow deck columns they wrap into two rows); clicking a lit size ends its loop.
 - **Stems** tab: see [Stems](#stems).
 - Transport: **Cue** (stopped, it sets the deck's main cue at the playhead; playing, it jumps back to that cue, or the start when none is set, and pauses; the cue is saved with the library track), **Play/Pause**, and **Sync**. Play and pause fade over 3 ms, so they do not click. If a file cannot be read further, or a deck's decoder crashes, the deck stops and its header says why; loading a track clears it. Loading or unloading a track also turns Slip off. Double-clicking knobs and most faders restores their default; Shift drags knobs finely.
@@ -181,7 +183,7 @@ USB HID controllers have no settings page: you write a report map for your devic
 ### Appearance
 
 - **Theme:** Midnight (default), Daylight and Harbour (theme ids `openmixer.dark`, `openmixer.daylight`, `openmixer.harbour`).
-- **Density:** Automatic, Roomy or Compact. Automatic resolves from the window's design size (1600 × 780), not the live window. Theme and density switch immediately and are saved.
+- **Density:** Automatic, Roomy or Compact. Automatic follows the window: Roomy where it is tall enough, Compact in a smaller one. Theme and density switch immediately and are saved.
 
 ### Library
 
@@ -237,7 +239,7 @@ Turn on video mixing, then give each of decks A to D a clip: a PNG picture, a fo
 
 Stems split a track into drums, bass, vocals and other. Two paths exist:
 
-- **Prepared (offline) stems** are the high-quality path, cached under `<library folder>/stems` beside the library database. Real separation needs an `onnx` build and the htdemucs model; the default build and packages have the `onnx` feature off, so the page reports separation unavailable until you build with it. The model manifest and weights are not bundled in the repository.
+- **Prepared (offline) stems** are the high-quality path, cached under `<library folder>/stems` beside the library database. A replaced track file or a new model makes the old stems count as not prepared, so prepare the track again. A preparation running while a deck separates live pauses until the decks are done. Real separation needs an `onnx` build and the htdemucs model; the default build and packages have the `onnx` feature off, so the page reports separation unavailable until you build with it. The model manifest and weights are not bundled in the repository.
 - **Live stems** (ADR 0010) separate while a track plays; the preference is on by default, live stems start when a track loads without cached stems, and the first seconds after a load or seek use the full mix. They need an `onnx` build and the model; without them the deck shows why live stems cannot run (for example `This build can't split stems while playing.`). **--mock-stems** and `--demo-scene=stems` use the mock separator.
 
 The **Stems** settings page:
@@ -245,7 +247,7 @@ The **Stems** settings page:
 - **Live stems:** status line, **Split stems while playing** switch, **Processor** (Automatic, CPU and the graphics devices; the default build lists CUDA (NVIDIA), Graphics card, ROCm, Core ML and DirectML disabled because no GPU provider is built in, while a Linux `--features ep-cuda` build offers CUDA and Graphics card, not yet run on GPU hardware), **Quality** (Automatic/Full; shorter tiers are not hosted yet and are disabled), memory in use (whole app, Linux only), **Test speed again**.
 - **Stem model:** state line; when a model manifest is installed beside the library, it shows the licence text and **Accept licence and download** (nothing is fetched before you accept) or **Cancel download** while downloading. Model weights are not bundled.
 - **Cache:** used and cap, **Cache size (GB)** 1–1000 (default 20), **Prepare stems for newly analysed tracks** (off by default; only newly analysed tracks after the library opened), **Load a track's stems with it (from the next start)** (on by default), **Clear stem cache…** with an inline confirmation that removes every prepared set.
-- On a deck's **Stems** tab: status, **Load stems**/**Stems off** (only while the deck is stopped), **Prepare**, **All on**, and per-stem mute, solo, volume and filter controls (filter reads Off, Low-pass or High-pass with depth). A Live chip shows whether live stems are active. While live separation is pending, stem changes are queued and shown as queued.
+- On a deck's **Stems** tab: status, **Load stems**/**Stems off** (only while the deck is stopped), **Prepare**, **All on**, and per-stem mute, solo, volume and filter controls (filter reads Off, Low-pass or High-pass with depth). A Live chip shows whether live stems are active. While live separation is pending, stem changes (from the window, a controller or Automix) are queued and shown as queued. If live stems stop (switched off or restarted, failed, or too slow for this computer) the deck goes on with the plain track, the stem controls disable and a note says why.
 - Stems and live stems have been tested headlessly and on synthetic audio only; they have not been listened to by ear.
 
 ## Preferences, data and environment variables
@@ -271,7 +273,7 @@ Environment variables read by the current app:
 - `OPENMIXER_MOCK_STEMS`: non-empty uses the mock stem separator.
 - `OPENMIXER_DEMO_TRACK`: the audio file for `--demo-scene=track`.
 - `OPENMIXER_BENCH_OUT`: bench report path for `--ui-bench` (default `ui-bench.json` in the scratch folder).
-- `OPENMIXER_STEMS_DEVICE`: compute device override for stems (`auto`, `cpu`, `gpu`, `cuda`, `rocm`, `coreml`, `directml`; in the default build only `auto` and `cpu` are available and any other choice falls back to CPU with one log line. A Linux build with `--features ep-cuda` registers CUDA for `auto`, `gpu` and `cuda`; it has not been run on GPU hardware).
+- `OPENMIXER_STEMS_DEVICE`: compute device override for stems (`auto`, `cpu`, `cuda`, `rocm`, `coreml`, `directml`; in the default build only `auto` and `cpu` are available and any other choice falls back to CPU with one log line. A Linux build with `--features ep-cuda` registers CUDA for `auto` and `cuda`; it has not been run on GPU hardware).
 - `OPENMIXER_STEMS_ORT`: ONNX Runtime session option overrides for debugging in `onnx` builds.
 - `OPENMIXER_FFMPEG`: `ffmpeg` executable path in builds with the `ffmpeg` feature.
 

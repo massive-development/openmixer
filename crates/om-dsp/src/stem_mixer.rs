@@ -30,6 +30,7 @@ pub struct StemMixerControl {
     mutes: [AtomicBool; STEM_COUNT],
     filters: [AtomicF32; STEM_COUNT],
     available: AtomicBool,
+    bypassed: AtomicBool,
 }
 
 impl Default for StemMixerControl {
@@ -46,6 +47,7 @@ impl StemMixerControl {
             mutes: std::array::from_fn(|_| AtomicBool::new(false)),
             filters: std::array::from_fn(|_| AtomicF32::new(0.0)),
             available: AtomicBool::new(false),
+            bypassed: AtomicBool::new(false),
         }
     }
 
@@ -79,6 +81,12 @@ impl StemMixerControl {
 
     pub fn filter(&self, stem: usize) -> f32 {
         self.filters.get(stem).map_or(0.0, AtomicF32::load)
+    }
+
+    /// While bypassed the mixer plays every stem at unity, unmuted and unfiltered; the stored
+    /// gains, mutes and filters are kept for later.
+    pub fn set_bypassed(&self, bypassed: bool) {
+        self.bypassed.store(bypassed, Relaxed);
     }
 
     /// True while the deck plays from stems.
@@ -162,14 +170,20 @@ impl StemMixer {
 
     /// Reads the control atomics. Once per block is enough; the smoothers do the gliding.
     pub fn update_targets(&mut self) {
+        let bypassed = self.control.bypassed.load(Relaxed);
         for stem in 0..STEM_COUNT {
-            self.target_gain[stem] = self.control.gain(stem);
-            self.target_audible[stem] = if self.control.is_muted(stem) {
-                0.0
+            let (gain, muted, position) = if bypassed {
+                (1.0, false, 0.0)
             } else {
-                1.0
+                (
+                    self.control.gain(stem),
+                    self.control.is_muted(stem),
+                    self.control.filter(stem),
+                )
             };
-            self.filter[stem].set_position(self.control.filter(stem));
+            self.target_gain[stem] = gain;
+            self.target_audible[stem] = if muted { 0.0 } else { 1.0 };
+            self.filter[stem].set_position(position);
             self.filter[stem].refresh();
             let active = self.filter[stem].is_active();
             if active && !self.filter_on[stem] {
@@ -252,6 +266,20 @@ mod tests {
                 "frame {i}"
             );
         }
+    }
+
+    #[test]
+    fn a_bypassed_mixer_plays_the_plain_sum_and_keeps_the_settings() {
+        let (mut m, c) = mixer();
+        c.set_muted(0, true);
+        c.set_gain(1, 0.5);
+        c.set_bypassed(true);
+        m.update_targets();
+        let frame = [0.1_f32; 8];
+        // Past the mute fade.
+        let out = (0..48_000).map(|_| m.mix_frame(&frame)).last().unwrap();
+        assert!((out[0] - 0.4).abs() < 1e-6, "{out:?}");
+        assert!(c.is_muted(0) && c.gain(1) == 0.5);
     }
 
     #[test]

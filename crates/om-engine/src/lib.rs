@@ -31,6 +31,7 @@ pub mod sampler;
 pub mod slip;
 mod stage;
 pub mod stem_control;
+mod stem_gate;
 pub mod sync;
 pub mod timecode;
 pub mod video;
@@ -54,6 +55,7 @@ pub use recorder::{
 pub use sampler::{PadMode, Sample, SampleRegistry, SamplerAudio, SamplerControl, SamplerError};
 pub use stage::{ProcessStage, StageChain, StageInsert, INTERFACE_VERSION, MAX_STAGES};
 pub use stem_control::{EngineCommands, StemSetEntry, StemSetRegistry};
+pub use stem_gate::QueuedStem;
 pub use sync::{KeepSync, Sync, SyncMode, SyncSettings, SyncState, TempoMatch};
 pub use timecode::{TimecodeClock, TimecodeLink};
 pub use video::VideoLink;

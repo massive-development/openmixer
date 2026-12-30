@@ -141,4 +141,15 @@
     color: var(--om-text-secondary);
     font-size: var(--om-type-numeral);
   }
+
+  @media (max-height: 899px) {
+    .pads {
+      grid-auto-rows: minmax(var(--om-min-pointer-target), 1fr);
+      gap: var(--om-inset-large);
+    }
+
+    .pads :global(.btn) {
+      padding-block: 0;
+    }
+  }
 </style>

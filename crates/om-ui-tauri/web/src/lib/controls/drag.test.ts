@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { CLICK_SLOP_PX, FINE_DIVISOR, Held, PressTravel, faderValue, knobDelta } from './drag';
+import { CLICK_SLOP_PX, FINE_DIVISOR, Held, PressTravel, faderValue, knobDelta, relativeFaderValue } from './drag';
 
 test('knobDelta', () => {
   expect(knobDelta(0.5, -16)).toBeCloseTo(0.6);
@@ -55,4 +55,12 @@ test('a press that stays within the slop is a click; one that left it is a drag'
   // The next press starts clean.
   travel.begin(10, 10);
   expect(travel.dragged).toBe(false);
+});
+
+test('a relative drag starts from the current position and a fine one moves a tenth as far', () => {
+  expect(relativeFaderValue(0.5, 0, 200)).toBe(0.5);
+  expect(relativeFaderValue(0.5, 20, 200)).toBeCloseTo(0.6);
+  expect(relativeFaderValue(0.5, -20, 200, true)).toBeCloseTo(0.49);
+  expect(relativeFaderValue(0.9, 100, 200)).toBe(1);
+  expect(relativeFaderValue(0.3, 50, 0)).toBe(0.3);
 });

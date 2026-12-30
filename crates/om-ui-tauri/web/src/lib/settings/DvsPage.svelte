@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { onMount } from 'svelte';
   import { save } from '@tauri-apps/plugin-dialog';
   import { letter } from '../a11y';
@@ -17,6 +18,7 @@
   let latency = $state('');
   let error: string | null = $state(null);
   let busy = $state(false);
+  const refusals = new Refusals();
   let polling = false;
   // Export choices: empty length follows the record length.
   let exportMinutes = $state('');
@@ -60,6 +62,8 @@
       error = null;
     } catch (e) {
       error = String(e);
+      if (page) show(page);
+      refusals.add();
     } finally {
       busy = false;
     }
@@ -116,6 +120,7 @@
 </script>
 
 {#if page}
+  {#key refusals.count}
   <form class="s-stack" onsubmit={(e) => e.preventDefault()} aria-busy={busy}>
     <label class="s-check">
       <input type="checkbox" checked={page.enabled} disabled={busy} onchange={(e) => void change({ field: 'enabled', value: e.currentTarget.checked })} />
@@ -222,6 +227,7 @@
       {/if}
     </section>
   {/if}
+  {/key}
 {:else if error}
   <p class="s-error" role="alert">{error}</p>
 {:else}

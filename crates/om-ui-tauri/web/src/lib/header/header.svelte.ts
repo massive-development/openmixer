@@ -2,6 +2,8 @@ import { headerState, type HeaderState } from '../ipc';
 
 /** How often the header is read: the elapsed time moves once a second, the peaks tenths of one. */
 export const HEADER_PERIOD_MS = 100;
+/** How long a failed press stays on screen. */
+export const FAILURE_MS = 8000;
 
 /**
  * The top bar's Automix strip and Record button state. It polls the shell while the window is
@@ -12,6 +14,7 @@ export class Header {
   state: HeaderState | null = $state.raw(null);
   /** A press that failed, shown for a moment next to the bar. */
   failure: string | null = $state(null);
+  private fading: ReturnType<typeof setTimeout> | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
   private reading = false;
 
@@ -48,6 +51,8 @@ export class Header {
       this.state = await read();
     } catch (error) {
       this.failure = String(error);
+      clearTimeout(this.fading);
+      this.fading = setTimeout(() => (this.failure = null), FAILURE_MS);
       console.error('openmixer: header press', error);
     }
   }

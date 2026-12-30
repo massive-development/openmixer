@@ -95,11 +95,9 @@ export function liveChip(stems: StemsState | null): LiveChip {
 /** What waits for a stem, in words (`queued mute`); null when nothing does. */
 export function queuedText(stem: Stem): string | null {
   const q = stem.queued;
-  if (q.solo === true) return 'queued solo';
-  if (q.solo === false) return 'queued solo off';
+  if (q.solo) return 'queued solo';
   if (q.mute === true) return 'queued mute';
   if (q.mute === false) return 'queued unmute';
-  if (q.allOn) return 'queued all on';
   if (q.volume || q.filter) return 'queued change';
   return null;
 }

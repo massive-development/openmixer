@@ -10,7 +10,7 @@ import { decodePeaks, type Peaks } from './peaks';
 export type ControlKey = string;
 
 /** How a control is pressed or moved. */
-export type ControlKind = 'toggle' | 'trigger' | 'continuous' | 'choice';
+export type ControlKind = 'toggle' | 'trigger' | 'momentary' | 'continuous' | 'choice';
 
 /** One control as the shell lists it, from the GPUI widget models; values are engine units. */
 export interface ControlSpec {
@@ -245,6 +245,13 @@ export const stripInk = (deck: number): Promise<StripInk> => invoke<StripInk>('s
 
 /** The active theme as one `:root` block of `--om-*` variables. */
 export const themeCss = (): Promise<string> => invoke<string>('theme_css');
+
+/** Why the last settings change was not saved, or null. */
+export const saveNotice = (): Promise<string | null> => invoke<string | null>('save_notice');
+
+/** Tells the shell the window's size; the new theme CSS when that changed the density. */
+export const windowResized = (width: number, height: number): Promise<string | null> =>
+  invoke<string | null>('window_resized', { width, height });
 
 /** Tells the shell the window has painted; a smoke run exits on it. */
 export const ready = (): Promise<void> => invoke<void>('ready');
@@ -548,11 +555,10 @@ export interface Stem {
 export interface QueuedStem {
   /** The mute it will get; null when none waits. */
   mute: boolean | null;
-  /** A solo press: true plays it alone, false ends its solo; null when none waits. */
-  solo: boolean | null;
+  /** True when a solo press waits and this stem will play alone. */
+  solo: boolean;
   volume: boolean;
   filter: boolean;
-  allOn: boolean;
 }
 
 /** Why live stems cannot run, as the shell names it. */

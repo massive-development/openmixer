@@ -122,6 +122,11 @@ impl<I: StemInference> SegmentCore<I> {
         &self.contract
     }
 
+    /// See [`StemInference::rest`].
+    pub(crate) fn rest(&mut self) {
+        self.inference.rest();
+    }
+
     pub fn grid(&self) -> SegmentGrid {
         SegmentGrid::new(&self.contract)
     }

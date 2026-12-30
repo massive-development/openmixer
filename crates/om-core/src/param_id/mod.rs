@@ -4,7 +4,7 @@
 //! Grammar (segments split on `.`; every segment non-empty). Index segments are 1 to 3 digits.
 //! Leading zeros parse but print canonically (`hotcue01` is `hotcue1`).
 //! ```text
-//! deck.<d>.play | cue | rate | keylock | seek | loop.exit | loop.reloop | sync | sync.master | slip | quantize
+//! deck.<d>.play | cue | rate | keylock | reverse | nudge.back | nudge.forward | seek | loop.exit | loop.reloop | sync | sync.master | slip | quantize
 //! deck.<d>.hotcue<k>[.clear]          k < 8
 //! deck.<d>.loop.quantized.<beats>     beats: digits with at most one dot, > 0 (e.g. 4, 0.5)
 //! mixer.ch<c>.trim | fader | filter | pfl | xfader | eq.low | eq.mid | eq.high     c < 4
@@ -184,6 +184,10 @@ pub enum DeckParam {
     Keylock,
     /// Play backwards at the rate's speed while on (a turntable spun back).
     Reverse,
+    /// Momentary pitch bend: held (>= 0.5) it plays a little slower, released it returns.
+    NudgeBack,
+    /// Momentary pitch bend: held (>= 0.5) it plays a little faster, released it returns.
+    NudgeForward,
     Seek,
     LoopExit,
     LoopReloop,
@@ -408,6 +412,8 @@ impl fmt::Display for DeckParam {
             Self::Rate => f.write_str("rate"),
             Self::Keylock => f.write_str("keylock"),
             Self::Reverse => f.write_str("reverse"),
+            Self::NudgeBack => f.write_str("nudge.back"),
+            Self::NudgeForward => f.write_str("nudge.forward"),
             Self::Seek => f.write_str("seek"),
             Self::LoopExit => f.write_str("loop.exit"),
             Self::LoopReloop => f.write_str("loop.reloop"),

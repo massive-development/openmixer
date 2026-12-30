@@ -16,7 +16,9 @@
     title?: string;
     /** The control key an outside driver finds this button by (`data-control`). */
     control?: string;
-    onpress: (event: MouseEvent) => void;
+    onpress?: (event: MouseEvent) => void;
+    /** For a momentary control: true while the pointer, Space or Enter holds the button. */
+    onhold?: (down: boolean) => void;
     onkeydown?: (event: KeyboardEvent) => void;
     children: Snippet;
   }
@@ -32,9 +34,30 @@
     title,
     control,
     onpress,
+    onhold,
     onkeydown,
     children,
   }: Props = $props();
+
+  const holds = (event: KeyboardEvent): boolean => event.key === ' ' || event.key === 'Enter';
+
+  function down(event: PointerEvent): void {
+    if (!onhold || event.button !== 0) return;
+    // The release must come even when the pointer ends outside the button.
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    onhold(true);
+  }
+
+  function keyDown(event: KeyboardEvent): void {
+    if (onhold && holds(event)) {
+      event.preventDefault();
+      if (!event.repeat) onhold(true);
+    } else onkeydown?.(event);
+  }
+
+  function lift(): void {
+    onhold?.(false);
+  }
 </script>
 
 <button
@@ -52,7 +75,13 @@
   {title}
   data-control={control}
   onclick={onpress}
-  {onkeydown}
+  onkeydown={keyDown}
+  onkeyup={(event) => holds(event) && lift()}
+  onpointerdown={down}
+  onpointerup={lift}
+  onpointercancel={lift}
+  onlostpointercapture={lift}
+  onblur={lift}
 >
   {@render children()}
 </button>

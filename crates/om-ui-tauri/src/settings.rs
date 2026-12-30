@@ -16,7 +16,8 @@ use om_ui::preferences::AutomixPrefs;
 pub use outputs::{DmxChange, DmxLimits, DmxPage, OscChange, OscLimits, OscPage, OutputStatus};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
+use tauri::AppHandle;
 
 /// Frames and the output window's settings. The [`SettingsHost`] lives on the window's thread
 /// only, so anything an `async` command reads comes through here.
@@ -66,6 +67,21 @@ pub(crate) fn with_host<R>(f: impl FnOnce(&dyn SettingsHost) -> R) -> Result<R, 
         Some(host) => Ok(f(host)),
         None => Err("settings are not available here".to_owned()),
     })
+}
+
+/// [`with_host`] for a command that runs off the main thread, which alone owns the host.
+pub(crate) fn with_host_from<R: Send + 'static>(
+    app: &AppHandle,
+    f: impl FnOnce(&dyn SettingsHost) -> R + Send + 'static,
+) -> Result<R, String> {
+    let (reply, answer) = mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = reply.send(with_host(f));
+    })
+    .map_err(|e| e.to_string())?;
+    answer
+        .recv()
+        .map_err(|_| "the window is closing".to_owned())?
 }
 
 /// The audio page as the front end draws it: the choices the device offers and the current pick.
@@ -801,6 +817,14 @@ pub trait SettingsHost {
     /// Applies one edit (saved, and the theme switched in the composition); the page and the
     /// theme to show, or the reason it was refused.
     fn change_appearance(&self, change: AppearanceChange) -> Result<AppearanceResult, String>;
+    /// The window is now `size` logical px: the theme again when that changes the density.
+    fn window_resized(&self, _size: (i32, i32)) -> Option<crate::ShellTheme> {
+        None
+    }
+    /// Why the last settings change was not saved to disk, if it was not.
+    fn save_notice(&self) -> Option<String> {
+        None
+    }
     /// The stems preferences as they stand.
     fn stems_prefs(&self) -> StemsPrefsPage;
     /// Applies one edit (saved); the preferences afterwards, or why it was refused.

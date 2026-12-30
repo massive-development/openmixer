@@ -699,7 +699,7 @@ impl PreferencesError {
     /// `.bad`, so replacing it loses nothing. An unreadable file or one from a newer schema holds
     /// data this build cannot read, so it must be left alone.
     pub fn allows_replacing_file(&self) -> bool {
-        matches!(self, Self::Json(_))
+        matches!(self, Self::Json(_) | Self::NotAnObject)
     }
 }
 
@@ -968,7 +968,9 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     // A leftover file keeps its old mode, so set it again before writing the text.
     #[cfg(unix)]
     file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-    std::io::Write::write_all(&mut file, text.as_bytes())
+    std::io::Write::write_all(&mut file, text.as_bytes())?;
+    // On disk before the rename, so a power cut cannot leave an empty file in its place.
+    file.sync_all()
 }
 
 fn write_broadcast(b: &BroadcastPrefs) -> Map<String, Value> {
@@ -2151,6 +2153,11 @@ mod tests {
             corrupt.allows_replacing_file(),
             "kept as .bad, so replacing it loses nothing"
         );
+
+        fs::write(&file, "[]").unwrap();
+        let not_an_object = Preferences::load(&file).unwrap_err();
+        assert!(matches!(not_an_object, PreferencesError::NotAnObject));
+        assert!(not_an_object.allows_replacing_file(), "also kept as .bad");
 
         fs::write(&file, r#"{"version": 99}"#).unwrap();
         let newer = Preferences::load(&file).unwrap_err();
