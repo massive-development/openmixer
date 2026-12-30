@@ -5,6 +5,7 @@
 
 use crate::app_targets::{PluginLoad, PluginSink, PluginTheme};
 use crate::composition::AppComposition;
+use crate::plugin_slots::drop_builtin_slots;
 use gain_plugin::GainPlugin;
 use om_plugins::{Plugin, PluginError, PluginRegistry};
 use om_ui::settings::SettingsError;
@@ -290,6 +291,7 @@ impl PluginHost for AppComposition {
         if !self.plugins.unload(id) {
             return Err(SettingsError::PluginNotLoaded { id: id.to_owned() });
         }
+        drop_builtin_slots(&mut self.prefs, id);
         self.sync_plugin_slots();
         self.persist_plugin_states();
         self.refresh_plugin_themes();

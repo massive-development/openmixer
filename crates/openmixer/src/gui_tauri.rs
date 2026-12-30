@@ -93,6 +93,8 @@ struct Window<'a> {
     window_size: Option<(u32, u32)>,
     /// Open the video output window at start (`--video-output`).
     video_output: bool,
+    /// `--no-plugins`: nothing is loaded this run.
+    no_plugins: bool,
 }
 
 /// The output choice: the silent mock or the sound card, and whether a demo is staged (no notice).
@@ -154,6 +156,7 @@ pub fn main(args: &[String]) -> ExitCode {
             || demo.as_ref().and_then(|d| d.scene) == Some(DemoScene::Stems),
         settings_tab,
         video_output: openmixer::flags::video_output(args),
+        no_plugins: openmixer::flags::no_plugins(args),
         window_size,
     };
     let device = device_of(args, smoke, demo.is_some());
@@ -351,6 +354,9 @@ fn run_window(
         }
     };
     let mut composition = AppComposition::with_defaults();
+    if window.no_plugins {
+        composition.disable_plugins();
+    }
     // Before the audio start and MIDI apply, so every demo path is scratch and the demo map loads
     // through the normal preferences apply, never from or into the user's folder.
     if let (Some(root), Some(demo)) = (scratch, demo.as_ref()) {
@@ -371,7 +377,8 @@ fn run_window(
     // The audio start's preferences push loaded the map; an audio warning goes first.
     let banner = banner
         .or_else(|| composition.prefs_problem.clone())
-        .or_else(|| composition.midi_map_banner());
+        .or_else(|| composition.midi_map_banner())
+        .or_else(|| composition.plugin_banner());
     // Reopens an output that goes away.
     let watch = OutputWatch::start(output.clone())
         .map_err(|error| eprintln!("openmixer: audio devices are not watched: {error}"))
@@ -463,8 +470,9 @@ fn run_window(
     }
     let (dmx, osc) = start_outputs(&composition, unattended);
     let link = start_link(&composition, &output, unattended);
+    let composition = Rc::new(RefCell::new(composition));
     let store = Rc::new(PrefsStore::new(
-        Rc::new(RefCell::new(composition)),
+        Rc::clone(&composition),
         output.clone(),
         prefs_file,
     ));
@@ -489,6 +497,9 @@ fn run_window(
     // laser; this covers a run that ended without its close event.
     laser.shutdown();
     dmx.shutdown();
+    // The window is gone: what the plugins hold now is what the next start restores.
+    composition.borrow_mut().persist_plugin_states();
+    drop(composition);
     let played = round_trip.then(|| deck_a_playing(&engine));
     drop(replay);
     // While the output still runs, so the strip is released before the audio stops.
@@ -600,6 +611,7 @@ fn header_host(
         Arc::clone(&composition.laser),
         output.clone(),
     )
+    .watching(composition.plugin_health())
 }
 
 /// The automix runner, built on the control thread once the library hub exists (its host reads the

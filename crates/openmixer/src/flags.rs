@@ -46,6 +46,11 @@ pub fn settings_tab(args: &[String]) -> Result<Option<&'static str>, String> {
     Ok(None)
 }
 
+/// `--no-plugins`: load no plugin this run, for when one takes the app down.
+pub fn no_plugins(args: &[String]) -> bool {
+    has(args, "--no-plugins")
+}
+
 /// `--video-output`: open the video output window at start.
 pub fn video_output(args: &[String]) -> bool {
     has(args, "--video-output")

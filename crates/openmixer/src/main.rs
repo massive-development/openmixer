@@ -103,7 +103,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     match args.first().map(String::as_str) {
-        Some("--smoke") => match headless_smoke(openmixer::flags::mock_stems(&args)) {
+        Some("--smoke") => match headless_smoke(&args) {
             Ok(()) => {
                 println!("openmixer {} smoke ok", om_core::VERSION);
                 ExitCode::SUCCESS
@@ -138,9 +138,13 @@ fn is_window_only(arg: &str) -> bool {
 
 /// Builds the composition, starts the engine on the paced-free mock device, applies the saved
 /// preferences and renders a fixed number of blocks into memory. Nothing reaches a sound card.
-/// With `mock_stems`, live stems on the mock network load into deck 0 and must separate.
-fn headless_smoke(mock_stems: bool) -> Result<(), AppError> {
+/// With `--mock-stems`, live stems on the mock network load into deck 0 and must separate.
+fn headless_smoke(args: &[String]) -> Result<(), AppError> {
+    let mock_stems = openmixer::flags::mock_stems(args);
     let mut composition = AppComposition::with_defaults();
+    if openmixer::flags::no_plugins(args) {
+        composition.disable_plugins();
+    }
     let audio = composition
         .take_audio()
         .ok_or(AppError::Smoke("the audio side was already taken"))?;

@@ -6,6 +6,7 @@ use crate::composition::AppComposition;
 use crate::plugins::builtin_catalog;
 use om_core::sync::LockExt;
 use om_plugins::{InsertAt, InsertPoint, StageStatus, FIRST_PLUGIN_SLOT};
+use om_ui::preferences::Preferences;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,17 @@ pub fn slot_label(channel: Option<usize>) -> String {
         }
         None => "Master".to_owned(),
     }
+}
+
+/// Empties the slots that name the built-in plugin `id`; true when there were any. Unloading a
+/// built-in has to do this, or the slot would load it straight back.
+pub fn drop_builtin_slots(prefs: &mut Preferences, id: &str) -> bool {
+    if !builtin_catalog().iter().any(|b| b.id == id) {
+        return false;
+    }
+    let before = prefs.plugin_slots.len();
+    prefs.plugin_slots.retain(|s| s.plugin != id);
+    prefs.plugin_slots.len() != before
 }
 
 fn insert_at(channel: Option<usize>) -> InsertAt {
@@ -322,6 +334,18 @@ mod tests {
         assert!(om_ui::settings::PluginHost::load_builtin(&mut app, GAIN).is_err());
         assert!(om_ui::settings::PluginHost::builtins(&app).is_empty());
         assert_eq!(app.prefs.plugin_slots.len(), 1, "kept for the next start");
+    }
+
+    #[test]
+    fn unloading_a_slotted_builtin_empties_its_slot_and_it_stays_unloaded() {
+        use om_ui::settings::PluginHost as Page;
+        let (_dir, mut app) = composition();
+        app.set_slot_preference(Some(0), Some(GAIN.into()));
+        app.sync_plugin_slots();
+        Page::unload(&mut app, GAIN).expect("unloads");
+        assert!(app.prefs.plugin_slots.is_empty());
+        assert!(app.plugin_slot_status(Some(0)).is_none());
+        assert!(Page::loaded_plugins(&app).is_empty());
     }
 
     #[test]
