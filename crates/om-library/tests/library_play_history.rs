@@ -221,7 +221,8 @@ fn history_rows_carry_colour_and_grid_after_upgrading_from_schema_nine() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].track.colour_argb, 0xffff_0000);
     assert_eq!(rows[0].track.beat_grid, Some(grid));
-    assert_eq!(lib.tracks().history_revision().unwrap().revision, 0);
+    // Schema 14 marked the row with a grid as imported, which the revision counts.
+    assert_eq!(lib.tracks().history_revision().unwrap().revision, 1);
 }
 
 #[test]

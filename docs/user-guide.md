@@ -34,7 +34,7 @@ On WSL, run the window with `WAYLAND_DISPLAY=` (empty) to force X11, keep Node o
 
 Optional build features are **off** in the default build and in packages made by `tools/package.sh`:
 
-- real stem separation: `--features onnx` (downloads ONNX Runtime at build time; also needs the stem model)
+- real stem separation: `--features onnx` (runtime loaded at run time; source builds need the ONNX Runtime library via `OPENMIXER_ORT_DYLIB` or beside the app, and the stem model; final 1.0 installers include the CPU runtime, alpha packages omit it)
 - CLAP plugin hosting: `--features clap`
 - ffmpeg decode fallback: `--features ffmpeg` (needs the `ffmpeg` executable)
 
@@ -96,6 +96,7 @@ The window is the default build; `--ui=tauri` is accepted and ignored. The binar
 | `--hid-list` | List every HID interface, then exit. |
 | `--hid-capture=VID:PID[:INTERFACE]` | Record a device's report descriptor and input reports until Ctrl-C (`--hid-capture-out=PATH` writes them to a file). |
 | `--smoke` | Window smoke check: exits 0 after the front end has painted and received a snapshot; with a demo library it also checks the deck A play round trip. Needs a built `web/dist`. |
+| `--no-plugins` | Loads no plugin this run (C-ABI, CLAP or built-in); the Plugins page says so and the stored slots are kept. |
 | `--headless` | With `--smoke`, runs the start-up check with no window (also the default when built with `--no-default-features`); `--headless --smoke --mock-stems` also checks mock live stems. |
 | `--version` | Prints `openmixer <version>` and exits. |
 | `--ui-fps-cap=N` | Cap waveform-lane drawing at 0–1000 fps (0 uncapped, default 60). |
@@ -122,6 +123,7 @@ The window has two decks (A and B), a mixer, waveform lanes, an optional sampler
 
 - **Load** opens the system file dialog; files can also be dropped from the desktop onto a deck (its header, panel or waveform lane decides the deck; elsewhere the half of the window decides it). A file from a library is added and analysed first; a playing deck refuses a load, and the reason a load failed shows in the deck header for a few seconds.
 - The header shows cover art, title, artist, key, BPM, the bar and beat under the playhead (`bar.beat`, `--` without a beat grid) and remaining time. The deck you last clicked or tabbed into is outlined.
+- **Grid corrections:** each deck's **Grid** tab has `×2` and `÷2` to fix a half/double-tempo grid, `Downbeat` to move the grid so the nearest beat at the playhead is a downbeat, `Grid ←` / `Grid →` to nudge it by 1/16 beat, and the Meter menu for beats per bar (3/4 to 7/4). Each edit becomes the track's own stored grid (it wins over automatic analysis and survives re-analysis). A low-confidence analysed grid shows a **Check** mark beside the BPM read-out.
 - The overview bar seeks by click or drag. The waveform lane scrubs by drag and zooms with the mouse wheel between 1 and 64 seconds (default 8 seconds); clicking or dragging the overview also seeks. Focused lanes accept Left/Right (one beat, Shift four beats) or 0.5 s without a grid, Home/End, `+`/`=` and `-` to zoom, and `0` to reset zoom.
 - The tempo fader spans 0.92 to 1.08 (default 1.0), drags from where it is (hold Shift for fine moves), moves 0.05% per arrow key and does not reset on double-click. Hold **−** or **+** under it to nudge the deck slower or faster for beatmatching by ear. Read-outs show BPM, Pitch and Elapsed.
 - **Key Lock** keeps the pitch while the tempo changes, **Snap** puts cues and loops on the beat, **Slip** carries the track's position on underneath loops and reverse, **Rev** plays backwards, **Lead** makes this deck the tempo leader, and **Reloop** (left of the loop sizes) returns to the last loop.
@@ -135,12 +137,16 @@ Each channel strip has **GAIN** (trim), **HIGH**, **MID**, **LOW** EQ, **FILTER*
 
 ### Library browser
 
-The Library button shows the band under the decks: a sidebar (All tracks, History, Playlists, Watch folders, Prep queue), search box, toolbar, status/analysis line and track table. The table is virtualised and drag targets are pointer-based.
+The Library button shows the band under the decks: a sidebar (All tracks, History, Playlists, Watch folders, Prep queue, Missing files), search box, toolbar, status/analysis line and track table. The table is virtualised and drag targets are pointer-based.
 
 - Double-click or Enter loads the selected row into the suggested deck; dragging a row onto a deck loads it there; dragging tracks onto a playlist or row adds/reorders them; dragging a playlist onto a folder moves it.
 - Toolbar: **Copy** (copies selected tracks as text), **Analyse**, **Split stems** and **Cancel stems** when a stems host is attached, **New**, **Rename**, **New folder**, **Delete playlist**, **Remove from playlist**.
 - With the library focused and no text field active: Up/Down select, Enter loads, `p` prepares stems, `/` focuses search, Ctrl/Cmd+C copies. Escape clears the search only while the search box has focus.
 - The status line shows analysis progress, the selected track's BPM/key/duration, and whether it is analysed, queued, analysing or failed.
+- **Missing files:** a moved or renamed file keeps its row, cues, playlists and history (matched by content hash when its old path is gone; copies whose old file still exists stay separate). Rows whose file is gone show **Missing**; the **Missing files** sidebar node lists them (`missing:yes` in search). Select one and use **Locate…** to point it at its new file (the file is read again for tags and hash) or **Remove** to delete the track from the library without touching the file on disk. A scan names files it could not read or folders it could not enter in the status line instead of re-reading them on every pass; a file with the wrong extension is read by its contents.
+- Imported BPM and keys are kept: analysis only fills empty values and never replaces what another program's library supplied, even after a tag edit in another program. Upgrading a library first copies it to `<library>.v<N>.bak` beside it (the two newest copies are kept).
+- Analysis also measures EBU R128 integrated loudness and true peak for each track. The Library settings page has **Auto gain on track load** (off by default): when on, a loaded track's deck channel trim is set toward -14 LUFS, limited to a -1 dBTP true peak and ±12 dB. The setting takes effect after a restart.
+- Only one OpenMixer runs against a settings folder or library at a time; a second launch is refused with a desktop notice instead of overwriting settings. If the library cannot be opened or written, the window opens a temporary in-memory library and shows why nothing will be saved, so decks still load.
 - Supported audio file types, the same in the Load dialog and the library: MP3, WAV, AIFF/AIF, FLAC, OGG/OGA (Vorbis), AAC and M4A/M4B/MP4 (AAC or Apple Lossless). AAC must be the low-complexity profile with one or two channels, so HE-AAC files may not load. An MP3 without a length header is measured when it loads by counting its frames. Opus is not decoded, so the Load dialog does not offer it and the library does not add it.
 
 ### Sampler
@@ -210,7 +216,7 @@ Off at every start; nothing is mixed automatically until you turn it on. The sty
 ### Recording
 
 - **Folder** (typed or Browse; empty means the default `<music folder or home>/OpenMixer Recordings`), **Format** (16-bit, 24-bit default, 32-bit float), **Stop a recording that runs the disk below 200 MB** (on by default).
-- Changes apply to the next recording, not one in progress. Recordings are WAV files, split into `-partN.wav` parts before the 4 GiB WAV limit and where the sample rate changes; stopping sends a desktop notification with the path/parts or error. Quitting stops and finishes a recording that is still running.
+- Changes apply to the next recording, not one in progress. Recordings are WAV files, split into `-partN.wav` parts before the 4 GiB WAV limit and where the sample rate changes; each part is written as `name.wav.part` and renamed when it is finished, so a folder scan never takes a growing recording (a crash leaves the `.part`, named on the next start). Stopping sends a desktop notification with the path/parts or error. Quitting stops and finishes a recording that is still running.
 
 ### Turntables
 
@@ -244,15 +250,17 @@ Turn on video mixing, then give each of decks A to D a clip: a PNG picture, a fo
 
 - **Folder:** default `<user config>/OpenMixer/plugins`; **Reload the plugin folder** loads shared-library (C ABI) plugins (`.so`, `.dll`, `.dylib` exporting `openmixer_plugin_entry`) and lists failures with reasons.
 - **Built-in plugins:** the example **Gain** plugin can be loaded and unloaded from the page.
-- **Loaded plugins:** each row shows reported latency (for example `Latency 128 fr / 2.9 ms`), and has **Window** when the plugin has its own window, **Parameters** for the generic slider panel with per-parameter **Reset**, and **Unload**. The engine compensates for it: the other channels, the sampler and the headphone cue are delayed to match the slowest channel, so decks stay in time (up to 1 second of plugin latency; more plays late). Playheads and waveforms can lead the sound by the same amount. A plugin's own window embeds on X11, floats on Wayland or falls back to the parameter panel; this path is unverified on a real display, as under the old window.
-- **CLAP plugins** appear only in builds with the `clap` feature (not the default or the packaged build). When present, the page asks consent before scanning standard CLAP folders, shows found `.clap` files, and requires accepting the in-process warning before loading. Plugin themes are counted on the page; a newly loaded plugin's theme appears in Appearance after the next start.
+- **Plugin slots:** the page has a slot per deck and one on the master. Pick a loaded plugin there and it processes that channel (or the master); **Bypass** passes the slot dry and **None (dry)** removes it. The slot is stored in `plugins.slots` and filled again after the plugin loads, the folder reloads and the app restarts; a slot whose plugin is not loaded says so and passes dry. With `--no-plugins` nothing is loaded and the page says so.
+- **Loaded plugins:** each row shows the plugin's name, where it sits with its cost and any fault, and reported latency (for example `Latency 128 fr / 2.9 ms`), and has **Window** when the plugin has its own window, **Parameters** for the generic slider panel with per-parameter **Reset**, and **Unload**. The engine compensates for it: the other channels, the sampler and the headphone cue are delayed to match the slowest channel, so decks stay in time (up to 1 second of plugin latency; more plays late). Playheads and waveforms can lead the sound by the same amount. A plugin that stops or writes invalid audio is bypassed and the header says so; the sound passes dry and the slot can be restarted by choosing None and the plugin again. A plugin's own window embeds on X11, floats on Wayland or falls back to the parameter panel; this path is unverified on a real display, as under the old window.
+- **Problems:** what failed to load or was refused on the last load is listed on the page with its reason, and the notice gives the count. Plugins run inside OpenMixer, so a plugin that crashes stops the music. A file that took the app down while loading is skipped on the next start and listed there with **Try again**.
+- **CLAP plugins** appear only in builds with the `clap` feature (not the default or the packaged build). The page has the standard-folder switch, shows found `.clap` files (subfolders to a depth limit, file symlinks, and `CLAP_PATH`) and asks you to accept the in-process warning, which says that a crashing plugin stops the music; **Withdraw acceptance** unloads the CLAP plugins again. Plugin themes are counted on the page; a newly loaded plugin's theme appears in Appearance after the next start.
 
 ### Stems
 
 Stems split a track into drums, bass, vocals and other. Two paths exist:
 
-- **Prepared (offline) stems** are the high-quality path, cached under `<library folder>/stems` beside the library database. A replaced track file or a new model makes the old stems count as not prepared, so prepare the track again. A preparation running while a deck separates live pauses until the decks are done. Real separation needs an `onnx` build and the htdemucs model; the default build and packages have the `onnx` feature off, so the page reports separation unavailable until you build with it. The model manifest and weights are not bundled in the repository.
-- **Live stems** (ADR 0010) separate while a track plays; the preference is on by default, live stems start when a track loads without cached stems, and the first seconds after a load or seek use the full mix. They need an `onnx` build and the model; without them the deck shows why live stems cannot run (for example `This build can't split stems while playing.`). **--mock-stems** and `--demo-scene=stems` use the mock separator.
+- **Prepared (offline) stems** are the high-quality path, cached under `<library folder>/stems` beside the library database. A replaced track file or a new model makes the old stems count as not prepared, so prepare the track again. A preparation running while a deck separates live pauses until the decks are done. Real separation needs an `onnx` build with the ONNX Runtime library and the htdemucs model: final 1.0 installers include `onnx` and the pinned CPU runtime; alpha packages and the default build have `onnx` off, so the page reports separation unavailable until you build/install with it. The model manifest and weights are not bundled in the repository or packages.
+- **Live stems** (ADR 0010) separate while a track plays; the preference is on by default, live stems start when a track loads without cached stems, and the first seconds after a load or seek use the full mix. They need an `onnx` build with the runtime and the model; without them the deck shows why live stems cannot run (for example `This build can't split stems while playing.`). **--mock-stems** and `--demo-scene=stems` use the mock separator.
 
 The **Stems** settings page:
 
@@ -283,6 +291,7 @@ Environment variables read by the current app:
 - `OPENMIXER_THEME`: session theme override (`openmixer.dark`, `openmixer.daylight`, `openmixer.harbour`).
 - `OPENMIXER_LOG`: stderr log level (`error`, `warn`, `info` default, `debug`, `trace`).
 - `OPENMIXER_MOCK_STEMS`: non-empty uses the mock stem separator.
+- `OPENMIXER_ORT_DYLIB`: ONNX Runtime library to load in an `onnx` build (`ORT_DYLIB_PATH` is the fallback).
 - `OPENMIXER_DEMO_TRACK`: the audio file for `--demo-scene=track`.
 - `OPENMIXER_BENCH_OUT`: bench report path for `--ui-bench` (default `ui-bench.json` in the scratch folder).
 - `OPENMIXER_STEMS_DEVICE`: compute device override for stems (`auto`, `cpu`, `cuda`, `rocm`, `coreml`, `directml`; in the default build only `auto` and `cpu` are available and any other choice falls back to CPU with one log line. A Linux build with `--features ep-cuda` registers CUDA for `auto` and `cuda`; it has not been run on GPU hardware).
@@ -295,6 +304,6 @@ The waveform palette names (`low-band`, `colour`, `three-band`, `mono`, `colour-
 
 - **Pre-release and unverified on hardware.** The code is tested headlessly on Linux on a host with no display, GPU, MIDI device or real audio session. Audio quality, latency under load, MIDI controllers, record/play behaviour, loudness meter accuracy beyond partial EBU conformance vectors, desktops notifications and media keys all need a real machine check. The checklist is [docs/testing/hardware-checklist.md](testing/hardware-checklist.md); known gaps are tracked in the [open issues](https://github.com/massive-development/openmixer/issues).
 - **Platforms.** Linux is the main development and test platform. The release binary has passed a first-start smoke check in CI; the installed Windows and macOS packages have not been run or checked by hand. The packaging workflow runs that smoke on tag and dispatch runs only. WSL needs `WAYLAND_DISPLAY=`.
-- **Packaging.** No stable release is published yet; packaged artifacts are unsigned unless keys/secrets are configured, macOS is not notarised without credentials, and the app inside the Windows installer is not signed even when the installer is. See [docs/packaging.md](packaging.md).
+- **Packaging.** No stable release is published yet; packaged artifacts are unsigned unless keys/secrets are configured, macOS is not notarised without credentials, and the app inside the Windows installer is not signed even when the installer is. See [docs/packaging.md](packaging.md) and [docs/releasing.md](releasing.md).
 - **Unheard features.** Stems and live stems, Automix, recording, sampler playback and varispeed/key-lock have not been judged by ear. Media keys may show next/previous/seek buttons the app ignores. System notifications require a desktop notification service. Plugin own-window support is unverified on a display.
-- **Core gaps.** Real stem separation requires `--features onnx` and a downloaded model; CLAP requires `--features clap`; both are off in packages built by `tools/package.sh`. Stem GPU providers are not built in by default; the opt-in `ep-cuda` feature on Linux adds CUDA and is unverified on GPU hardware. The old GPUI-only flags `--demo-automix` and `--demo-record` stage nothing here (they run as mock/scratch demo runs).
+- **Core gaps.** Real stem separation requires `--features onnx`, the ONNX Runtime library and a downloaded model: final 1.0 packages include the runtime (alpha packages omit stems); CLAP requires `--features clap` and is off in packages built by `tools/package.sh`. Stem GPU providers are not built in by default; the opt-in `ep-cuda` feature on Linux adds CUDA and is unverified on GPU hardware. The old GPUI-only flags `--demo-automix` and `--demo-record` stage nothing here (they run as mock/scratch demo runs).

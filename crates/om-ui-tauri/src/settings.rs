@@ -489,6 +489,7 @@ pub struct LibraryPrefsPage {
     pub scan_on_start: bool,
     pub scan_interval_minutes: i32,
     pub max_interval_minutes: i32,
+    pub auto_gain: bool,
 }
 
 /// One edit of the scan preferences.
@@ -497,6 +498,7 @@ pub struct LibraryPrefsPage {
 pub enum LibraryPrefsChange {
     ScanOnStart(bool),
     ScanIntervalMinutes(i32),
+    AutoGain(bool),
 }
 
 /// One sync mode the Sync page offers: the stored id, its label and what it does.

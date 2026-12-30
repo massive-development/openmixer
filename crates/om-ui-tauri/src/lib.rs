@@ -5,6 +5,7 @@
 //! composition (engine, router, theme, demo library) comes from the `openmixer` binary.
 //! [`run`] runs on the main thread; see each module for the thread its code runs on.
 
+mod about;
 mod artwork;
 mod awake;
 mod bench;
@@ -52,7 +53,7 @@ pub use decks::{DeckChanged, DeckLibrary, LibrarySetup, LoadFailed};
 pub use devices::{
     Choice, ClapSection, DevicesHost, HidSection, LearnChange, MappingChange, MappingConflict,
     MappingFilter, MappingForm, MappingPage, MappingRow, MidiChange, MidiPage, Notice, PluginParam,
-    PluginRow, PluginsChange, PluginsPage, View,
+    PluginRow, PluginSlotRow, PluginsChange, PluginsPage, View,
 };
 pub use drive::{
     drive_state, parse_layout, write_json_atomic, ControlRect, DriveError, DriveLayout, DriveOut,
@@ -72,6 +73,7 @@ pub use library::{
     SidebarDto, TrackAnalysisDto, TrackDetailDto, MAX_VIEW_ROWS,
 };
 pub use live_dto::{reason_id, ChoiceDto, LiveDeckDto, LiveFactsDto, LiveReadyDto};
+pub use notifications::notify_already_running;
 pub use settings::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioDeviceEntry, AudioPage,
     AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage,
@@ -524,6 +526,7 @@ fn build_app(
         .manage(state)
         .manage(header::HeaderSlot(header))
         .invoke_handler(tauri::generate_handler![
+            about::about_info,
             commands::theme_css,
             commands::window_resized,
             commands::save_notice,
@@ -596,6 +599,8 @@ fn build_app(
             library_commands::library_name,
             library_commands::library_delete_playlist,
             library_commands::library_remove_from_playlist,
+            library_commands::library_locate_track,
+            library_commands::library_remove_track,
             library_commands::library_drop_on_playlist,
             library_commands::library_drop_playlist,
             library_commands::library_drop_on_row,
@@ -657,6 +662,7 @@ fn build_app(
             commands::video_output_frame,
             library_settings::library_prefs,
             library_settings::library_prefs_change,
+            library_settings::library_apply_scan_interval,
             library_settings::library_sources,
             library_settings::library_sources_change,
             commands::sync_settings,

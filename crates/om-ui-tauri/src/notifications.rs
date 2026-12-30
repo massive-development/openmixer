@@ -60,6 +60,18 @@ impl NotificationBackend for SystemBackend {
     }
 }
 
+/// Tells the user why a second copy of the app did not start.
+pub fn notify_already_running() {
+    let mut notification = DesktopNotification::new();
+    notification
+        .appname("OpenMixer")
+        .summary("OpenMixer is already running")
+        .body("Close the open window before starting another copy.");
+    #[cfg(target_os = "windows")]
+    notification.app_id("dev.openmixer.app");
+    let _ = notification.show();
+}
+
 /// The handle the control thread keeps: a bounded queue to the notification worker, or none when
 /// notifications are disabled or the worker could not start.
 pub(crate) struct Notifier {

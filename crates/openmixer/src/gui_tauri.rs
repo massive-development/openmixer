@@ -93,6 +93,8 @@ struct Window<'a> {
     window_size: Option<(u32, u32)>,
     /// Open the video output window at start (`--video-output`).
     video_output: bool,
+    /// `--no-plugins`: nothing is loaded this run.
+    no_plugins: bool,
 }
 
 /// The output choice: the silent mock or the sound card, and whether a demo is staged (no notice).
@@ -154,6 +156,7 @@ pub fn main(args: &[String]) -> ExitCode {
             || demo.as_ref().and_then(|d| d.scene) == Some(DemoScene::Stems),
         settings_tab,
         video_output: openmixer::flags::video_output(args),
+        no_plugins: openmixer::flags::no_plugins(args),
         window_size,
     };
     let device = device_of(args, smoke, demo.is_some());
@@ -332,7 +335,28 @@ fn run_window(
     sim: Option<MidiSim>,
     scratch: Option<&Path>,
 ) -> ExitCode {
+    let prefs_file = prefs_save_target(
+        device.demo_run,
+        om_ui::preferences::default_file(),
+        &library_smoke::scratch_dir(),
+    );
+    // One copy per settings folder: a second one would overwrite the first's preferences.
+    let _instance_lock = match crate::gui_tauri_settings::lock_instance(&prefs_file) {
+        Ok(Some(lock)) => Some(lock),
+        Ok(None) => {
+            eprintln!("openmixer: another copy is already running");
+            om_ui_tauri::notify_already_running();
+            return ExitCode::FAILURE;
+        }
+        Err(message) => {
+            eprintln!("openmixer: {message}");
+            None
+        }
+    };
     let mut composition = AppComposition::with_defaults();
+    if window.no_plugins {
+        composition.disable_plugins();
+    }
     // Before the audio start and MIDI apply, so every demo path is scratch and the demo map loads
     // through the normal preferences apply, never from or into the user's folder.
     if let (Some(root), Some(demo)) = (scratch, demo.as_ref()) {
@@ -353,7 +377,8 @@ fn run_window(
     // The audio start's preferences push loaded the map; an audio warning goes first.
     let banner = banner
         .or_else(|| composition.prefs_problem.clone())
-        .or_else(|| composition.midi_map_banner());
+        .or_else(|| composition.midi_map_banner())
+        .or_else(|| composition.plugin_banner());
     // Reopens an output that goes away.
     let watch = OutputWatch::start(output.clone())
         .map_err(|error| eprintln!("openmixer: audio devices are not watched: {error}"))
@@ -428,11 +453,6 @@ fn run_window(
         (side(w), side(h))
     });
     let theme = shell_theme(&composition, engine.num_decks(), opening);
-    let prefs_file = prefs_save_target(
-        device.demo_run,
-        om_ui::preferences::default_file(),
-        &library_smoke::scratch_dir(),
-    );
     let connector = start_connector(&composition, &prefs_file, unattended);
     let discord = start_discord(&composition, unattended);
     let lighting = start_lighting(&composition, unattended);
@@ -450,8 +470,9 @@ fn run_window(
     }
     let (dmx, osc) = start_outputs(&composition, unattended);
     let link = start_link(&composition, &output, unattended);
+    let composition = Rc::new(RefCell::new(composition));
     let store = Rc::new(PrefsStore::new(
-        Rc::new(RefCell::new(composition)),
+        Rc::clone(&composition),
         output.clone(),
         prefs_file,
     ));
@@ -476,6 +497,9 @@ fn run_window(
     // laser; this covers a run that ended without its close event.
     laser.shutdown();
     dmx.shutdown();
+    // The window is gone: what the plugins hold now is what the next start restores.
+    composition.borrow_mut().persist_plugin_states();
+    drop(composition);
     let played = round_trip.then(|| deck_a_playing(&engine));
     drop(replay);
     // While the output still runs, so the strip is released before the audio stops.
@@ -587,6 +611,7 @@ fn header_host(
         Arc::clone(&composition.laser),
         output.clone(),
     )
+    .watching(composition.plugin_health())
 }
 
 /// The automix runner, built on the control thread once the library hub exists (its host reads the
@@ -832,7 +857,7 @@ fn user_library(
 ) -> LibrarySetup {
     let prefs = prefs.clone();
     Box::new(move || {
-        let mut services = LibraryServices::create(library_options(&prefs, None))
+        let mut services = LibraryServices::create_or_temporary(library_options(&prefs, None))
             .map_err(|error| eprintln!("openmixer: library unavailable: {error}"))
             .ok()?;
         let mut loader = TrackLoader::new(&mut services, engine.num_decks());

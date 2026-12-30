@@ -265,7 +265,7 @@ fn sidebar_lists_all_tracks_playlists_watch_folders_and_the_prep_queue() {
     rig.browser.flush_pending(&mut rig.services);
 
     let nodes = rig.browser.sidebar_nodes().to_vec();
-    assert_eq!(nodes.len(), 5);
+    assert_eq!(nodes.len(), 6);
     assert_eq!(nodes[0].kind, SidebarKind::AllTracks);
     assert_eq!(nodes[1].label, "History");
     assert_eq!(nodes[1].kind, SidebarKind::History);
@@ -282,6 +282,8 @@ fn sidebar_lists_all_tracks_playlists_watch_folders_and_the_prep_queue() {
     assert_eq!(nodes[3].children[0].path, "/music/house");
     assert_eq!(nodes[3].children[0].label, "house");
     assert_eq!(nodes[4].kind, SidebarKind::PrepQueue);
+    assert_eq!(nodes[5].kind, SidebarKind::Missing);
+    assert_eq!(nodes[5].label, "Missing files");
     assert!(!nodes[2].is_selectable());
     assert_eq!(
         nodes[2].children[1].scope_query(),

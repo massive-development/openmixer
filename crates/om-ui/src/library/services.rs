@@ -20,17 +20,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use om_analysis::{
-    arrange, hash_file_content, make_engine_grid, AnalysisService, Analyzer, AnalyzerRegistry,
-    BeatGridModel, BpmResult, FileClipSource, ResultCache, SqliteResultCache, StructureResult,
+    arrange, make_engine_grid, AnalysisService, Analyzer, AnalyzerRegistry, BeatGridModel,
+    BpmResult, FileClipSource, ResultCache, SqliteResultCache, StructureResult,
     VocalActivityResult, VocalStemFile, WaveformData, LEGACY_FORMAT_VERSION,
     LEGACY_STRUCTURE_VERSION, SPECTRAL_FORMAT_VERSION,
 };
 use om_core::sync::LockExt;
 use om_engine::grid::{BeatGrid, PhraseGrid};
 use om_library::{
-    core_migrations, Database, ImportReport, IngestSummary, Library, LibraryError,
-    LibraryImporterRegistry, MetadataReaderRegistry, OpenMode, PrepEntry, PrepOptions, PrepQueue,
-    PrepStatus, SearchEngine, TrackRecord, WatchFolderOptions, WatchFolders,
+    core_migrations, Database, FileLock, ImportReport, IngestSummary, Ingestor, Library,
+    LibraryError, LibraryImporterRegistry, MetadataReaderRegistry, OpenMode, PrepEntry,
+    PrepOptions, PrepQueue, PrepStatus, SearchEngine, TrackRecord, WatchFolderOptions,
+    WatchFolders,
 };
 use om_stems::{StemCache, StemKey};
 
@@ -63,6 +64,8 @@ pub struct TrackAnalysis {
     pub waveform: Option<Arc<WaveformData>>,
     /// The cache holds a current-version waveform entry (even an empty one).
     pub waveform_cached: bool,
+    /// 0..1 confidence of the grid; `None` for a stored (imported or user-corrected) grid.
+    pub grid_confidence: Option<f64>,
     /// `None` when no pulse was found.
     pub grid: Option<Arc<dyn BeatGrid>>,
     /// Vocal-activity regions from the current analyser version, when cached.
@@ -87,6 +90,8 @@ pub struct Options {
     /// Stem cache root for vocal-activity's vocal stem; `None` derives `<db folder>/stems` for a
     /// file library and disables cached stems for an in-memory one.
     pub stem_cache_root: Option<PathBuf>,
+    /// Apply loudness auto gain as each deck channel's trim on track load.
+    pub auto_gain: bool,
     /// Always called on the owner thread, from `pump` or the call that failed.
     pub on_error: Option<ErrorHandler>,
 }
@@ -104,6 +109,7 @@ impl Options {
             analysis_workers: 2,
             analyzers: None,
             stem_cache_root: None,
+            auto_gain: false,
             on_error: None,
         }
     }
@@ -196,6 +202,8 @@ pub struct LibraryServices {
     held_analysis: Vec<(i64, bool)>,
     /// Tracks whose vocal activity needs a focused refresh once an import stops writing.
     held_refresh: Vec<i64>,
+    /// Apply auto gain trim to deck channels when tracks load.
+    auto_gain: bool,
     /// Counts library-change notifications, so cached cue presentation also refreshes after a
     /// worker connection (import, scan) wrote the database.
     revision: u64,
@@ -207,6 +215,10 @@ pub struct LibraryServices {
     prep: PrepQueue<Arc<Library>, Arc<AnalysisService>>,
     watch: Option<WatchFolders>,
     service: Arc<AnalysisService>,
+    /// Why this is a temporary library, for the window to say so.
+    notice: Option<String>,
+    /// Keeps a second copy of the app off the library file while this one has it open.
+    _lock: Option<FileLock>,
 }
 
 impl LibraryServices {
@@ -214,6 +226,7 @@ impl LibraryServices {
     /// folders. Fails with the reason when the library cannot be opened; a cache or watch-folder
     /// failure is reported through `on_error` and the services still start.
     pub fn create(mut options: Options) -> Result<Self, LibraryError> {
+        let options_auto_gain = options.auto_gain;
         let in_memory = options.db_path == MEMORY_PATH;
         if !in_memory {
             if let Some(parent) = Path::new(&options.db_path).parent() {
@@ -222,6 +235,14 @@ impl LibraryServices {
                 }
             }
         }
+        let lock = if in_memory {
+            None
+        } else {
+            let held = FileLock::beside(Path::new(&options.db_path))?;
+            Some(held.ok_or(LibraryError::Rejected(
+                "another copy of OpenMixer is using this library",
+            ))?)
+        };
         let library = Library::open(&options.db_path, OpenMode::ReadWrite, core_migrations())?;
         // Shared only by handles on the owner thread; the connection is not Sync, and Rc would make
         // the services non-Send for no gain.
@@ -254,7 +275,8 @@ impl LibraryServices {
         let service = Arc::new(AnalysisService::new(
             Arc::clone(&analyzers),
             cache.clone(),
-            options.analysis_workers.max(1),
+            // One extra worker lets a watched deck's job start beside the background jobs.
+            options.analysis_workers.max(1) + 1,
         ));
 
         let observer_outbox = Rc::clone(&outbox);
@@ -341,6 +363,7 @@ impl LibraryServices {
             watch_paused_for_import: false,
             held_analysis: Vec::new(),
             held_refresh: Vec::new(),
+            auto_gain: options_auto_gain,
             revision: 0,
             analyzers,
             cache,
@@ -349,11 +372,103 @@ impl LibraryServices {
             prep,
             watch,
             service,
+            notice: None,
+            _lock: lock,
         };
         for message in early_errors {
             services.report(&message);
         }
         Ok(services)
+    }
+
+    /// Like [`Self::create`], but a library that cannot be opened or written (loading writes to it
+    /// too) is replaced by an empty one in memory, so decks still load. [`Self::notice`] then
+    /// says why nothing is saved.
+    pub fn create_or_temporary(options: Options) -> Result<Self, LibraryError> {
+        if options.db_path == MEMORY_PATH {
+            return Self::create(options);
+        }
+        let path = options.db_path.clone();
+        let mut spare = Options::for_path(MEMORY_PATH);
+        spare.analysis_workers = options.analysis_workers;
+        let opened = Self::create(options).and_then(|services| {
+            services.library.check_writable()?;
+            Ok(services)
+        });
+        opened.or_else(|error| {
+            let mut services = Self::create(spare)?;
+            let notice =
+                format!("Temporary library: nothing is saved. {path} could not be used: {error}");
+            services.report(&notice);
+            services.notice = Some(notice);
+            Ok(services)
+        })
+    }
+
+    /// Set when this library stands in for one that could not be used.
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    /// Points a missing track at the file the user chose for it and reads the file again, so its
+    /// tags and hash match. Fails, leaving the row as it was, when the file cannot be read.
+    pub fn locate_track(&mut self, track_id: i64, path: &Path) -> Result<(), LibraryError> {
+        let Some(track) = self.library.tracks().find_by_id(track_id)? else {
+            return Err(LibraryError::NotFound("track no longer exists"));
+        };
+        if !path.is_file() {
+            return Err(LibraryError::Rejected("choose an audio file that exists"));
+        }
+        let Some(text) = path.to_str() else {
+            return Err(LibraryError::Rejected(
+                "the file name is not valid UTF-8; rename the file",
+            ));
+        };
+        if let Some(other) = self.library.tracks().find_by_path(text)? {
+            if other.id != track_id {
+                return Err(LibraryError::Rejected(
+                    "another track already uses that file",
+                ));
+            }
+        }
+        self.library.tracks().set_path(track_id, text)?;
+        let readers = MetadataReaderRegistry::with_defaults();
+        match Ingestor::new(&self.library, &readers).ingest_one_with_artwork(path) {
+            Ok((_, artwork)) => {
+                if let Some(artwork) = artwork {
+                    self.note_artwork_changed(artwork);
+                }
+                if let Err(error) = self.prep.enqueue_unanalysed() {
+                    self.report(&format!("could not queue the track for analysis: {error}"));
+                }
+                self.notify_library_changed();
+                Ok(())
+            }
+            Err(error) => {
+                // Put the row back where it was so the user can pick another file.
+                let _ = self.library.tracks().set_path(track_id, &track.path);
+                Err(error)
+            }
+        }
+    }
+
+    /// Removes a track whose file is missing from the library (cues and playlist entries with it).
+    /// Its missing flag stays as it was so the next scan still reports the gap.
+    pub fn remove_track(&mut self, track_id: i64) -> Result<(), LibraryError> {
+        let Some(track) = self.library.tracks().find_by_id(track_id)? else {
+            return Err(LibraryError::NotFound("track no longer exists"));
+        };
+        if !self.library.track_files().is_missing(track_id)? {
+            return Err(LibraryError::Rejected(
+                "only a missing track can be removed here",
+            ));
+        }
+        if Path::new(&track.path).exists() {
+            return Err(LibraryError::Rejected("the file is still there"));
+        }
+        self.library.tracks().remove(track_id)?;
+        self.notify_library_changed();
+        Ok(())
     }
 
     /// A channel that receives every later event. Drop it to unsubscribe.
@@ -372,6 +487,11 @@ impl LibraryServices {
     /// Counts library-change notifications; caches of library presentation refresh when it moves.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Whether loaded tracks get their stored loudness trim applied as channel trim.
+    pub fn auto_gain(&self) -> bool {
+        self.auto_gain
     }
 
     pub fn library(&self) -> &Library {
@@ -474,6 +594,9 @@ impl LibraryServices {
         if let Some(grid) = stored {
             out.grid = make_engine_grid(&grid);
         } else if let Some(result) = cached_bpm {
+            if result.grid.is_valid() {
+                out.grid_confidence = Some(result.confidence);
+            }
             out.grid = make_engine_grid(&result.grid);
         }
         out.vocal_activity = self.vocal_activity_for(track).map(Arc::new);
@@ -810,13 +933,11 @@ impl Drop for LibraryServices {
     }
 }
 
-/// The content hash the analysis cache keys on: the stored one, or the file's when none is stored.
+/// The content hash the analysis cache keys on. Empty for an imported track until analysis has
+/// stored it, so such a track counts as not analysed: hashing the file here would block the
+/// control thread.
 fn track_hash(track: &TrackRecord) -> String {
-    if track.content_hash.is_empty() {
-        hash_file_content(Path::new(&track.path)).unwrap_or_default()
-    } else {
-        track.content_hash.clone()
-    }
+    track.content_hash.clone()
 }
 
 /// The stem cache root beside `db_path`, matching `StemsHost`: an in-memory library or a bare
@@ -987,6 +1108,175 @@ mod tests {
         writer.join().expect("writer");
         reader.join().expect("reader");
         assert_eq!(taken, vec![21, 22]);
+    }
+
+    #[test]
+    fn a_track_without_a_stored_hash_is_not_read_on_the_callers_thread() {
+        let dir = tempfile::tempdir().expect("dir");
+        let file = dir.path().join("imported.wav");
+        std::fs::write(&file, b"audio").expect("file");
+        let track = TrackRecord {
+            path: file.to_string_lossy().into_owned(),
+            ..TrackRecord::default()
+        };
+        assert_eq!(track_hash(&track), "");
+    }
+
+    #[test]
+    fn a_library_that_cannot_be_used_is_replaced_by_a_temporary_one() {
+        let dir = tempfile::tempdir().expect("dir");
+        let file = dir.path().join("library.db");
+        std::fs::write(
+            &file,
+            b"this is not a database, and is long enough to be read as one",
+        )
+        .expect("file");
+        let options = Options::for_path(file.to_string_lossy().into_owned());
+        let services = LibraryServices::create_or_temporary(options).expect("temporary");
+        assert!(services.is_in_memory());
+        let notice = services.notice().expect("notice");
+        assert!(notice.contains("nothing is saved"), "{notice}");
+        assert!(notice.contains("library.db"), "{notice}");
+    }
+
+    #[test]
+    fn a_second_copy_does_not_share_the_library() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("library.db").to_string_lossy().into_owned();
+        let options = || {
+            let mut options = Options::for_path(path.clone());
+            options.watch_folders = false;
+            options
+        };
+        let first = LibraryServices::create_or_temporary(options()).expect("first");
+        assert!(first.notice().is_none());
+        let second = LibraryServices::create_or_temporary(options()).expect("second");
+        let notice = second.notice().expect("notice");
+        assert!(notice.contains("another copy"), "{notice}");
+    }
+
+    #[test]
+    fn a_missing_track_can_be_located_at_its_new_file_and_removed() {
+        let dir = tempfile::tempdir().expect("dir");
+        let new_path = dir.path().join("moved.wav");
+        om_testing::wav::write_float_wav(&new_path, 1, 44_100, &[0.0; 4410]);
+        let mut services =
+            LibraryServices::create(Options::for_path(MEMORY_PATH)).expect("library");
+        let old_path = dir.path().join("gone.wav");
+        let id = services
+            .library()
+            .tracks()
+            .insert(&TrackRecord {
+                path: old_path.to_string_lossy().into_owned(),
+                ..TrackRecord::default()
+            })
+            .expect("insert");
+        services
+            .library()
+            .track_files()
+            .set(id, 1, 1)
+            .expect("state");
+        services
+            .library()
+            .track_files()
+            .set_missing(id, true)
+            .expect("missing");
+
+        services.locate_track(id, &new_path).expect("locate");
+
+        let track = services
+            .library()
+            .tracks()
+            .find_by_id(id)
+            .expect("read")
+            .expect("track");
+        assert_eq!(Path::new(&track.path), new_path.as_path());
+        assert!(!track.content_hash.is_empty(), "hash read from the file");
+        assert!(!services
+            .library()
+            .track_files()
+            .is_missing(id)
+            .expect("state"));
+
+        services
+            .library()
+            .cues()
+            .set_main_cue(id, 100)
+            .expect("cue");
+        services.library().tracks().remove(id).ok();
+        // Put the row back as missing, then remove it through the service.
+        let id = services
+            .library()
+            .tracks()
+            .insert(&TrackRecord {
+                path: old_path.to_string_lossy().into_owned(),
+                ..TrackRecord::default()
+            })
+            .expect("insert");
+        services
+            .library()
+            .track_files()
+            .set(id, 1, 1)
+            .expect("state");
+        services
+            .library()
+            .track_files()
+            .set_missing(id, true)
+            .expect("missing");
+        services.remove_track(id).expect("remove");
+        assert!(services
+            .library()
+            .tracks()
+            .find_by_id(id)
+            .expect("read")
+            .is_none());
+    }
+
+    #[test]
+    fn locating_refuses_a_file_another_track_already_uses() {
+        let dir = tempfile::tempdir().expect("dir");
+        let file = dir.path().join("taken.wav");
+        om_testing::wav::write_float_wav(&file, 1, 44_100, &[0.0; 4410]);
+        let mut services =
+            LibraryServices::create(Options::for_path(MEMORY_PATH)).expect("library");
+        let text = file.to_string_lossy().into_owned();
+        let taken = services
+            .library()
+            .tracks()
+            .insert(&TrackRecord {
+                path: text.clone(),
+                ..TrackRecord::default()
+            })
+            .expect("insert");
+        let missing = services
+            .library()
+            .tracks()
+            .insert(&TrackRecord {
+                path: dir.path().join("gone.wav").to_string_lossy().into_owned(),
+                ..TrackRecord::default()
+            })
+            .expect("insert");
+        assert!(services.locate_track(missing, &file).is_err());
+        assert_eq!(
+            services
+                .library()
+                .tracks()
+                .find_by_id(missing)
+                .expect("read")
+                .expect("track")
+                .path,
+            dir.path().join("gone.wav").to_string_lossy()
+        );
+        assert_eq!(
+            services
+                .library()
+                .tracks()
+                .find_by_id(taken)
+                .expect("read")
+                .expect("track")
+                .path,
+            text
+        );
     }
 
     #[test]

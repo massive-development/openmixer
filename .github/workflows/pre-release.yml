@@ -1,13 +1,15 @@
 # OpenMixer pre-release gate: the heavy checks that are not worth running on every pull request —
 # the workspace test suite, the Tauri window under Xvfb, the `onnx` feature and the ignored soaks.
-# Runs on a `v*` tag (beside `package.yml`, so their results are in before a draft release is
-# published), by hand before tagging, and weekly on the schedule (the schedule runs only the soak).
-# The fast pull-request gate is `rust.yml`.
+# Runs on a push to `main` (the workspace test job, so main is tested without a PR), on a `v*` tag
+# (beside `package.yml`, so their results are in before a draft release is published), by hand
+# before tagging, and weekly on the schedule (the schedule runs the soak, cargo deny and the
+# legal guards). The fast pull-request gate is `rust.yml`.
 name: Pre-release
 
 on:
   workflow_dispatch:
   push:
+    branches: ["main"]
     tags: ["v*"]
   schedule:
     - cron: "0 3 * * 0"
@@ -75,7 +77,7 @@ jobs:
     name: window (linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (github.event_name != 'push' || startsWith(github.ref, 'refs/tags/'))
     steps:
       - uses: actions/checkout@v5
 
@@ -129,15 +131,17 @@ jobs:
       - name: cargo test (Tauri window under Xvfb)
         run: xvfb-run -a cargo test -p openmixer
 
-  # The `onnx` feature of om-stems pulls ONNX Runtime (ort `download-binaries`: the build downloads a
-  # prebuilt runtime, so it needs network). Off in the default build and in the jobs above. Blocking
-  # since the real htdemucs graph was checked against the contract (`htdemucs_reference.rs`; its model
-  # test is `#[ignore]`d because the 174 MB graph is not in the repository).
+  # The `onnx` feature of om-stems loads ONNX Runtime at run time (`ort` `load-dynamic`). The job
+  # fetches the same pinned official CPU build that release installers ship
+  # (tools/package/fetch-ort.mjs) and points OPENMIXER_ORT_DYLIB at it. Off in the default build and
+  # in the jobs above. Blocking since the real htdemucs graph was checked against the contract
+  # (`htdemucs_reference.rs`; its model test is `#[ignore]`d because the 174 MB graph is not in the
+  # repository).
   onnx:
     name: onnx (linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (github.event_name != 'push' || startsWith(github.ref, 'refs/tags/'))
     steps:
       - uses: actions/checkout@v5
 
@@ -158,39 +162,33 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y -o Acquire::Retries=3 libasound2-dev pkg-config libclang-dev
 
+      - name: Install Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
       - uses: Swatinem/rust-cache@v2
 
-      # ort-sys downloads a prebuilt ONNX Runtime from cdn.pyke.io at build time. Cache it, so most runs
-      # never touch the CDN.
-      - name: Cache the ONNX Runtime download
+      - name: Cache the pinned ONNX Runtime archive
         uses: actions/cache@v4
         with:
-          path: ~/.cache/ort.pyke.io
-          key: ort-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          path: target/onnxruntime-cache
+          key: ort-1.23.2-${{ runner.os }}-${{ runner.arch }}
 
-      # The CDN has served a file whose hash did not match once (run 40648072742). That is a bad
-      # download, not a test failure: retry it, and only it. Any other failure fails the job at once.
+      - name: Fetch pinned ONNX Runtime (CPU, official 1.23.2)
+        run: node tools/package/fetch-ort.mjs --root "$GITHUB_WORKSPACE" --triple x86_64-unknown-linux-gnu --stage target/onnxruntime/ci
+
       - name: cargo test -p om-stems --features onnx
-        shell: bash
-        run: |
-          for attempt in 1 2 3; do
-            if cargo test -p om-stems --features onnx 2>&1 | tee "$RUNNER_TEMP/onnx.log"; then
-              exit 0
-            fi
-            if ! grep -q 'does not match the expected hash' "$RUNNER_TEMP/onnx.log"; then
-              exit 1
-            fi
-            echo "ONNX Runtime download failed its hash check (attempt $attempt); retrying"
-            rm -rf ~/.cache/ort.pyke.io
-            sleep 20
-          done
-          exit 1
+        env:
+          OPENMIXER_ORT_DYLIB: ${{ github.workspace }}/target/onnxruntime/ci/libonnxruntime.so.1
+        run: cargo test -p om-stems --features onnx
 
   # Weekly (and on demand) 10-minute soaks. Ignored by default, so they never run in the PR gate.
   soak:
     name: soak (10-minute, ignored tests)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
     steps:
       - uses: actions/checkout@v5
 
@@ -224,3 +222,78 @@ jobs:
 
       - name: ui gate (openmixer, 10 minutes)
         run: cargo test -p openmixer --no-default-features --test ui_gate -- --ignored
+
+  # Advisories and licences are checked on tags, pushes to main, manual runs and the weekly schedule
+  # (RELEASE-5), not only on pull requests.
+  deny:
+    name: cargo deny (licences and bans)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - name: cargo deny check
+        run: cargo deny check
+
+  # The ASIO SDK must never be committed (ADR 0001) and THIRD-PARTY-NOTICES.txt must match both
+  # lockfiles. Runs on every trigger including the weekly schedule (RELEASE-5).
+  legal-guards:
+    name: legal guards (no ASIO SDK)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: No ASIO SDK in the tree
+        run: |
+          if git grep -l -e 'asiodrv' -e 'ASIO SDK' -- . ':!docs' ':!.github' ':!*.md' ':!NOTICE'; then
+            echo "ERROR: ASIO SDK reference found in a tracked file"
+            exit 1
+          fi
+
+      - name: No ASIO SDK file names in the tree
+        run: |
+          if git ls-files | grep -i -E '(^|/)(iasiodrv|asio(sdk|drivers))'; then
+            echo "ERROR: ASIO SDK file name found in the tracked tree"
+            exit 1
+          fi
+
+      - name: Read toolchain from rust-toolchain.toml
+        id: tc
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.tc.outputs.channel }}
+
+      - name: Install Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Install web dependencies for the notices check
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund --prefix crates/om-ui-tauri/web
+
+      - name: Install cargo-about 0.9.3
+        shell: bash
+        run: |
+          curl -fsSL https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-x86_64-unknown-linux-musl.tar.gz -o "$RUNNER_TEMP/cargo-about.tgz"
+          echo "3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4  $RUNNER_TEMP/cargo-about.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/cargo-about"
+          tar -xzf "$RUNNER_TEMP/cargo-about.tgz" -C "$RUNNER_TEMP/cargo-about" --strip-components=1
+          echo "$RUNNER_TEMP/cargo-about" >> "$GITHUB_PATH"
+
+      - name: Fetch crates for the notices check
+        run: cargo fetch --locked
+
+      - name: Third-party notices are current
+        run: tools/package/generate-notices.sh --check

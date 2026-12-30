@@ -2,7 +2,9 @@
 //! Extension point: plugins add fields with a custom compile hook.
 
 use crate::error::Result;
-use crate::search_compiler::{compile_folder_term, compile_key_term, compile_playlist_term};
+use crate::search_compiler::{
+    compile_folder_term, compile_key_term, compile_missing_term, compile_playlist_term,
+};
 use crate::search_query::{FilterTerm, SqlFragment};
 use std::sync::Arc;
 
@@ -135,6 +137,7 @@ impl SearchFieldRegistry {
         ));
         r.add(SearchField::custom("playlist", &[], compile_playlist_term));
         r.add(SearchField::custom("folder", &[], compile_folder_term));
+        r.add(SearchField::custom("missing", &[], compile_missing_term));
         r
     }
 

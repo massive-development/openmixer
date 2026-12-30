@@ -108,6 +108,7 @@ pub fn start_or_stay_silent(
 pub fn scope_demo_writes(composition: &mut AppComposition, scratch: &Path, with_map: bool) {
     let prefs_file = scratch.join("preferences.json");
     composition.use_plugin_state_file(state_file_for(&prefs_file));
+    composition.use_load_guard_dir(scratch.to_path_buf());
 
     let mut record = composition.prefs.record.clone();
     record.folder = scratch.join("recordings").to_string_lossy().into_owned();

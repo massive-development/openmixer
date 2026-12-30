@@ -3,20 +3,24 @@
 //! exists. Playlists merge by name under the same parent, so re-importing adds no duplicates.
 //! Runs on the thread that owns the `Library`.
 
+use crate::disk_spelling::DiskSpelling;
 use crate::error::Result;
 use crate::import_cues::import_cues;
 use crate::import_grid::build_beat_grid;
 use crate::import_merge::merge_track_record;
 use crate::import_model::{ImportReport, ImportedLibrary, ImportedPlaylist, ImportedTrack};
 use crate::library::Library;
+use crate::track_dao::{IMPORTED_BPM, IMPORTED_KEY};
 use crate::track_record::TrackRecord;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 pub struct ImportWriter<'a> {
     library: &'a Library,
     report: &'a mut ImportReport,
     /// Source track key -> local track id, for resolving playlist entries.
     ids_by_key: BTreeMap<String, i64>,
+    spelling: DiskSpelling,
 }
 
 impl<'a> ImportWriter<'a> {
@@ -25,6 +29,7 @@ impl<'a> ImportWriter<'a> {
             library,
             report,
             ids_by_key: BTreeMap::new(),
+            spelling: DiskSpelling::default(),
         }
     }
 
@@ -69,9 +74,20 @@ impl<'a> ImportWriter<'a> {
                 }
             }
         }
+        // why: the other program may spell an existing file differently from a folder scan
+        let disk = self.spelling.of(Path::new(&record.path));
+        let disk = disk
+            .to_str()
+            .map_or_else(|| record.path.clone(), str::to_owned);
+        let written = std::mem::replace(&mut record.path, disk);
         let tracks = self.library.tracks();
         // A failed lookup propagates; it must not be read as "new".
-        let id = match tracks.find_by_path(&record.path)? {
+        let found = match tracks.find_by_path(&record.path)? {
+            Some(found) => Some(found),
+            // A row an earlier import stored under the other program's spelling.
+            None => tracks.find_by_path(&written)?,
+        };
+        let id = match found {
             Some(mut existing) => {
                 self.update_existing(&mut existing, &record)?;
                 self.report.tracks_merged += 1;
@@ -79,6 +95,7 @@ impl<'a> ImportWriter<'a> {
             }
             None => {
                 let id = tracks.insert(&record)?;
+                tracks.mark_imported(id, imported_values(&record))?;
                 self.report.tracks_added += 1;
                 id
             }
@@ -88,10 +105,13 @@ impl<'a> ImportWriter<'a> {
     }
 
     fn update_existing(&self, local: &mut TrackRecord, imported: &TrackRecord) -> Result<()> {
+        let had = imported_values(local);
         if !merge_track_record(local, imported) {
             return Ok(());
         }
         let dao = self.library.tracks();
+        // Only what this merge filled: a value the row already had may be its analysis.
+        dao.mark_imported(local.id, imported_values(local) & !had)?;
         // update() leaves user data alone, so colour/grid and the rating/play stats go separately.
         dao.update(local)?;
         dao.set_colour_and_grid(local.id, local.colour_argb, local.beat_grid.as_ref())?;
@@ -149,4 +169,16 @@ impl<'a> ImportWriter<'a> {
         }
         Ok(())
     }
+}
+
+/// The mask of the values `record` holds that analysis must keep when an import supplied them.
+fn imported_values(record: &TrackRecord) -> i64 {
+    let mut fields = 0;
+    if record.bpm.is_some() || record.beat_grid.is_some() {
+        fields |= IMPORTED_BPM;
+    }
+    if !record.key.is_empty() || !record.camelot.is_empty() {
+        fields |= IMPORTED_KEY;
+    }
+    fields
 }

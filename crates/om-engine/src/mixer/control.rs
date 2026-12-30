@@ -207,6 +207,12 @@ impl MixerControl {
         self.channel_inserts[self.index(ch)].set(slot, stage)
     }
 
+    /// Frees the stages the audio thread displaced from any insert chain. Control thread only.
+    pub fn reclaim_inserts(&self) {
+        self.channel_inserts.iter().for_each(StageInsert::reclaim);
+        self.master_insert.reclaim();
+    }
+
     pub fn set_master_insert(&self, slot: usize, stage: Option<Box<dyn ProcessStage>>) -> bool {
         self.master_insert.set(slot, stage)
     }

@@ -53,7 +53,9 @@ pub use recorder::{
     RecorderControl, RecorderTap,
 };
 pub use sampler::{PadMode, Sample, SampleRegistry, SamplerAudio, SamplerControl, SamplerError};
-pub use stage::{ProcessStage, StageChain, StageInsert, INTERFACE_VERSION, MAX_STAGES};
+pub use stage::{
+    ProcessStage, StageChain, StageInsert, FIRST_PLUGIN_SLOT, INTERFACE_VERSION, MAX_STAGES,
+};
 pub use stem_control::{EngineCommands, StemSetEntry, StemSetRegistry};
 pub use stem_gate::QueuedStem;
 pub use sync::{KeepSync, Sync, SyncMode, SyncSettings, SyncState, TempoMatch};

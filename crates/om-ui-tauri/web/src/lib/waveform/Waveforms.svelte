@@ -92,6 +92,7 @@
     shown: number;
     spp: number;
     beatLen: number;
+    beatsPerBar: number;
     bars: HTMLElement[];
     barN: Int32Array;
     barX: Float64Array;
@@ -201,6 +202,7 @@
       shown: NaN,
       spp: NaN,
       beatLen: 0,
+      beatsPerBar: 4,
       bars: [],
       barN: new Int32Array(BAR_SLOTS.length).fill(-1),
       barX: new Float64Array(BAR_SLOTS.length).fill(NaN),
@@ -570,8 +572,11 @@
     const first = lane.info?.firstBeatFrame ?? null;
     const rate = sampleRateOf(lane, deck);
     lane.beatLen = bpm !== null && bpm > 0 && first !== null && rate > 0 ? (60 / bpm) * rate : 0;
+    const perBar = lane.info?.beatsPerBar ?? BEATS_PER_BAR;
+    lane.beatsPerBar = perBar > 0 ? perBar : BEATS_PER_BAR;
     p.beatLen = lane.beatLen;
     p.firstBeat = first ?? 0;
+    p.beatsPerBar = lane.beatsPerBar;
     p.beatLines = lane.spp > 0 && lane.beatLen / lane.spp >= MIN_BEAT_SPACING_PX;
   }
 
@@ -579,7 +584,7 @@
     return {
       originY: 0, width: 0, height: 0, centre: 0, spp: 0, length: 0, peaks: null, level: -1,
       count: 0, spPoint: 0, coverage: 1, placeholder: false, beatLen: 0, firstBeat: 0,
-      beatLines: false, scale: 1, ink, fill: 1, minHalfPx: 0,
+      beatsPerBar: 4, beatLines: false, scale: 1, ink, fill: 1, minHalfPx: 0,
     };
   }
 
@@ -588,7 +593,7 @@
     const first = lane.info?.firstBeatFrame ?? null;
     const dto = lane.dto;
     if (!dto || first === null || lane.beatLen <= 0 || lane.spp <= 0) return hideAll(lane.bars, lane.barOn);
-    const perBar = lane.beatLen * BEATS_PER_BAR;
+    const perBar = lane.beatLen * lane.beatsPerBar;
     const step = barStep(perBar / lane.spp / scale, dto.barNumberMinSpacingPx);
     const left = lane.shown - (devWidth / 2 + dto.barNumberMinSpacingPx * scale) * lane.spp;
     const n0 = firstLabelledBar(left, first, perBar, step);

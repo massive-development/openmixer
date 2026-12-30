@@ -13,6 +13,7 @@ use om_analysis::{
     hash_file_content, AnalysisContext, Analyzer, AudioClip, PartialWaveform, WaveformData,
     WaveformLevel, WaveformPoint, PARTIAL_WAVEFORM_VERSION,
 };
+use om_core::param_id::DeckParam;
 use om_engine::DjEngine;
 use om_library::{PrepStatus, TrackRecord};
 use om_testing::wait::{wait_until, DEFAULT_POLL};
@@ -1650,4 +1651,69 @@ fn cancelling_analysis_clears_the_prefix_and_keeps_it_from_coming_back() {
     rig.loader.pump(&rig.engine, &rig.services);
     assert_eq!(rig.loader.waveform_progress(0).state, WaveformState::Failed);
     assert!(rig.loader.waveform(0).is_none());
+}
+
+#[test]
+fn a_grid_correction_is_saved_as_the_tracks_own_grid_and_wins_on_reload() {
+    let mut rig = LoaderRig::new();
+    let id = rig.add_file("grid.wav", "8A", true);
+    assert!(rig.load(0, id).is_ok());
+    assert!(rig.wait_for_waveform(0));
+    let initial = rig.engine.deck_control(0).grid().expect("grid").bpm();
+    assert!((initial - 128.0).abs() < 1e-6);
+    assert!(rig
+        .engine
+        .deck_control(0)
+        .set_deck_param(&DeckParam::GridDouble, 1.0));
+    rig.loader.pump(&rig.engine, &rig.services);
+
+    let row = rig
+        .services
+        .library()
+        .tracks()
+        .find_by_id(id)
+        .unwrap()
+        .unwrap();
+    let stored = row.beat_grid.expect("saved library grid");
+    assert!(stored.is_manual());
+    assert!((stored.bpm() - initial * 2.0).abs() < 1e-6);
+    assert_eq!(row.bpm, Some(initial * 2.0));
+    assert_eq!(
+        rig.loader.grid_confidence(0),
+        None,
+        "a user-corrected grid is trusted"
+    );
+
+    assert!(rig.load(1, id).is_ok());
+    let reloaded = rig.engine.deck_control(1).grid().expect("reloaded grid");
+    assert!(
+        (reloaded.bpm() - initial * 2.0).abs() < 1e-6,
+        "the stored grid wins over the analysed one"
+    );
+}
+
+#[test]
+fn auto_gain_sets_the_deck_trim_on_load_only_when_enabled() {
+    let mut options = memory_options();
+    options.auto_gain = true;
+    let mut rig = LoaderRig::with_options(options);
+    let id = rig.add_file("quiet.wav", "8A", true);
+    rig.services
+        .library()
+        .tracks()
+        .update_loudness(id, Some(-20.0), Some(-10.0))
+        .unwrap();
+    assert!(rig.load(0, id).is_ok());
+    let trim = rig.engine.mixer().trim(0);
+    assert!((trim - 1.995_262).abs() < 0.01, "auto gain trim {trim}");
+
+    let mut off = LoaderRig::new();
+    let id = off.add_file("quiet.wav", "8A", true);
+    off.services
+        .library()
+        .tracks()
+        .update_loudness(id, Some(-20.0), Some(-10.0))
+        .unwrap();
+    assert!(off.load(0, id).is_ok());
+    assert!((off.engine.mixer().trim(0) - 1.0).abs() < 1e-6);
 }

@@ -33,6 +33,13 @@ const SMOKE_BLOCKS: usize = 120;
 fn main() -> ExitCode {
     // Library warnings (a compute device falling back to CPU, live stems unavailable) reach stderr.
     openmixer::logging::install();
+    #[cfg(feature = "onnx")]
+    match om_stems::init_onnx_runtime() {
+        Ok(path) => tracing::info!(library = %path.display(), "stems: ONNX Runtime loaded"),
+        Err(error) => {
+            tracing::warn!(%error, "stems: ONNX Runtime unavailable; stem separation is off")
+        }
+    }
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let headless = args.iter().any(|a| a == "--headless");
     args.retain(|a| a != "--headless");
@@ -96,7 +103,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     match args.first().map(String::as_str) {
-        Some("--smoke") => match headless_smoke(openmixer::flags::mock_stems(&args)) {
+        Some("--smoke") => match headless_smoke(&args) {
             Ok(()) => {
                 println!("openmixer {} smoke ok", om_core::VERSION);
                 ExitCode::SUCCESS
@@ -131,9 +138,13 @@ fn is_window_only(arg: &str) -> bool {
 
 /// Builds the composition, starts the engine on the paced-free mock device, applies the saved
 /// preferences and renders a fixed number of blocks into memory. Nothing reaches a sound card.
-/// With `mock_stems`, live stems on the mock network load into deck 0 and must separate.
-fn headless_smoke(mock_stems: bool) -> Result<(), AppError> {
+/// With `--mock-stems`, live stems on the mock network load into deck 0 and must separate.
+fn headless_smoke(args: &[String]) -> Result<(), AppError> {
+    let mock_stems = openmixer::flags::mock_stems(args);
     let mut composition = AppComposition::with_defaults();
+    if openmixer::flags::no_plugins(args) {
+        composition.disable_plugins();
+    }
     let audio = composition
         .take_audio()
         .ok_or(AppError::Smoke("the audio side was already taken"))?;

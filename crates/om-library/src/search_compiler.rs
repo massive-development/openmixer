@@ -138,7 +138,13 @@ fn compile_order(query: &SearchQuery, fields: &SearchFieldRegistry) -> Result<St
             });
         }
     }
-    sql.push_str("tracks.id ASC"); // stable paging
+    // Stable paging. The id follows the sort direction, so one index walk gives the whole order.
+    sql.push_str("tracks.id");
+    sql.push_str(if query.descending && !query.sort_field.is_empty() {
+        " DESC"
+    } else {
+        " ASC"
+    });
     Ok(sql)
 }
 
@@ -295,6 +301,27 @@ pub fn compile_key_term(term: &FilterTerm, out: &mut SqlFragment) -> Result<()> 
         out.args.push(SearchValue::Text(code));
     }
     out.sql.push(')');
+    Ok(())
+}
+
+/// `missing:yes` / `missing:no`: tracks whose file a scan flagged missing, and the rest.
+pub fn compile_missing_term(term: &FilterTerm, out: &mut SqlFragment) -> Result<()> {
+    let wanted = match term.value.to_ascii_lowercase().as_str() {
+        "yes" | "true" | "1" | "on" => true,
+        "no" | "false" | "0" | "off" => false,
+        _ => {
+            return Err(LibraryError::Query(format!(
+                "missing: expected yes or no, not '{}'",
+                term.value
+            )));
+        }
+    };
+    let sql = "tracks.id IN (SELECT track_id FROM track_files WHERE missing = 1)";
+    if wanted != term.negated {
+        out.sql.push_str(sql);
+    } else {
+        out.sql.push_str(&format!("NOT ({sql})"));
+    }
     Ok(())
 }
 

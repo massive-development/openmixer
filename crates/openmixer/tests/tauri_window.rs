@@ -3,6 +3,10 @@
 //! front end (`npm run build` in `crates/om-ui-tauri/web`).
 #![cfg(feature = "gui-tauri")]
 
+#[path = "../../om-plugins/tests/common/mod.rs"]
+#[allow(dead_code)]
+mod c_plugin;
+
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
@@ -169,4 +173,36 @@ fn tauri_window_exits_cleanly_on_sigterm() {
     let _ = app.kill();
     assert!(ready && sent.is_ok_and(|s| s.success()), "window not ready");
     assert!(status.is_some_and(|s| s.success()), "ended with {status:?}");
+}
+
+/// Plugin state reaches the disk when the window closes: the run loads the C example plugin from
+/// the plugin folder and leaves through the window's normal exit, and nothing else saves it.
+#[test]
+fn tauri_window_saves_plugin_state_on_exit() {
+    let Some(library) = c_plugin::c_library() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let folder = dir.path().join("plugins");
+    std::fs::create_dir(&folder).expect("plugin folder");
+    let name = library.file_name().expect("library name");
+    std::fs::copy(&library, folder.join(name)).expect("copy plugin");
+    let prefs_file = dir.path().join("preferences.json");
+    let prefs = om_ui::preferences::Preferences {
+        plugin_folder: folder.display().to_string(),
+        ..Default::default()
+    };
+    prefs.save(&prefs_file).expect("preferences");
+
+    let out = Command::new(env!("CARGO_BIN_EXE_openmixer"))
+        .args(["--mock-device", "--smoke"])
+        .env("WAYLAND_DISPLAY", "")
+        .env("OPENMIXER_PREFS", &prefs_file)
+        .output()
+        .expect("failed to run openmixer binary");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    let state = std::fs::read_to_string(dir.path().join("plugin-state.json"));
+    let state = state.unwrap_or_else(|e| panic!("no plugin state written ({e}): {stderr}"));
+    assert!(state.contains("org.openmixer.example"), "{state}");
 }

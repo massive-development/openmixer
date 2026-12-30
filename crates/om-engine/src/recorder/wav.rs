@@ -2,6 +2,9 @@
 //! 44-byte header. The sizes in the header are rewritten on [`WavOut::patch`], so a file that was
 //! never finished (a crash) is playable up to the last patch. After a write error
 //! [`WavOut::finish`] still heads the file with the whole frames that reached it.
+//!
+//! A part is written as `name.wav.part` and renamed to `name.wav` once it is finalised, so a
+//! library scan of the folder never picks up a half-written recording.
 
 use super::{OpenFn, RecordFormat};
 use std::fs::{File, OpenOptions};
@@ -23,6 +26,28 @@ impl RecordFile for File {
 
     fn sync(&mut self) -> io::Result<()> {
         self.sync_all()
+    }
+}
+
+/// The name a part is written under until it is finished, so a folder scan never takes a file that
+/// is still growing.
+pub(super) fn pending_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".part");
+    PathBuf::from(name)
+}
+
+/// Gives a finished file its name, never over another file. Returns where the file is now.
+pub(super) fn publish(path: &Path) -> (PathBuf, io::Result<()>) {
+    let pending = pending_path(path);
+    let renamed = if path.exists() {
+        Err(io::ErrorKind::AlreadyExists.into())
+    } else {
+        std::fs::rename(&pending, path)
+    };
+    match renamed {
+        Ok(()) => (path.to_path_buf(), Ok(())),
+        Err(e) => (pending, Err(e)),
     }
 }
 
@@ -106,11 +131,15 @@ impl WavOut {
         format: RecordFormat,
         rate: u32,
     ) -> io::Result<Self> {
-        let mut file = open(path)?;
+        if path.exists() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let pending = pending_path(path);
+        let mut file = open(&pending)?;
         if let Err(e) = file.write_all(&header(format, rate, 0)) {
             drop(file);
             // It is ours (just created) and holds no audio.
-            let _ = std::fs::remove_file(path);
+            let _ = std::fs::remove_file(&pending);
             return Err(e);
         }
         Ok(Self {
@@ -161,9 +190,9 @@ impl WavOut {
         self.write_header(self.on_disk)
     }
 
-    /// Finishes as well as the disk allows. Returns the data bytes the file holds and the first
-    /// error.
-    pub(super) fn finish(mut self) -> (u64, io::Result<()>) {
+    /// Finishes as well as the disk allows and gives the file its name. Returns the data bytes the
+    /// file holds, where it is, and the first error.
+    pub(super) fn finish(mut self) -> (u64, PathBuf, io::Result<()>) {
         // A failed header patch can leave the cursor at the front.
         let flushed = self.seek_to_end().and_then(|()| self.flush());
         // A partial write can end inside a frame; only whole frames are counted.
@@ -171,7 +200,13 @@ impl WavOut {
         let cut = self.file.truncate(HEADER_LEN + data);
         let headed = self.write_header(data);
         let synced = self.file.sync();
-        (data, flushed.and(cut).and(headed).and(synced))
+        drop(self.file);
+        let (path, renamed) = publish(&self.path);
+        (
+            data,
+            path,
+            flushed.and(cut).and(headed).and(synced).and(renamed),
+        )
     }
 
     fn write_header(&mut self, data_bytes: u64) -> io::Result<()> {

@@ -934,3 +934,60 @@ fn free_text_on_twenty_thousand_tracks_answers_quickly() {
         67
     );
 }
+
+#[test]
+fn missing_filter_finds_tracks_a_scan_flagged() {
+    let f = Fixture::new();
+    let track = f.lib.tracks().all().expect("tracks").remove(0);
+    let title = track.title.clone();
+    f.lib.track_files().set(track.id, 1, 1).expect("state");
+    f.lib
+        .track_files()
+        .set_missing(track.id, true)
+        .expect("missing");
+    let engine = f.engine();
+    assert_eq!(titles_of(&engine, "missing:yes"), [title]);
+    assert_eq!(titles_of(&engine, "missing:no").len(), 4);
+    assert_eq!(titles_of(&engine, "-missing:yes").len(), 4);
+    assert!(engine.search_text("missing:maybe").is_err());
+}
+
+#[test]
+#[ignore = "timing bench over 20k tracks; run with --ignored --nocapture"]
+fn deep_pages_sort_with_the_nocase_index() {
+    let f = Fixture::new();
+    {
+        let tx = Transaction::begin(f.lib.database()).expect("begin");
+        for i in 0..20_000u32 {
+            f.lib
+                .tracks()
+                .insert(&TrackRecord {
+                    path: format!("/bulk/{i}.wav"),
+                    title: format!("Track {i:05}"),
+                    artist: format!("Artist {}", i % 300),
+                    ..Default::default()
+                })
+                .expect("insert");
+        }
+        tx.commit().expect("commit");
+    }
+    let engine = f.engine();
+    let deep = SearchQuery {
+        sort_field: "title".into(),
+        limit: Some(30),
+        offset: 19_970,
+        ..Default::default()
+    };
+    let start = std::time::Instant::now();
+    let page = engine.search(&deep).expect("page");
+    let with_index = start.elapsed();
+    assert_eq!(page.len(), 30);
+    f.lib
+        .database()
+        .exec("DROP INDEX idx_tracks_title_nocase;")
+        .expect("drop");
+    let start = std::time::Instant::now();
+    engine.search(&deep).expect("page");
+    let without_index = start.elapsed();
+    println!("deep page sort: {with_index:?} with index, {without_index:?} without");
+}

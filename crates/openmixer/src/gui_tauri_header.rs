@@ -14,6 +14,7 @@ use openmixer::audio_settings::SharedOutput;
 use openmixer::automix_service::AutomixShared;
 use openmixer::broadcast_service::BroadcastService;
 use openmixer::laser_service::{LaserPhase, LaserService};
+use openmixer::plugin_slots::PluginHealth;
 use openmixer::record_service::RecordService;
 use std::sync::Arc;
 
@@ -25,6 +26,7 @@ pub struct TauriHeader {
     broadcast: Arc<BroadcastService>,
     laser: Arc<LaserService>,
     output: SharedOutput,
+    plugins: Arc<PluginHealth>,
 }
 
 impl TauriHeader {
@@ -49,7 +51,14 @@ impl TauriHeader {
             broadcast,
             laser,
             output,
+            plugins: Arc::default(),
         }
+    }
+
+    /// Adds a plugin that stopped or cannot keep up to the notice.
+    pub fn watching(mut self, plugins: Arc<PluginHealth>) -> Self {
+        self.plugins = plugins;
+        self
     }
 }
 
@@ -90,7 +99,8 @@ impl HeaderHost for TauriHeader {
     }
 
     fn audio_notice(&self) -> Option<String> {
-        self.output.lock().notice()
+        let output = self.output.lock().notice();
+        output.or_else(|| self.plugins.notice())
     }
 
     fn loudness(&self) -> LoudnessReading {
