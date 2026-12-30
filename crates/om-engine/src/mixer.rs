@@ -13,7 +13,7 @@ mod shared;
 use crate::sampler::SamplerAudio;
 use crate::stage::{ProcessStage, StageChain};
 use channel::{Bus, ChannelStrip};
-use om_dsp::{Crossfader, CrossfaderCurve};
+use om_dsp::{Crossfader, CrossfaderCurve, PeakLimiter};
 use pdc::CompDelay;
 use shared::{assign_from_u8, MixerShared};
 use std::sync::atomic::Ordering;
@@ -26,6 +26,25 @@ pub use shared::{MAX_CHANNELS, MAX_GAIN, MAX_TRIM};
 /// Meter decay time constant in seconds.
 const METER_DECAY_SECONDS: f32 = 0.3;
 const DEFAULT_SAMPLE_RATE: f64 = 44_100.0;
+/// The master bus never leaves the mixer above this (0 dBFS): sums over full scale are turned
+/// down instead of clipped, and anything below it passes unchanged.
+pub const MASTER_CEILING: f32 = 1.0;
+/// How fast the master limiter lets go after a peak.
+const LIMITER_RELEASE_SECONDS: f64 = 0.2;
+
+/// The master and headphone gains the last block ended on; `None` until the first block.
+#[derive(Debug, Clone, Copy, Default)]
+struct OutputGains {
+    master: Option<f32>,
+    cue_level: Option<f32>,
+    cue_mix: Option<f32>,
+}
+
+/// A linear gain ramp over one block, from where the last block ended to the current value.
+fn ramp(applied: &mut Option<f32>, target: f32, n: usize) -> (f32, f32) {
+    let start = applied.replace(target).unwrap_or(target);
+    (start, (target - start) / n as f32)
+}
 
 /// One channel's input. `None` on a side means silence; a missing right side copies the left.
 #[derive(Debug, Clone, Copy, Default)]
@@ -41,6 +60,8 @@ pub struct Mixer {
     applied_crossfader: f32,
     applied_curve: CrossfaderCurve,
     master_inserts: StageChain,
+    limiter: PeakLimiter,
+    gains: OutputGains,
     sampler: Option<SamplerAudio>,
     /// The sampler's own output, so it can be delayed like a channel before it joins the master.
     sampler_bus: [Vec<f32>; 2],
@@ -73,6 +94,8 @@ impl Mixer {
             applied_curve: crossfader.curve(),
             crossfader,
             master_inserts,
+            limiter: PeakLimiter::new(DEFAULT_SAMPLE_RATE, MASTER_CEILING, LIMITER_RELEASE_SECONDS),
+            gains: OutputGains::default(),
             sampler: None,
             sampler_bus: [Vec::new(), Vec::new()],
             sampler_delay: CompDelay::default(),
@@ -117,6 +140,8 @@ impl Mixer {
         }
         self.master_inserts
             .prepare(self.sample_rate, self.max_block);
+        self.limiter = PeakLimiter::new(self.sample_rate, MASTER_CEILING, LIMITER_RELEASE_SECONDS);
+        self.gains = OutputGains::default();
         let max_delay = pdc::max_frames(self.sample_rate);
         self.sampler_bus = [vec![0.0; self.max_block], vec![0.0; self.max_block]];
         self.sampler_delay.prepare(max_delay);
@@ -239,12 +264,17 @@ impl Mixer {
     /// Returns the master inserts' compensated latency.
     fn finish_master(&mut self, bus: &mut Bus<'_>, n: usize, decay: f32, longest: usize) -> usize {
         self.mix_sampler(bus, n, longest);
-        let gain = self.shared.master_gain.load();
+        let target = self.shared.master_gain.load();
+        let (mut gain, step) = ramp(&mut self.gains.master, target, n);
         for (l, r) in bus.master_l[..n].iter_mut().zip(&mut bus.master_r[..n]) {
             *l *= gain;
             *r *= gain;
+            gain += step;
         }
         self.master_inserts.run(bus.master_l, bus.master_r, longest);
+        // Last on the bus, so it also catches what a plugin adds.
+        self.limiter
+            .process(&mut bus.master_l[..n], &mut bus.master_r[..n], true);
 
         let (mut peak_l, mut peak_r) = (0.0_f32, 0.0_f32);
         for (l, r) in bus.master_l[..n].iter().zip(&bus.master_r[..n]) {
@@ -276,9 +306,11 @@ impl Mixer {
         }
     }
 
-    fn mix_headphones(&self, bus: &mut Bus<'_>, n: usize) {
-        let level = self.shared.cue_level.load();
-        let mix = self.shared.cue_mix.load();
+    fn mix_headphones(&mut self, bus: &mut Bus<'_>, n: usize) {
+        let target = self.shared.cue_level.load();
+        let (mut level, level_step) = ramp(&mut self.gains.cue_level, target, n);
+        let target = self.shared.cue_mix.load();
+        let (mut mix, mix_step) = ramp(&mut self.gains.cue_mix, target, n);
         let master_l = bus.master_l[..n].iter();
         let master_r = bus.master_r[..n].iter();
         for ((cl, cr), (ml, mr)) in bus.cue_l[..n]
@@ -288,6 +320,8 @@ impl Mixer {
         {
             *cl = level * ((1.0 - mix) * *cl + mix * ml);
             *cr = level * ((1.0 - mix) * *cr + mix * mr);
+            level += level_step;
+            mix += mix_step;
         }
     }
 }

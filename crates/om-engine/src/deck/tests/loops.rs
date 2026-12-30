@@ -16,6 +16,7 @@ fn start_at_zero(fixture: &TempDir) -> (Deck, DeckAudio, PathBuf) {
     write_ramp(&wav, 2);
     let (deck, mut audio) = Deck::new(1 << 16);
     audio.prepare(RATE, 64);
+    audio.disable_fades();
     deck.load(&wav).expect("ramp loads");
     assert!(pump_until_buffered(&deck, &mut audio, 4096, 0));
     (deck, audio, wav)
@@ -114,6 +115,7 @@ fn loop_longer_than_the_prefetch_slot_falls_back_to_the_ring() {
     write_ramp(&wav, 2);
     let (deck, mut audio) = Deck::with_prefetch(1 << 16, 2048);
     audio.prepare(RATE, 64);
+    audio.disable_fades();
     deck.load(&wav).unwrap();
     assert!(pump_until_buffered(&deck, &mut audio, 4096, 0));
     assert!(deck.set_loop(Loop {

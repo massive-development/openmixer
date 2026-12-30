@@ -34,6 +34,7 @@
   const frame = $derived(snapshot?.decks[deck]);
   const loaded = $derived(frame?.loaded ?? false);
   const key = $derived(loaded ? (info?.keyText ?? '--') : '--');
+  const warning = $derived(note ?? info?.fault ?? null);
   const bpm = $derived(loaded ? effectiveBpmText(info?.bpm, frame) : '--');
   const artId = $derived(info?.trackId ?? null);
   const artAlt = $derived(artworkAlt(info?.title || info?.titleText || ''));
@@ -73,8 +74,8 @@
     </div>
     <div class="track">
       <div class="title" class:empty={!loaded}>{info?.titleText ?? ''}</div>
-      {#if note}
-        <div class="artist note" role="status" title={note}>{note}</div>
+      {#if warning}
+        <div class="artist note" role="status" title={warning}>{warning}</div>
       {:else}
         <div class="artist">{loaded ? (info?.artist ?? '') : ''}</div>
       {/if}

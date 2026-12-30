@@ -683,6 +683,67 @@ mod tests {
         assert!(packed.iter().all(|s| s.inner() == 8_388_607));
     }
 
+    /// The whole engine behind the real callback wrapper, with a backend that delivers other
+    /// frame counts than the prepared block: nothing may allocate. Allocations made by C
+    /// libraries do not pass through the Rust allocator and are not seen here.
+    #[test]
+    fn the_engine_does_not_allocate_through_the_wrapper_at_any_callback_size() {
+        let fixture = om_testing::fs::TempDir::new("om_audio");
+        let wav = fixture.file("loud.wav");
+        om_testing::wav::write_float_wav(&wav, 2, 48_000, &vec![0.9; 2 * 480_000]);
+        let (engine, mut audio) = om_engine::DjEngine::new(2);
+        audio.prepare(48_000.0, 256);
+        for deck in 0..2 {
+            engine.deck(deck).load(&wav).expect("loads");
+        }
+        engine.deck(0).set_keylock(true);
+        engine.deck(0).set_rate(1.04);
+        engine.mixer().set_eq(1, 0, -48.0);
+        for deck in 0..2 {
+            engine.deck(deck).play();
+        }
+        let (_, pairs) = OutputRouter::new();
+        let mut router = OutputRouter::with_pairs(&pairs);
+        router.prepare(256);
+        let mut render = Render {
+            router,
+            engine: Box::new(audio),
+            scratch: vec![vec![0.0; 256]; 4],
+            block: 256,
+            channels: 4,
+            monitor: Arc::new(LatencyMonitor::default()),
+            handback: rtrb::RingBuffer::new(1).0,
+            sample_rate: 48_000.0,
+            configured_frames: 256,
+        };
+        let mut data = vec![0.0_f32; 4 * 2048];
+        let mut peak = 0.0_f32;
+        for round in 0..20 {
+            for frames in [64, 100, 256, 441, 1024, 2048] {
+                // The decoders only run ahead while the callback answers their hand-overs.
+                assert!(om_testing::wait::wait_until(
+                    std::time::Duration::from_secs(10),
+                    om_testing::wait::DEFAULT_POLL,
+                    || {
+                        let ready = |d| engine.deck(d).buffered_frames() >= 4096;
+                        let both = ready(0) && ready(1);
+                        if !both {
+                            assert_no_alloc(|| render.run(&mut data[..4 * 64]));
+                        }
+                        both
+                    },
+                ));
+                if round == 10 {
+                    engine.mixer().set_master_gain(0.5);
+                    engine.deck(1).pause();
+                }
+                assert_no_alloc(|| render.run(&mut data[..4 * frames]));
+                peak = data[..4 * frames].iter().fold(peak, |p, s| p.max(s.abs()));
+            }
+        }
+        assert!(peak > 0.4 && peak <= 1.0, "audible and limited: {peak}");
+    }
+
     #[test]
     fn budget_follows_the_frames_the_backend_delivers() {
         let (_, pairs) = OutputRouter::new();

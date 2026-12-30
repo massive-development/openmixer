@@ -31,10 +31,10 @@ use super::stem_window::StemWindow;
 use super::stems::StemSource;
 use super::touches::DeckTouches;
 use om_core::atomic::AtomicF64;
-use om_core::LiveStemState;
+use om_core::{DeckFault, LiveStemState};
 use om_dsp::StemMixerControl;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8};
 use std::sync::{Arc, Mutex};
 
 /// Control-to-decoder hand-over. `has` distinguishes "no change" from "unload" (`reader: None`);
@@ -63,8 +63,8 @@ pub(super) struct Shared {
     pub keylock: AtomicBool,
     /// Play backwards at the effective rate.
     pub reverse: AtomicBool,
-    /// Set when the decoder thread panicked. The deck renders silence from then on.
-    pub errored: AtomicBool,
+    /// A [`DeckFault`] code, or 0. Cleared by the next track.
+    fault: AtomicU8,
 
     /// The user's tempo fader rate. Sync never writes this; see [`Shared::rate_correction`].
     pub rate: AtomicF64,
@@ -125,6 +125,23 @@ pub(super) struct Shared {
 }
 
 impl Shared {
+    pub(super) fn fault(&self) -> Option<DeckFault> {
+        match self.fault.load(Acquire) {
+            1 => Some(DeckFault::Decoder),
+            2 => Some(DeckFault::Read),
+            _ => None,
+        }
+    }
+
+    pub(super) fn set_fault(&self, fault: Option<DeckFault>) {
+        let code = match fault {
+            None => 0,
+            Some(DeckFault::Decoder) => 1,
+            Some(DeckFault::Read) => 2,
+        };
+        self.fault.store(code, Release);
+    }
+
     /// What the audio side plays at: the tempo fader times the temporary sync correction.
     pub(super) fn effective_rate(&self) -> f64 {
         (self.rate.load() * self.rate_correction.load()).clamp(0.0, super::MAX_RATE)
@@ -140,7 +157,7 @@ impl Shared {
             stop: AtomicBool::new(false),
             keylock: AtomicBool::new(false),
             reverse: AtomicBool::new(false),
-            errored: AtomicBool::new(false),
+            fault: AtomicU8::new(0),
             rate: AtomicF64::new(1.0),
             rate_correction: AtomicF64::new(1.0),
             device_sample_rate: AtomicF64::new(44_100.0),

@@ -36,7 +36,7 @@ use decoder::DecoderWorker;
 use loop_state::LoopSnapshot;
 use om_core::param_id::DeckParam;
 use om_core::sync::LockExt;
-use om_core::{ParamId, ParamTarget, ParameterTarget};
+use om_core::{DeckFault, ParamId, ParamTarget, ParameterTarget};
 use playback::Playback;
 use shared::Shared;
 use std::panic::AssertUnwindSafe;
@@ -131,17 +131,18 @@ impl Deck {
             .name("openmixer-deck-decoder".into())
             .spawn(move || {
                 // A panic must not unwind out of the thread unobserved: the deck records it and
-                // stays silent from then on.
-                let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| worker.run()));
-                if let Err(payload) = outcome {
+                // drops the track, and the decoder carries on for the next load.
+                while let Err(payload) = std::panic::catch_unwind(AssertUnwindSafe(|| worker.run()))
+                {
                     let message = payload
                         .downcast_ref::<&str>()
                         .map(|s| (*s).to_owned())
                         .or_else(|| payload.downcast_ref::<String>().cloned())
                         .unwrap_or_else(|| "unknown panic".to_owned());
-                    tracing::error!(error = %message, "deck decoder thread failed; deck is silenced");
-                    failed.errored.store(true, Release);
+                    tracing::error!(error = %message, "deck decoder failed; deck is silenced");
+                    worker.recover();
                     failed.playing.store(false, Relaxed);
+                    failed.set_fault(Some(DeckFault::Decoder));
                 }
             })
             .expect("spawn deck decoder thread");
@@ -169,6 +170,7 @@ impl Deck {
         let _guard = sh.reposition_lock.lock_unpoisoned();
         sh.playing.store(false, Relaxed);
         sh.finished.store(false, Relaxed);
+        sh.set_fault(None);
         sh.file_sample_rate.store(info.sample_rate);
         sh.length_frames.store(info.length_frames, Relaxed);
         sh.rate_correction.store(1.0);
@@ -190,7 +192,8 @@ impl Deck {
     /// the same short gap as a seek. Control thread. On error the deck is left untouched.
     pub fn load_stems(&self, dir: &Path) -> Result<(), DeckError> {
         let sh = &self.shared;
-        if !self.is_loaded() {
+        // A crashed decoder has dropped the track.
+        if !self.is_loaded() || self.fault() == Some(DeckFault::Decoder) {
             return Err(DeckError::NotLoaded);
         }
         let track = TrackInfo {
@@ -220,7 +223,7 @@ impl Deck {
     /// window is refused.
     pub fn load_live_stems(&self, track: &Path, window: Arc<StemWindow>) -> Result<(), DeckError> {
         let sh = &self.shared;
-        if !self.is_loaded() {
+        if !self.is_loaded() || self.fault() == Some(DeckFault::Decoder) {
             return Err(DeckError::NotLoaded);
         }
         if window.is_closed() {
@@ -304,6 +307,7 @@ impl Deck {
         let _guard = sh.reposition_lock.lock_unpoisoned();
         sh.playing.store(false, Relaxed);
         sh.loaded.store(false, Relaxed);
+        sh.set_fault(None);
         sh.length_frames.store(0, Relaxed);
         sh.rate_correction.store(1.0);
         sh.reverse.store(false, Relaxed);
@@ -566,10 +570,28 @@ impl Deck {
         self.shared.playing.load(Relaxed)
     }
 
-    /// True once the decoder thread has panicked. The deck then renders silence for good: a new
-    /// `Deck` is needed to play again.
+    /// Why the deck cannot go on with its track; the next load clears it.
+    pub fn fault(&self) -> Option<DeckFault> {
+        self.shared.fault()
+    }
+
+    /// Length of the active loop in source frames; 0 when not looping.
+    pub fn loop_frames(&self) -> i64 {
+        let bounds = self.loop_state();
+        if self.is_looping() {
+            (bounds.end - bounds.start).max(0)
+        } else {
+            0
+        }
+    }
+
+    /// Counts the tracks loaded and unloaded.
+    pub(crate) fn load_count(&self) -> u32 {
+        self.shared.touches.read().loads
+    }
+
     pub fn is_errored(&self) -> bool {
-        self.shared.errored.load(Relaxed)
+        self.fault().is_some()
     }
 
     pub fn has_finished(&self) -> bool {
@@ -789,6 +811,11 @@ impl DeckAudio {
     }
 
     /// Test hook: lets the rubato path take exact unity as well.
+    #[cfg(test)]
+    pub(crate) fn disable_fades(&mut self) {
+        self.playback.disable_fades();
+    }
+
     #[cfg(test)]
     pub(crate) fn force_varispeed_at_unity(&mut self, force: bool) {
         self.playback.force_varispeed_at_unity(force);
