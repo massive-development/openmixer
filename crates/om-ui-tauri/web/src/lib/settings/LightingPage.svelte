@@ -265,7 +265,7 @@
   </label>
 {/snippet}
 
-{#snippet slider(field: 'brightness' | 'fps' | 'gamma' | 'sensitivity', label: string, stored: number, min: number, max: number, step: number, unit: string)}
+{#snippet slider(field: 'brightness' | 'fps' | 'gamma' | 'sensitivity' | 'maxFlashes', label: string, stored: number, min: number, max: number, step: number, unit: string)}
   <div class="setting">
     <label class="s-title" for="lighting-{field}">{label}</label>
     <output class="num chip" for="lighting-{field}">{shown(field, stored).toFixed(step < 1 ? 1 : 0)}{unit}</output>
@@ -485,6 +485,13 @@
         {/each}
       </div>
       {@render refusal('pattern')}
+    </section>
+
+    <section class="s-stack" aria-labelledby="lighting-flashing">
+      <h3 id="lighting-flashing">Flashing</h3>
+      {@render slider('maxFlashes', 'Maximum flashes per second', page.maxFlashes, page.limits.minFlashes, page.limits.maxFlashes, 1, '')}
+      <p class="s-note">Flashing light can trigger seizures in people with photosensitive epilepsy; 3 is the usual guideline. This limits OpenMixer pixels and the peak sent to WLED, not the flashing of WLED's own effects.</p>
+      {@render refusal('flashing')}
     </section>
 
     <details>

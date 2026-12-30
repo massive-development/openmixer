@@ -1172,6 +1172,7 @@ fn edit_dmx(page: &mut DmxSettingsPage<'_>, change: DmxChange) -> SettingsResult
         C::Brightness { value } => page.set_brightness(value),
         C::Sensitivity { value } => page.set_sensitivity(value),
         C::AutoGain { value } => page.set_auto_gain(value),
+        C::MaxFlashes { value } => page.set_max_flashes(value),
         C::DeckColor { index, value } => page.set_deck_color(index, &value),
         C::Fixtures { value } => page.set_fixtures(value),
     }
@@ -1226,6 +1227,7 @@ fn dmx_page(d: &DmxPrefs, service: &DmxService) -> DmxPage {
         brightness: d.brightness,
         sensitivity: d.sensitivity,
         auto_gain: d.auto_gain,
+        max_flashes: d.max_flashes,
         deck_colors: d
             .deck_colors
             .iter()
@@ -1241,6 +1243,8 @@ fn dmx_page(d: &DmxPrefs, service: &DmxService) -> DmxPage {
             max_priority: MAX_DMX_PRIORITY,
             min_sensitivity: MIN_LIGHTING_SENSITIVITY,
             max_sensitivity: MAX_LIGHTING_SENSITIVITY,
+            min_flashes: om_lighting::MIN_FLASHES,
+            max_flashes: om_lighting::MAX_FLASHES,
         },
         status: output_status(service.status()),
     }
@@ -1286,6 +1290,7 @@ fn edit_lighting(
         C::Gamma { value } => page.set_gamma(value),
         C::Sensitivity { value } => page.set_sensitivity(value),
         C::AutoGain { value } => page.set_auto_gain(value),
+        C::MaxFlashes { value } => page.set_max_flashes(value),
         C::SyncMulticast { value } => page.set_sync_multicast(value),
         C::Mirror { value } => page.set_mirror(value),
         C::Reverse { value } => page.set_reverse(value),
@@ -1310,6 +1315,7 @@ fn lighting_page(l: &LightingPrefs, service: &LightingService) -> LightingPage {
         gamma: l.gamma,
         sensitivity: l.sensitivity,
         auto_gain: l.auto_gain,
+        max_flashes: l.max_flashes,
         sync_multicast: l.sync_multicast,
         mirror: l.mirror,
         reverse: l.reverse,
@@ -1329,6 +1335,8 @@ fn lighting_page(l: &LightingPrefs, service: &LightingService) -> LightingPage {
             max_gamma: MAX_LIGHTING_GAMMA,
             min_sensitivity: MIN_LIGHTING_SENSITIVITY,
             max_sensitivity: MAX_LIGHTING_SENSITIVITY,
+            min_flashes: om_lighting::MIN_FLASHES,
+            max_flashes: om_lighting::MAX_FLASHES,
             band_count: BAND_COUNT,
         },
         status: lighting_status_dto(service.status()),
