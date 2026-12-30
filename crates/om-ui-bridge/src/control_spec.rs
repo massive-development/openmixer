@@ -25,6 +25,8 @@ pub enum ControlKind {
     Toggle,
     /// A press: the front end sends 1.
     Trigger,
+    /// Held: the front end sends 1 when pressed and 0 when released.
+    Momentary,
     /// A value anywhere in `min..=max`.
     Continuous,
     /// One of `options`: the front end sends the value of the one pressed.
@@ -227,12 +229,23 @@ fn deck_shape(p: &DeckParam) -> Option<Shape> {
         DeckParam::Play => Some(toggle(TransportButton::Play)),
         DeckParam::Cue => Some(trigger(TransportButton::Cue.label().to_owned())),
         DeckParam::Sync => Some(toggle(TransportButton::Sync)),
+        DeckParam::Keylock => Some(toggle(TransportButton::KeyLock)),
+        DeckParam::Slip => Some(toggle(TransportButton::Slip)),
+        // The engine starts with snapping on.
+        DeckParam::Quantize => Some(Shape {
+            default: 1.0,
+            ..toggle(TransportButton::Quantize)
+        }),
+        DeckParam::SyncMaster => Some(toggle(TransportButton::Master)),
+        DeckParam::Reverse => Some(switch("Reverse")),
+        DeckParam::LoopReloop => Some(trigger("Reloop".to_owned())),
+        DeckParam::NudgeBack => Some(momentary("Nudge slower")),
+        DeckParam::NudgeForward => Some(momentary("Nudge faster")),
         DeckParam::Rate => Some(tempo()),
         DeckParam::Seek => Some(seek()),
         DeckParam::Hotcue { index, .. } => Some(trigger((index + 1).to_string())),
         DeckParam::LoopQuantized(beats) => Some(trigger(loop_name(*beats))),
         DeckParam::LoopExit => Some(trigger(String::new())),
-        _ => None,
     }
 }
 
@@ -298,6 +311,13 @@ pub(crate) fn switch(label: &str) -> Shape {
         kind: ControlKind::Toggle,
         label: label.to_owned(),
         ..trigger(String::new())
+    }
+}
+
+fn momentary(label: &str) -> Shape {
+    Shape {
+        kind: ControlKind::Momentary,
+        ..trigger(label.to_owned())
     }
 }
 

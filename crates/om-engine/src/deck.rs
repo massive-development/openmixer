@@ -68,6 +68,8 @@ pub const DEFAULT_PREFETCH_FRAMES: i64 = 1 << 16;
 pub const DEFAULT_RING_FRAMES: usize = 1 << 16;
 /// Rate clamp range.
 pub const MAX_RATE: f64 = 8.0;
+/// How much faster or slower a held nudge button plays: enough to pull a beat in by ear.
+pub const NUDGE_AMOUNT: f64 = 0.04;
 const DEFAULT_DEVICE_RATE: f64 = 44_100.0;
 const DEFAULT_MONO_SINK: usize = 4096;
 
@@ -172,6 +174,7 @@ impl Deck {
         sh.file_sample_rate.store(info.sample_rate);
         sh.length_frames.store(info.length_frames, Relaxed);
         sh.rate_correction.store(1.0);
+        sh.release_nudge();
         sh.reverse.store(false, Relaxed);
         sh.loop_state.store(LoopSnapshot::default());
         sh.hotcues.clear_all();
@@ -306,6 +309,7 @@ impl Deck {
         sh.loaded.store(false, Relaxed);
         sh.length_frames.store(0, Relaxed);
         sh.rate_correction.store(1.0);
+        sh.release_nudge();
         sh.reverse.store(false, Relaxed);
         sh.loop_state.store(LoopSnapshot::default());
         sh.hotcues.clear_all();
@@ -829,7 +833,8 @@ impl AudioCallback for DeckAudio {
 }
 
 impl Deck {
-    /// Applies the parameters the deck owns: `play`, `cue`, `rate`, `keylock`, loop exit and reloop,
+    /// Applies the parameters the deck owns: `play`, `cue`, `rate`, `keylock`, `reverse`, the nudge
+    /// buttons, loop exit and reloop,
     /// `seek` (0..1 of length) and hotcues (>= 0.5 triggers, `clear` clears). Returns `false` for the
     /// parameters [`crate::DeckControl`] owns (sync, slip, quantize, quantized loops) and for any
     /// id the deck does not know.
@@ -846,6 +851,8 @@ impl Deck {
                 self.set_rate(value);
             }
             DeckParam::Keylock => self.set_keylock(value >= 0.5),
+            DeckParam::NudgeBack => self.shared.nudge_back.store(value >= 0.5, Relaxed),
+            DeckParam::NudgeForward => self.shared.nudge_forward.store(value >= 0.5, Relaxed),
             DeckParam::Reverse => self.set_reverse(value >= 0.5),
             DeckParam::LoopExit => {
                 if value >= 0.5 {

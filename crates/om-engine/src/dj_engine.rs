@@ -442,6 +442,7 @@ impl DjEngine {
             loaded: deck.is_loaded(),
             playing: deck.is_playing(),
             keylock: deck.is_keylock(),
+            reverse: deck.is_reverse(),
             looping: deck.is_looping(),
             slip: control.is_slipping(),
             quantize: control.is_quantize(),

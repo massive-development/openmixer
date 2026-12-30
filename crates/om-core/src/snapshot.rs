@@ -65,6 +65,8 @@ pub struct DeckSnapshot {
     pub loaded: bool,
     pub playing: bool,
     pub keylock: bool,
+    /// Playing backwards.
+    pub reverse: bool,
     /// A loop is set and enabled.
     pub looping: bool,
     pub slip: bool,
@@ -149,6 +151,7 @@ impl DeckSnapshot {
             DeckState::Playing => flag(self.playing),
             DeckState::Loaded => flag(self.loaded),
             DeckState::Keylock => flag(self.keylock),
+            DeckState::Reverse => flag(self.reverse),
             DeckState::Looping => flag(self.looping),
             DeckState::Cue => flag(self.loaded && !self.playing),
             DeckState::Sync => flag(self.sync),

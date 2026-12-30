@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, test } from 'vitest';
 import { decodeSnapshot, firstSnapshot, packetLen, PACKET_MAGIC, tryDecode, type Snapshot, type StartStream } from './packet';
 
-const golden = readFileSync(new URL('../../../../../fixtures/ui-bridge/snapshot-v5.bin', import.meta.url));
+const golden = readFileSync(new URL('../../../../../fixtures/ui-bridge/snapshot-v6.bin', import.meta.url));
 const buf = golden.buffer.slice(golden.byteOffset, golden.byteOffset + golden.byteLength) as ArrayBuffer;
 
 test('decodes the golden packet', () => {
@@ -51,8 +51,8 @@ test('rejects a bad magic and a short buffer', () => {
   expect(() => decodeSnapshot(buf.slice(0, 20), 0)).toThrow('bad packet');
 });
 
-test('rejects a wrong version, including the loop-less version 1 and packet versions 2 to 4', () => {
-  for (const version of [1, 2, 3, 4, 6]) {
+test('rejects a wrong version, including the loop-less version 1 and packet versions 2 to 5', () => {
+  for (const version of [1, 2, 3, 4, 5, 7]) {
     const bad = buf.slice(0);
     new DataView(bad).setUint16(4, version, true);
     expect(() => decodeSnapshot(bad, 0)).toThrow('bad packet');

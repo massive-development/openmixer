@@ -26,6 +26,16 @@ export function faderValue(pointerPx: number, trackStartPx: number, trackLengthP
 }
 
 /**
+ * A fader position `0..1` after the pointer moved `alongPx` towards 1 from a press at position
+ * `start`: the thumb keeps its place under the hand, so a press alone changes nothing. `fine`
+ * (Shift held at the press) moves it a tenth as far.
+ */
+export function relativeFaderValue(start: number, alongPx: number, trackLengthPx: number, fine = false): number {
+  if (!(trackLengthPx > 0)) return clamp01(start);
+  return clamp01(start + alongPx / trackLengthPx / (fine ? FINE_DIVISOR : 1));
+}
+
+/**
  * A control's local value while the pointer holds it: it shows instead of the snapshot's from the
  * press until two snapshots follow the release, so the control does not flick back to a stale value.
  */
