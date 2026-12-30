@@ -2,6 +2,7 @@
 
 use super::{set_if_changed, SettingsError};
 use crate::preferences::{default_user_map_file, Preferences};
+use om_controllers::midi::{write_atomic, BuiltinMap};
 use std::path::{Path, PathBuf};
 
 /// What the MIDI page needs: the input devices the host can see.
@@ -51,6 +52,24 @@ impl<'a> MidiSettingsPage<'a> {
 
     pub fn input_names(&self) -> Vec<String> {
         self.inputs.input_names()
+    }
+
+    /// Loads the copy of a built-in map in `folder` and makes it the map in use. The copy is
+    /// written when missing; an existing one, with what was learned into it, is kept. Returns the
+    /// file and whether the preference changed.
+    pub fn use_builtin_map(
+        &mut self,
+        control: &dyn MidiHost,
+        map: &BuiltinMap,
+        folder: &Path,
+    ) -> Result<(PathBuf, bool), SettingsError> {
+        let file = folder.join(map.file);
+        if !file.exists() {
+            write_atomic(&file, map.json, false).map_err(|e| SettingsError::Midi(Box::new(e)))?;
+        }
+        control.load_map(&file)?;
+        let changed = self.set_map_file(Some(file.clone()));
+        Ok((file, changed))
     }
 }
 
@@ -119,6 +138,7 @@ impl MidiSettingsPage<'_> {
 mod tests {
     use super::*;
     use crate::preferences::Preferences;
+    use om_controllers::midi::BUILTIN_MAPS;
 
     #[derive(Default)]
     struct FakeMidi;
@@ -140,6 +160,30 @@ mod tests {
         assert!(page.set_input_enabled("usb-1", false));
         assert_eq!(prefs.midi.enabled_inputs, vec!["usb-2"]);
         assert!(!prefs.midi.enable_all);
+    }
+
+    #[test]
+    fn a_built_in_map_is_copied_once_loaded_and_made_the_map_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Preferences::default();
+        let inputs = FakeMidi;
+        let control = FakeControl::default();
+        let map = &BUILTIN_MAPS[0];
+        let mut page = MidiSettingsPage::new(&mut prefs, &inputs);
+        let (file, changed) = page
+            .use_builtin_map(&control, map, dir.path())
+            .expect("loads");
+        assert!(changed);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), map.json);
+        std::fs::write(&file, "the user's copy").unwrap();
+        page.use_builtin_map(&control, map, dir.path())
+            .expect("loads");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "the user's copy");
+        assert_eq!(
+            control.loaded.borrow().as_slice(),
+            [file.clone(), file.clone()]
+        );
+        assert_eq!(prefs.midi.map_file, file.to_string_lossy());
     }
 
     #[test]

@@ -62,7 +62,7 @@ use openmixer::record_service::{default_folder, AppRecordHost};
 use openmixer::video_service::VideoService;
 use openmixer::video_service::{self, AppVideoHost};
 use std::cell::{RefCell, RefMut};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -90,6 +90,11 @@ impl PrefsStore {
             output,
             prefs_file,
         }
+    }
+
+    /// The folder of the preferences file, where the app's other user files go.
+    pub fn folder(&self) -> &Path {
+        self.prefs_file.parent().unwrap_or(Path::new("."))
     }
 
     pub fn composition(&self) -> &Rc<RefCell<AppComposition>> {

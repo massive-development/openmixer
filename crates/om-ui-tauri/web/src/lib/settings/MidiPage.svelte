@@ -66,6 +66,13 @@
         <button type="button" class="s-btn" onclick={() => void change({ field: 'loadCurrentMap' })}>Load the current map</button>
         <button type="button" class="s-btn" onclick={() => void change({ field: 'useDefaultMap' })}>Use the default map</button>
       </div>
+      {#if page.unmapped}<p class="s-note">No control is mapped yet: use a built-in map or MIDI learn.</p>{/if}
+      <div class="s-row">
+        <span class="s-note">Built-in maps:</span>
+        {#each page.builtinMaps as map (map.id)}
+          <button type="button" class="s-btn" onclick={() => void change({ field: 'useBuiltinMap', value: map.id })}>{map.label}</button>
+        {/each}
+      </div>
     </section>
 
     <section class="s-stack" aria-label="MIDI learn">
