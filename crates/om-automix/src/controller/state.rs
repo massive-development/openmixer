@@ -22,6 +22,10 @@ impl AutomixController {
         let Some(out) = playing_deck(snap) else {
             self.gates.clear();
             self.remaining_beats = None;
+            if force && snap.decks.iter().any(|d| d.playing) {
+                // As after a cancelled fade: automix cannot tell which deck to mix out of.
+                self.last_error = "two decks are playing: stop one, then press Start".to_owned();
+            }
             return;
         };
         let out_len = snap.decks[usize::from(out)].length_frames;

@@ -1277,6 +1277,95 @@ fn start_begins_the_transition_early_at_the_next_bar() {
     assert_eq!(sim.xfader(), 1.0);
 }
 
+fn press_start(sim: &Sim) {
+    sim.control
+        .set_param(&ParamId::Automix(AutomixParam::Start), 1.0);
+}
+
+/// Runs a mix and cancels it, then stops the incoming deck: the first track plays on alone, and
+/// automix leaves it alone.
+fn cancelled_mix() -> Sim {
+    let mut sim = Sim::new(380.0, false);
+    sim.run_into_transition();
+    sim.control
+        .set_param(&ParamId::Automix(AutomixParam::Cancel), 1.0);
+    assert_cancelled(&mut sim, "cancelled");
+    sim.snap.decks[1].playing = false;
+    sim.snap.decks[1].position_frames = 0;
+    sim.snap.decks[0].position_frames = beat(384.0);
+    sim.run(30);
+    assert_eq!(sim.state(), AutomixState::Idle);
+    sim
+}
+
+#[test]
+fn start_mixes_out_of_a_track_whose_transition_was_cancelled() {
+    let mut sim = cancelled_mix();
+    press_start(&sim);
+    sim.run_until("a second transition", 300, |s| {
+        s.state() == AutomixState::Transitioning
+    });
+}
+
+#[test]
+fn switching_automix_off_and_on_gives_the_playing_track_another_turn() {
+    let mut sim = cancelled_mix();
+    // Both presses land between two ticks.
+    for on in [0.0, 1.0] {
+        sim.control
+            .set_param(&ParamId::Automix(AutomixParam::Enable), on);
+    }
+    sim.run_until("a second transition", 300, |s| {
+        s.state() == AutomixState::Transitioning
+    });
+}
+
+#[test]
+fn choosing_a_track_after_the_queue_ran_dry_gets_it_mixed_in() {
+    let mut sim = Sim::new(380.0, false);
+    let queued = std::mem::take(&mut sim.host.queue);
+    sim.run_until("giving up", 300, |s| {
+        !s.ctrl.snapshot().last_error.is_empty()
+    });
+    assert!(sim
+        .ctrl
+        .snapshot()
+        .last_error
+        .contains("no track in the queue"));
+    sim.host.queue = queued;
+    sim.run(30);
+    assert!(sim.host.starts.is_empty(), "not tried again by itself");
+    sim.ctrl.prefer(7);
+    sim.run_until("the chosen track loads", 10, |s| s.host.starts == [(1, 7)]);
+}
+
+/// Pausing the incoming deck by hand holds automix back for some seconds; Start does not wait.
+#[test]
+fn start_does_not_wait_out_the_hold_after_a_takeover() {
+    let mut sim = Sim::new(380.0, false);
+    sim.run_until("armed", 600, |s| s.state() == AutomixState::Armed);
+    sim.run(10);
+    sim.snap.decks[1].position_frames += beat(40.0);
+    sim.run(10);
+    assert_eq!(sim.state(), AutomixState::Idle);
+    press_start(&sim);
+    sim.run(2);
+    assert_eq!(sim.state(), AutomixState::Armed);
+}
+
+#[test]
+fn start_with_both_decks_playing_says_why_nothing_happens() {
+    let mut sim = Sim::new(380.0, false);
+    sim.snap.decks[1].loaded = true;
+    sim.snap.decks[1].playing = true;
+    sim.run(5);
+    assert!(sim.ctrl.snapshot().last_error.is_empty());
+    press_start(&sim);
+    sim.run(5);
+    let error = sim.ctrl.snapshot().last_error;
+    assert!(error.contains("two decks are playing"), "{error:?}");
+}
+
 #[test]
 fn after_a_transition_the_stopped_deck_gets_the_next_track() {
     let mut sim = Sim::new(380.0, false);

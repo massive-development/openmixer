@@ -35,7 +35,8 @@
 //! On a cancel the user's value stays (nothing is sent to the control that was moved, and the
 //! crossfader, faders, play and seek are never put back). EQ, filter and FX moves go back to their
 //! plan-time values when `restore_on_cancel` is on, and stem moves follow `stem_cancel`. The track
-//! is not retried: automix waits for the next track on that deck.
+//! is not retried by itself: automix waits for the next track on that deck, or for the user to press
+//! `automix.start`, switch automix on or choose a track.
 //!
 //! The controller only calls the [`CommandSink`] and the [`AutomixHost`]; it holds no lock and
 //! never waits. Threads: control thread only.
@@ -117,7 +118,7 @@ pub struct AutomixController {
     state: AutomixState,
     run: Option<Run>,
     /// The deck whose current track already got its turn (planned, cancelled or failed): automix
-    /// does not retry it.
+    /// does not retry it by itself (see `allow_another_turn`).
     suppressed: Option<(u8, i64)>,
     /// A deck automix stopped, with the length and the track id it stopped on. The deck is loaded
     /// over only while it still holds that track: a different id (or, without ids, a different
@@ -212,6 +213,7 @@ impl AutomixController {
     /// The user chose `track_id` to play next: it is offered again even if skipped before, and
     /// a different pick that is loading or armed is abandoned for it.
     pub fn prefer(&mut self, track_id: i64) {
+        self.allow_another_turn();
         self.skipped.retain(|(_, _, id)| *id != track_id);
         let other_pick = self
             .run
@@ -220,6 +222,13 @@ impl AutomixController {
         if other_pick && matches!(self.state, AutomixState::Loading | AutomixState::Armed) {
             self.control.request_skip();
         }
+    }
+
+    /// The user asks for a transition: a playing track automix gave up on, or stepped aside from,
+    /// may be tried again.
+    fn allow_another_turn(&mut self) {
+        self.suppressed = None;
+        self.hold = None;
     }
 
     /// The plan in flight or armed.
@@ -274,8 +283,12 @@ impl AutomixController {
         }
         self.skip_requested = false;
         let skip = self.control.take_skip();
+        if self.control.take_switched_on() {
+            self.allow_another_turn();
+        }
         if self.control.take_start() && self.state != AutomixState::Transitioning {
             self.force_start = true;
+            self.allow_another_turn();
         }
         if !self.control.is_enabled() {
             self.force_start = false;
