@@ -9,7 +9,7 @@ export const DECK_ATTRIBUTE = 'data-deck';
 const NOTE_MS = 6000;
 
 /** The file types the open dialog offers: the formats the library reads. */
-export const AUDIO_EXTENSIONS = ['mp3', 'wav', 'flac', 'aiff', 'aif', 'm4a', 'aac', 'ogg', 'opus'];
+export const AUDIO_EXTENSIONS = ['mp3', 'wav', 'flac', 'aiff', 'aif', 'm4a', 'm4b', 'mp4', 'aac', 'ogg', 'oga'];
 
 /** A deck's region on the page: a header, a panel or a waveform lane. */
 export interface DeckRegion {
