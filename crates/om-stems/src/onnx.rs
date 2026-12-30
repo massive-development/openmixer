@@ -104,6 +104,7 @@ impl OrtInference {
         options: &OrtOptions,
         device: Device,
     ) -> Result<Self, StemError> {
+        crate::onnx_runtime::ensure_loaded().map_err(|e| StemError::Inference(e.to_string()))?;
         device
             .check_supported()
             .map_err(|e| StemError::Inference(e.to_string()))?;
@@ -162,10 +163,7 @@ fn builder(options: &OrtOptions, device: Device) -> Result<SessionBuilder, StemE
     let cpu = ep::CPU::default()
         .with_arena_allocator(options.cpu_arena)
         .build();
-    let builder = Session::builder()
-        .map_err(ort_err)?
-        .with_optimization_level(level(options.optimization))
-        .map_err(ort_err)?
+    let builder = with_level(Session::builder().map_err(ort_err)?, options.optimization)?
         .with_intra_threads(threads)
         .map_err(ort_err)?
         .with_memory_pattern(options.memory_pattern)
@@ -178,6 +176,24 @@ fn builder(options: &OrtOptions, device: Device) -> Result<SessionBuilder, StemE
             .map_err(ort_err);
     }
     Ok(builder)
+}
+
+fn with_level(
+    builder: SessionBuilder,
+    optimization: GraphOptimization,
+) -> Result<SessionBuilder, StemError> {
+    match builder.with_optimization_level(level(optimization)) {
+        Ok(builder) => Ok(builder),
+        // ONNX Runtime 1.19 and older have no layout level (ORT_ENABLE_LAYOUT, added in 1.20).
+        Err(error) if optimization == GraphOptimization::Layout => {
+            tracing::warn!("stems: ONNX Runtime lacks layout optimisation; using extended");
+            error
+                .recover()
+                .with_optimization_level(GraphOptimizationLevel::Level2)
+                .map_err(ort_err)
+        }
+        Err(error) => Err(ort_err(error)),
+    }
 }
 
 fn level(optimization: GraphOptimization) -> GraphOptimizationLevel {

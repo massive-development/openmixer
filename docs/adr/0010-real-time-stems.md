@@ -38,7 +38,7 @@ The design spike checked the seam in the code: the 8-float frame ring, `StemMixe
 - **New subsystem.** `om-engine` gains `StemWindow` and `LiveStemReader` (pattern: "Position-indexed segment window" in `docs/DESIGN_PATTERNS.md`); `om-stems` gains `SegmentCore` and a live worker with a benchmark and tier choice. The real-time rules stand: no allocation, locks or syscalls on the audio thread, and the decoder thread reads the window without locks.
 - **Not decided here:** the user interface for live stems. The owner approved a design on 2026-12-05 and it is built in the Tauri window (Todo 71; `docs/features/stems.md`): states on the deck's Stems tab, pad changes queued while a deck separates, and a Live stems settings section.
 - **Not done yet:** listening (nothing has been heard, only synthetic audio measured), GPU execution providers (every GPU device falls back to CPU, logged), hosted manifests for the half-segment and light tiers, a laptop measurement.
-- **Packaging, later.** GPU execution providers add large runtime libraries and are off-by-default cargo features when they come; the `ort` packaging question (`download-binaries` versus `load-dynamic`) stays open.
+- **Packaging settled (issue #455).** The `ort` binding uses `load-dynamic`; final 1.0 installers ship the pinned official CPU ONNX Runtime 1.23.2 beside the app (Linux `/usr/lib/OpenMixer`, macOS `Contents/Frameworks`, Windows next to the exe) with its licence files, found at startup, and a missing library disables stems rather than the app. Alpha packages omit stems and the runtime. GPU execution providers stay off-by-default cargo features and need a user-supplied GPU runtime; `DirectML.dll` is left out of packages pending redistribution review.
 
 ## References
 

@@ -34,7 +34,7 @@ On WSL, run the window with `WAYLAND_DISPLAY=` (empty) to force X11, keep Node o
 
 Optional build features are **off** in the default build and in packages made by `tools/package.sh`:
 
-- real stem separation: `--features onnx` (downloads ONNX Runtime at build time; also needs the stem model)
+- real stem separation: `--features onnx` (runtime loaded at run time; source builds need the ONNX Runtime library via `OPENMIXER_ORT_DYLIB` or beside the app, and the stem model; final 1.0 installers include the CPU runtime, alpha packages omit it)
 - CLAP plugin hosting: `--features clap`
 - ffmpeg decode fallback: `--features ffmpeg` (needs the `ffmpeg` executable)
 
@@ -243,8 +243,8 @@ Turn on video mixing, then give each of decks A to D a clip: a PNG picture, a fo
 
 Stems split a track into drums, bass, vocals and other. Two paths exist:
 
-- **Prepared (offline) stems** are the high-quality path, cached under `<library folder>/stems` beside the library database. A replaced track file or a new model makes the old stems count as not prepared, so prepare the track again. A preparation running while a deck separates live pauses until the decks are done. Real separation needs an `onnx` build and the htdemucs model; the default build and packages have the `onnx` feature off, so the page reports separation unavailable until you build with it. The model manifest and weights are not bundled in the repository.
-- **Live stems** (ADR 0010) separate while a track plays; the preference is on by default, live stems start when a track loads without cached stems, and the first seconds after a load or seek use the full mix. They need an `onnx` build and the model; without them the deck shows why live stems cannot run (for example `This build can't split stems while playing.`). **--mock-stems** and `--demo-scene=stems` use the mock separator.
+- **Prepared (offline) stems** are the high-quality path, cached under `<library folder>/stems` beside the library database. A replaced track file or a new model makes the old stems count as not prepared, so prepare the track again. A preparation running while a deck separates live pauses until the decks are done. Real separation needs an `onnx` build with the ONNX Runtime library and the htdemucs model: final 1.0 installers include `onnx` and the pinned CPU runtime; alpha packages and the default build have `onnx` off, so the page reports separation unavailable until you build/install with it. The model manifest and weights are not bundled in the repository or packages.
+- **Live stems** (ADR 0010) separate while a track plays; the preference is on by default, live stems start when a track loads without cached stems, and the first seconds after a load or seek use the full mix. They need an `onnx` build with the runtime and the model; without them the deck shows why live stems cannot run (for example `This build can't split stems while playing.`). **--mock-stems** and `--demo-scene=stems` use the mock separator.
 
 The **Stems** settings page:
 
@@ -275,6 +275,7 @@ Environment variables read by the current app:
 - `OPENMIXER_THEME`: session theme override (`openmixer.dark`, `openmixer.daylight`, `openmixer.harbour`).
 - `OPENMIXER_LOG`: stderr log level (`error`, `warn`, `info` default, `debug`, `trace`).
 - `OPENMIXER_MOCK_STEMS`: non-empty uses the mock stem separator.
+- `OPENMIXER_ORT_DYLIB`: ONNX Runtime library to load in an `onnx` build (`ORT_DYLIB_PATH` is the fallback).
 - `OPENMIXER_DEMO_TRACK`: the audio file for `--demo-scene=track`.
 - `OPENMIXER_BENCH_OUT`: bench report path for `--ui-bench` (default `ui-bench.json` in the scratch folder).
 - `OPENMIXER_STEMS_DEVICE`: compute device override for stems (`auto`, `cpu`, `cuda`, `rocm`, `coreml`, `directml`; in the default build only `auto` and `cpu` are available and any other choice falls back to CPU with one log line. A Linux build with `--features ep-cuda` registers CUDA for `auto` and `cuda`; it has not been run on GPU hardware).
@@ -287,6 +288,6 @@ The waveform palette names (`low-band`, `colour`, `three-band`, `mono`, `colour-
 
 - **Pre-release and unverified on hardware.** The code is tested headlessly on Linux on a host with no display, GPU, MIDI device or real audio session. Audio quality, latency under load, MIDI controllers, record/play behaviour, loudness meter accuracy beyond partial EBU conformance vectors, desktops notifications and media keys all need a real machine check. The checklist is [docs/testing/hardware-checklist.md](testing/hardware-checklist.md); known gaps are tracked in the [open issues](https://github.com/massive-development/openmixer/issues).
 - **Platforms.** Linux is the main development and test platform. The release binary has passed a first-start smoke check in CI; the installed Windows and macOS packages have not been run or checked by hand. The packaging workflow runs that smoke on tag and dispatch runs only. WSL needs `WAYLAND_DISPLAY=`.
-- **Packaging.** No stable release is published yet; packaged artifacts are unsigned unless keys/secrets are configured, macOS is not notarised without credentials, and the app inside the Windows installer is not signed even when the installer is. See [docs/packaging.md](packaging.md).
+- **Packaging.** No stable release is published yet; packaged artifacts are unsigned unless keys/secrets are configured, macOS is not notarised without credentials, and the app inside the Windows installer is not signed even when the installer is. See [docs/packaging.md](packaging.md) and [docs/releasing.md](releasing.md).
 - **Unheard features.** Stems and live stems, Automix, recording, sampler playback and varispeed/key-lock have not been judged by ear. Media keys may show next/previous/seek buttons the app ignores. System notifications require a desktop notification service. Plugin own-window support is unverified on a display.
-- **Core gaps.** Real stem separation requires `--features onnx` and a downloaded model; CLAP requires `--features clap`; both are off in packages built by `tools/package.sh`. Stem GPU providers are not built in by default; the opt-in `ep-cuda` feature on Linux adds CUDA and is unverified on GPU hardware. The old GPUI-only flags `--demo-automix` and `--demo-record` stage nothing here (they run as mock/scratch demo runs).
+- **Core gaps.** Real stem separation requires `--features onnx`, the ONNX Runtime library and a downloaded model: final 1.0 packages include the runtime (alpha packages omit stems); CLAP requires `--features clap` and is off in packages built by `tools/package.sh`. Stem GPU providers are not built in by default; the opt-in `ep-cuda` feature on Linux adds CUDA and is unverified on GPU hardware. The old GPUI-only flags `--demo-automix` and `--demo-record` stage nothing here (they run as mock/scratch demo runs).

@@ -27,20 +27,23 @@ tracing.workspace = true
 # CDLA-Permissive-2.0, which deny.toml allows (see the comment there).
 ureq = { version = "2", default-features = false, features = ["tls"] }
 # ONNX Runtime binding, only with the `onnx` feature. Pinned: 2.0.0-rc.15 (the latest) needs rustc 1.92
-# and the workspace is on 1.95. `download-binaries` fetches the prebuilt runtime at build time
-# (Open Decision 3: `load-dynamic` is the packaging-time alternative); TLS for that download is rustls.
-ort = { version = "=2.0.0-rc.13", optional = true, default-features = false, features = ["std", "download-binaries", "tls-rustls"] }
+# and the workspace is on 1.95. `load-dynamic` loads the CPU runtime at run time from beside the
+# program (or OPENMIXER_ORT_DYLIB / ORT_DYLIB_PATH), so the app starts and ships stems as an
+# optional library: installers fetch the pinned official build at package time
+# (tools/package/fetch-ort.mjs), never at cargo build time.
+ort = { version = "=2.0.0-rc.13", optional = true, default-features = false, features = ["std", "load-dynamic"] }
 
 [features]
 # Off by default: the default build has no ONNX Runtime and needs no network.
 onnx = ["dep:ort"]
-# Execution providers for a non-CPU compute device (`Device`). Off by default. Each turns on the
-# matching `ort` feature (which makes `download-binaries` fetch that runtime build). Only CUDA on
-# Linux is registered in `onnx.rs`; asking for any other device falls back to CPU. CUDA's provider
-# is a shared library loaded at run time, so `copy-dylibs` puts it beside the executable.
-ep-cuda = ["onnx", "ort/cuda", "ort/copy-dylibs"]
+# Execution providers for a non-CPU compute device (`Device`). Off by default. Only CUDA on
+# Linux is registered in `onnx.rs`; asking for any other device falls back to CPU. A CUDA build
+# needs NVIDIA's ONNX Runtime GPU build beside the app (not the CPU build installers ship).
+ep-cuda = ["onnx", "ort/cuda"]
 ep-rocm = ["onnx", "ort/rocm"]
 ep-coreml = ["onnx", "ort/coreml"]
+# Not shipped in installers: DirectML.dll is a separate Microsoft binary whose redistribution
+# terms need review, so the default package leaves this feature off (docs/releasing.md).
 ep-directml = ["onnx", "ort/directml"]
 
 [dev-dependencies]

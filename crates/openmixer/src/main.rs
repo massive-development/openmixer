@@ -33,6 +33,13 @@ const SMOKE_BLOCKS: usize = 120;
 fn main() -> ExitCode {
     // Library warnings (a compute device falling back to CPU, live stems unavailable) reach stderr.
     openmixer::logging::install();
+    #[cfg(feature = "onnx")]
+    match om_stems::init_onnx_runtime() {
+        Ok(path) => tracing::info!(library = %path.display(), "stems: ONNX Runtime loaded"),
+        Err(error) => {
+            tracing::warn!(%error, "stems: ONNX Runtime unavailable; stem separation is off")
+        }
+    }
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let headless = args.iter().any(|a| a == "--headless");
     args.retain(|a| a != "--headless");
