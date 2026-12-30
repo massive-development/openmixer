@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { onMount } from 'svelte';
   import { laserChange, laserSettings, laserStatus, type LaserChange, type LaserPage } from '../ipc';
   import { singleFlight } from './video';
@@ -12,8 +13,7 @@
   let page: LaserPage | null = $state(null);
   let error = $state('');
   let confirmed = $state(false);
-  // Bumped on a refused edit, so the controls show the stored values again.
-  let refusals = $state(0);
+  const refusals = new Refusals();
   const live = $derived.by(() => {
     const phase = (page as LaserPage | null)?.status.phase;
     return phase === 'armed' || phase === 'connecting';
@@ -26,7 +26,7 @@
     } catch (e) {
       error = String(e);
       page = await laserSettings().catch(() => page);
-      refusals += 1;
+      refusals.add();
     }
   }
 
@@ -74,7 +74,7 @@
     </div>
     {#if page.status.error}<p class="s-error" role="alert">{page.status.error}</p>{/if}
 
-    {#key refusals}
+    {#key refusals.count}
       <label class="field">
         <span class="s-title">Protocol</span>
         <select class="s-field" value={page.protocol} onchange={(e) => void change({ field: 'protocol', value: e.currentTarget.value as LaserPage['protocol'] })}>

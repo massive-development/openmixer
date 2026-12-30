@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { onMount } from 'svelte';
   import { broadcastChange, broadcastSettings, type BroadcastChange, type BroadcastPage } from '../ipc';
   import './shared.css';
@@ -21,6 +22,7 @@
   let error: string | null = $state(null);
   let saved = $state(false);
   let busy = $state(false);
+  const refusals = new Refusals();
 
   function show(p: BroadcastPage): void {
     page = p;
@@ -37,6 +39,9 @@
     } catch (e) {
       // The typed text stays, so a mistake can be corrected rather than typed again.
       error = String(e);
+      // What is stored goes back on screen.
+      if (page) show(page);
+      refusals.add();
     } finally {
       busy = false;
     }
@@ -57,6 +62,7 @@
 </script>
 
 {#if page}
+  {#key refusals.count}
   <form class="s-stack" onsubmit={(e) => e.preventDefault()} aria-busy={busy}>
     {#each TEXT_FIELDS as f (f.field)}
       <label class="row">
@@ -107,6 +113,7 @@
       <p class="s-note" role="status">Saved. Press Go live in the top bar to broadcast.</p>
     {/if}
   </form>
+  {/key}
 {:else if error}
   <p class="s-error" role="alert">{error}</p>
 {:else}

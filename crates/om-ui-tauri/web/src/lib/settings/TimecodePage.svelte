@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { onMount } from 'svelte';
   import { timecodeChange, timecodeSettings, timecodeStatus, type TimecodeChange, type TimecodePage } from '../ipc';
   import { singleFlight } from './video';
@@ -8,8 +9,7 @@
 
   let page: TimecodePage | null = $state(null);
   let error = $state('');
-  // Bumped on a refused edit, so the controls show the stored values again.
-  let refusals = $state(0);
+  const refusals = new Refusals();
 
   async function change(c: TimecodeChange): Promise<void> {
     try {
@@ -18,7 +18,7 @@
     } catch (e) {
       error = String(e);
       page = await timecodeSettings().catch(() => page);
-      refusals += 1;
+      refusals.add();
     }
   }
 
@@ -39,7 +39,7 @@
 </script>
 
 {#if page}
-  {#key refusals}
+  {#key refusals.count}
     <form class="s-stack" onsubmit={(e) => e.preventDefault()}>
       <p class="s-note">Timecode cues lighting and video desks. It is not a safety system: pyro, flame and laser rigs need their own operator and interlocks.</p>
 

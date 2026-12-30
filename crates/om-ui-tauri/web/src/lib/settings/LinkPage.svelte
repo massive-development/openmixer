@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { onMount } from 'svelte';
   import { linkChange, linkSettings, linkStatus, type LinkChange, type LinkPage } from '../ipc';
   import { serialQueue } from './lighting';
@@ -11,8 +12,7 @@
 
   let page: LinkPage | null = $state(null);
   let error = $state('');
-  // Rebuilds the controls after a refusal: an unchanged stored value would not redraw them.
-  let refusals = $state(0);
+  const refusals = new Refusals();
   let edits = 0;
   const queue = serialQueue();
 
@@ -25,7 +25,7 @@
       } catch (e) {
         page = await linkSettings().catch(() => page);
         error = String(e);
-        refusals += 1;
+        refusals.add();
       }
     });
   }
@@ -52,7 +52,7 @@
 </script>
 
 {#if page}
-  {#key refusals}
+  {#key refusals.count}
   <div class="s-stack">
     <div class="o-head">
       <p class="o-state" role="status">{linkText(page.status)}</p>

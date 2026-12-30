@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { open } from '@tauri-apps/plugin-dialog';
   import { onMount } from 'svelte';
   import { recordChange, recordSettings, type RecordChange, type RecordPage } from '../ipc';
@@ -6,6 +7,7 @@
   let page: RecordPage | null = $state(null);
   let error: string | null = $state(null);
   let busy = $state(false);
+  const refusals = new Refusals();
   // The folder as typed; it is applied on Enter or when the field loses focus.
   let typed = $state('');
 
@@ -19,6 +21,7 @@
       error = String(e);
       page = await recordSettings().catch(() => page);
       typed = page?.folder ?? '';
+      refusals.add();
     } finally {
       busy = false;
     }
@@ -49,6 +52,7 @@
 </script>
 
 {#if page}
+  {#key refusals.count}
   <form onsubmit={(e) => (e.preventDefault(), applyFolder())} aria-busy={busy}>
     <label>
       <span>Folder</span>
@@ -78,6 +82,7 @@
     <p class="note">A change applies to the next recording.</p>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </form>
+  {/key}
 {:else if error}
   <p class="error" role="alert">{error}</p>
 {:else}
