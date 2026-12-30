@@ -214,10 +214,10 @@ Off at every start; nothing is mixed automatically until you turn it on. The sty
 
 ### Turntables
 
-Control one deck with a turntable playing **OpenMixer timecode** (other makers' timecode records are not read). Export the timecode as a WAV on this page, then cut or burn it, or play it from a phone or a second computer into a line input. Turn on **Control a deck with timecode vinyl** and choose the **Deck**, **Input device**, **Input channels** (the pair you are wired to) and **Record length**. The page shows what the input reads and what to fix.
+Control one deck with a turntable playing **OpenMixer timecode** (other makers' timecode records are not read). Export the timecode as a WAV on this page, then cut or burn it, or play it from a phone or a second computer into a line input. Turn on **Control a deck with timecode vinyl** and choose the **Deck**, **Input device**, **Input channels** (the pair you are wired to) and **Record length** (**Latency correction** trims a deck that trails or leads the needle). The page shows what the input reads and what to fix.
 
 - **Mode:** **Absolute** follows the needle's position and speed; **Relative** follows speed and movement only, so hot cues and loops stay where you put them; **Internal** leaves the deck alone; **Thru** mixes the input into the master for ordinary records, and needs an input device chosen by name.
-- The controlled deck shows a chip with the signal state and an **ABS / REL / INT** switch. While the record drives a deck, **Sync** does not change its tempo, and other decks can sync to it.
+- The controlled deck shows a chip with the signal state and an **ABS / REL / INT** switch. While the record drives a deck, **Sync** does not change its tempo, and other decks can sync to it. When the turntable lets go, the deck keeps the platter's last steady speed.
 - Not tried with a real turntable or interface. See [DVS](features/dvs.md).
 
 ### Video
@@ -290,16 +290,6 @@ Environment variables read by the current app:
 - `OPENMIXER_FFMPEG`: `ffmpeg` executable path in builds with the `ffmpeg` feature.
 
 The waveform palette names (`low-band`, `colour`, `three-band`, `mono`, `colour-blind`) exist in `om-ui`, but the current Tauri window's strip ink is fixed to Low-Band; `OPENMIXER_WAVE_STYLE` is not read by the app (it is only used by the `om-ui` example).
-
-### Turntables
-
-Control one deck with a turntable (or any player) playing OpenMixer's own timecode; other makers' timecode records are not read. Not yet tried with a real turntable.
-
-- **Control a deck with timecode vinyl**, **Mode** (Absolute, Relative, Internal, Thru), **Deck**, **Input device**, **Input channels** (which pair of a wider interface), **Record length** and **Latency correction**. **Timecode file** exports the signal as a WAV; with no turntable, play that file from a phone or a second computer into a line input.
-- The controlled deck shows a chip with what the record reads and an **ABS / REL / INT** switch. Sync never changes that deck's tempo, but other decks can sync to it. When the turntable lets go, the deck keeps the platter's last steady speed.
-- **Thru** plays ordinary records straight into the master output, and needs an input device chosen by name: with **System default** it stays silent, so a laptop microphone is not put on the speakers.
-
-See [DVS](features/dvs.md).
 
 ## Known limits and where to check hardware
 
