@@ -935,11 +935,18 @@ mod tests {
     /// another one and would always be refused.
     #[test]
     fn no_async_command_reads_the_settings_host() {
-        let source = include_str!("commands.rs");
-        let commands = source.split("\nmod tests {").next().unwrap_or_default();
-        for block in commands.split("#[tauri::command(async)]").skip(1) {
-            let body = block.split("\n}").next().unwrap_or_default();
-            assert!(!body.contains("with_host"), "{body}");
+        for (name, source) in [
+            ("commands.rs", include_str!("commands.rs")),
+            ("header.rs", include_str!("header.rs")),
+            ("library_commands.rs", include_str!("library_commands.rs")),
+            ("library_settings.rs", include_str!("library_settings.rs")),
+            ("stems_settings.rs", include_str!("stems_settings.rs")),
+        ] {
+            let commands = source.split("\nmod tests {").next().unwrap_or_default();
+            for block in commands.split("#[tauri::command(async)]").skip(1) {
+                let body = block.split("\n}").next().unwrap_or_default();
+                assert!(!body.contains("with_host("), "{name}: {body}");
+            }
         }
     }
 }

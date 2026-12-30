@@ -31,10 +31,18 @@ pub fn scan_summary(scan: &IngestSummary) -> String {
         &mut text,
         &[
             (scan.updated, "changed"),
+            (scan.moved, "moved"),
             (scan.missing, "missing"),
             (scan.failed, "could not be read"),
         ],
     );
+    if let Some(first) = scan.problems.first() {
+        text.push_str(&format!(" ({first}"));
+        if scan.failed > 1 {
+            text.push_str(&format!("; {} more", scan.failed - 1));
+        }
+        text.push(')');
+    }
     text
 }
 
@@ -147,5 +155,16 @@ mod tests {
             ..IngestSummary::default()
         };
         assert_eq!(scan_summary(&scan), "Last scan: 9 files, 1 new, 2 missing");
+
+        let unread = IngestSummary {
+            scanned: 3,
+            failed: 2,
+            problems: vec!["/m/a.wav: not audio".into(), "/m/b.wav: not audio".into()],
+            ..IngestSummary::default()
+        };
+        assert_eq!(
+            scan_summary(&unread),
+            "Last scan: 3 files, 0 new, 2 could not be read (/m/a.wav: not audio; 1 more)"
+        );
     }
 }

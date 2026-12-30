@@ -148,7 +148,9 @@ Nothing in the web window runs on the audio thread or waits on a plugin.
 | `record_settings` | `recordSettings()` | the Recording page: folder, default folder, format choices, low-disk stop (`RecordPage`) |
 | `record_change` | `recordChange({ field, value })` | applies one edit (stored, pushed to the recorder for the next recording, saved), returns the page |
 | `library_prefs` | `libraryPrefs()` | `LibraryPrefs`: scan-on-start, scan interval and maximum |
-| `library_prefs_change` | `libraryPrefsChange(change)` | saves one clamped scan preference, pushes the interval to the running library and returns `LibraryPrefs` |
+| `library_prefs_change` | `libraryPrefsChange(change)` | synchronous command (main thread, settings host): saves one clamped scan preference and returns `LibraryPrefs` |
+| `library_apply_scan_interval` | called by `libraryPrefsChange` after an interval edit | async command: pushes the saved interval to the running library off the main thread |
+| `library_locate_track`, `library_remove_track` | `libraryLocateTrack(trackId, path, window)`, `libraryRemoveTrack(trackId, window)` | points a missing track at a chosen file (re-reads tags/hash) or removes it from the library; answers with `LibraryView` (which now carries `notice` when the library is temporary in memory) |
 | `library_sources` | `librarySources()` | `View<LibrarySources>`: watch folders, scan status, importer names and `ImportState` (`idle`, `reading`, `waitingForScan`, `writing`, `done`, `failed`) with a bounded problems list |
 | `library_sources_change` | `librarySourcesChange(change)` | adds/removes a watch folder, rescans or starts an import; returns the updated `View<LibrarySources>` |
 | `header_state` | `headerState()` | the top bar's Automix strip, latency readout, loudness meter, Record and On air buttons, 10 Hz |

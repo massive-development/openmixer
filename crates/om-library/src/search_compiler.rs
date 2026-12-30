@@ -304,6 +304,27 @@ pub fn compile_key_term(term: &FilterTerm, out: &mut SqlFragment) -> Result<()> 
     Ok(())
 }
 
+/// `missing:yes` / `missing:no`: tracks whose file a scan flagged missing, and the rest.
+pub fn compile_missing_term(term: &FilterTerm, out: &mut SqlFragment) -> Result<()> {
+    let wanted = match term.value.to_ascii_lowercase().as_str() {
+        "yes" | "true" | "1" | "on" => true,
+        "no" | "false" | "0" | "off" => false,
+        _ => {
+            return Err(LibraryError::Query(format!(
+                "missing: expected yes or no, not '{}'",
+                term.value
+            )));
+        }
+    };
+    let sql = "tracks.id IN (SELECT track_id FROM track_files WHERE missing = 1)";
+    if wanted != term.negated {
+        out.sql.push_str(sql);
+    } else {
+        out.sql.push_str(&format!("NOT ({sql})"));
+    }
+    Ok(())
+}
+
 pub fn compile_playlist_term(term: &FilterTerm, out: &mut SqlFragment) -> Result<()> {
     let mut f = SqlFragment::default();
     if let Some(id) = term.value.strip_prefix('#') {

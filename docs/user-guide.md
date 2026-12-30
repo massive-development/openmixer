@@ -135,12 +135,15 @@ Each channel strip has **GAIN** (trim), **HIGH**, **MID**, **LOW** EQ, **FILTER*
 
 ### Library browser
 
-The Library button shows the band under the decks: a sidebar (All tracks, History, Playlists, Watch folders, Prep queue), search box, toolbar, status/analysis line and track table. The table is virtualised and drag targets are pointer-based.
+The Library button shows the band under the decks: a sidebar (All tracks, History, Playlists, Watch folders, Prep queue, Missing files), search box, toolbar, status/analysis line and track table. The table is virtualised and drag targets are pointer-based.
 
 - Double-click or Enter loads the selected row into the suggested deck; dragging a row onto a deck loads it there; dragging tracks onto a playlist or row adds/reorders them; dragging a playlist onto a folder moves it.
 - Toolbar: **Copy** (copies selected tracks as text), **Analyse**, **Split stems** and **Cancel stems** when a stems host is attached, **New**, **Rename**, **New folder**, **Delete playlist**, **Remove from playlist**.
 - With the library focused and no text field active: Up/Down select, Enter loads, `p` prepares stems, `/` focuses search, Ctrl/Cmd+C copies. Escape clears the search only while the search box has focus.
 - The status line shows analysis progress, the selected track's BPM/key/duration, and whether it is analysed, queued, analysing or failed.
+- **Missing files:** a moved or renamed file keeps its row, cues, playlists and history (matched by content hash when its old path is gone; copies whose old file still exists stay separate). Rows whose file is gone show **Missing**; the **Missing files** sidebar node lists them (`missing:yes` in search). Select one and use **Locate…** to point it at its new file (the file is read again for tags and hash) or **Remove** to delete the track from the library without touching the file on disk. A scan names files it could not read or folders it could not enter in the status line instead of re-reading them on every pass; a file with the wrong extension is read by its contents.
+- Imported BPM and keys are kept: analysis only fills empty values and never replaces what another program's library supplied, even after a tag edit in another program. Upgrading a library first copies it to `<library>.v<N>.bak` beside it (the two newest copies are kept).
+- Only one OpenMixer runs against a settings folder or library at a time; a second launch is refused with a desktop notice instead of overwriting settings. If the library cannot be opened or written, the window opens a temporary in-memory library and shows why nothing will be saved, so decks still load.
 - Supported audio file types, the same in the Load dialog and the library: MP3, WAV, AIFF/AIF, FLAC, OGG/OGA (Vorbis), AAC and M4A/M4B/MP4 (AAC or Apple Lossless). AAC must be the low-complexity profile with one or two channels, so HE-AAC files may not load. An MP3 without a length header is measured when it loads by counting its frames. Opus is not decoded, so the Load dialog does not offer it and the library does not add it.
 
 ### Sampler
@@ -210,7 +213,7 @@ Off at every start; nothing is mixed automatically until you turn it on. The sty
 ### Recording
 
 - **Folder** (typed or Browse; empty means the default `<music folder or home>/OpenMixer Recordings`), **Format** (16-bit, 24-bit default, 32-bit float), **Stop a recording that runs the disk below 200 MB** (on by default).
-- Changes apply to the next recording, not one in progress. Recordings are WAV files, split into `-partN.wav` parts before the 4 GiB WAV limit and where the sample rate changes; stopping sends a desktop notification with the path/parts or error. Quitting stops and finishes a recording that is still running.
+- Changes apply to the next recording, not one in progress. Recordings are WAV files, split into `-partN.wav` parts before the 4 GiB WAV limit and where the sample rate changes; each part is written as `name.wav.part` and renamed when it is finished, so a folder scan never takes a growing recording (a crash leaves the `.part`, named on the next start). Stopping sends a desktop notification with the path/parts or error. Quitting stops and finishes a recording that is still running.
 
 ### Video
 
