@@ -137,6 +137,7 @@ fn every_issue_has_a_hint() {
         Issue::InsufficientHeadroom,
         Issue::MonoSignal,
         Issue::LeftRightSwapped,
+        Issue::InvertedChannel,
         Issue::LowFrequencyInterference,
         Issue::ExcessiveNoise,
         Issue::InvalidSignal,
@@ -152,4 +153,49 @@ fn bad_input_is_an_error() {
         Err(DvsError::TooShort { .. })
     ));
     assert!(CalibrationReport::analyse(&[0.0; 9_000], 8_000.0).is_err());
+}
+
+/// Half a second (what the app analyses) of a side `length` seconds long, one channel flipped.
+fn half_second(length: f64, speed: f64, flip: Option<usize>, noise: f32) -> Vec<Issue> {
+    let mut g = TimecodeGenerator::new(RATE, length).unwrap();
+    g.set_position(length / 3.0);
+    let audio = per_frame(g.render_vec(speed, FRAMES / 2), |_, f| {
+        if let Some(channel) = flip {
+            f[channel] = -f[channel];
+        }
+    });
+    issues(&with_noise(audio, noise))
+}
+
+#[test]
+fn an_inverted_channel_is_reported() {
+    for length in [60.0, 900.0, 3_600.0] {
+        for speed in [1.0, -1.0, 0.85, 1.2] {
+            for channel in [0, 1] {
+                assert_eq!(
+                    half_second(length, speed, Some(channel), 0.0),
+                    [Issue::InvertedChannel],
+                    "{length} s, {speed}x, channel {channel}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        half_second(900.0, 1.0, Some(1), 0.01),
+        [Issue::InvertedChannel]
+    );
+}
+
+#[test]
+fn correct_wiring_is_not_reported_as_inverted_either_way() {
+    for length in [60.0, 900.0, 3_600.0] {
+        for speed in [1.0, -1.0] {
+            for noise in [0.0, 0.01, 0.05] {
+                assert!(
+                    !half_second(length, speed, None, noise).contains(&Issue::InvertedChannel),
+                    "{length} s, {speed}x, noise {noise}"
+                );
+            }
+        }
+    }
 }

@@ -3,12 +3,13 @@
   import Fader from '../controls/Fader.svelte';
   import { setText } from '../dom';
   import { formatBpm, formatPitch, formatTime } from '../format';
-  import type { Controls, DeckInfo, StemsState, StripInk } from '../ipc';
+  import type { Controls, DeckInfo, DvsStatus, StemsState, StripInk } from '../ipc';
   import type { Snapshot } from '../packet';
   import { ticker } from '../ticker';
   import CueSuggestion from './CueSuggestion.svelte';
   import DeckModes from './DeckModes.svelte';
   import DeckTag from './DeckTag.svelte';
+  import DvsChip from './DvsChip.svelte';
   import HotcuePads from './HotcuePads.svelte';
   import LoopRow from './LoopRow.svelte';
   import Nudge from './Nudge.svelte';
@@ -27,9 +28,11 @@
     startOnStems?: boolean;
     /** Deck B's panel mirrors deck A's: the tempo fader is on each panel's outer edge. */
     mirrored?: boolean;
+    /** The turntable driving this deck; null when none does. */
+    dvs?: DvsStatus | null;
   }
 
-  let { deck, controls, info, ink, snapshot, stems = null, startOnStems = false, mirrored = false }: Props = $props();
+  let { deck, controls, info, ink, snapshot, stems = null, startOnStems = false, mirrored = false, dvs = null }: Props = $props();
 
   // The drawer under the read-outs: the hot cue pads or the stems.
   let tab: 'cues' | 'stems' = $state('cues');
@@ -103,6 +106,9 @@
         <span class="label">Elapsed</span>
         <b class="num" bind:this={elapsedEl}>--</b>
       </div>
+      {#if dvs}
+        <div class="turntable"><DvsChip {deck} {controls} status={dvs} {mirrored} /></div>
+      {/if}
       <div class="tabs" role="group" aria-label="Deck drawer">
         <button type="button" class="tab" class:on={tab === 'cues'} aria-pressed={tab === 'cues'} onclick={() => (tab = 'cues')}>
           Cues
@@ -192,6 +198,18 @@
     gap: var(--om-density-space-5);
     padding-bottom: var(--om-inner-gap);
     border-bottom: var(--om-border-width) solid var(--om-border);
+  }
+
+  /* A turntable's deck has its chip on a row of its own, above the read-outs. */
+  .turntable {
+    flex: 0 0 100%;
+    min-width: 0;
+    order: -1;
+  }
+
+  .readouts:has(.turntable) {
+    flex-wrap: wrap;
+    row-gap: var(--om-inner-gap);
   }
 
   /* The deck's tag sits at the panel's outer end, level with the BPM digits. */
@@ -313,6 +331,32 @@
       .drawer {
         margin-bottom: 0;
       }
+    }
+  }
+
+  /* A short window has no height for that row: the chip shares the drawer tabs' row. */
+  @media (max-height: 899px) {
+    .turntable {
+      flex: 1 1 50%;
+      order: 0;
+    }
+
+    .readouts:has(.turntable) {
+      row-gap: var(--om-inset-small);
+    }
+
+    .readouts:has(.turntable) .tabs {
+      width: auto;
+      margin: 0 0 0 auto;
+    }
+
+    .mirrored .readouts:has(.turntable) .tabs {
+      margin: 0 auto 0 0;
+    }
+
+    .readouts:has(.turntable) .tab {
+      flex: none;
+      padding: 0 var(--om-inset-small);
     }
   }
 </style>

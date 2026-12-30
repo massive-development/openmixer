@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 om-core.workspace = true
+om-dvs.workspace = true
 om-analysis.workspace = true
 om-engine.workspace = true
 om-ui.workspace = true

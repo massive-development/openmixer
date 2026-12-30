@@ -40,6 +40,8 @@ pub struct CalibrationReport {
     pub tonal_lock: bool,
     /// The pilot is on the right channel.
     pub swapped: bool,
+    /// The direction marker and the position disagree: one channel is inverted.
+    pub inverted: bool,
     /// Unexplained noise relative to the signal, when timecode was recognised.
     pub noise_dbc: Option<f64>,
 }
@@ -65,6 +67,7 @@ impl CalibrationReport {
             correlation: measure::correlation(&left, &right),
             tonal_lock,
             swapped: tonal_lock && tonal.swapped_share > 0.5,
+            inverted: tonal_lock && tonal.inverted,
             noise_dbc: tonal_lock.then(|| noise_dbc(&lm, &rm, tonal.residual_power)),
         })
     }
@@ -132,6 +135,9 @@ impl CalibrationReport {
         }
         if self.swapped {
             issues.push(CalibrationIssue::LeftRightSwapped);
+        }
+        if self.inverted {
+            issues.push(CalibrationIssue::InvertedChannel);
         }
         // Clipping and hum already explain distortion or a failed read.
         if self.clipping() || self.low_frequency() {

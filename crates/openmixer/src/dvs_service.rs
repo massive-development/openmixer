@@ -6,6 +6,9 @@
 //! into ordinary `deck.<d>.*` ids on the router; it never writes engine state. The input callback
 //! only pushes into two lock-free rings (decoder and thru).
 //!
+//! While DVS drives a deck it *claims* it: sync leaves its tempo alone (it may still lead), and
+//! when DVS lets go the deck gets back the platter's last steady rate, or the rate it had before.
+//!
 //! Threads: `set_param` and `set_prefs` only store what is wanted (they never touch the device),
 //! so they are safe from the window and MIDI threads. [`DvsService::step`] does the work; tests call
 //! it directly with a fake input.
@@ -37,14 +40,15 @@ pub struct OpenedInput {
     pub lost: Box<dyn Fn() -> bool + Send>,
 }
 
-/// Opens a named input (`None` for the system default), preferably at a rate.
+/// Opens a pair of a named input (`None` for the system default), preferably at a rate.
 pub type InputOpener =
-    Box<dyn Fn(Option<&str>, Option<u32>, InputHandler) -> Result<OpenedInput, String> + Send>;
+    Box<dyn Fn(Option<&str>, u8, Option<u32>, InputHandler) -> Result<OpenedInput, String> + Send>;
 
 /// The sound card's inputs through `om-audio`.
 pub fn system_input() -> InputOpener {
-    Box::new(|device, rate, handler| {
-        let stream = om_audio::open_input(device, rate, handler).map_err(|e| e.to_string())?;
+    Box::new(|device, pair, rate, handler| {
+        let stream =
+            om_audio::open_input(device, rate, pair, handler).map_err(|e| e.to_string())?;
         Ok(OpenedInput {
             name: stream.name().to_owned(),
             sample_rate: stream.sample_rate(),
@@ -55,7 +59,7 @@ pub fn system_input() -> InputOpener {
 
 /// For runs that must stay off the sound card: every open fails with `reason`.
 pub fn no_input(reason: &'static str) -> InputOpener {
-    Box::new(move |_, _, _| Err(reason.to_owned()))
+    Box::new(move |_, _, _, _| Err(reason.to_owned()))
 }
 
 /// What the window shows.
@@ -95,6 +99,9 @@ const SEEK_TOLERANCE: f64 = 0.25;
 const END_SECONDS: f64 = 0.5;
 /// Samples drained from the ring per pass.
 const DRAIN_SAMPLES: usize = 4_096;
+/// Why thru is silent with no input device chosen.
+const THRU_NEEDS_DEVICE: &str =
+    "thru is off: choose the input device, as the system default may be a microphone";
 
 /// `stored` is the last preferences applied; `live` also carries `dvs.*` changes, so editing one
 /// setting does not undo what a controller switched.
@@ -195,6 +202,7 @@ impl DeckDriver {
         if track <= 0 || rate <= 0.0 {
             return;
         }
+        self.controller.set_looping(deck.is_looping());
         let end = length as f64 / rate;
         let actual = deck.position_frames() as f64 / rate;
         let position = self.position(actual, reading.speed, dt);
@@ -236,9 +244,17 @@ impl DeckDriver {
     }
 }
 
+/// A deck DVS has taken over, and the rate to give back when it lets go.
+#[derive(Debug, Clone, Copy)]
+struct Claim {
+    deck: u8,
+    restore: f64,
+}
+
 /// One open input and everything fed from it.
 struct Session {
-    requested: String,
+    /// The device and pair asked for.
+    requested: (String, u8),
     input: OpenedInput,
     consumer: DvsInputConsumer,
     decoder: TimecodeDecoder,
@@ -270,7 +286,7 @@ impl Session {
             .ok_or_else(|| format!("invalid vinyl length: {vinyl} s"))?;
         let window_samples = (rate * CALIBRATION_SECONDS) as usize * 2;
         Ok(Self {
-            requested: prefs.input_device.clone(),
+            requested: (prefs.input_device.clone(), prefs.input_pair),
             input,
             consumer,
             decoder,
@@ -408,8 +424,9 @@ struct Runtime {
     session: Option<Session>,
     /// The deck DVS has set to play backwards, so it can be set forwards again.
     reversed: Option<u8>,
-    /// The device name of the last failed or lost open; another name retries at once.
-    failed_device: Option<String>,
+    claim: Option<Claim>,
+    /// The device and pair of the last failed or lost open; another choice retries at once.
+    failed_input: Option<(String, u8)>,
     retry_in: f64,
     error: String,
 }
@@ -442,12 +459,42 @@ impl Runtime {
         self.reversed = now;
     }
 
-    fn fail(&mut self, device: &str, error: String) {
+    /// Claims the deck the controller drives and lets go of any other. Returns the deck that
+    /// stays claimed until the rate ids for it have been sent; see [`Self::claim`].
+    fn update_claim(&mut self, engine: &DjEngine, ops: &mut Vec<(ParamId, f64)>) -> Option<u8> {
+        let driven = self.session.as_ref().map(|s| &s.driver).filter(|d| {
+            let held = self.claim.is_some_and(|c| c.deck == d.index);
+            d.controller.follows_record()
+                && (held || d.controller.is_driving())
+                && usize::from(d.index) < engine.num_decks()
+        });
+        let now = driven.map(|d| {
+            let before = self.claim.filter(|c| c.deck == d.index);
+            let restore =
+                before.map_or_else(|| engine.deck(usize::from(d.index)).rate(), |c| c.restore);
+            Claim {
+                deck: d.index,
+                restore: d.controller.steady_rate().unwrap_or(restore),
+            }
+        });
+        let released = self.claim.filter(|c| now.is_none_or(|n| n.deck != c.deck));
+        if let Some(c) = released {
+            let id = ParamId::Deck {
+                deck: c.deck,
+                p: DeckParam::Rate,
+            };
+            ops.push((id, c.restore));
+        }
+        self.claim = now;
+        released.map(|c| c.deck)
+    }
+
+    fn fail(&mut self, input: (String, u8), error: String) {
         if error != self.error {
             tracing::warn!(%error, "dvs input");
         }
         self.error = error;
-        self.failed_device = Some(device.to_owned());
+        self.failed_input = Some(input);
         self.retry_in = RETRY_SECONDS;
     }
 
@@ -456,24 +503,21 @@ impl Runtime {
         if !prefs.enabled {
             self.close();
             self.error.clear();
-            self.failed_device = None;
+            self.failed_input = None;
             return;
         }
+        let wanted = (prefs.input_device.clone(), prefs.input_pair);
         if self.session.as_ref().is_some_and(|s| (s.input.lost)()) {
             self.close();
-            self.fail(&prefs.input_device, "the input device was lost".to_owned());
+            self.fail(wanted.clone(), "the input device was lost".to_owned());
         }
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|s| s.requested != prefs.input_device)
-        {
+        if self.session.as_ref().is_some_and(|s| s.requested != wanted) {
             self.close();
         }
         if self.session.is_some() {
             return;
         }
-        let same_failure = self.failed_device.as_deref() == Some(prefs.input_device.as_str());
+        let same_failure = self.failed_input.as_ref() == Some(&wanted);
         if same_failure && self.retry_in > 0.0 {
             self.retry_in -= dt;
             return;
@@ -481,12 +525,12 @@ impl Runtime {
         match self.open(prefs, output_rate) {
             Ok(session) => {
                 self.session = Some(session);
-                self.failed_device = None;
+                self.failed_input = None;
                 self.error.clear();
             }
             Err(error) => {
                 self.close();
-                self.fail(&prefs.input_device, error);
+                self.fail(wanted, error);
             }
         }
     }
@@ -513,7 +557,7 @@ impl Runtime {
         // Matching the output saves thru a resample, but only at a rate the decoder reads.
         let readable = MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE;
         let rate = Some(output_rate).filter(|r| readable.contains(&f64::from(*r)));
-        let input = opener(device, rate, handler)?;
+        let input = opener(device, prefs.input_pair, rate, handler)?;
         Session::new(input, consumer, input_frames, prefs)
     }
 }
@@ -544,7 +588,8 @@ impl DvsService {
             tap_returned,
             session: None,
             reversed: None,
-            failed_device: None,
+            claim: None,
+            failed_input: None,
             retry_in: 0.0,
             error: String::new(),
         };
@@ -571,7 +616,7 @@ impl DvsService {
     pub fn attach_input(&self, opener: InputOpener) {
         let mut runtime = self.runtime.lock_unpoisoned();
         runtime.close();
-        runtime.failed_device = None;
+        runtime.failed_input = None;
         runtime.opener = Some(opener);
     }
 
@@ -606,6 +651,9 @@ impl DvsService {
         if prefs.input_device != stored.input_device {
             live.input_device.clone_from(&prefs.input_device);
         }
+        if prefs.input_pair != stored.input_pair {
+            live.input_pair = prefs.input_pair;
+        }
         if prefs.latency_offset_ms != stored.latency_offset_ms {
             live.latency_offset_ms = prefs.latency_offset_ms;
         }
@@ -637,16 +685,25 @@ impl DvsService {
     pub fn step(&self, dt: f64) -> bool {
         let prefs = self.live_prefs();
         let mut ops = Vec::new();
+        let released;
         {
             let mut runtime = self.runtime.lock_unpoisoned();
             runtime.reconcile(&prefs, self.link.output_rate(), dt);
-            let thru = prefs.mode() == DvsMode::Thru && runtime.session.is_some();
+            // The default input is often a microphone, so thru waits for a chosen device.
+            let thru = prefs.mode() == DvsMode::Thru
+                && !prefs.input_device.is_empty()
+                && runtime.session.is_some();
             if let Some(session) = &mut runtime.session {
                 self.link.set_input_rate(session.input.sample_rate);
                 session.follow(&prefs);
                 let output = self.link.output_block_seconds();
                 let latency = session.latency(output, prefs.latency_offset_ms);
                 session.run(&self.engine, dt, latency, &mut ops);
+            }
+            released = runtime.update_claim(&self.engine, &mut ops);
+            // Claimed before the ids are sent, so the rate is not taken for the DJ's.
+            if let Some(claim) = runtime.claim {
+                self.set_externally_clocked(claim.deck, true);
             }
             runtime.release_reverse(&mut ops);
             self.link.set_thru(thru);
@@ -658,7 +715,19 @@ impl DvsService {
                 router.dispatch(&id, value);
             }
         }
+        // Still claimed while the rate was restored, so that move is not handling either.
+        if let Some(deck) = released {
+            self.set_externally_clocked(deck, false);
+        }
         prefs.enabled
+    }
+
+    fn set_externally_clocked(&self, deck: u8, on: bool) {
+        if usize::from(deck) < self.engine.num_decks() {
+            self.engine
+                .deck(usize::from(deck))
+                .set_externally_clocked(on);
+        }
     }
 
     fn publish(&self, prefs: &DvsPrefs, runtime: &Runtime) {
@@ -669,6 +738,14 @@ impl DvsService {
             error: runtime.error.clone(),
             ..DvsStatus::default()
         };
+        let default_input = prefs.input_device.is_empty();
+        if status.enabled
+            && status.mode == DvsMode::Thru
+            && default_input
+            && status.error.is_empty()
+        {
+            THRU_NEEDS_DEVICE.clone_into(&mut status.error);
+        }
         if let Some(session) = &runtime.session {
             let reading = &session.reading;
             status.state = reading.state;

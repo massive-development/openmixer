@@ -36,7 +36,9 @@
     windowResized,
     saveNotice,
     uiLayout,
+    dvsStatus,
     type Controls,
+    type DvsStatus,
   } from './lib/ipc';
   import { themeEpoch } from './lib/themeEpoch.svelte';
   import SettingsOverlay from './lib/settings/SettingsOverlay.svelte';
@@ -192,6 +194,19 @@
       console.error('openmixer: window size', error);
     }
   }
+
+  // The turntable's deck shows its state; polled, as a controller can change the mode too.
+  const DVS_POLL_MS = 250;
+  let dvs: DvsStatus | null = $state.raw(null);
+  onMount(() => {
+    const timer = setInterval(() => {
+      dvsStatus().then(
+        (status) => (dvs = status.enabled ? status : null),
+        () => (dvs = null),
+      );
+    }, DVS_POLL_MS);
+    return () => clearInterval(timer);
+  });
 
   // A change that did not reach the disk, said until one does.
   const SAVE_CHECK_MS = 1000;
@@ -399,6 +414,7 @@
           stems={instruments.stems[deck] ?? null}
           startOnStems={deck === 0 && openStems}
           mirrored={deck === 1}
+          dvs={dvs?.deck === deck ? dvs : null}
         />
       </section>
     {/snippet}

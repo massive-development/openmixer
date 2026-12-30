@@ -697,6 +697,7 @@ impl SettingsHost for TauriSettings {
                 DvsChange::Mode(v) => page.set_mode(v),
                 DvsChange::Deck(v) => page.set_deck(*v),
                 DvsChange::InputDevice(v) => page.set_input_device(v),
+                DvsChange::InputPair(v) => page.set_input_pair(*v),
                 DvsChange::VinylLengthSeconds(v) => page.set_vinyl_length_seconds(*v),
                 DvsChange::LatencyOffsetMs(v) => page.set_latency_offset_ms(*v),
             }
@@ -935,6 +936,8 @@ fn dvs_page(d: &om_ui::preferences::DvsPrefs, decks: usize) -> DvsPage {
         deck: d.deck,
         decks: decks.min(usize::from(DVS_DECKS)) as u8,
         input_device: d.input_device.clone(),
+        input_pair: d.input_pair,
+        input_pairs: om_ui::preferences::DVS_INPUT_PAIRS,
         vinyl_length_seconds: d.vinyl_length_seconds,
         vinyl_min_seconds: MIN_DVS_VINYL_SECONDS,
         export_sample_rates: om_ui::settings::EXPORT_SAMPLE_RATES.to_vec(),
@@ -1002,6 +1005,7 @@ fn dvs_status_dto(s: &dvs_service::DvsStatus) -> DvsStatus {
     DvsStatus {
         enabled: s.enabled,
         mode: s.mode.as_str().to_owned(),
+        mode_value: s.mode.index(),
         deck: s.deck,
         state: state.to_owned(),
         locked: s.locked,
@@ -1024,6 +1028,7 @@ fn dvs_issue(issue: CalibrationIssue) -> DvsIssue {
         CalibrationIssue::InsufficientHeadroom => "headroom",
         CalibrationIssue::MonoSignal => "mono",
         CalibrationIssue::LeftRightSwapped => "swapped",
+        CalibrationIssue::InvertedChannel => "inverted",
         CalibrationIssue::LowFrequencyInterference => "lowFrequency",
         CalibrationIssue::ExcessiveNoise => "noise",
         CalibrationIssue::InvalidSignal => "invalid",

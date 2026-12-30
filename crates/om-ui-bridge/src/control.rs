@@ -3,7 +3,8 @@
 
 use crate::BridgeError;
 use om_core::param_id::{
-    ChannelParam, DeckParam, EqBand, MixerParam, HOTCUES_PER_DECK, MAX_CHANNELS, MAX_DECKS,
+    ChannelParam, DeckParam, DvsParam, EqBand, MixerParam, HOTCUES_PER_DECK, MAX_CHANNELS,
+    MAX_DECKS,
 };
 use om_core::{ParamId, ParameterRouter};
 use om_ui::widgets::loops::{loop_param, SIZES};
@@ -41,7 +42,12 @@ pub fn slice_control_ids(decks: u8, channels: u8) -> Vec<(String, String)> {
 pub(crate) fn slice_params(decks: u8, channels: u8) -> Vec<(String, ParamId)> {
     let decks = (0..decks.min(MAX_DECKS)).flat_map(deck_controls);
     let channels = (0..channels.min(MAX_CHANNELS)).flat_map(channel_controls);
-    decks.chain(channels).chain(master_controls()).collect()
+    let dvs = ("dvs.mode".to_owned(), ParamId::Dvs(DvsParam::Mode));
+    decks
+        .chain(channels)
+        .chain(master_controls())
+        .chain([dvs])
+        .collect()
 }
 
 fn master_controls() -> impl Iterator<Item = (String, ParamId)> {
@@ -211,7 +217,8 @@ mod tests {
     fn slice_ids_cover_the_slice() {
         let ids = slice_control_ids(2, 2);
         let per_deck = DECK_CONTROLS.len() + 2 * usize::from(HOTCUES_PER_DECK) + SIZES.len() + 1;
-        assert_eq!(ids.len(), 2 * per_deck + 2 * 8 + 4);
+        assert_eq!(ids.len(), 2 * per_deck + 2 * 8 + 4 + 1);
+        assert_eq!(id_for("dvs.mode"), "dvs.mode");
         assert_eq!(id_for("deck1.tempo"), "deck.1.rate");
         assert_eq!(id_for("deck0.cue"), "deck.0.cue");
         assert_eq!(id_for("deck0.keylock"), "deck.0.keylock");

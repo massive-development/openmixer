@@ -114,6 +114,9 @@ pub(crate) fn stats(x: &[f32]) -> (f64, f64) {
 /// Rough frequency (radians per sample) from rising crossings; `None` below two cycles.
 pub(crate) fn coarse(x: &[f32]) -> Option<f64> {
     let (mean, var) = stats(x);
+    if let Some(omega) = near_nyquist(x, mean) {
+        return Some(omega);
+    }
     // Above the direction marker's swing, so it cannot add crossings to the position tone.
     let threshold = 0.7 * var.sqrt();
     let (mut armed, mut count, mut first, mut last) = (false, 0_u32, 0.0, 0.0);
@@ -131,6 +134,22 @@ pub(crate) fn coarse(x: &[f32]) -> Option<f64> {
         previous = value;
     }
     (count >= 2 && last > first).then(|| TAU * f64::from(count - 1) / (last - first))
+}
+
+/// Below this cosine (under 3.5 samples a cycle) crossings are too coarse to count.
+const HIGH_COSINE: f64 = -0.25;
+
+/// The frequency of a tone too high for crossing counting (a record thrown fast), from the least
+/// squares fit of `x[n] + x[n-2] = 2 cos(w) x[n-1]`, exact for one tone up to Nyquist.
+fn near_nyquist(x: &[f32], mean: f64) -> Option<f64> {
+    let (mut cross, mut power) = (0.0, 0.0);
+    for w in x.windows(3) {
+        let [a, b, c] = [0, 1, 2].map(|i| f64::from(w[i]) - mean);
+        cross += (a + c) * b;
+        power += b * b;
+    }
+    let cosine = cross / (2.0 * power);
+    (power > 0.0 && cosine < HIGH_COSINE).then(|| cosine.max(-1.0).acos())
 }
 
 /// Complex amplitude at `omega`, with `start` keeping phases on the caller's time base.
