@@ -253,6 +253,7 @@ impl Mixer {
         }
         self.shared.master_peak_left.push(peak_l, decay);
         self.shared.master_peak_right.push(peak_r, decay);
+        self.shared.blocks.fetch_add(1, Ordering::Relaxed);
         self.master_inserts
             .latency_frames()
             .min(pdc::max_frames(self.sample_rate))

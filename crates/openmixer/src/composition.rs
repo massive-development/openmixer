@@ -22,6 +22,7 @@ use crate::dvs_service::DvsService;
 use crate::engine_state::EngineStateReader;
 use crate::error::AppError;
 use crate::hid_service::{self, HidService};
+use crate::laser_level::engine_level;
 use crate::laser_service::LaserService;
 use crate::lighting_service::LightingService;
 use crate::link_service::LinkService;
@@ -128,17 +129,6 @@ pub fn load_themes(user_dir: Option<&std::path::Path>) -> ThemeRegistry {
         }
     }
     themes
-}
-
-/// The loudest channel's level, for the laser figures.
-fn master_level(engine: &Arc<DjEngine>) -> crate::laser_service::LaserLevel {
-    let engine = Arc::clone(engine);
-    Arc::new(move || {
-        let channels = engine.snapshot().mixer.channels;
-        channels
-            .iter()
-            .fold(0.0, |peak, c| c.peak_left.max(c.peak_right).max(peak))
-    })
 }
 
 /// Audio sink for plugin reloads, which never touch output routing.
@@ -272,7 +262,8 @@ impl AppComposition {
             engine.num_decks(),
             &prefs.timecode,
         );
-        let laser = LaserService::new(master_level(&engine), &prefs.laser);
+        let laser = LaserService::new(engine_level(&engine), &prefs.laser);
+        router.register_typed(Namespace::Laser, laser.clone());
         let dmx = DmxService::new(Arc::clone(&engine), &prefs.dmx);
         let osc = OscService::new(Arc::clone(&engine), deck_tracks.lookup(), &prefs.osc);
         let link = LinkService::new(Arc::clone(&engine), &prefs.link);
