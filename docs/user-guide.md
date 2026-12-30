@@ -129,7 +129,7 @@ The window has two decks (A and B), a mixer, waveform lanes, an optional sampler
 
 ### Mixer
 
-Each channel strip has **GAIN** (trim), **HIGH**, **MID**, **LOW** EQ, **FILTER**, a channel fader and a stereo level meter. The centre has master gain and meter plus the A/B crossfader. Each strip ends in a **Cue** (headphones) button, and the master column has **Phones** `MIX` (cued channels to master) and `VOL` knobs. Choose the headphone cue output pair on the Audio settings page to hear them.
+Each channel strip has **GAIN** (trim), **HIGH**, **MID**, **LOW** EQ, **FILTER**, a channel fader and a stereo level meter. The centre has master gain and meter plus the A/B crossfader. Under the fader, **Left / Thru / Right** choose which side of the crossfader brings the channel in; Thru means the crossfader does not fade it. Deck A starts on the left and deck B on the right. Each strip ends in a **Cue** (headphones) button, and the master column has **Phones** `MIX` (cued channels to master) and `VOL` knobs. Choose the headphone cue output pair on the Audio settings page to hear them.
 
 ### Library browser
 

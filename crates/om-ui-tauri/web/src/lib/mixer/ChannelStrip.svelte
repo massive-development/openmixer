@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { letter } from '../a11y';
+  import { controlName, letter } from '../a11y';
   import Button from '../controls/Button.svelte';
   import Fader from '../controls/Fader.svelte';
   import Knob from '../controls/Knob.svelte';
@@ -34,10 +34,15 @@
   const titleId = $derived(`mixer-ch${channel}`);
   const cueKey = $derived(`ch${channel}.pfl`);
   const cued = $derived(frame?.pfl ?? false);
+  const sideKey = $derived(`ch${channel}.xfader`);
 
   // The snapshot says whether the cue is on; a press asks for the other state.
   function pressCue(): void {
-    control(cueKey, cued ? 0 : 1).catch((error: unknown) => console.error(`openmixer: ${cueKey}`, error));
+    send(cueKey, cued ? 0 : 1);
+  }
+
+  function send(key: string, value: number): void {
+    control(key, value).catch((error: unknown) => console.error(`openmixer: ${key}`, error));
   }
 </script>
 
@@ -65,6 +70,23 @@
   <div class="meter">
     <Meter left={frame?.left ?? 0} right={frame?.right ?? 0} {scale} label="{name} level" />
   </div>
+  {#if controls[sideKey]}
+    <div class="side" role="group" aria-label={controlName(sideKey, controls[sideKey].label)}>
+      {#each controls[sideKey].options as option (option.value)}
+        {@const chosen = frame?.xfader === option.value}
+        <Button
+          on={chosen}
+          pressed={chosen}
+          tint="var(--om-accent-{channel})"
+          title="{name}: {option.hint}"
+          control="{sideKey}.{option.value}"
+          onpress={() => send(sideKey, option.value)}
+        >
+          {option.label}
+        </Button>
+      {/each}
+    </div>
+  {/if}
   {#if controls[cueKey]}
     <div class="cue">
       <Button
@@ -86,10 +108,11 @@
   .strip {
     display: grid;
     grid-template-columns: auto auto minmax(0, 1fr);
-    grid-template-rows: var(--om-mixer-title-height) minmax(0, 1fr) auto;
+    grid-template-rows: var(--om-mixer-title-height) minmax(0, 1fr) auto auto;
     grid-template-areas:
       'title title title'
       'knobs meter fader'
+      'side side side'
       'cue cue cue';
     row-gap: var(--om-inset-large);
     column-gap: var(--om-inner-gap);
@@ -102,6 +125,7 @@
     grid-template-areas:
       'title title title'
       'fader meter knobs'
+      'side side side'
       'cue cue cue';
   }
 
@@ -161,6 +185,14 @@
     grid-area: meter;
     min-height: 0;
     padding: var(--om-inset-large) 0;
+  }
+
+  /* Three equal parts, so the sides keep their places whatever the words measure. */
+  .side {
+    grid-area: side;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--om-inset-small);
   }
 
   .cue {

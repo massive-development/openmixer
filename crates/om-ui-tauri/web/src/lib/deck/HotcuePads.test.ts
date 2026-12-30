@@ -15,6 +15,7 @@ const spec = (label: string) => ({
   ticks: [],
   snap: null,
   readout: null,
+  options: [],
   writes: [],
 });
 

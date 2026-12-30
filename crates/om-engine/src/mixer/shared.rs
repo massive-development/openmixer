@@ -2,6 +2,7 @@
 //! meters the audio thread writes. Shared by `Arc` between [`super::Mixer`] and [`super::MixerControl`].
 
 use om_core::atomic::AtomicF32;
+use om_core::XfaderAssign;
 use om_dsp::{CrossfaderAssign, PeakMeter, ThreeBandEq};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize};
 
@@ -28,7 +29,7 @@ impl ChannelShared {
             trim: AtomicF32::new(1.0),
             fader: AtomicF32::new(1.0),
             pfl: AtomicBool::new(false),
-            assign: AtomicU8::new(assign_to_u8(start_assign(index))),
+            assign: AtomicU8::new(XfaderAssign::start(index).index()),
             eq: std::array::from_fn(|_| AtomicF32::new(0.0)),
             filter: AtomicF32::new(0.0),
             meter_left: PeakMeter::default(),
@@ -66,15 +67,6 @@ impl MixerShared {
             plugin_delay: AtomicUsize::new(0),
             uncompensated: AtomicUsize::new(0),
         }
-    }
-}
-
-/// The side a channel starts on: A and C left, B and D right, so the crossfader works at once.
-pub fn start_assign(channel: usize) -> CrossfaderAssign {
-    if channel.is_multiple_of(2) {
-        CrossfaderAssign::Left
-    } else {
-        CrossfaderAssign::Right
     }
 }
 
