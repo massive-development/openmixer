@@ -11,6 +11,7 @@ pub mod connector;
 mod dave;
 mod error;
 pub mod gateway;
+mod link;
 pub mod ogg;
 pub mod rest;
 pub mod rtp;

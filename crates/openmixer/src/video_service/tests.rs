@@ -227,9 +227,34 @@ fn a_video_file_without_ffmpeg_gives_a_hint() {
     });
     rig.service.set_ffmpeg_binary(rig.path("no-such-ffmpeg"));
     assert_eq!(rig.render(Some(0.0), None, 0.0), BLACK);
+    // The clip is decoded on its own thread, so the failure shows on a later pass.
+    wait_for("the failure", || {
+        rig.service.step();
+        rig.service.status().decks[0].state == VideoDeckState::Failed
+    });
     let status = rig.service.status();
-    assert_eq!(status.decks[0].state, VideoDeckState::Failed);
     assert!(status.hint.contains("OPENMIXER_FFMPEG"), "{status:?}");
+}
+
+#[test]
+fn an_unchanged_picture_keeps_its_number() {
+    let rig = Rig::stills();
+    let number = |a, xf| {
+        rig.render(a, Some(0.0), xf);
+        rig.service.frame_raw().unwrap().1
+    };
+    let first = number(Some(0.0), 0.0);
+    assert_eq!(number(Some(0.0), 0.0), first);
+    // A still looks the same wherever the deck is.
+    assert_eq!(number(Some(7.5), 0.0), first);
+    assert_eq!(rig.service.status().frames_rendered, 3);
+    assert_eq!(number(Some(7.5), 1.0), first + 1);
+
+    // Off and on again is a new picture, never an earlier number.
+    rig.service.set_enabled(false);
+    rig.service.step();
+    rig.service.set_enabled(true);
+    assert_eq!(number(Some(7.5), 1.0), first + 2);
 }
 
 #[test]

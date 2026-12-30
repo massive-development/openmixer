@@ -22,6 +22,7 @@ use om_ui::settings::VideoHost;
 use om_video::{DeckSlot, VideoFrame, DECKS};
 use renderer::Renderer;
 use std::ffi::OsString;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -60,7 +61,7 @@ pub const PREVIEW_MAX: (u32, u32) = (640, 360);
 pub struct VideoFrameView {
     pub width: u32,
     pub height: u32,
-    /// Rises with every rendered frame.
+    /// The picture's number: rises when the picture changes, not with every rendered frame.
     pub frame: u64,
     pub png: Vec<u8>,
 }
@@ -84,6 +85,9 @@ struct Core {
     status: Mutex<VideoStatus>,
     latest: Mutex<Option<(VideoFrame, u64)>>,
     frames: Mutex<u64>,
+    /// The number of the last picture published; it never goes back, so a window cannot
+    /// mistake a new picture for the one it has.
+    pictures: AtomicU64,
     link: Arc<VideoLink>,
     inputs: InputSource,
 }
@@ -114,7 +118,7 @@ impl Core {
             *frames += u64::from(frame.is_some());
             *frames
         };
-        *self.latest.lock_unpoisoned() = frame.map(|f| (f, rendered));
+        self.publish(frame);
         let status = VideoStatus {
             enabled: prefs.enabled,
             running: renderer.running(),
@@ -137,6 +141,16 @@ impl Core {
         prefs
             .enabled
             .then(|| Duration::from_secs(1) / prefs.fps.max(1))
+    }
+
+    /// Keeps the picture's number while the engine returns the same frame, so nothing is sent
+    /// twice.
+    fn publish(&self, frame: Option<VideoFrame>) {
+        let mut latest = self.latest.lock_unpoisoned();
+        *latest = frame.map(|frame| match latest.take() {
+            Some((shown, number)) if shown.shares_pixels(&frame) => (shown, number),
+            _ => (frame, self.pictures.fetch_add(1, Ordering::Relaxed) + 1),
+        });
     }
 
     /// Renders at the output rate, sleeping while disabled, until told to stop.
@@ -210,6 +224,7 @@ impl VideoService {
             status: Mutex::new(status),
             latest: Mutex::new(None),
             frames: Mutex::new(0),
+            pictures: AtomicU64::new(0),
             link,
             inputs,
         };
@@ -308,7 +323,7 @@ impl VideoService {
         status
     }
 
-    /// The latest frame and its number, unencoded; `None` before the first frame and while
+    /// The latest frame and its picture number, unencoded; `None` before the first frame and while
     /// disabled. The pixels are shared, so this is cheap and no lock is held afterwards.
     pub fn frame_raw(&self) -> Option<(VideoFrame, u64)> {
         if !self.core.wanted.lock_unpoisoned().live.enabled {

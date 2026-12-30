@@ -96,6 +96,8 @@
   // A file dropped on the sampler lands on the pad under it, else on the selected pad.
   loading.onDrop = (path, x, y) => {
     const el = document.elementFromPoint(x, y);
+    // The Video settings page takes its own drops; they must not also load a deck behind it.
+    if (el?.closest('[data-video-page]')) return true;
     if (!el?.closest('[data-sampler]')) return false;
     const hit = el.closest('[data-pad]')?.getAttribute('data-pad');
     const pad = hit === null || hit === undefined ? instruments.sampler?.selected : Number(hit);

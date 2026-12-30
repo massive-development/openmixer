@@ -214,7 +214,7 @@ Off at every start; nothing is mixed automatically until you turn it on. The sty
 
 ### Video
 
-Turn on video mixing, then give each of decks A to D a clip: a PNG picture, a folder of PNG frames or a video file (video files need `ffmpeg` installed, or `OPENMIXER_FFMPEG` set to it). The picture follows the deck's position and the crossfader fades between the clips on its two sides. The page shows a preview, and **Open output window** puts the mixed picture on a second display (fullscreen if you turn that on). Video has no sound. See [video](features/video.md).
+Turn on video mixing, then give each of decks A to D a clip: a PNG picture, a folder of PNG frames or a video file (video files need `ffmpeg` installed, or `OPENMIXER_FFMPEG` set to it). Choose a clip with **File…** or **Folder…**, type its path, or drop it on the deck's row. The picture follows the deck's position and the crossfader fades between the clips on its two sides. The page shows a preview, and **Open output window** puts the mixed picture on a second display (fullscreen if you turn that on). The computer is asked not to sleep its displays while that window is open or a deck is playing. On Wayland only a fullscreen output can be put on a chosen display. Video has no sound. See [video](features/video.md).
 
 ### MIDI
 

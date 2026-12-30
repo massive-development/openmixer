@@ -613,6 +613,8 @@ pub struct BroadcastSnapshot {
     pub reconnecting: bool,
     /// The sender stopped itself with an error.
     pub failed: bool,
+    /// On air, but the mixer delivers nothing, so silence is sent.
+    pub no_audio: bool,
     pub elapsed_s: f64,
     /// Ogg bytes accepted by the socket.
     pub bytes: u64,

@@ -19,9 +19,11 @@ mod http;
 mod metadata;
 mod pipeline;
 mod resample;
+mod silence;
 mod status;
 mod tap;
 mod transport;
+mod trust;
 mod worker;
 
 pub use config::{

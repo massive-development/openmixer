@@ -6,6 +6,7 @@
 //! [`run`] runs on the main thread; see each module for the thread its code runs on.
 
 mod artwork;
+mod awake;
 mod bench;
 mod closing;
 mod commands;
@@ -272,6 +273,7 @@ pub fn run(
     } else {
         notifications::Notifier::disabled()
     };
+    let playing = Arc::clone(&engine);
     let control = shared.spawn_control(
         &app,
         engine,
@@ -280,6 +282,11 @@ pub fn run(
         drive_state,
         DesktopHooks { media, notifier },
     )?;
+    // Held until the window closes.
+    let output = Arc::clone(&app.state::<Arc<video_output::VideoOutput>>());
+    let awake = awake::watch(move || {
+        output.is_open() || playing.snapshot().decks.iter().any(|d| d.playing)
+    });
     let code = app.run_return(move |app, event| {
         closing::on_run_event(app, &event, || {
             if let Some(host) = &closing_host {
@@ -287,6 +294,7 @@ pub fn run(
             }
         });
     });
+    drop(awake);
     settings::uninstall();
     shared.shut_down(control);
     bench_outcome(bench.as_deref())?;
