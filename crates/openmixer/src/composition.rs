@@ -536,11 +536,12 @@ impl AppComposition {
         ))
     }
 
-    /// The top bar's words when the controller map in use did not load.
+    /// The top bar's words when the controller map in use did not load. The bar keeps them until the
+    /// app restarts, so they say when.
     pub fn midi_map_banner(&self) -> Option<String> {
         let midi = self.services.midi.as_ref()?;
         midi.map_error(&self.prefs.effective_map_file())?;
-        Some("Controller map did not load: see Settings, MIDI.".to_owned())
+        Some("Controller map did not load at start: see Settings, MIDI.".to_owned())
     }
 
     /// One line on MIDI for the smoke report: the open inputs, the mappings and the devices listed.
