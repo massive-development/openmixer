@@ -14,6 +14,11 @@ pub const SELECT_COLUMNS: &str =
      bpm, musical_key, camelot, rating, play_count, date_added_ms, last_played_ms, comment, \
      colour_argb, beat_grid";
 
+/// `tracks.imported_fields` bit: the BPM came from another program's library.
+pub const IMPORTED_BPM: i64 = 1;
+/// `tracks.imported_fields` bit: the key came from another program's library.
+pub const IMPORTED_KEY: i64 = 2;
+
 /// A lightweight fingerprint of the library's visible history data: the trigger-maintained
 /// revision (tracks and play_history only) plus the schema version for schema edits. Neither
 /// needs a scan of `play_history`.
@@ -184,9 +189,10 @@ impl<'a> TrackDao<'a> {
         )
     }
 
-    /// Writes only the values that are set, leaving the rest of the row alone. `COALESCE` keeps an
-    /// unset column's value in one atomic statement. A stored beat grid always writes its BPM
-    /// (even when the caller passes none), repairing a missing or inconsistent BPM column.
+    /// Writes analysis results in one atomic statement, leaving the rest of the row alone. A
+    /// stored key is never replaced, only an empty one is filled, and an imported BPM stays. A
+    /// stored beat grid always writes its BPM (even when the caller passes none), repairing a
+    /// missing or inconsistent BPM column.
     pub fn update_analysis(
         &self,
         id: i64,
@@ -201,12 +207,52 @@ impl<'a> TrackDao<'a> {
             }
             None => (None, None),
         };
-        let bpm = self.stored_grid_bpm(id)?.or(bpm);
+        let grid = self.stored_grid_bpm(id)?;
         self.run_checked(
-            "UPDATE tracks SET bpm=COALESCE(?2, bpm), musical_key=COALESCE(?3, musical_key), \
-             camelot=COALESCE(?4, camelot) WHERE id=?1;",
-            params![id, bpm, name, camelot],
+            "UPDATE tracks SET \
+             bpm=COALESCE(?2, CASE WHEN imported_fields & ?6 THEN bpm END, ?3, bpm), \
+             musical_key=CASE WHEN musical_key='' AND camelot='' \
+               THEN COALESCE(?4, musical_key) ELSE musical_key END, \
+             camelot=CASE WHEN musical_key='' AND camelot='' \
+               THEN COALESCE(?5, camelot) ELSE camelot END \
+             WHERE id=?1;",
+            params![id, grid, bpm, name, camelot, IMPORTED_BPM],
         )
+    }
+
+    /// Which values came from another program: a mask of [`IMPORTED_BPM`] and [`IMPORTED_KEY`].
+    pub fn imported_fields(&self, id: i64) -> Result<i64> {
+        Ok(self
+            .db
+            .query_optional(
+                "SELECT imported_fields FROM tracks WHERE id = ?1;",
+                params![id],
+                |row| row.get(0),
+            )?
+            .unwrap_or(0))
+    }
+
+    /// Adds `fields` to the values analysis must not replace.
+    pub fn mark_imported(&self, id: i64, fields: i64) -> Result<()> {
+        self.run_checked(
+            "UPDATE tracks SET imported_fields = imported_fields | ?2 WHERE id=?1;",
+            params![id, fields],
+        )
+    }
+
+    /// Stores the content hash of a row that has none; a row that has one keeps it.
+    pub fn fill_content_hash(&self, id: i64, hash: &str) -> Result<()> {
+        self.db.connection().execute(
+            "UPDATE tracks SET content_hash=?2 WHERE id=?1 AND content_hash='';",
+            params![id, hash],
+        )?;
+        Ok(())
+    }
+
+    /// Points the row at a new file, keeping everything attached to it. Fails when another row
+    /// has `path`.
+    pub fn set_path(&self, id: i64, path: &str) -> Result<()> {
+        self.run_checked("UPDATE tracks SET path=?2 WHERE id=?1;", params![id, path])
     }
 
     pub fn set_rating(&self, id: i64, rating: i32) -> Result<()> {

@@ -10,7 +10,7 @@
 
 use crate::database::OpenMode;
 use crate::error::{LibraryError, Result};
-use crate::ingest::{full_path, IngestSummary, Ingestor};
+use crate::ingest::{full_path, IngestSummary, Ingestor, ScanFailures};
 use crate::library::Library;
 use crate::metadata::MetadataReaderRegistry;
 use crate::migrations::{core_migrations, Migration};
@@ -700,6 +700,8 @@ fn run(
     // pass if it failed
     let mut scan_library: Option<Library> = None;
     let mut last_scan = (shared.clock)();
+    // Lives as long as the thread: a new start reads every failed file once more.
+    let failures = ScanFailures::default();
 
     let mut state = shared.state.lock_unpoisoned();
     while !state.stopping {
@@ -743,7 +745,7 @@ fn run(
         // A panic in a reader or in the callbacks must not end the thread: the pass is counted as
         // failed, reported, and the next pass runs as usual.
         let scanned = panic::catch_unwind(AssertUnwindSafe(|| match &scan_library {
-            Some(library) => scan_all(library, readers, &shared.stop),
+            Some(library) => scan_all(library, readers, &failures, &shared.stop),
             // surfaced to on_scan_done so callers can tell the pass did nothing
             None => IngestSummary {
                 failed: 1,
@@ -825,13 +827,14 @@ fn open_scan_library(
 fn scan_all(
     library: &Library,
     readers: &MetadataReaderRegistry,
+    failures: &ScanFailures,
     stop: &AtomicBool,
 ) -> IngestSummary {
     let mut total = IngestSummary::default();
     let Ok(folders) = library.watch_folders().list() else {
         return total;
     };
-    let ingestor = Ingestor::new(library, readers);
+    let ingestor = Ingestor::new(library, readers).remembering(failures);
     let should_stop = || stop.load(Ordering::SeqCst);
     for folder in folders {
         let mut one = IngestSummary::default();

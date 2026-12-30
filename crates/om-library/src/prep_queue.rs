@@ -61,6 +61,8 @@ struct Finished {
     status: JobStatus,
     results: BTreeMap<String, String>,
     error: String,
+    /// Empty when the job stopped before hashing the file.
+    content_hash: String,
 }
 
 #[derive(Default)]
@@ -372,6 +374,17 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
             _ => return,
         }
         self.in_flight.remove(&finished.track_id);
+        // why: an imported row has no hash, and hashing it again when it is shown would stall
+        if !finished.content_hash.is_empty() {
+            let stored = self
+                .lib
+                .borrow()
+                .tracks()
+                .fill_content_hash(finished.track_id, &finished.content_hash);
+            if let Err(error) = stored {
+                self.error(&error.to_string());
+            }
+        }
         let pending_focused = self.focused.remove(&finished.track_id);
         let mut status_error = None;
         match finished.status {
@@ -588,6 +601,7 @@ fn post(inbox: &Inbox, track_id: i64, generation: i64, job: &AnalysisJob) {
         status: job.status(),
         results: job.results(),
         error: job.error(),
+        content_hash: job.content_hash(),
     };
     inbox.done.lock_unpoisoned().push(finished);
     inbox.wake.notify_all();

@@ -138,7 +138,13 @@ fn compile_order(query: &SearchQuery, fields: &SearchFieldRegistry) -> Result<St
             });
         }
     }
-    sql.push_str("tracks.id ASC"); // stable paging
+    // Stable paging. The id follows the sort direction, so one index walk gives the whole order.
+    sql.push_str("tracks.id");
+    sql.push_str(if query.descending && !query.sort_field.is_empty() {
+        " DESC"
+    } else {
+        " ASC"
+    });
     Ok(sql)
 }
 

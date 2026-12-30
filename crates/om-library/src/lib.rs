@@ -32,6 +32,7 @@ mod base64_text;
 mod cue_dao;
 mod cue_follow;
 mod database;
+mod disk_spelling;
 mod engine_database;
 mod engine_folder;
 mod engine_history;
@@ -112,7 +113,7 @@ pub use import_model::{
 };
 pub use import_source::ImportSource;
 pub use import_writer::ImportWriter;
-pub use ingest::{IngestSummary, Ingestor};
+pub use ingest::{IngestSummary, Ingestor, ScanFailures, MAX_SCAN_PROBLEMS};
 pub use itunes_importer::ItunesImporter;
 pub use library::Library;
 pub use library_import::{import_library_file, read_library_file, write_library};
@@ -136,7 +137,10 @@ pub use search_keys::key_camelot_codes;
 pub use search_parser::{parse_query, ParsedQuery};
 pub use search_query::{FilterTerm, SearchQuery, SearchValue, SqlFragment};
 pub use serato_importer::SeratoImporter;
-pub use track_dao::{read_row, HistoryRevision, PlayEntry, PlayedTrack, TrackDao, SELECT_COLUMNS};
+pub use track_dao::{
+    read_row, HistoryRevision, PlayEntry, PlayedTrack, TrackDao, IMPORTED_BPM, IMPORTED_KEY,
+    SELECT_COLUMNS,
+};
 pub use track_file_dao::{TrackFileDao, TrackFileEntry, TrackFileState};
 pub use track_key::{normalise_key, set_key};
 pub use track_record::TrackRecord;

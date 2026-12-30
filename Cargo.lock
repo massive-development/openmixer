@@ -4715,6 +4715,7 @@ dependencies = [
  "proptest",
  "quick-xml 0.41.0",
  "rusqlite",
+ "same-file",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
