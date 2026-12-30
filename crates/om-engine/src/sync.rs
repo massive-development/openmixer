@@ -59,6 +59,8 @@ pub struct SyncDeckState {
     pub length_frames: i64,
     /// A control reposition has not yet landed on the audio thread.
     pub reposition_pending: bool,
+    /// The deck's tempo comes from outside (a turntable): it may lead but is never steered.
+    pub external_clock: bool,
 }
 
 impl Default for SyncDeckState {
@@ -71,6 +73,7 @@ impl Default for SyncDeckState {
             loop_frames: 0,
             length_frames: 0,
             reposition_pending: false,
+            external_clock: false,
         }
     }
 }
@@ -249,6 +252,7 @@ impl Sync {
                         loop_frames: deck.loop_frames(),
                         length_frames: deck.length_frames(),
                         reposition_pending: deck.reposition_pending(),
+                        external_clock: deck.is_externally_clocked(),
                     });
                 }
                 None => {

@@ -4,7 +4,7 @@
   import { save } from '@tauri-apps/plugin-dialog';
   import { letter } from '../a11y';
   import { dvsChange, dvsDevices, dvsExport, dvsSettings, dvsStatus, type DvsChange, type DvsPage, type DvsStatus } from '../ipc';
-  import { deviceChoices, DVS_MODES, exportName, exportSeconds, modeNote, speedText, stateText, vinylTime } from './dvs';
+  import { deviceChoices, DVS_MODES, exportName, exportSeconds, modeNote, pairLabel, speedText, stateText, vinylTime } from './dvs';
   import './shared.css';
 
   /** Status reads per second while the page is open. */
@@ -133,6 +133,9 @@
       </select>
     </label>
     <p class="s-note" id="dvs-mode-note">{modeNote(page.mode)}</p>
+    {#if page.mode === 'thru' && page.inputDevice === ''}
+      <p class="s-error" role="alert">Thru stays off until you choose an input device below: the system default may be a microphone, which would play through the speakers.</p>
+    {/if}
     <label class="row">
       <span class="s-title">Deck</span>
       <select class="s-field" value={page.deck} disabled={busy} onchange={(e) => void change({ field: 'deck', value: Number(e.currentTarget.value) })}>
@@ -149,6 +152,12 @@
         <button type="button" class="s-btn" onclick={refreshDevices}>Refresh</button>
       </span>
     </div>
+    <label class="row">
+      <span class="s-title">Input channels</span>
+      <select class="s-field" value={page.inputPair} disabled={busy} onchange={(e) => void change({ field: 'inputPair', value: Number(e.currentTarget.value) })}>
+        {#each { length: page.inputPairs } as _, i (i)}<option value={i}>{pairLabel(i)}</option>{/each}
+      </select>
+    </label>
     <label class="row">
       <span class="s-title">Record length (minutes)</span>
       <input
@@ -219,7 +228,7 @@
         <dt>Listening to</dt>
         <dd>{status.inputDevice || '—'}</dd>
       </dl>
-      {#if status.error}<p class="s-error">No input: {status.error}.</p>{/if}
+      {#if status.error}<p class="s-error">{status.inputDevice === '' ? `No input: ${status.error}` : status.error}.</p>{/if}
       {#if status.issues.length > 0}
         <ul aria-label="What to fix">
           {#each status.issues as issue (issue.code)}<li>{issue.hint}</li>{/each}

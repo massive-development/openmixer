@@ -1,5 +1,5 @@
 use om_dvs::DvsAction::{SeekSeconds, SetPlaying, SetRate, SetReverse, Thru};
-use om_dvs::{DvsAction, DvsController, DvsMode, DvsReading};
+use om_dvs::{DvsAction, DvsController, DvsMode, DvsReading, SignalState};
 
 const DT: f64 = 0.01;
 
@@ -152,4 +152,73 @@ fn mode_numbers_and_names_round_trip() {
     assert_eq!(DvsMode::from_value(-1.0), None);
     assert_eq!(DvsMode::from_value(f64::NAN), None);
     assert!("vinyl".parse::<DvsMode>().is_err());
+}
+
+/// Speed is readable but the position is not confirmed yet.
+fn acquiring(speed: f64) -> DvsReading {
+    DvsReading {
+        speed,
+        state: SignalState::Acquiring,
+        ..DvsReading::default()
+    }
+}
+
+#[test]
+fn relative_plays_as_soon_as_the_speed_is_readable() {
+    let mut c = controller(DvsMode::Relative);
+    assert_eq!(
+        actions(&mut c, acquiring(1.0), 30.0),
+        [SetRate(1.0), SetPlaying(true)]
+    );
+    let mut absolute = controller(DvsMode::Absolute);
+    assert_eq!(actions(&mut absolute, acquiring(1.0), 30.0), []);
+}
+
+#[test]
+fn relative_does_not_bend_the_pitch_inside_a_loop() {
+    let mut c = controller(DvsMode::Relative);
+    actions(&mut c, reading(1.0, 1.0), 30.0);
+    c.set_looping(true);
+    // The loop wraps the deck back again and again, by less than a re-anchor.
+    for deck in [30.05, 29.9, 30.1, 29.9] {
+        assert_eq!(actions(&mut c, reading(1.0, 1.0), deck), []);
+        assert_eq!(c.relative_position(), Some(deck));
+    }
+    c.set_looping(false);
+    assert_eq!(actions(&mut c, reading(1.0, 1.0), 29.91), []);
+}
+
+fn settle(c: &mut DvsController, speed: f64, seconds: f64) {
+    for _ in 0..(seconds / DT).round() as usize {
+        c.update(&reading(speed, 10.0), 10.0, DT);
+    }
+}
+
+#[test]
+fn only_a_held_forward_speed_is_remembered_as_the_tempo() {
+    let mut c = controller(DvsMode::Absolute);
+    settle(&mut c, 1.03, 0.3);
+    assert_eq!(c.steady_rate(), None, "not held long enough");
+    settle(&mut c, 1.03, 0.4);
+    assert_eq!(c.steady_rate(), Some(1.03));
+    // Braking to a stop, a scratch and a backspin leave it alone.
+    for step in 0..50 {
+        settle(&mut c, 1.03 - f64::from(step) * 0.02, DT);
+    }
+    settle(&mut c, 0.2, 1.0);
+    settle(&mut c, -1.0, 1.0);
+    c.update(&DvsReading::default(), 10.0, DT);
+    assert_eq!(c.steady_rate(), Some(1.03));
+}
+
+#[test]
+fn the_controller_drives_once_it_has_read_the_record_in_a_following_mode() {
+    let mut c = controller(DvsMode::Relative);
+    assert!(!c.is_driving());
+    actions(&mut c, reading(1.0, 1.0), 0.0);
+    actions(&mut c, DvsReading::default(), 0.0);
+    assert!(c.is_driving(), "a stopped record still holds the deck");
+    c.set_mode(DvsMode::Internal);
+    actions(&mut c, reading(1.0, 1.0), 0.0);
+    assert!(!c.is_driving());
 }

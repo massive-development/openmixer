@@ -953,6 +953,10 @@ export interface DvsPage {
   decks: number;
   /** Empty is the system default input. */
   inputDevice: string;
+  /** Which pair of its inputs: 0 is 1 and 2. */
+  inputPair: number;
+  /** Pairs the setting offers. */
+  inputPairs: number;
   vinylLengthSeconds: number;
   vinylMinSeconds: number;
   vinylMaxSeconds: number;
@@ -968,7 +972,7 @@ export interface DvsPage {
 export type DvsChange =
   | { field: 'enabled'; value: boolean }
   | { field: 'mode' | 'inputDevice'; value: string }
-  | { field: 'deck' | 'vinylLengthSeconds' | 'latencyOffsetMs'; value: number };
+  | { field: 'deck' | 'inputPair' | 'vinylLengthSeconds' | 'latencyOffsetMs'; value: number };
 
 export type DvsState = 'noSignal' | 'stopped' | 'unreadable' | 'acquiring' | 'locked';
 
@@ -976,6 +980,8 @@ export type DvsState = 'noSignal' | 'stopped' | 'unreadable' | 'acquiring' | 'lo
 export interface DvsStatus {
   enabled: boolean;
   mode: string;
+  /** The mode as the `dvs.mode` control's value. */
+  modeValue: number;
   deck: number;
   state: DvsState;
   locked: boolean;

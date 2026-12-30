@@ -116,6 +116,53 @@ Needs a second display or projector, `ffmpeg`, and two or three short video clip
 - [ ] The anamorphic clip has the right shape; a JPEG stays on screen with **Loop clips** off.
 - [ ] Four decks with video for 10 minutes: no audio dropouts; note CPU and memory use.
 
+## 8. Turntables (DVS) (#457)
+
+None of this has been tried with a real turntable or interface. See [DVS](../features/dvs.md).
+
+**Without a turntable:** export the timecode (Settings → Turntables → Timecode file), copy the WAV to a phone or a second computer, and connect its headphone output to a line input with a stereo cable. Set **Record length** to the file's length, play it at full volume, and use the player's speed and seek controls as the platter.
+
+- [ ] The Turntables page lists the interface, and with **Input channels** set to the pair you are wired to (try 3 and 4 if it has them) calibration reports nothing.
+- [ ] Swap the plugs: it reports swapped. Invert one channel (crossed lead or a phase switch): it reports inverted.
+- [ ] **Absolute:** the deck follows speed and position; a needle drop (or seek in the player) jumps the track.
+- [ ] **Relative:** the deck starts at once when the record moves, also after holding it for several seconds; hot cues stay where you put them.
+- [ ] A 1/4-beat loop or loop roll in relative mode keeps a steady pitch.
+- [ ] Sync on the DVS deck does not change its speed; the other deck can sync to it.
+- [ ] Turn DVS off (and separately switch to Internal) while playing: the deck keeps the platter's steady speed, not a braking one.
+- [ ] A slow brake stops the deck; a dusty or scratched patch does not pause it.
+- [ ] A fast backspin is heard backwards and the deck lands where the needle is in relative mode.
+- [ ] Reverse or backspin a stem track after muting a stem: the mute applies to the reversed audio.
+- [ ] The deck chip shows the state, and its ABS / REL / INT switch works, at your window size and at 1280×720.
+- [ ] Unplug the interface and plug it back (also change its sample rate in the system): the input comes back by itself.
+- [ ] **Thru:** with **System default** it stays silent and says why. With the interface chosen, play a record for 30 minutes: no clicks, gaps or growing delay.
+
+## 9. DMX output (#479)
+
+None of this has been tried on a real node or fixture. See [DMX](../features/dmx.md).
+
+- [ ] Art-Net output reaches a real node and fixture on the expected universe and channels.
+- [ ] sACN output reaches a real node on the expected universe and priority.
+- [ ] Turning DMX output off or closing the app leaves fixtures dark.
+- [ ] The **Maximum flashes per second** setting (default 3) and the photosensitivity warning behave as expected on real fixtures.
+- [ ] Output resumes or reports a clear status after a node is unplugged or its address changes.
+
+## 10. Timecode output (#480)
+
+None of this has been tried with a real desk or LTC reader. See [Timecode](../features/timecode.md).
+
+- [ ] MTC output locks a real desk or DAW at the expected frame rate, offset and full-frame locate.
+- [ ] LTC output reads on a real reader or desk; a negative offset shows zero and stopped until the value passes zero.
+- [ ] Start, stop, pause, seek, loop and reverse match the desk's display and audio.
+
+## 11. Laser output (#481)
+
+Read [Laser](../features/laser.md) before touching a projector. Use a qualified operator and the hardware emergency stop; never scan an audience.
+
+- [ ] Ether Dream and IDN output reach a real projector or DAC; figures, blanking and disarm behave as expected.
+- [ ] The safety gate limits, jitter-neighbourhood check, repeated tracing of small figures, and the Size and Lowest beam limits match the docs.
+- [ ] Closing the main window, SIGTERM/SIGINT, an audio stall, and a mapped `laser.disarm` control all disarm or go dark.
+- [ ] Loosening a limit while armed disarms; the header ARMED badge is always reachable.
+
 ## Reporting
 
 For each failed item, note: the build commit, the OS and desktop (X11 or Wayland), the hardware, and what you saw. The areas most likely to need fixes are the X11 plugin embedding, the visual parity of the UI rewrite, the live-stem and stem-separation listening checks, and the varispeed path by ear.

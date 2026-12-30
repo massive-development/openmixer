@@ -66,6 +66,8 @@ pub(super) struct Shared {
     pub keylock: AtomicBool,
     /// Play backwards at the effective rate.
     pub reverse: AtomicBool,
+    /// Tempo comes from outside (a turntable); control threads only.
+    pub external_clock: AtomicBool,
     /// A [`DeckFault`] code, or 0. Cleared by the next track.
     fault: AtomicU8,
 
@@ -189,6 +191,7 @@ impl Shared {
             stop: AtomicBool::new(false),
             keylock: AtomicBool::new(false),
             reverse: AtomicBool::new(false),
+            external_clock: AtomicBool::new(false),
             fault: AtomicU8::new(0),
             rate: AtomicF64::new(1.0),
             rate_correction: AtomicF64::new(1.0),

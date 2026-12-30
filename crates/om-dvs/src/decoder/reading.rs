@@ -41,4 +41,9 @@ impl DvsReading {
     pub fn is_playing(&self) -> bool {
         self.locked && self.speed != 0.0
     }
+
+    /// The record is moving and its speed is readable, whether or not the position is confirmed.
+    pub fn has_speed(&self) -> bool {
+        (self.locked || self.state == SignalState::Acquiring) && self.speed != 0.0
+    }
 }

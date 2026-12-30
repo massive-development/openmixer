@@ -25,6 +25,7 @@ pub enum CalibrationIssue {
     InsufficientHeadroom,
     MonoSignal,
     LeftRightSwapped,
+    InvertedChannel,
     LowFrequencyInterference,
     ExcessiveNoise,
     InvalidSignal,
@@ -57,6 +58,9 @@ impl CalibrationIssue {
             }
             Self::LeftRightSwapped => {
                 "Left and right are swapped: swap the two input plugs or the cartridge leads."
+            }
+            Self::InvertedChannel => {
+                "One channel is inverted, so the record plays backwards: turn off any phase invert and check that no lead has its two wires crossed."
             }
             Self::LowFrequencyInterference => {
                 "Rumble or hum detected: connect the turntable ground wire and keep cables away from power supplies."

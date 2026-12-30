@@ -611,6 +611,16 @@ impl Deck {
         self.shared.effective_rate()
     }
 
+    /// Marks the deck's tempo as coming from outside (DVS): sync never steers it, and rate
+    /// changes made meanwhile are not the DJ handling it. Control threads.
+    pub fn set_externally_clocked(&self, on: bool) {
+        self.shared.external_clock.store(on, Relaxed);
+    }
+
+    pub fn is_externally_clocked(&self) -> bool {
+        self.shared.external_clock.load(Relaxed)
+    }
+
     /// Counters of what the user did to this deck. Control threads.
     pub fn touches(&self) -> Arc<DeckTouches> {
         Arc::clone(&self.shared.touches)
@@ -924,7 +934,10 @@ impl Deck {
                 }
             }
             DeckParam::Rate => {
-                self.shared.touches.tempo_moved();
+                // A platter is not the DJ's tempo control, so it does not disturb sync.
+                if !self.is_externally_clocked() {
+                    self.shared.touches.tempo_moved();
+                }
                 self.set_rate(value);
             }
             DeckParam::Keylock => self.set_keylock(value >= 0.5),

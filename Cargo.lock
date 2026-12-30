@@ -4844,6 +4844,7 @@ version = "0.1.0-alpha.2"
 dependencies = [
  "om-analysis",
  "om-core",
+ "om-dvs",
  "om-engine",
  "om-ui",
  "thiserror 2.0.21",
