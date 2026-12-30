@@ -132,3 +132,21 @@ impl BlockBuffers {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_output_event_list_reports_full_and_keeps_its_capacity() {
+        let mut list = EventList::with_capacity(1);
+        let first = ParamValueEvent::new(0, ClapId::new(1), Pckn::match_all(), 0.5);
+        let second = ParamValueEvent::new(1, ClapId::new(1), Pckn::match_all(), 0.7);
+        let mut out = Output(&mut list);
+        assert!(out.try_push(first.as_ref()).is_ok());
+        assert!(out.try_push(second.as_ref()).is_err(), "full, not grown");
+        assert!(out.try_push(second.as_ref()).is_err());
+        assert_eq!(list.len(), 1);
+        assert_eq!(list.dropped(), 2);
+    }
+}

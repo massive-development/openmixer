@@ -282,3 +282,27 @@ impl HostPosixFdImpl for HostMain<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_flag_is_set_only_around_the_audio_scope_and_logs_then_are_counted() {
+        let shared = HostShared {
+            signals: Arc::new(Signals::default()),
+            plugin: "test".into(),
+        };
+        assert!(!shared.is_audio_thread());
+        HostLogImpl::log(&shared, LogSeverity::Info, "outside");
+        assert_eq!(shared.signals.audio_logs.load(Ordering::Relaxed), 0);
+        as_audio_thread(|| {
+            assert!(shared.is_audio_thread());
+            HostLogImpl::log(&shared, LogSeverity::Warning, "from the audio thread");
+        });
+        assert_eq!(shared.signals.audio_logs.load(Ordering::Relaxed), 1);
+        assert!(!shared.is_audio_thread(), "cleared after");
+        HostLogImpl::log(&shared, LogSeverity::Info, "after");
+        assert_eq!(shared.signals.audio_logs.load(Ordering::Relaxed), 1);
+    }
+}
