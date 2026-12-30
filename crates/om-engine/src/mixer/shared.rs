@@ -23,12 +23,12 @@ pub struct ChannelShared {
 }
 
 impl ChannelShared {
-    fn new() -> Self {
+    fn new(index: usize) -> Self {
         Self {
             trim: AtomicF32::new(1.0),
             fader: AtomicF32::new(1.0),
             pfl: AtomicBool::new(false),
-            assign: AtomicU8::new(assign_to_u8(CrossfaderAssign::Thru)),
+            assign: AtomicU8::new(assign_to_u8(start_assign(index))),
             eq: std::array::from_fn(|_| AtomicF32::new(0.0)),
             filter: AtomicF32::new(0.0),
             meter_left: PeakMeter::default(),
@@ -54,7 +54,7 @@ pub struct MixerShared {
 impl MixerShared {
     pub fn new(num_channels: usize) -> Self {
         Self {
-            channels: (0..num_channels).map(|_| ChannelShared::new()).collect(),
+            channels: (0..num_channels).map(ChannelShared::new).collect(),
             // Crossfader defaults (centre, constant power) and unity master.
             crossfader: AtomicF32::new(0.5),
             constant_power: AtomicBool::new(true),
@@ -66,6 +66,15 @@ impl MixerShared {
             plugin_delay: AtomicUsize::new(0),
             uncompensated: AtomicUsize::new(0),
         }
+    }
+}
+
+/// The side a channel starts on: A and C left, B and D right, so the crossfader works at once.
+pub fn start_assign(channel: usize) -> CrossfaderAssign {
+    if channel.is_multiple_of(2) {
+        CrossfaderAssign::Left
+    } else {
+        CrossfaderAssign::Right
     }
 }
 

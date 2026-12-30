@@ -106,6 +106,16 @@ fn settle(mixer: &mut Mixer) {
     render(mixer, [false; 2]);
 }
 
+/// `render` allocation-checks each block, the first one after `prepare` included.
+#[test]
+fn moving_the_crossfader_stop_to_stop_allocates_nothing() {
+    let (mut mixer, control) = mixer();
+    for position in [1.0, 0.0, 0.5, 1.0] {
+        control.set_crossfader(position);
+        render(&mut mixer, [true; 2]);
+    }
+}
+
 #[test]
 fn the_fast_channel_waits_for_the_slow_one() {
     let (mut mixer, control) = mixer();
