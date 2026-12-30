@@ -4,9 +4,9 @@
 //! job that is about to separate waits until no deck separates live (the live service asleep,
 //! unavailable or without decks) and the start-up benchmark is done.
 //!
-//! The simplest safe sequencing: the hold applies when a job starts separating. A job already
-//! separating when a deck goes live runs to its end; cached tracks never wait (a cache hit does not
-//! separate). Cancel still works while a job waits.
+//! A job not yet separating waits here; one already separating pauses at its next segment and
+//! gives its session's memory back ([`om_stems::HtDemucsSeparator::pausing_while`]). Cached tracks
+//! never wait (a cache hit does not separate). Cancel still works while a job waits.
 
 use om_analysis::AnalysisContext;
 use om_stems::{StemError, StemSeparator, StemSink, StereoSource};
@@ -16,8 +16,7 @@ use std::time::Duration;
 /// How often a waiting job looks again.
 const POLL: Duration = Duration::from_millis(200);
 
-/// True while offline jobs must wait.
-pub type HoldCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+pub use om_stems::HoldCheck;
 
 /// A separator whose jobs wait while `hold` says so.
 pub struct HeldSeparator {

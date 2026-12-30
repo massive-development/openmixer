@@ -11,11 +11,14 @@ use ort::ep;
 use ort::session::builder::{GraphOptimizationLevel, SessionBuilder};
 use ort::session::{RunOptions, Session};
 use ort::value::{TensorElementType, TensorRef, ValueType};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub struct OrtInference {
-    session: Session,
+    /// `None` while resting; the next run opens it again from `model` and `options`.
+    session: Option<Session>,
+    model: PathBuf,
+    options: OrtOptions,
     contract: ModelContract,
     /// Every run goes through these options, so another thread can set their terminate flag.
     stop: Arc<OrtStop>,
@@ -104,21 +107,34 @@ impl OrtInference {
         device
             .check_supported()
             .map_err(|e| StemError::Inference(e.to_string()))?;
-        let session = builder(options, device)?
-            .commit_from_file(model)
-            .map_err(ort_err)?;
-        check_io(&session, &contract)?;
+        let session = open_session(model, &contract, options, device)?;
         if device != Device::Cpu {
             tracing::info!(device = %device, "stems: execution provider registered");
         }
         let stop = Arc::new(OrtStop(run_options(options)?));
         Ok(Self {
-            session,
+            session: Some(session),
+            model: model.to_path_buf(),
+            options: options.clone(),
             contract,
             stop,
             device: DeviceOutcome::direct(device),
         })
     }
+}
+
+/// A session for `model` on exactly `device`, checked against the contract.
+fn open_session(
+    model: &Path,
+    contract: &ModelContract,
+    options: &OrtOptions,
+    device: Device,
+) -> Result<Session, StemError> {
+    let session = builder(options, device)?
+        .commit_from_file(model)
+        .map_err(ort_err)?;
+    check_io(&session, contract)?;
+    Ok(session)
 }
 
 /// The providers to register for `device`, most preferred first. CPU is always last: it runs the
@@ -283,6 +299,10 @@ fn check_tensor(
 }
 
 impl StemInference for OrtInference {
+    fn rest(&mut self) {
+        self.session = None;
+    }
+
     fn run(
         &mut self,
         input: &SegmentInput<'_>,
@@ -290,18 +310,27 @@ impl StemInference for OrtInference {
     ) -> Result<(), StemError> {
         let n = input.frames;
         let mix = TensorRef::from_array_view(([1i64, 2, n as i64], input.mix)).map_err(ort_err)?;
+        let session = match &mut self.session {
+            Some(session) => session,
+            resting => resting.insert(open_session(
+                &self.model,
+                &self.contract,
+                &self.options,
+                self.device.used,
+            )?),
+        };
         let outputs = match (&self.contract.spec_input, input.spec) {
             (Some(name), Some(spec)) => {
                 let bins = (self.contract.n_fft / 2) as i64;
                 let frames = spec.len() as i64 / (4 * bins);
                 let z =
                     TensorRef::from_array_view(([1i64, 4, bins, frames], spec)).map_err(ort_err)?;
-                self.session.run_with_options(
+                session.run_with_options(
                     ort::inputs![self.contract.mix_input.as_str() => mix, name.as_str() => z],
                     &self.stop.0,
                 )
             }
-            _ => self.session.run_with_options(
+            _ => session.run_with_options(
                 ort::inputs![self.contract.mix_input.as_str() => mix],
                 &self.stop.0,
             ),

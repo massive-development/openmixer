@@ -35,6 +35,7 @@ struct State {
     fail_next: u64,
     fail_always: bool,
     failed: u64,
+    rested: u64,
 }
 
 #[derive(Default)]
@@ -132,6 +133,10 @@ impl ControlledInference {
 }
 
 impl StemInference for ControlledInference {
+    fn rest(&mut self) {
+        self.control.state.lock_unpoisoned().rested += 1;
+    }
+
     fn run(
         &mut self,
         input: &SegmentInput<'_>,
@@ -199,6 +204,11 @@ impl InferenceControl {
     /// Every run fails while `on`.
     pub fn fail_always(&self, on: bool) {
         self.with(|s| s.fail_always = on);
+    }
+
+    /// Times the network was told to give its memory back.
+    pub fn rested(&self) -> u64 {
+        self.with(|s| s.rested)
     }
 
     pub fn started(&self) -> u64 {

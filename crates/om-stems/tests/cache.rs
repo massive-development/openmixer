@@ -186,6 +186,29 @@ fn committing_an_existing_key_keeps_the_first_entry() {
 }
 
 #[test]
+fn a_damaged_entry_is_replaced_by_the_next_commit() {
+    let dir = TempDir::new().unwrap();
+    let cache = open(&dir);
+    let first = commit(&cache, &key(), 100);
+    std::fs::write(first.path.join("meta.json"), "{").unwrap();
+    assert!(cache.lookup(&key()).is_none());
+    commit(&cache, &key(), 100);
+    assert!(cache.lookup(&key()).is_some());
+    assert_eq!(names(cache.root()), vec![first.dir_name]);
+}
+
+#[test]
+fn remove_all_takes_damaged_entries_too() {
+    let dir = TempDir::new().unwrap();
+    let cache = open(&dir);
+    commit(&cache, &other_hash_key(1), 100);
+    let broken = commit(&cache, &other_hash_key(2), 100);
+    std::fs::remove_file(broken.path.join("meta.json")).unwrap();
+    assert_eq!(cache.remove_all().unwrap(), 2);
+    assert!(names(cache.root()).is_empty());
+}
+
+#[test]
 fn a_hit_touches_the_entry_and_eviction_takes_the_least_recently_used() {
     let dir = TempDir::new().unwrap();
     let cache = open(&dir);
