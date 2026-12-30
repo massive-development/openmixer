@@ -108,7 +108,7 @@ impl MemoryReader {
                 frames: audio
                     .samples
                     .chunks_exact(2)
-                    .map(|f| [f[0], f[1]])
+                    .map(|f| [finite(f[0]), finite(f[1])])
                     .collect(),
             }),
             Err(DecodeError::FfmpegMissing) => Err(SourceError::Unsupported(why)),
@@ -132,6 +132,15 @@ impl MemoryReader {
         dst[..n].copy_from_slice(&self.frames[start..start + n]);
         dst[n..].fill([0.0, 0.0]);
         n
+    }
+}
+
+/// Float files can hold NaN or infinity, which would stay in a filter's memory for good.
+fn finite(sample: f32) -> f32 {
+    if sample.is_finite() {
+        sample
+    } else {
+        0.0
     }
 }
 
@@ -277,7 +286,8 @@ impl StreamReader {
                 .iter_mut()
                 .zip(src.chunks_exact(ch))
             {
-                *out = [frame[0], if ch > 1 { frame[1] } else { frame[0] }];
+                let right = if ch > 1 { frame[1] } else { frame[0] };
+                *out = [finite(frame[0]), finite(right)];
             }
             self.cursor += take;
             written += take;
