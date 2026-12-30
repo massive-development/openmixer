@@ -28,7 +28,7 @@ cargo test -p openmixer --no-default-features
 tools/package/generate-notices.sh --check
 ```
 
-Plus the heavy jobs before the tag is pushed, by starting `.github/workflows/pre-release.yml` by hand (`workflow_dispatch`) on the release commit and waiting for `test`, `window`, `onnx`, `soak`, `cargo deny` and `legal guards` to pass. Pushing to `main` also runs the workspace `test` job; the weekly schedule runs the soak, `cargo deny` and the legal guards. `rust.yml` runs on every pull request; the `main` ruleset requires its `lint (ubuntu-24.04)`, `web (linux)`, `cargo deny (licences and bans)` and `legal guards (no ASIO SDK, notices current)` checks.
+Plus the heavy jobs before the tag is pushed, by starting `.github/workflows/pre-release.yml` by hand (`workflow_dispatch`) on the release commit and waiting for `test`, `window`, `onnx`, `soak`, `cargo deny` and `legal guards` to pass. Pushing to `main` also runs the workspace `test` job; the weekly schedule runs the soak, `cargo deny` and the legal guards. `rust.yml` runs on every pull request; the `main` ruleset requires its `lint (ubuntu-24.04)`, `web (linux)`, `cargo deny (licences and bans)` and `legal guards (no ASIO SDK)` checks (the legal guards job also runs the notices check).
 
 Before tagging, also build installers for the host OS and, where possible, the other systems through the manual `Package` workflow:
 

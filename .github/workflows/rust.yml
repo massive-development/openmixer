@@ -116,7 +116,7 @@ jobs:
   # file except the docs, the workflows, the markdown policy docs and NOTICE, which name the rule.
   # File names are checked too, so a committed SDK header or driver directory fails even with no text match.
   legal-guards:
-    name: legal guards (no ASIO SDK, notices current)
+    name: legal guards (no ASIO SDK)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

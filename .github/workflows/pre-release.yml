@@ -243,7 +243,7 @@ jobs:
   # The ASIO SDK must never be committed (ADR 0001) and THIRD-PARTY-NOTICES.txt must match both
   # lockfiles. Runs on every trigger including the weekly schedule (RELEASE-5).
   legal-guards:
-    name: legal guards (no ASIO SDK, notices current)
+    name: legal guards (no ASIO SDK)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
