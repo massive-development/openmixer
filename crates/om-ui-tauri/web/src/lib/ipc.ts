@@ -1371,6 +1371,8 @@ export interface LaserPage {
   color: string;
   brightness: number;
   size: number;
+  /** Below this Size some figures are too small to be drawn. */
+  minVisibleSize: number;
   minHeight: number;
   status: LaserStatus;
 }

@@ -12,7 +12,7 @@ mod pattern;
 pub use etherdream::EtherDream;
 pub use gate::{Gate, Limits, MIN_EXTENT};
 pub use idn::Idn;
-pub use pattern::{frame, Pattern};
+pub use pattern::{frame, Pattern, MIN_VISIBLE_SIZE};
 
 use serde::{Deserialize, Serialize};
 
