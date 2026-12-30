@@ -211,6 +211,8 @@ fn classify(error: DiscordError) -> DiscordError {
         4012 => "unsupported API version",
         4013 => "invalid intents",
         4014 => "intents not allowed",
+        // Not authenticated, bad sequence or timed out: only a new login works.
+        4003 | 4007 | 4009 => return DiscordError::SessionEnded,
         _ => return error,
     };
     DiscordError::Rejected { code, reason }
@@ -241,6 +243,9 @@ mod tests {
         assert!(closed(4014).is_fatal());
         for code in [1001, 4000, 4007, 4008, 4009] {
             assert!(!closed(code).is_fatal(), "{code}");
+        }
+        for code in [4003, 4007, 4009] {
+            assert!(matches!(closed(code), DiscordError::SessionEnded), "{code}");
         }
     }
 
