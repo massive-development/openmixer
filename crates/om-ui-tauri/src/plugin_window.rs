@@ -6,6 +6,7 @@
 //! UNVERIFIED on a display: whether the webview's X11 window keeps the plugin's child visible, and
 //! whether a Wayland floating window opens. The pure parts are unit-tested.
 
+use crate::closing::PLUGIN_PREFIX;
 use om_ui::settings::{PluginSession, PluginWindow, PluginWindowMode};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::cell::RefCell;
@@ -70,7 +71,7 @@ fn label_of(id: &str) -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    format!("plugin-{safe}")
+    format!("{PLUGIN_PREFIX}{safe}")
 }
 
 fn open_embedded(

@@ -7,6 +7,7 @@
 
 mod artwork;
 mod bench;
+mod closing;
 mod commands;
 mod control_loop;
 mod controls;
@@ -70,16 +71,16 @@ pub use library::{
 };
 pub use live_dto::{reason_id, ChoiceDto, LiveDeckDto, LiveFactsDto, LiveReadyDto};
 pub use settings::{
-    AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
-    AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage, ConnectorStatus,
-    DiscordChange, DiscordPage, DiscordStatus, DmxChange, DmxLimits, DmxPage, DvsChange, DvsIssue,
-    DvsPage, DvsStatus, FormatChoice, KeepChoice, LengthChoice, LibraryPrefsChange,
-    LibraryPrefsPage, LightingChange, LightingDiscovery, LightingEffectiveMode, LightingFound,
-    LightingLimits, LightingPage, LightingPhase, LightingSearch, LightingSetup, LightingStatus,
-    OscChange, OscLimits, OscPage, OutputStatus, QueueSource, RecordChange, RecordPage,
-    SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice, SyncPage,
-    ThemeChoice, VideoChange, VideoDeckPage, VideoDeckStatus, VideoFeed, VideoFrameDto, VideoPage,
-    VideoStatus,
+    AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioDeviceEntry, AudioPage,
+    AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage,
+    ConnectorStatus, DiscordChange, DiscordPage, DiscordStatus, DmxChange, DmxLimits, DmxPage,
+    DvsChange, DvsIssue, DvsPage, DvsStatus, FormatChoice, KeepChoice, LengthChoice,
+    LibraryPrefsChange, LibraryPrefsPage, LightingChange, LightingDiscovery, LightingEffectiveMode,
+    LightingFound, LightingLimits, LightingPage, LightingPhase, LightingSearch, LightingSetup,
+    LightingStatus, OscChange, OscLimits, OscPage, OutputStatus, QueueSource, RecordChange,
+    RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice,
+    SyncPage, ThemeChoice, VideoChange, VideoDeckPage, VideoDeckStatus, VideoFeed, VideoFrameDto,
+    VideoPage, VideoStatus,
 };
 pub use settings::{LaserChange, LaserPage, LaserPhaseDto, LaserStatusDto};
 pub use settings::{LinkChange, LinkPage, LinkStatusDto};
@@ -240,6 +241,7 @@ pub fn run(
         Some(parts) => (Some(parts.host), parts.tick),
         None => (None, None),
     };
+    let closing_host = host.clone();
     let app = build_app(Arc::clone(&engine), router, state, host, media_worker)?;
     app.manage(video_feed);
     if options.video_output {
@@ -267,7 +269,13 @@ pub fn run(
         drive_state,
         DesktopHooks { media, notifier },
     )?;
-    let code = app.run_return(|_, _| {});
+    let code = app.run_return(move |app, event| {
+        closing::on_run_event(app, &event, || {
+            if let Some(host) = &closing_host {
+                host.shut_down_laser();
+            }
+        });
+    });
     settings::uninstall();
     shared.shut_down(control);
     bench_outcome(bench.as_deref())?;
@@ -566,6 +574,7 @@ fn build_app(
             header::record_toggle,
             header::broadcast_toggle,
             header::loudness_reset,
+            header::laser_disarm,
             commands::automix_settings,
             commands::automix_change,
             commands::record_settings,

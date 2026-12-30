@@ -8,14 +8,17 @@
 
 mod cpal_device;
 mod device;
+mod format;
+mod identity;
 mod input;
 mod mock;
 
 pub use cpal_device::{
-    default_output_name, hosts, output_devices, output_devices_on, CpalAudioDevice,
-    OutputDeviceInfo, OutputRequest, COMMON_BUFFERS, COMMON_RATES,
+    hosts, open_channels, output_devices, output_devices_on, CpalAudioDevice, OutputDeviceInfo,
+    OutputRequest, COMMON_BUFFERS, COMMON_RATES, MAX_DEVICE_CHANNELS,
 };
-pub use device::{AudioDevice, AudioError, StartError};
+pub use device::{AudioDevice, AudioError, StartError, StreamHealth};
+pub use identity::match_device;
 pub use input::{input_device_names, open_input, InputStream};
 pub use mock::MockAudioDevice;
 pub use om_engine::{

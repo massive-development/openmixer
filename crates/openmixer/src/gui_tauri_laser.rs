@@ -19,7 +19,9 @@ pub fn edit_laser(app: &mut AppComposition, change: LaserChange) -> Result<bool,
         LaserChange::Size { value } => prefs.size = value.min(100) as u8,
         LaserChange::MinHeight { value } => prefs.min_height = value.clamp(-100, 100) as i8,
         LaserChange::Arm { confirmed } => app.laser.arm(confirmed)?,
-        LaserChange::Disarm => app.laser.disarm(),
+        LaserChange::Disarm => {
+            app.laser.disarm();
+        }
     }
     let changed = app.prefs.laser != before;
     if changed {

@@ -64,10 +64,18 @@ pub trait HeaderHost: Send + Sync {
     fn toggle_broadcast(&self);
     /// Latency and load of the open device; a zero sample rate when none is open.
     fn audio(&self) -> AudioStats;
+    /// What is wrong with the output (lost, or a stand-in for the stored device), if anything.
+    fn audio_notice(&self) -> Option<String>;
     /// The master's loudness meter.
     fn loudness(&self) -> LoudnessReading;
     /// Starts the integrated loudness, the range and the true peak again.
     fn reset_loudness(&self);
+    /// True while the laser is armed or connecting.
+    fn laser_armed(&self) -> bool;
+    /// The header's ARMED badge: `laser.disarm`.
+    fn disarm_laser(&self);
+    /// The main window is going: stops the laser for good. Quick, and safe to call again.
+    fn shut_down_laser(&self);
 }
 
 /// The Automix strip as the front end draws it.
@@ -150,6 +158,10 @@ pub struct AudioBarDto {
     pub detail: String,
     /// Dropouts since the device was opened, or no device at all.
     pub alert: bool,
+    /// A device is open and playing.
+    pub running: bool,
+    /// What is wrong with the output; empty for nothing.
+    pub notice: String,
 }
 
 /// The loudness meter as the front end draws it; levels are printed by the view-model.
@@ -179,6 +191,8 @@ pub struct HeaderState {
     pub broadcast: BroadcastBarDto,
     pub audio: AudioBarDto,
     pub loudness: LoudnessDto,
+    /// The laser is armed or connecting: the header shows its badge.
+    pub laser_armed: bool,
 }
 
 /// The length a press of the chip steps to: the next larger choice, wrapping to the first.
@@ -253,8 +267,8 @@ pub fn broadcast_dto(snapshot: &BroadcastSnapshot, error: &str) -> BroadcastBarD
     }
 }
 
-/// The latency readout for `stats`.
-pub fn audio_dto(stats: &AudioStats) -> AudioBarDto {
+/// The latency readout for `stats`, with the output's `notice`.
+pub fn audio_dto(stats: &AudioStats, notice: Option<String>) -> AudioBarDto {
     let open = stats.sample_rate > 0.0;
     AudioBarDto {
         label: if open {
@@ -264,6 +278,8 @@ pub fn audio_dto(stats: &AudioStats) -> AudioBarDto {
         },
         detail: stats_text(stats, ""),
         alert: !open || stats.xrun_count > 0,
+        running: open,
+        notice: notice.unwrap_or_default(),
     }
 }
 
@@ -291,8 +307,9 @@ pub fn state(host: &dyn HeaderHost, prefs: &AutomixPrefs) -> HeaderState {
         automix: automix_dto(&host.automix(), prefs),
         record: record_dto(&record, &error),
         broadcast: broadcast_dto(&broadcast, &broadcast_error),
-        audio: audio_dto(&host.audio()),
+        audio: audio_dto(&host.audio(), host.audio_notice()),
         loudness: loudness_dto(&host.loudness()),
+        laser_armed: host.laser_armed(),
     }
 }
 
@@ -514,6 +531,13 @@ pub fn broadcast_toggle(slot: State<'_, HeaderSlot>) -> Result<(), String> {
     Ok(())
 }
 
+/// The ARMED badge. There is no command that arms from the header.
+#[tauri::command]
+pub fn laser_disarm(slot: State<'_, HeaderSlot>) -> Result<(), String> {
+    slot.host()?.disarm_laser();
+    Ok(())
+}
+
 /// The loudness panel's Reset button.
 #[tauri::command]
 pub fn loudness_reset(slot: State<'_, HeaderSlot>) -> Result<(), String> {
@@ -700,21 +724,23 @@ mod tests {
             output_latency_ms: 3.0,
             ..AudioStats::default()
         };
-        let clean = audio_dto(&stats);
+        let clean = audio_dto(&stats, None);
         assert_eq!(clean.label, "13 ms  0 dropouts");
         assert!(!clean.alert);
         stats.xrun_count = 1;
-        let dropped = audio_dto(&stats);
+        let dropped = audio_dto(&stats, None);
         assert_eq!(dropped.label, "13 ms  1 dropout");
         assert!(dropped.alert && dropped.detail.contains("dropouts 1"));
     }
 
     #[test]
     fn a_run_without_a_device_says_so() {
-        let dto = audio_dto(&AudioStats::default());
+        let dto = audio_dto(&AudioStats::default(), None);
         assert_eq!(dto.label, "No audio");
         assert_eq!(dto.detail, "No audio device running");
-        assert!(dto.alert);
+        assert!(dto.alert && !dto.running && dto.notice.is_empty());
+        let lost = audio_dto(&AudioStats::default(), Some("DJ disconnected.".to_owned()));
+        assert_eq!(lost.notice, "DJ disconnected.");
     }
 
     #[test]
@@ -754,12 +780,14 @@ mod tests {
             automix: automix_dto(&running(), &AutomixPrefs::default()),
             record: record_dto(&RecordSnapshot::default(), ""),
             broadcast: broadcast_dto(&BroadcastSnapshot::default(), ""),
-            audio: audio_dto(&AudioStats::default()),
+            audio: audio_dto(&AudioStats::default(), None),
             loudness: loudness_dto(&LoudnessReading::SILENT),
+            laser_armed: true,
         })
         .unwrap();
         for key in [
             "\"alert\"",
+            "\"laserArmed\"",
             "\"shortTermFill\"",
             "\"truePeak\"",
             "\"lengthBeats\"",

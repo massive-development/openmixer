@@ -57,6 +57,10 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 - `lighting.enable` (0.5 or more starts the output, below stops it), `lighting.brightness` (0..1, clamped) and `lighting.pattern` (0 spectrum, 1 VU meter, 2 pulse; rounded and clamped, new ones only appended). Session only: stored settings are not changed, and a later change of the same setting on the page wins. Non-finite values are ignored. `lighting` is a reserved namespace; the target is `openmixer::lighting_service::LightingService`. MIDI learn offers all three.
 - There are no read-only `lighting.*` ids: status comes from `LightingService::status()`. See [WLED lighting](../features/lighting.md).
 
+## Laser ids
+
+- `laser.disarm` (0.5 or more disarms; below does nothing). It returns at once and the output stops within a frame. There is deliberately no `laser.arm`: arming is a confirmed act on the Laser page. `laser` is a reserved namespace; the target is `openmixer::laser_service::LaserService`. MIDI learn offers it as a button. See [laser](../features/laser.md).
+
 ## Sampler ids
 
 - `sampler.pad<0..7>.trigger`: velocity 0..1 (above 1 clamps; 0 or less releases, which ends gate voices only; on a loop pad a second non-zero trigger stops it). `.gate`: on from 0.5 (velocity 1, gate behaviour whatever the pad mode), off below 0.5. `.volume`: linear gain 0..1.5. `.pitch`: semitones -12..12. `.mode`: 0 one-shot, 1 gate, 2 loop; the value rounds to the nearest mode and clamps. Non-finite values are rejected.

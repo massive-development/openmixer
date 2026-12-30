@@ -31,7 +31,7 @@ use om_ui_tauri::{
     install_header, DeckLibrary, DriveOut, HeaderParts, LibrarySetup, RunOptions, SettingsHost,
     ShellError, ShellTheme, TickSetup, DEFAULT_FPS_CAP,
 };
-use openmixer::audio_settings::SharedOutput;
+use openmixer::audio_settings::{OutputWatch, SharedOutput};
 use openmixer::automix_settings::apply_automix_prefs;
 use openmixer::composition::{library_options, prefs_save_target, AppComposition};
 use openmixer::connector_service::{file_token_saver, ConnectorService};
@@ -335,6 +335,10 @@ fn run_window(
     };
     // The audio start's preferences push loaded the map; an audio warning goes first.
     let banner = banner.or_else(|| composition.midi_map_banner());
+    // Reopens an output that goes away.
+    let watch = OutputWatch::start(output.clone())
+        .map_err(|error| eprintln!("openmixer: audio devices are not watched: {error}"))
+        .ok();
     // After the audio start, so the input can match the output rate. Mock and demo runs stay off
     // the sound card.
     composition.dvs.attach_input(if device.mock {
@@ -448,20 +452,24 @@ fn run_window(
         Some(settings),
         options,
     );
+    // Lights first: the services after them may wait seconds. The window already disarmed the
+    // laser; this covers a run that ended without its close event.
+    laser.shutdown();
+    dmx.shutdown();
     let played = round_trip.then(|| deck_a_playing(&engine));
     drop(replay);
+    // While the output still runs, so the strip is released before the audio stops.
+    lighting.shutdown();
+    timecode.shutdown();
+    osc.shutdown();
+    link.shutdown();
     // Finishes the files of a recording still running, so a quit never leaves one broken.
     record_service.stop();
     // The bot first: it reads from the connector.
     discord.shutdown();
     connector.shutdown();
-    // While the output still runs, so the strip is released before the audio stops.
-    lighting.shutdown();
-    timecode.shutdown();
-    laser.disarm();
-    dmx.shutdown();
-    osc.shutdown();
-    link.shutdown();
+    // No retry may reopen the output once it is shut down.
+    drop(watch);
     output.lock().shutdown();
     if result.is_ok() && window.frames.bench_seconds.is_some() {
         println!("openmixer tauri bench written to {}", window.out.display());
@@ -556,6 +564,7 @@ fn header_host(
         Arc::clone(&composition.automix),
         Arc::clone(&composition.record),
         Arc::clone(&composition.broadcast),
+        Arc::clone(&composition.laser),
         output.clone(),
     )
 }

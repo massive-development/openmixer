@@ -13,6 +13,7 @@ use om_ui_tauri::{AutomixAction, HeaderHost};
 use openmixer::audio_settings::SharedOutput;
 use openmixer::automix_service::AutomixShared;
 use openmixer::broadcast_service::BroadcastService;
+use openmixer::laser_service::{LaserPhase, LaserService};
 use openmixer::record_service::RecordService;
 use std::sync::Arc;
 
@@ -22,6 +23,7 @@ pub struct TauriHeader {
     automix: Arc<AutomixShared>,
     record: Arc<RecordService>,
     broadcast: Arc<BroadcastService>,
+    laser: Arc<LaserService>,
     output: SharedOutput,
 }
 
@@ -33,6 +35,7 @@ impl TauriHeader {
         automix: Arc<AutomixShared>,
         record: Arc<RecordService>,
         broadcast: Arc<BroadcastService>,
+        laser: Arc<LaserService>,
         output: SharedOutput,
     ) -> Self {
         if let Err(error) = engine.loudness().enable() {
@@ -44,6 +47,7 @@ impl TauriHeader {
             automix,
             record,
             broadcast,
+            laser,
             output,
         }
     }
@@ -85,8 +89,27 @@ impl HeaderHost for TauriHeader {
         self.output.lock().stats()
     }
 
+    fn audio_notice(&self) -> Option<String> {
+        self.output.lock().notice()
+    }
+
     fn loudness(&self) -> LoudnessReading {
         self.engine.loudness().reading()
+    }
+
+    fn laser_armed(&self) -> bool {
+        matches!(
+            self.laser.status().phase,
+            LaserPhase::Armed | LaserPhase::Connecting
+        )
+    }
+
+    fn disarm_laser(&self) {
+        let _ = self.router.set_parameter("laser.disarm", 1.0);
+    }
+
+    fn shut_down_laser(&self) {
+        self.laser.shutdown();
     }
 
     fn reset_loudness(&self) {
@@ -98,7 +121,21 @@ impl HeaderHost for TauriHeader {
 mod tests {
     use super::*;
     use om_core::Namespace;
+    use om_laser::Dac;
+    use om_ui::preferences::LaserPrefs;
     use openmixer::startup::mock_output;
+
+    /// A DAC that takes frames and drives nothing.
+    struct Silent;
+
+    impl Dac for Silent {
+        fn send(&mut self, _frame: &[om_laser::Point]) -> Result<(), om_laser::LaserError> {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            Ok(())
+        }
+
+        fn close(&mut self) {}
+    }
 
     fn header() -> TauriHeader {
         let (engine, _audio) = DjEngine::new(2);
@@ -110,7 +147,39 @@ mod tests {
         router.register_typed(Namespace::Record, record.clone());
         let broadcast = BroadcastService::new(engine.broadcast_handle(), &Default::default());
         router.register_typed(Namespace::Broadcast, broadcast.clone());
-        TauriHeader::new(engine, router, automix, record, broadcast, mock_output())
+        let level = openmixer::laser_level::engine_level(&engine);
+        let laser = LaserService::new(level, &Default::default());
+        router.register_typed(Namespace::Laser, laser.clone());
+        TauriHeader::new(
+            engine,
+            router,
+            automix,
+            record,
+            broadcast,
+            laser,
+            mock_output(),
+        )
+    }
+
+    #[test]
+    fn the_badge_disarms_through_the_control_id() {
+        let header = header();
+        header
+            .laser
+            .set_connector(Arc::new(|_, _| Ok(Box::new(Silent) as Box<dyn Dac>)));
+        header.laser.set_prefs(&LaserPrefs {
+            host: "dac".into(),
+            ..LaserPrefs::default()
+        });
+        header.laser.arm(true).unwrap();
+        assert!(header.laser_armed());
+        header.disarm_laser();
+        let done = om_testing::wait::wait_until(
+            std::time::Duration::from_secs(3),
+            om_testing::wait::DEFAULT_POLL,
+            || !header.laser_armed(),
+        );
+        assert!(done);
     }
 
     #[test]

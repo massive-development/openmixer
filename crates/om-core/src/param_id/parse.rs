@@ -1,8 +1,8 @@
 use super::{
     AutomixParam, BroadcastParam, ChannelParam, ConnectorParam, DeckParam, DiscordParam, DvsParam,
-    EqBand, FxParam, FxRack, FxRackParam, LightingParam, MixerParam, ParamError, ParamId,
-    RecordParam, SamplerParam, StemParam, SyncParam, VideoParam, HOTCUES_PER_DECK, MAX_CHANNELS,
-    MAX_DECKS, MAX_FX_UNIT, MAX_LOOP_BEATS, SAMPLER_PADS, STEMS_PER_DECK,
+    EqBand, FxParam, FxRack, FxRackParam, LaserParam, LightingParam, MixerParam, ParamError,
+    ParamId, RecordParam, SamplerParam, StemParam, SyncParam, VideoParam, HOTCUES_PER_DECK,
+    MAX_CHANNELS, MAX_DECKS, MAX_FX_UNIT, MAX_LOOP_BEATS, SAMPLER_PADS, STEMS_PER_DECK,
 };
 use std::str::FromStr;
 
@@ -27,6 +27,7 @@ impl FromStr for ParamId {
             "connector" => parse_connector(id, rest),
             "discord" => parse_discord(id, rest),
             "lighting" => parse_lighting(id, rest),
+            "laser" => parse_laser(id, rest),
             _ => parse_ext(id, &parts),
         }
     }
@@ -370,6 +371,13 @@ fn parse_discord(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {
         _ => return Err(unknown(id)),
     };
     Ok(ParamId::Discord(p))
+}
+
+fn parse_laser(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {
+    match rest {
+        ["disarm"] => Ok(ParamId::Laser(LaserParam::Disarm)),
+        _ => Err(unknown(id)),
+    }
 }
 
 fn parse_lighting(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {

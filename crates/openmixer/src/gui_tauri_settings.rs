@@ -31,10 +31,10 @@ use om_ui::settings::{
 };
 use om_ui::theme::DensityChoice;
 use om_ui_tauri::{
-    AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioPage, AutomixChange,
-    AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage, ConnectorStatus,
-    DevicesHost, DiscordChange, DiscordPage, DiscordStatus, DmxChange, DmxLimits, DmxPage,
-    DvsChange, DvsIssue, DvsPage, DvsStatus, FormatChoice, KeepChoice, LengthChoice,
+    AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioDeviceEntry, AudioPage,
+    AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage,
+    ConnectorStatus, DevicesHost, DiscordChange, DiscordPage, DiscordStatus, DmxChange, DmxLimits,
+    DmxPage, DvsChange, DvsIssue, DvsPage, DvsStatus, FormatChoice, KeepChoice, LengthChoice,
     LibraryPrefsChange, LibraryPrefsPage, LightingChange, LightingDiscovery, LightingEffectiveMode,
     LightingFound, LightingLimits, LightingPage, LightingPhase, LightingSearch, LightingSetup,
     LightingStatus, OscChange, OscLimits, OscPage, OutputStatus, QueueSource, RecordChange,
@@ -216,7 +216,14 @@ impl TauriSettings {
         AudioPage {
             device_types: model.device_types(),
             device_type: model.device_type(),
-            devices: model.output_devices(),
+            devices: model
+                .output_devices()
+                .into_iter()
+                .map(|d| AudioDeviceEntry {
+                    id: d.id,
+                    label: d.label,
+                })
+                .collect(),
             device: model.output_device(),
             sample_rates: model.sample_rates(),
             sample_rate: model.sample_rate(),
@@ -356,6 +363,8 @@ impl SettingsHost for TauriSettings {
     }
 
     fn audio(&self) -> AudioPage {
+        // An interface plugged in since the last visit is listed.
+        self.output.lock().refresh();
         self.page()
     }
 
