@@ -10,7 +10,7 @@ import { decodePeaks, type Peaks } from './peaks';
 export type ControlKey = string;
 
 /** How a control is pressed or moved. */
-export type ControlKind = 'toggle' | 'trigger' | 'continuous';
+export type ControlKind = 'toggle' | 'trigger' | 'continuous' | 'choice';
 
 /** One control as the shell lists it, from the GPUI widget models; values are engine units. */
 export interface ControlSpec {
@@ -32,6 +32,15 @@ export interface ControlSpec {
   snap: ControlSnap | null;
   /** How the knob's value prints under its label, by GPUI's readout; null for a control that is no knob. */
   readout: KnobReadout | null;
+  /** What a choice offers, in the order it is drawn; empty for every other kind. */
+  options: ControlOption[];
+}
+
+/** One option of a choice: the value it sends, the word on it and what it does. */
+export interface ControlOption {
+  value: number;
+  label: string;
+  hint: string;
 }
 
 /**
@@ -737,6 +746,7 @@ export interface QueueSource {
 
 /** The Automix settings page: the stored settings and the words for their choices. */
 export interface AutomixPage {
+  /** Automix runs now; not stored, every launch starts with it off. */
   enabled: boolean;
   style: number;
   styles: string[];

@@ -49,7 +49,7 @@ For video files, moving forward by up to 2 s reads through the running ffmpeg; a
 
 Each picture is scaled to fit the output keeping its shape, on black, with a triangle filter: linear interpolation when enlarging, widened by the scale factor when shrinking so fine detail does not alias. A still is scaled once, not on every frame.
 
-Every deck sits on one side of the crossfader: decks 1 and 3 (A and C) on the left, 2 and 4 (B and D) on the right. A channel assigned to the left or right side moves its clip there; thru, the default, keeps the natural side, so the crossfader still fades the picture. The pictures showing on one side are averaged, and the output is `left * (1 - x) + right * x`, where `x` is the crossfader position, `0..=1`, taken linearly. The crossfader curve and the channel faders that shape the audio do not apply. A side with no picture leaves the other in full whatever the crossfader says, and with none the output is black.
+Every deck sits on one side of the crossfader: decks 1 and 3 (A and C) on the left, 2 and 4 (B and D) on the right. A channel assigned to the left or right side moves its clip there; thru keeps the natural side, so the crossfader still fades the picture. The pictures showing on one side are averaged, and the output is `left * (1 - x) + right * x`, where `x` is the crossfader position, `0..=1`, taken linearly. The crossfader curve and the channel faders that shape the audio do not apply. A side with no picture leaves the other in full whatever the crossfader says, and with none the output is black.
 
 ## Threads
 

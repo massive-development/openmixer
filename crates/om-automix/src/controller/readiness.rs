@@ -32,6 +32,27 @@ impl AutomixController {
         self.gate(kind, Level::Blocked, deck, message);
     }
 
+    /// True, with the reason stated, while the channel fader of `inc` is down: the mix would end in
+    /// silence. An automatic mix goes on by itself once the fader is up; a press (`asked`) is
+    /// refused, so that raising the fader later does not start a mix out of nowhere.
+    pub(super) fn waits_for_fader(&mut self, snap: &EngineSnapshot, inc: u8, asked: bool) -> bool {
+        let channel = snap.mixer.channels.get(usize::from(inc));
+        if channel.is_none_or(|c| c.fader >= FADER_DOWN) {
+            return false;
+        }
+        let deck = char::from(b'A'.saturating_add(inc));
+        let message =
+            format!("deck {deck}'s channel fader is down: raise it to mix into deck {deck}");
+        if asked {
+            self.block(Kind::Fader, Some(inc), message);
+        } else {
+            // An older error would hide what is waited for now.
+            self.last_error.clear();
+            self.gate(Kind::Fader, Level::Waiting, Some(inc), message);
+        }
+        true
+    }
+
     /// The outgoing track's own prerequisites, checked before a pick is consumed: a tempo to plan
     /// against and a bar left before its end after the lead.
     pub(super) fn outgoing_ready(&mut self, info: &DeckInfo, out_beat: f64) -> bool {
@@ -56,6 +77,9 @@ impl AutomixController {
         true
     }
 }
+
+/// A channel fader under this gain (-26 dB) lets nothing be heard in a mix.
+const FADER_DOWN: f32 = 0.05;
 
 /// The gate a refused plan reads as.
 pub(super) fn plan_gate(error: &PlanError) -> (Kind, Option<u8>) {

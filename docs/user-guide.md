@@ -129,7 +129,7 @@ The window has two decks (A and B), a mixer, waveform lanes, an optional sampler
 
 ### Mixer
 
-Each channel strip has **GAIN** (trim), **HIGH**, **MID**, **LOW** EQ, **FILTER**, a channel fader and a stereo level meter. The centre has master gain and meter plus the A/B crossfader. Each strip ends in a **Cue** (headphones) button, and the master column has **Phones** `MIX` (cued channels to master) and `VOL` knobs. Choose the headphone cue output pair on the Audio settings page to hear them.
+Each channel strip has **GAIN** (trim), **HIGH**, **MID**, **LOW** EQ, **FILTER**, a channel fader and a stereo level meter. The centre has master gain and meter plus the A/B crossfader. Under the fader, **Left / Thru / Right** choose which side of the crossfader brings the channel in; Thru means the crossfader does not fade it. Deck A starts on the left and deck B on the right. Each strip ends in a **Cue** (headphones) button, and the master column has **Phones** `MIX` (cued channels to master) and `VOL` knobs. Choose the headphone cue output pair on the Audio settings page to hear them.
 
 ### Library browser
 
@@ -147,7 +147,7 @@ The top-bar **Sampler** button opens a drawer with a 4×2 pad grid. Keys `1`–`
 
 ### FX strip
 
-The top-bar **FX** button opens racks for **Channel A**, **Master** and **Channel B** (more channels scroll sideways). Each rack offers the built-in effects: echo, reverb, flanger, phaser, crush, gate, roll and tapestop, with a lamp per unit and a count on the FX button for running units. Selecting a unit shows its On/Off switch, wet/dry mix and parameter knobs; the unit's tempo line is shown beside them. **--demo-scene=fx** starts with channel A's echo running.
+The top-bar **FX** button opens racks for **Channel A**, **Master** and **Channel B** (more channels scroll sideways). Each rack offers the built-in effects: echo, reverb, flanger, phaser, crush, gate, roll and tapestop, with a lamp per unit and a count on the FX button for running units. Selecting a unit shows its On/Off switch, wet/dry mix and parameter knobs; the unit's tempo line is shown beside them. The master rack keeps time with the deck that plays (the sync leader when it plays), never with a stopped one. **--demo-scene=fx** starts with channel A's echo running.
 
 ### Automix and recording in the top bar
 
@@ -198,7 +198,7 @@ USB HID controllers have no settings page: you write a report map for your devic
 
 ### Automix
 
-Off by default; nothing is mixed automatically until you turn it on.
+Off at every start; nothing is mixed automatically until you turn it on. The style, length and queue you chose are kept.
 
 - **Automix on**, **Style** (Auto, Crossfade, Bass swap, Echo out, Cut, Stem bridge), **Transition length** (Auto, 8, 16 or 32 beats; stored default 16).
 - **Queue** source: **Whole library** (shuffled), **Current search** (the library search, live), or a playlist/folder in its order wrapping at the end.

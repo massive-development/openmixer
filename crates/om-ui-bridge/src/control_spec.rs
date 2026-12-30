@@ -5,7 +5,7 @@
 use crate::control::slice_params;
 use crate::control_law::{sampled_law, snap_spec, tick_specs, SnapSpec, TickSpec, TravelLaw};
 use om_core::param_id::{ChannelParam, DeckParam, EqBand, MixerParam, MAX_CHANNELS};
-use om_core::ParamId;
+use om_core::{ParamId, XfaderAssign};
 use om_ui::binding::MixerBinding;
 use om_ui::control::{Knob, Ranged, Readout};
 use om_ui::fader_law::FaderLaw;
@@ -27,6 +27,18 @@ pub enum ControlKind {
     Trigger,
     /// A value anywhere in `min..=max`.
     Continuous,
+    /// One of `options`: the front end sends the value of the one pressed.
+    Choice,
+}
+
+/// One value a [`ControlKind::Choice`] control takes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChoiceOption {
+    pub value: f64,
+    /// The word printed on it.
+    pub label: &'static str,
+    /// What it does, for a tooltip.
+    pub hint: &'static str,
 }
 
 /// One front-end control: its key, canonical id and the shape of its value, in engine units.
@@ -51,6 +63,8 @@ pub struct ControlSpec {
     pub snap: Option<SnapSpec>,
     /// How GPUI prints the knob's value under its label; `None` for a control that is no knob.
     pub readout: Option<Readout>,
+    /// What a choice offers, in the order it is drawn; empty for every other kind.
+    pub options: Vec<ChoiceOption>,
 }
 
 /// The value shape of one control, before its key and id are attached.
@@ -66,6 +80,7 @@ pub(crate) struct Shape {
     ticks: Vec<TickSpec>,
     snap: Option<SnapSpec>,
     readout: Option<Readout>,
+    options: Vec<ChoiceOption>,
 }
 
 /// Every slice control for `decks` decks and the mixer's channels, with ranges from the models.
@@ -95,6 +110,7 @@ pub(crate) fn spec(key: String, id: String, s: Shape) -> ControlSpec {
         ticks: s.ticks,
         snap: s.snap,
         readout: s.readout,
+        options: s.options,
     }
 }
 
@@ -124,7 +140,7 @@ impl Models {
             ParamId::Mixer(MixerParam::Channel { ch, p }) => self
                 .strips
                 .get(usize::from(*ch))
-                .map(|s| channel_shape(s, p)),
+                .map(|s| channel_shape(s, *ch, p)),
             ParamId::Mixer(MixerParam::Master) => {
                 Some(tapered(knob(&self.master.fader), FaderLaw::Master))
             }
@@ -138,13 +154,46 @@ impl Models {
 
 // GPUI's knob drag pulls trim, filter and EQ to their detents (`drag.rs`, `knob_of`), and tapers
 // the channel and master faders (`drag.rs`, `fader_law`); every other control is plain.
-fn channel_shape(strip: &ChannelStrip, p: &ChannelParam) -> Shape {
+fn channel_shape(strip: &ChannelStrip, ch: u8, p: &ChannelParam) -> Shape {
     match p {
         ChannelParam::Pfl => switch("Cue"),
+        ChannelParam::Xfader => crossfader_side(ch),
         ChannelParam::Trim => snapping(&strip.trim),
         ChannelParam::Filter => snapping(&strip.filter),
         ChannelParam::Eq(band) => snapping(&strip.eq[band_index(*band)]),
         _ => tapered(ranged(&strip.fader, ""), FaderLaw::Channel),
+    }
+}
+
+/// Which side of the crossfader brings channel `ch` in, drawn as the sides lie.
+fn crossfader_side(ch: u8) -> Shape {
+    let option = |assign: XfaderAssign, label, hint| ChoiceOption {
+        value: f64::from(assign.index()),
+        label,
+        hint,
+    };
+    Shape {
+        max: f64::from(XfaderAssign::Right.index()),
+        default: f64::from(XfaderAssign::start(usize::from(ch)).index()),
+        kind: ControlKind::Choice,
+        options: vec![
+            option(
+                XfaderAssign::Left,
+                "Left",
+                "The crossfader fades it in on the left",
+            ),
+            option(
+                XfaderAssign::Thru,
+                "Thru",
+                "The crossfader does not fade it",
+            ),
+            option(
+                XfaderAssign::Right,
+                "Right",
+                "The crossfader fades it in on the right",
+            ),
+        ],
+        ..trigger("Crossfader side".to_owned())
     }
 }
 
@@ -277,6 +326,7 @@ fn plain() -> Shape {
         ticks: Vec::new(),
         snap: None,
         readout: None,
+        options: Vec::new(),
     }
 }
 
@@ -401,6 +451,22 @@ mod tests {
         for spec in controls() {
             let is_knob = knobs.iter().any(|k| spec.key.contains(k));
             assert_eq!(spec.readout.is_some(), is_knob, "{}", spec.key);
+        }
+    }
+
+    /// The default is where the engine starts the channel, and every option is a value the engine
+    /// reads back as itself.
+    #[test]
+    fn the_crossfader_side_offers_what_the_engine_takes() {
+        for (key, start) in [("ch0.xfader", 1.0), ("ch1.xfader", 2.0)] {
+            let side = find(key);
+            assert_eq!(side.kind, ControlKind::Choice);
+            assert_eq!((side.min, side.max, side.default), (0.0, 2.0, start));
+            let options: Vec<_> = side.options.iter().map(|o| (o.label, o.value)).collect();
+            assert_eq!(options, [("Left", 1.0), ("Thru", 0.0), ("Right", 2.0)]);
+        }
+        for spec in controls().iter().filter(|s| s.kind != ControlKind::Choice) {
+            assert!(spec.options.is_empty(), "{}", spec.key);
         }
     }
 

@@ -2,6 +2,7 @@
 //! meters the audio thread writes. Shared by `Arc` between [`super::Mixer`] and [`super::MixerControl`].
 
 use om_core::atomic::AtomicF32;
+use om_core::XfaderAssign;
 use om_dsp::{CrossfaderAssign, PeakMeter, ThreeBandEq};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize};
 
@@ -23,12 +24,12 @@ pub struct ChannelShared {
 }
 
 impl ChannelShared {
-    fn new() -> Self {
+    fn new(index: usize) -> Self {
         Self {
             trim: AtomicF32::new(1.0),
             fader: AtomicF32::new(1.0),
             pfl: AtomicBool::new(false),
-            assign: AtomicU8::new(assign_to_u8(CrossfaderAssign::Thru)),
+            assign: AtomicU8::new(XfaderAssign::start(index).index()),
             eq: std::array::from_fn(|_| AtomicF32::new(0.0)),
             filter: AtomicF32::new(0.0),
             meter_left: PeakMeter::default(),
@@ -56,7 +57,7 @@ pub struct MixerShared {
 impl MixerShared {
     pub fn new(num_channels: usize) -> Self {
         Self {
-            channels: (0..num_channels).map(|_| ChannelShared::new()).collect(),
+            channels: (0..num_channels).map(ChannelShared::new).collect(),
             // Crossfader defaults (centre, constant power) and unity master.
             crossfader: AtomicF32::new(0.5),
             constant_power: AtomicBool::new(true),

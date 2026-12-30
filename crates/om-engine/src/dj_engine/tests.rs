@@ -397,17 +397,16 @@ fn deck_snapshot_of_a_missing_deck_is_none() {
 
 /// `sync.<d>.sync` for a deck the engine lacks is unhandled, as `deck.<d>.*` ids are.
 /// The crossfader assignment of each channel reads back through the snapshot's typed field and
-/// through the `mixer.ch<N>.xfader` id, and a fresh channel is on `Thru`.
+/// through the `mixer.ch<N>.xfader` id, and a fresh pair starts on opposite sides.
 #[test]
 fn snapshot_reads_each_channels_crossfader_assignment() {
     use om_core::{StateId, XfaderAssign};
     use om_dsp::CrossfaderAssign;
 
     let (engine, _audio) = DjEngine::new(2);
-    assert_eq!(
-        engine.snapshot().mixer.channels[0].assign,
-        XfaderAssign::Thru
-    );
+    let fresh = engine.snapshot().mixer;
+    assert_eq!(fresh.channels[0].assign, XfaderAssign::Left);
+    assert_eq!(fresh.channels[1].assign, XfaderAssign::Right);
     engine
         .mixer()
         .set_crossfader_assign(0, CrossfaderAssign::Right);

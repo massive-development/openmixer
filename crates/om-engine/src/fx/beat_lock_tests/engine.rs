@@ -51,6 +51,8 @@ impl Decks {
         }
         engine.mixer().set_fader(0, 1.0);
         engine.mixer().set_fader(1, 0.0);
+        // Deck 0 is on the left: hard over, it is heard at full level.
+        engine.mixer().set_crossfader(0.0);
         engine.set_grid(0, Some(grid));
         let mut decks = Self {
             engine,

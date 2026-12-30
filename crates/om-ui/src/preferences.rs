@@ -470,11 +470,11 @@ pub fn valid_record_format(s: &str) -> Option<&'static str> {
     RECORD_FORMATS.iter().copied().find(|f| *f == s)
 }
 
-/// Automix settings. Read when the window starts and when the Automix page changes them.
+/// Automix settings. Read when the window starts and when the Automix page changes them. Whether
+/// automix runs is not among them: it starts off on every launch, so nothing is ever mixed without
+/// the user turning it on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutomixPrefs {
-    /// Automix runs. Off by default: nothing is ever mixed without the user turning it on.
-    pub enabled: bool,
     /// Style code (`AutomixStyle::as_u8`): 0 Auto, others per the style list. Clamped to 0..=5 (5 is Stem bridge).
     pub style: i32,
     /// Transition length in beats: 8, 16 or 32 (other values snap to the nearest).
@@ -498,7 +498,6 @@ pub const MAX_BPM_GAP_PERCENT: i64 = 20;
 impl Default for AutomixPrefs {
     fn default() -> Self {
         Self {
-            enabled: false,
             style: 0,
             length_beats: 16,
             queue_playlist: 0,
@@ -804,7 +803,6 @@ impl Preferences {
         stems.insert("liveTier".into(), self.stems.live_tier.clone().into());
         root.insert("stems".into(), Value::Object(stems));
         let mut automix = Map::new();
-        automix.insert("enabled".into(), self.automix.enabled.into());
         automix.insert("style".into(), self.automix.style.into());
         automix.insert("lengthBeats".into(), self.automix.length_beats.into());
         automix.insert("queuePlaylist".into(), self.automix.queue_playlist.into());
@@ -1353,7 +1351,6 @@ pub fn safe_folder(folder: &str) -> bool {
 /// Reads the automix section. Every value is clamped or defaulted on its own, so a hostile file
 /// (negative, huge, wrong type) never reaches the controller unchecked.
 fn read_automix(s: &Map<String, Value>, a: &mut AutomixPrefs) {
-    a.enabled = bool_or(s.get("enabled"), a.enabled);
     a.style = int_or(s.get("style"), 0, MAX_AUTOMIX_STYLE, a.style.into()) as i32;
     a.length_beats = snap_length_beats(int_or(
         s.get("lengthBeats"),
@@ -1420,7 +1417,6 @@ mod tests {
                 live_tier: "short-segment".into(),
             },
             automix: AutomixPrefs {
-                enabled: true,
                 style: 2,
                 length_beats: 32,
                 queue_playlist: 7,
@@ -1964,8 +1960,20 @@ mod tests {
     fn version_two_files_read_with_automix_defaults() {
         let p = Preferences::from_json(r#"{"version":2,"stems":{"autoLoad":false}}"#).unwrap();
         assert_eq!(p.automix, AutomixPrefs::default());
-        assert!(!p.automix.enabled);
         assert_eq!(p.automix.length_beats, 16);
+    }
+
+    /// Builds before this one stored whether automix ran and switched it on at the next launch.
+    #[test]
+    fn a_stored_automix_switch_is_dropped_and_the_rest_is_kept() {
+        let old = r#"{"version":14,"automix":{"enabled":true,"style":2,"lengthBeats":32,
+            "queuePlaylist":7}}"#;
+        let p = Preferences::from_json(old).unwrap();
+        let a = &p.automix;
+        assert_eq!((a.style, a.length_beats, a.queue_playlist), (2, 32, 7));
+        let saved: Value = serde_json::from_str(&p.to_json().to_string()).unwrap();
+        assert_eq!(saved["automix"].get("enabled"), None);
+        assert_eq!(saved["automix"]["style"], 2);
     }
 
     #[test]
@@ -1982,7 +1990,6 @@ mod tests {
         )
         .unwrap();
         let a = &p.automix;
-        assert!(!a.enabled);
         assert_eq!(a.style, 0);
         assert_eq!(
             a.length_beats, 16,

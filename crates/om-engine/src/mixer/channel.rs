@@ -38,7 +38,8 @@ pub struct ChannelStrip {
     applied_eq: [f32; 3],
     applied_filter: f32,
     trim_gain: f32,
-    fader_gain: f32, // negative: snap to the target on the first block
+    /// The gain the last block ended on; `None` until the first block, which starts at its target.
+    fader_gain: Option<f32>,
     scratch_l: Vec<f32>,
     scratch_r: Vec<f32>,
 }
@@ -57,7 +58,7 @@ impl ChannelStrip {
             applied_eq: [0.0; 3],
             applied_filter: 0.0,
             trim_gain: 1.0,
-            fader_gain: -1.0,
+            fader_gain: None,
             scratch_l: Vec::new(),
             scratch_r: Vec::new(),
         }
@@ -73,7 +74,7 @@ impl ChannelStrip {
         self.delay.prepare(self.max_delay);
         let cells = &self.shared.channels[self.index];
         self.trim_gain = cells.trim.load();
-        self.fader_gain = -1.0;
+        self.fader_gain = None;
         cells.meter_left.reset();
         cells.meter_right.reset();
     }
@@ -118,8 +119,8 @@ impl ChannelStrip {
 
     /// Adds this channel into the master bus with a fader ramp; returns the block's stereo peak.
     fn mix_into_master(&mut self, target: f32, bus: &mut Bus<'_>, n: usize) -> (f32, f32) {
-        let step = (target - self.fader_gain) / n as f32;
-        let mut g = self.fader_gain;
+        let mut g = self.fader_gain.unwrap_or(target);
+        let step = (target - g) / n as f32;
         let (mut peak_l, mut peak_r) = (0.0_f32, 0.0_f32);
         let src = self.scratch_l[..n].iter().zip(&self.scratch_r[..n]);
         let dst = bus.master_l[..n].iter_mut().zip(&mut bus.master_r[..n]);
@@ -132,7 +133,7 @@ impl ChannelStrip {
             peak_r = peak_r.max(r.abs());
             g += step;
         }
-        self.fader_gain = target;
+        self.fader_gain = Some(target);
         (peak_l, peak_r)
     }
 
@@ -165,13 +166,10 @@ impl ChannelStrip {
         let cells = &self.shared.channels[self.index];
         let target = cells.fader.load()
             * Crossfader::gain_for(xf, assign_from_u8(cells.assign.load(Ordering::Relaxed)));
-        if self.fader_gain < 0.0 {
-            self.fader_gain = target;
-        }
 
         if src_l.is_none() && src_r.is_none() {
             // Silence still runs through the delay, so what it holds plays out.
-            self.fader_gain = target;
+            self.fader_gain = Some(target);
             self.trim_gain = cells.trim.load();
             self.scratch_l[..n].fill(0.0);
             self.scratch_r[..n].fill(0.0);

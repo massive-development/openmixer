@@ -62,6 +62,32 @@ fn an_armed_transition_runs_to_the_end_on_the_mock_device() {
     assert!(!(0.05..=0.95).contains(&cf), "crossfader ended at {cf}");
 }
 
+/// The runner watches the decks while automix is off, so it knows which one the DJ mixed out of.
+#[test]
+fn switched_on_after_a_mix_by_hand_automix_loads_over_the_deck_that_played() {
+    let mut rig = Rig::new(3, 64.0);
+    // The queue starts at the first track, so the decks hold the other two.
+    rig.load(0, 1);
+    rig.load(1, 2);
+    rig.attach_host();
+    rig.set("deck.0.play", 1.0);
+    run_until(&mut rig, 30, |_| false);
+    rig.set("deck.1.play", 1.0);
+    run_until(&mut rig, 30, |_| false);
+    rig.set("deck.0.play", 0.0);
+    run_until(&mut rig, 30, |_| false);
+    let old = rig.engine.snapshot().decks[0].position_frames;
+    assert!(old > 0, "deck A stopped in the middle of its track");
+    rig.set("automix.enable", 1.0);
+    run_until(&mut rig, 60 * 30, |r| {
+        r.runner.state() == AutomixState::Armed
+    });
+    let snap = rig.automix.snapshot();
+    assert_eq!(snap.state, AutomixState::Armed, "{}", snap.last_error);
+    let loaded = rig.host().deck_info(0).and_then(|i| i.loaded_track_id);
+    assert_eq!(loaded, Some(rig.tracks[0]), "the queue's track");
+}
+
 #[test]
 fn the_host_describes_a_loaded_track_from_the_cache() {
     let mut rig = Rig::new(1, 64.0);
@@ -200,10 +226,11 @@ fn reading_state_and_stepping_idle_automix_are_not_user_input() {
     let mut rig = Rig::new(1, 64.0);
     let heard = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counter = std::sync::Arc::clone(&heard);
-    rig.router
-        .set_input_observer(Some(std::sync::Arc::new(move |_id: &om_core::ParamId| {
+    rig.router.set_input_observer(Some(std::sync::Arc::new(
+        move |_id: &om_core::ParamId, _value: f64| {
             counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        })));
+        },
+    )));
     rig.attach_host();
     for _ in 0..30 {
         let _ = rig.engine.snapshot();

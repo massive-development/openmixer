@@ -152,6 +152,9 @@ fn fx_tempo_follows_deck_grid_and_rate() {
     w.engine.set_grid(0, grid(120.0));
     w.engine.set_grid(1, grid(100.0));
     w.engine.deck(0).set_rate(1.1);
+    // Master follows only a deck that plays.
+    w.engine.deck(0).play();
+    w.engine.deck(1).play();
     w.engine.update_control(0.03);
     let fx = w.engine.fx();
     let tempo = |rack: &om_engine::fx::FxRackControl| rack.unit(0).unwrap().tempo();
@@ -159,7 +162,7 @@ fn fx_tempo_follows_deck_grid_and_rate() {
     assert!((tempo(fx.channel_rack(1).unwrap()) - 100.0).abs() < 1e-9);
     assert!(
         (tempo(fx.master_rack()) - 132.0).abs() < 1e-9,
-        "master follows first deck with a grid"
+        "master follows the first playing deck with a grid"
     );
 
     w.router.set_parameter("deck.1.sync.master", 1.0);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::plan::LENGTHS;
 use om_core::{AutomixGateKind as Kind, AutomixGateLevel as Level, AutomixStyle};
 use readiness::plan_gate;
 
@@ -22,6 +23,10 @@ impl AutomixController {
         let Some(out) = playing_deck(snap) else {
             self.gates.clear();
             self.remaining_beats = None;
+            if force && snap.decks.iter().any(|d| d.playing) {
+                // As after a cancelled fade: automix cannot tell which deck to mix out of.
+                self.last_error = "two decks are playing: stop one, then press Start".to_owned();
+            }
             return;
         };
         let out_len = snap.decks[usize::from(out)].length_frames;
@@ -73,6 +78,9 @@ impl AutomixController {
                 return;
             }
         };
+        if self.waits_for_fader(snap, inc, force) {
+            return;
+        }
         let mut run = Run {
             out,
             inc,
@@ -93,6 +101,7 @@ impl AutomixController {
             load_started: now,
             underruns: 0,
             unwatched: Vec::new(),
+            before: Box::new(snap.clone()),
             sent: Vec::new(),
             ticks: 0,
             auto_loaded: false,
@@ -100,7 +109,9 @@ impl AutomixController {
             pick: None,
         };
         let partner = &snap.decks[usize::from(inc)];
-        let stale = self.is_stale(inc, partner.length_frames, host);
+        let stale = self.is_stale(inc, partner.length_frames, host)
+            || self.history.played_out(inc, out)
+            || self.nearly_over(inc, partner, host);
         if partner.loaded && !stale {
             // The user cued a track on the free deck: mix into it as it is.
             run.title = host.deck_title(inc);
@@ -135,6 +146,19 @@ impl AutomixController {
             }
             Err(error) => self.load_failed(&track.title, &error),
         }
+    }
+
+    /// Whether the user left `deck` so near the end of its track that it would run out before the
+    /// mix after the next one. A track still at its start is wanted however short it is.
+    fn nearly_over(&self, deck: u8, at: &DeckSnapshot, host: &mut dyn AutomixHost) -> bool {
+        let longest = LENGTHS.into_iter().fold(0.0, f64::max);
+        let needed = self.cfg.length_beats.unwrap_or(longest)
+            + self.cfg.lead_beats
+            + self.cfg.min_length_beats;
+        at.position_frames > 0
+            && host.deck_info(deck).is_some_and(|info| {
+                beat_of(&info, at).is_some_and(|beat| info.length_beats - beat < needed)
+            })
     }
 
     /// Whether `deck` still holds the track automix stopped on. The track id decides when both
@@ -553,6 +577,7 @@ impl AutomixController {
         &mut self,
         now: f64,
         snap: &EngineSnapshot,
+        sink: &dyn CommandSink,
         host: &mut dyn AutomixHost,
     ) {
         let force = std::mem::take(&mut self.force_start);
@@ -592,6 +617,11 @@ impl AutomixController {
             return;
         };
         self.remaining_beats = Some((run.out_info.length_beats - out_beat).max(0.0));
+        if self.waits_for_fader(snap, run.inc, true) {
+            // Pulled down since: idle picks the pair up again once the fader is back.
+            self.drop_run(AutomixState::Idle);
+            return;
+        }
         if force {
             // `automix.start`: replan to begin at the first bar the lead allows.
             if let Some(inc_info) = run.inc_info.clone() {
@@ -617,12 +647,45 @@ impl AutomixController {
                 }
             }
         }
+        self.slide_to_outgoing(&mut run, snap, out_beat, sink);
         run.last_beat = out_beat;
         let start = run.plan.as_ref().map(|p| p.start_beat);
         if start.is_some_and(|s| out_beat >= s) {
             self.begin(now, snap, host.underruns(), run);
         } else {
             self.run = Some(run);
+        }
+    }
+
+    /// Brings the crossfader to the outgoing deck's side over the lead before a mix, so the fade
+    /// starts there with no step in level. A reassigned pair moves with its assignments instead,
+    /// and a cut has nothing to fade.
+    fn slide_to_outgoing(
+        &self,
+        run: &mut Run,
+        snap: &EngineSnapshot,
+        out_beat: f64,
+        sink: &dyn CommandSink,
+    ) {
+        let Some(plan) = run.plan.as_ref() else {
+            return;
+        };
+        let left = plan.start_beat - out_beat;
+        let fades = plan.length_beats > 0.0 && run.route.reassign.is_empty();
+        if !fades || left <= 0.0 || left > self.cfg.lead_beats {
+            return;
+        }
+        let edge = if run.route.out_left { 0.0 } else { 1.0 };
+        let at = f64::from(snap.mixer.crossfader);
+        // The share of the way this tick takes is its share of the beats still to go.
+        let moved = (out_beat - run.last_beat).max(0.0);
+        let next = at + (edge - at) * moved / (moved + left);
+        if next != at {
+            // A full queue costs one step: the next tick aims for the same place.
+            let id = ParamId::Mixer(MixerParam::Crossfader);
+            if send(sink, &id, next).is_ok() {
+                run.record(id, next);
+            }
         }
     }
 

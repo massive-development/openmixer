@@ -18,6 +18,8 @@ pub enum AutomixGateKind {
     FreeDeck,
     /// The decks cannot be put on opposite crossfader sides.
     Routing,
+    /// The incoming deck's channel fader is down, so nobody would hear it.
+    Fader,
     /// The queue has nothing to offer or could not be read.
     Queue,
     /// An analysis has not finished yet.

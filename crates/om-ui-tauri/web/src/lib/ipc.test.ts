@@ -13,6 +13,7 @@ const spec = (id: string): ControlSpec => ({
   ticks: [],
   snap: null,
   readout: null,
+  options: [],
 });
 const controls = { 'deck0.play': spec('deck.0.play'), 'mixer.crossfader': spec('mixer.crossfader') };
 

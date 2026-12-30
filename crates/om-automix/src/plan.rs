@@ -116,8 +116,9 @@ pub struct TransitionPlan {
     /// What a cancel puts back: EQ, filter and FX that the plan moved, to the value they had at
     /// plan time. Never the crossfader, a fader, play or seek (the user owns those).
     pub restore_on_cancel: Vec<(ParamId, f64)>,
-    /// The channel crossfader assignments the transition changed, with the values they had. Put
-    /// back on finish and on every cancel, whatever `restore_on_cancel` says.
+    /// The channel crossfader assignments the transition changed, with the values they had. On
+    /// finish and on every cancel they go back, unless that would change the level of either
+    /// channel: then the pair keeps the sides the transition gave it.
     pub route_restore: Vec<(ParamId, f64)>,
 }
 
@@ -174,7 +175,8 @@ pub enum PlanError {
 
 /// How the outgoing and incoming decks sit on the crossfader for one transition. The controller
 /// builds it from the snapshot's channel assignments: the decks go to opposite sides, and when they
-/// do not already, the assignments the transition needs are changed and put back afterwards.
+/// do not already, the assignments the transition needs are changed (see
+/// [`TransitionPlan::route_restore`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Route {
     /// The outgoing deck is routed to the left side (crossfader position 0), after any reassignment.

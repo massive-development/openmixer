@@ -77,7 +77,8 @@ impl Crossfader {
                 right: p,
             },
             CrossfaderCurve::ConstantPower => CrossfaderGains {
-                left: (p * FRAC_PI_2).cos(),
+                // `cos` of the rounded pi/2 is just below 0, which would leak an inverted signal.
+                left: (p * FRAC_PI_2).cos().max(0.0),
                 right: (p * FRAC_PI_2).sin(),
             },
         }
@@ -159,6 +160,20 @@ mod tests {
                 },
                 1e-5
             ));
+        }
+    }
+
+    #[test]
+    fn no_side_ever_gets_a_negative_gain() {
+        for curve in [CrossfaderCurve::Linear, CrossfaderCurve::ConstantPower] {
+            let mut xf = Crossfader::new();
+            xf.set_curve(curve);
+            for step in 0..=1000 {
+                xf.set_position(step as f32 / 1000.0);
+                let g = xf.gains();
+                assert!(g.left >= 0.0 && g.right >= 0.0, "{curve:?} {step}: {g:?}");
+            }
+            assert_eq!(xf.gains().left, 0.0, "{curve:?} at the stop");
         }
     }
 
