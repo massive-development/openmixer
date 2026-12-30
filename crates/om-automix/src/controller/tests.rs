@@ -260,6 +260,7 @@ impl Sim {
                 let c = &mut self.snap.mixer.channels[usize::from(*ch)];
                 match p {
                     ChannelParam::Fader => c.fader = v as f32,
+                    ChannelParam::Trim => c.trim = v as f32,
                     ChannelParam::Filter => c.filter = v as f32,
                     ChannelParam::Xfader => {
                         c.assign = match v.round() as u8 {
@@ -584,31 +585,95 @@ fn input_reported_by_the_binding_layer_cancels() {
     let mut sim = Sim::new(380.0, false);
     sim.run_into_transition();
     sim.ctrl
-        .notify_user_input(&ParamId::Mixer(MixerParam::Crossfader));
+        .notify_user_input(&ParamId::Mixer(MixerParam::Crossfader), 0.9);
     assert_cancelled(&mut sim, "mixer.crossfader");
 
     // Input on an uninvolved channel or on automix itself is ignored.
     let mut sim = Sim::new(380.0, false);
     sim.run_into_transition();
+    sim.ctrl.notify_user_input(&fader(3), 0.2);
     sim.ctrl
-        .notify_user_input(&ParamId::Mixer(MixerParam::Channel {
-            ch: 3,
-            p: ChannelParam::Fader,
-        }));
-    sim.ctrl
-        .notify_user_input(&ParamId::Automix(AutomixParam::Style));
+        .notify_user_input(&ParamId::Automix(AutomixParam::Style), 2.0);
     sim.run(5);
     assert_eq!(sim.state(), AutomixState::Transitioning);
 
     // A deck button on the involved decks cancels, even before the transition begins.
     let mut sim = Sim::new(380.0, false);
     sim.run_until("armed", 600, |s| s.state() == AutomixState::Armed);
-    sim.ctrl.notify_user_input(&ParamId::Deck {
-        deck: 1,
-        p: DeckParam::Play,
-    });
+    sim.ctrl.notify_user_input(&play_id(1), 1.0);
     sim.tick();
     assert_eq!(sim.state(), AutomixState::Idle);
+}
+
+fn channel_id(ch: u8, p: ChannelParam) -> ParamId {
+    ParamId::Mixer(MixerParam::Channel { ch, p })
+}
+
+/// A DJ listens to the next track in the headphones while it is armed and while it fades in.
+#[test]
+fn headphone_cue_never_disturbs_a_mix() {
+    let mut sim = Sim::new(380.0, false);
+    sim.run_until("armed", 600, |s| s.state() == AutomixState::Armed);
+    for on in [true, false, true] {
+        for ch in [0, 1] {
+            sim.snap.mixer.channels[usize::from(ch)].pfl = on;
+            let cue = channel_id(ch, ChannelParam::Pfl);
+            sim.ctrl.notify_user_input(&cue, f64::from(u8::from(on)));
+            sim.tick();
+        }
+    }
+    assert_eq!(sim.state(), AutomixState::Armed);
+    sim.run_into_transition();
+    sim.snap.mixer.channels[1].pfl = false;
+    sim.ctrl
+        .notify_user_input(&channel_id(1, ChannelParam::Pfl), 0.0);
+    sim.run_until("done", 3000, |s| s.states.contains(&AutomixState::Cleanup));
+    assert!(sim.ctrl.snapshot().last_error.is_empty());
+}
+
+/// Controllers repeat a value and a resting fader flickers by one MIDI step. Both reach the engine
+/// like any input, and neither is a move.
+#[test]
+fn a_resting_controls_jitter_is_not_a_move() {
+    let step = 1.0 / 127.0;
+    let resting = [
+        (fader(0), 1.0 - step),
+        (fader(1), 1.0 - step),
+        (channel_id(0, ChannelParam::Trim), 1.0 + 4.0 * step),
+        (channel_id(0, ChannelParam::Eq(EqBand::High)), 54.0 * step),
+        (channel_id(1, ChannelParam::Filter), 2.0 * step),
+    ];
+    for state in [AutomixState::Armed, AutomixState::Transitioning] {
+        let mut sim = Sim::new(380.0, false);
+        sim.run_until("the state", 3000, |s| s.state() == state);
+        for (id, value) in &resting {
+            sim.apply(&Command::Param {
+                id: id.clone(),
+                value: *value,
+            });
+            sim.ctrl.notify_user_input(id, *value);
+            sim.tick();
+            assert_eq!(sim.state(), state, "{id} during {state:?}");
+        }
+    }
+}
+
+/// A slow hand moves a control by less than the tolerance at a time: it still counts.
+#[test]
+fn a_slow_move_adds_up_to_input() {
+    for state in [AutomixState::Armed, AutomixState::Transitioning] {
+        let mut sim = Sim::new(380.0, false);
+        sim.run_until("the state", 3000, |s| s.state() == state);
+        for step in 1..=6 {
+            let value = 1.0 - 0.01 * f64::from(step);
+            sim.snap.mixer.channels[0].fader = value as f32;
+            sim.ctrl.notify_user_input(&fader(0), value);
+            sim.tick();
+        }
+        assert_eq!(sim.state(), AutomixState::Idle, "{state:?}");
+        let error = sim.ctrl.snapshot().last_error;
+        assert!(error.contains("mixer.ch0.fader"), "{state:?}: {error:?}");
+    }
 }
 
 #[test]
@@ -1488,7 +1553,8 @@ fn a_mix_waits_for_the_next_decks_channel_fader() {
     assert!(sim.cmds().is_empty() && sim.host.starts.is_empty());
     for step in 1..=20 {
         sim.snap.mixer.channels[1].fader = step as f32 / 20.0;
-        sim.ctrl.notify_user_input(&fader(1));
+        sim.ctrl
+            .notify_user_input(&fader(1), f64::from(step) / 20.0);
         sim.tick();
     }
     sim.run_until("done", 3000, |s| s.states.contains(&AutomixState::Cleanup));
@@ -1502,7 +1568,7 @@ fn pulling_the_next_decks_fader_down_while_armed_holds_the_mix() {
     sim.run_until("armed", 600, |s| s.state() == AutomixState::Armed);
     let sent = sim.cmds().len();
     sim.snap.mixer.channels[1].fader = 0.0;
-    sim.ctrl.notify_user_input(&fader(1));
+    sim.ctrl.notify_user_input(&fader(1), 0.0);
     sim.run(200);
     assert_eq!(sim.cmds().len(), sent, "nothing was touched");
     assert!(sim.snap.decks[0].playing && !sim.snap.decks[1].playing);

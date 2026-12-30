@@ -101,6 +101,7 @@ impl AutomixController {
             load_started: now,
             underruns: 0,
             unwatched: Vec::new(),
+            before: Box::new(snap.clone()),
             sent: Vec::new(),
             ticks: 0,
             auto_loaded: false,
@@ -646,7 +647,7 @@ impl AutomixController {
                 }
             }
         }
-        self.slide_to_outgoing(&run, snap, out_beat, sink);
+        self.slide_to_outgoing(&mut run, snap, out_beat, sink);
         run.last_beat = out_beat;
         let start = run.plan.as_ref().map(|p| p.start_beat);
         if start.is_some_and(|s| out_beat >= s) {
@@ -661,7 +662,7 @@ impl AutomixController {
     /// and a cut has nothing to fade.
     fn slide_to_outgoing(
         &self,
-        run: &Run,
+        run: &mut Run,
         snap: &EngineSnapshot,
         out_beat: f64,
         sink: &dyn CommandSink,
@@ -681,7 +682,10 @@ impl AutomixController {
         let next = at + (edge - at) * moved / (moved + left);
         if next != at {
             // A full queue costs one step: the next tick aims for the same place.
-            let _ = send(sink, &ParamId::Mixer(MixerParam::Crossfader), next);
+            let id = ParamId::Mixer(MixerParam::Crossfader);
+            if send(sink, &id, next).is_ok() {
+                run.record(id, next);
+            }
         }
     }
 

@@ -226,10 +226,11 @@ fn reading_state_and_stepping_idle_automix_are_not_user_input() {
     let mut rig = Rig::new(1, 64.0);
     let heard = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counter = std::sync::Arc::clone(&heard);
-    rig.router
-        .set_input_observer(Some(std::sync::Arc::new(move |_id: &om_core::ParamId| {
+    rig.router.set_input_observer(Some(std::sync::Arc::new(
+        move |_id: &om_core::ParamId, _value: f64| {
             counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        })));
+        },
+    )));
     rig.attach_host();
     for _ in 0..30 {
         let _ = rig.engine.snapshot();

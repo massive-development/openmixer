@@ -281,8 +281,8 @@ impl AppComposition {
         // User input (any control, MIDI, string targets) reaches the controller through the
         // observer; automix's own steps go through `automix_sink`, which does not notify it.
         let observed = Arc::clone(&automix);
-        router.set_input_observer(Some(Arc::new(move |id: &ParamId| {
-            observed.notify_user_input(id);
+        router.set_input_observer(Some(Arc::new(move |id: &ParamId, value: f64| {
+            observed.notify_user_input(id, value);
         })));
         let automix_sink: Arc<dyn CommandSink> = Arc::new(AutomixSink::new(Arc::clone(&router)));
         let control_timer = match ControlTimer::start(Arc::clone(&engine), Arc::clone(&sample_slot))

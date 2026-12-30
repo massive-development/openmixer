@@ -100,6 +100,8 @@ struct Run {
     underruns: u64,
     /// Last value sent to each id that has no watch (FX, which the snapshot does not carry).
     unwatched: Vec<(ParamId, f64)>,
+    /// The engine when the run began, to tell a control that moved from one that repeats itself.
+    before: Box<EngineSnapshot>,
     /// Every id automix has sent a plan value to.
     sent: Vec<ParamId>,
     /// Ticks run in `Transitioning`.
@@ -259,9 +261,10 @@ impl AutomixController {
         }
     }
 
-    /// The binding layer (MIDI, UI) reports input on `id`. If it touches an involved control the
-    /// plan is cancelled on the next tick. Do not call it for automix's own commands.
-    pub fn notify_user_input(&mut self, id: &ParamId) {
+    /// The binding layer (MIDI, UI) reports that the user set `id` to `value`. If that changes an
+    /// involved control the plan is cancelled on the next tick. Do not call it for automix's own
+    /// commands.
+    pub fn notify_user_input(&mut self, id: &ParamId, value: f64) {
         if matches!(id, ParamId::Automix(_)) {
             return;
         }
@@ -269,7 +272,7 @@ impl AutomixController {
             // Before the mix, the next deck's fader is the user's to set: automix may have asked for
             // it. Pulling it down is seen by `waits_for_fader`.
             let preparing = self.state != AutomixState::Transitioning && *id == fader(run.inc);
-            if involves(run, id) && !preparing {
+            if involves(run, id) && !preparing && !self.unchanged(run, id, value) {
                 self.pending_input = Some(id.to_string());
             }
         }
