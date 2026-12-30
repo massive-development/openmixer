@@ -169,7 +169,9 @@ impl MixerControl {
 
     /// Audio blocks rendered so far; it stops rising when the audio device stops.
     pub fn blocks_rendered(&self) -> u64 {
-        self.shared.blocks.load(std::sync::atomic::Ordering::Relaxed)
+        self.shared
+            .blocks
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn master_peak_left(&self) -> f32 {

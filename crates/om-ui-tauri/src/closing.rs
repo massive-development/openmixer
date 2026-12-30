@@ -68,7 +68,10 @@ mod tests {
 
     /// Runs `app` with the real handler while `drive` acts from another thread. Returns how often
     /// the outputs were stopped, and whether the loop had to be ended by force.
-    fn run(app: App<MockRuntime>, drive: impl FnOnce(&AtomicUsize) + Send + 'static) -> (usize, bool) {
+    fn run(
+        app: App<MockRuntime>,
+        drive: impl FnOnce(&AtomicUsize) + Send + 'static,
+    ) -> (usize, bool) {
         let stops = Arc::new(AtomicUsize::new(0));
         let hung = Arc::new(AtomicBool::new(false));
         let done = Arc::new(AtomicBool::new(false));
