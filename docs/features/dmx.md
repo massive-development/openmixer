@@ -7,7 +7,7 @@ from the mix. Modules: `om_lighting::dmx` (fixtures, rendering, packets),
 second lighting tap (`DjEngine::dmx_audio`). The WLED output is separate: see
 [lighting](lighting.md).
 
-It has not been tried on a real node or fixture yet.
+It has not been tried on a real node or fixture yet; see the DMX hardware check (#479).
 
 ## Design
 
