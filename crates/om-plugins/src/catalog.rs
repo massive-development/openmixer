@@ -5,7 +5,8 @@
 //! bookkeeping (which plugin put a stage where), and clears a slot by inserting `None`.
 
 use crate::api::{PluginError, StageFactory, StageKind};
-use om_engine::{DjEngine, MixerControl, ProcessStage};
+use crate::hosted::{HostedStage, StageStatus};
+use om_engine::{DjEngine, MixerControl, ProcessStage, FIRST_PLUGIN_SLOT};
 use std::sync::Arc;
 
 /// Where a stage goes: the master bus or one channel strip.
@@ -43,6 +44,10 @@ impl InsertPoint for MixerControl {
         slot: usize,
         stage: Option<Box<dyn ProcessStage>>,
     ) -> Result<(), InsertRefused> {
+        // The slots below hold the FX racks; taking one would silently drop the built-in effects.
+        if slot < FIRST_PLUGIN_SLOT {
+            return Err(InsertRefused);
+        }
         let accepted = match at {
             InsertAt::Master => self.set_master_insert(slot, stage),
             // Out of range is refused here: the mixer control clamps channel indices.
@@ -82,6 +87,7 @@ struct Live {
     at: InsertAt,
     slot: usize,
     owner: String,
+    status: Arc<StageStatus>,
 }
 
 #[derive(Default)]
@@ -137,6 +143,7 @@ impl StageCatalog {
         point: &Arc<dyn InsertPoint>,
         at: InsertAt,
         slot: usize,
+        bypass: bool,
     ) -> Result<(), PluginError> {
         let factory = self
             .factories
@@ -149,20 +156,45 @@ impl StageCatalog {
             }
         }
         let owner = factory.owner.clone();
-        let stage = (factory.make)();
+        let (stage, status) = HostedStage::new((factory.make)());
+        // Before the audio thread sees the stage: a bypassed slot must not process one block.
+        status.set_bypass(bypass);
         point
-            .set_insert(at, slot, Some(stage))
+            .set_insert(at, slot, Some(Box::new(stage)))
             .map_err(|InsertRefused| PluginError::CannotInsert(stage_id.to_owned()))?;
         match self.position(point, at, slot) {
-            Some(index) => self.live[index].owner = owner,
+            Some(index) => {
+                self.live[index].owner = owner;
+                self.live[index].status = status;
+            }
             None => self.live.push(Live {
                 point: Arc::clone(point),
                 at,
                 slot,
                 owner,
+                status,
             }),
         }
         Ok(())
+    }
+
+    /// The plugin in a slot and what its stage reports, `None` for an empty slot.
+    pub fn live(
+        &self,
+        point: &Arc<dyn InsertPoint>,
+        at: InsertAt,
+        slot: usize,
+    ) -> Option<(&str, &Arc<StageStatus>)> {
+        self.position(point, at, slot)
+            .map(|i| (self.live[i].owner.as_str(), &self.live[i].status))
+    }
+
+    /// The first stage `owner` registered, the one a plugin slot hosts.
+    pub fn stage_of(&self, owner: &str) -> Option<&str> {
+        self.factories
+            .iter()
+            .find(|f| f.owner == owner)
+            .map(|f| f.id.as_str())
     }
 
     /// Clears the slot. A slot with nothing in it is left alone.

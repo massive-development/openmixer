@@ -20,6 +20,8 @@ mod api;
 mod catalog;
 #[cfg(feature = "clap")]
 pub mod clap;
+mod guard;
+mod hosted;
 #[allow(unsafe_code)]
 mod loader;
 mod registry;
@@ -30,6 +32,8 @@ pub use api::{
     StageKind, API_VERSION, MAX_STATE_BYTES,
 };
 pub use catalog::{InsertAt, InsertPoint, InsertRefused, StageCatalog};
+pub use guard::LoadGuard;
+pub use hosted::{StageFault, StageStatus};
 pub use loader::{builtin_plugins, PluginLoader, SHARED_LIBRARY_EXTENSIONS};
-pub use om_engine::ProcessStage;
+pub use om_engine::{ProcessStage, FIRST_PLUGIN_SLOT};
 pub use registry::{PluginRegistry, ProvidedTheme};

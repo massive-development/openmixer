@@ -96,6 +96,7 @@ mod tests {
             },
             plugin_folder: "/opt/openmixer/plugins".into(),
             plugins: Default::default(),
+            plugin_slots: Vec::new(),
             stems: Default::default(),
             automix: Default::default(),
             record: Default::default(),

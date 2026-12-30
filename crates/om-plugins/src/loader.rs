@@ -201,6 +201,30 @@ impl ParamSet {
     fn index_of(&self, id: &str) -> Option<usize> {
         self.infos.iter().position(|p| p.id == id)
     }
+
+    /// The host-side values as a JSON object by parameter id, `None` without parameters.
+    fn to_json(&self) -> Option<Vec<u8>> {
+        let values: serde_json::Map<String, serde_json::Value> = self
+            .infos
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.id.clone(), self.value(i).into()))
+            .collect();
+        (!values.is_empty()).then(|| serde_json::Value::Object(values).to_string().into_bytes())
+    }
+
+    /// Restores the ids this plugin still has, clamped; others are ignored.
+    fn restore_json(&self, bytes: &[u8]) -> Result<(), String> {
+        let values: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_slice(bytes).map_err(|e| format!("not a JSON object: {e}"))?;
+        for (id, value) in &values {
+            let value = value.as_f64().filter(|v| v.is_finite());
+            if let (Some(index), Some(value)) = (self.index_of(id), value) {
+                self.set(index, value);
+            }
+        }
+        Ok(())
+    }
 }
 
 fn parse_parameter(text: &str) -> Result<ParameterInfo, String> {
@@ -270,10 +294,22 @@ impl Plugin for LibraryPlugin {
         self.params.index_of(id).map(|i| self.params.value(i))
     }
 
+    fn save_state(&self) -> Result<Option<Vec<u8>>, PluginError> {
+        Ok(self.params.to_json())
+    }
+
+    fn restore_state(&self, state: &[u8]) -> Result<(), PluginError> {
+        self.params
+            .restore_json(state)
+            .map_err(|reason| PluginError::State {
+                plugin: self.described.info.id.clone(),
+                reason,
+            })
+    }
+
     fn on_load(&mut self, host: &mut dyn PluginHost) {
         let (library, params) = (Arc::clone(&self.library), Arc::clone(&self.params));
-        // `on_load` cannot fail: an id another plugin took leaves this one without that
-        // registration, which the Plugins page shows (no stage listed).
+        // `on_load` cannot fail: the registry records a refusal for the Plugins page.
         let _ = host.register_stage(
             &self.described.stage_id,
             self.described.kind,
@@ -342,6 +378,14 @@ impl ProcessStage for LibraryStage {
         if let Some(instance) = &mut self.right {
             instance.process(right);
         }
+    }
+
+    // Either channel failing faults the stage, so the host drops both together.
+    fn faulted(&self) -> bool {
+        [&self.left, &self.right]
+            .into_iter()
+            .flatten()
+            .any(Instance::faulted)
     }
 }
 

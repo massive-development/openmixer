@@ -542,18 +542,16 @@ fn c_plugin_zero_max_block_prepare_is_rejected() {
 }
 
 #[test]
-fn c_plugin_frames_over_max_block_faults_and_bypasses() {
+fn c_plugin_never_sees_more_frames_than_it_was_prepared_for() {
     let Some(library) = common::c_library() else {
         return;
     };
     let (_reg, slots, router) = c_registry(&library);
     assert!(set_c(&router, "gain", 0.5));
     prepare_live_with(&slots, 48_000.0, BLOCK / 2);
+    // This plugin faults on an oversized block: the host splits the block instead.
     let (left, right) = render(&slots, 1.0);
-    assert!(
-        left.iter().chain(&right).all(|&s| s == 1.0),
-        "a block larger than prepared max_block faulted and bypassed the instance"
-    );
+    assert!(left.iter().chain(&right).all(|&s| s == 0.5));
 }
 
 #[test]
@@ -670,5 +668,90 @@ fn the_c_plugin_audio_path_does_not_allocate() {
         assert!(set_c(&router, "gain", gain));
         // Includes the parameter push at the start of the buffer.
         assert_no_alloc(|| process_live(&slots, &mut left, &mut right));
+    }
+}
+
+#[test]
+fn c_abi_settings_are_saved_as_json_and_restored_clamped() {
+    let (mut reg, _slots, router) = params_registry();
+    assert!(set(&router, "gain", 0.25));
+    assert!(set(&router, "tone", 0.75));
+    let saved = reg.plugin_states().remove(PARAMS_ID).expect("has state");
+    let json: serde_json::Value = serde_json::from_slice(&saved).expect("JSON");
+    assert_eq!(
+        (json["gain"].as_f64(), json["tone"].as_f64()),
+        (Some(0.25), Some(0.75))
+    );
+
+    let (mut next, slots, _router) = params_registry();
+    let stored = br#"{"gain":9.0,"tone":0.25,"gone":1.0,"crash":"x"}"#;
+    next.restore_plugin_state(PARAMS_ID, stored)
+        .expect("restores");
+    assert_eq!(
+        next.plugin_parameter(PARAMS_ID, "gain"),
+        Some(2.0),
+        "clamped"
+    );
+    assert_eq!(next.plugin_parameter(PARAMS_ID, "tone"), Some(0.25));
+    assert_eq!(
+        next.plugin_parameter(PARAMS_ID, "crash"),
+        Some(0.0),
+        "not a number"
+    );
+    assert_eq!(render(&slots, 0.25).0[0], 0.5, "the live stage follows");
+    assert!(next.restore_plugin_state(PARAMS_ID, b"junk").is_err());
+}
+
+#[test]
+fn state_saved_before_a_plugin_loads_reaches_it() {
+    let mut reg = PluginRegistry::new();
+    let stored = br#"{"gain":0.5}"#.to_vec();
+    reg.set_saved_states([(PARAMS_ID.to_owned(), stored)].into());
+    reg.load_library(&params_library()).expect("loads");
+    assert_eq!(reg.plugin_parameter(PARAMS_ID, "gain"), Some(0.5));
+}
+
+#[test]
+fn state_a_plugin_refuses_is_kept_under_another_id() {
+    let mut reg = PluginRegistry::new();
+    reg.set_saved_states([(PARAMS_ID.to_owned(), b"junk".to_vec())].into());
+    reg.load_library(&params_library()).expect("loads");
+    assert_eq!(reg.take_state_errors().len(), 1);
+    let states = reg.plugin_states();
+    assert_eq!(
+        states.get(&format!("{PARAMS_ID}.bad")),
+        Some(&b"junk".to_vec())
+    );
+}
+
+#[test]
+fn a_refused_registration_is_recorded() {
+    let mut reg = PluginRegistry::new();
+    reg.load_library(&params_library()).expect("loads");
+    assert!(reg.take_refusals().is_empty());
+    // A second library offering the same stage id cannot register it.
+    reg.add_plugin(Box::new(Squatter)).expect("loads");
+    let refusals = reg.take_refusals();
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert!(refusals[0].starts_with("test.squatter: "), "{refusals:?}");
+}
+
+struct Squatter;
+
+impl om_plugins::Plugin for Squatter {
+    fn info(&self) -> om_plugins::PluginInfo {
+        om_plugins::PluginInfo {
+            id: "test.squatter".into(),
+            name: "Squatter".into(),
+            version: "1".into(),
+        }
+    }
+
+    fn on_load(&mut self, host: &mut dyn om_plugins::PluginHost) {
+        let _ = host.register_stage(
+            PARAMS_STAGE,
+            om_plugins::StageKind::Fx,
+            Box::new(|| unreachable!("never made")),
+        );
     }
 }

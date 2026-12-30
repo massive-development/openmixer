@@ -58,7 +58,13 @@ impl ClapStage {
 
     /// Control thread: (re)activates the plugin for this rate and block size.
     fn activate(&mut self, sample_rate: f64, max_block: usize) {
+        let again = self.processor.is_some();
         self.release_processor();
+        if again {
+            // The plugin may have changed values on its own (its window, a preset): those win,
+            // apart from changes of ours it has not seen yet.
+            self.read_back();
+        }
         let Some(worker) = &self.worker else { return };
         let config = PluginAudioConfiguration {
             sample_rate,
@@ -68,7 +74,8 @@ impl ClapStage {
         match worker.call(move |ctx| ctx.activate(config)) {
             Some(Ok(processor)) => {
                 self.processor = Some(processor);
-                self.buffers = Some(BlockBuffers::new(max_block.max(1)));
+                let params = self.params.params.len();
+                self.buffers = Some(BlockBuffers::new(max_block.max(1), params));
                 self.config = Some((sample_rate, max_block));
                 self.steady = 0;
                 self.synced = false;
@@ -83,6 +90,16 @@ impl ClapStage {
                 self.state.set_fault(Fault::ActivationFailed);
             }
             None => self.state.set_fault(Fault::ControlThreadLost),
+        }
+    }
+
+    fn read_back(&mut self) {
+        let mut pending = Vec::new();
+        while let Ok(change) = self.changes.pop() {
+            pending.push(change.param_id);
+        }
+        if let Some(worker) = &self.worker {
+            worker.call(move |ctx| ctx.read_back(&pending));
         }
     }
 
@@ -152,6 +169,10 @@ impl ProcessStage for ClapStage {
             }
         }
         self.state.record_cost(started.elapsed());
+    }
+
+    fn faulted(&self) -> bool {
+        self.state.fault().is_some()
     }
 
     fn latency_frames(&self) -> usize {

@@ -286,6 +286,17 @@ export interface RunConfig {
   settingsTab: string | null;
 }
 
+
+/** The About page's data: app version, source URL and generated third-party notices. */
+export interface AboutInfo {
+  version: string;
+  sourceUrl: string;
+  license: string;
+  notices: string;
+}
+
+export const aboutInfo = (): Promise<AboutInfo> => invoke<AboutInfo>('about_info');
+
 /** The shell's run options. */
 export const runConfig = (): Promise<RunConfig> => invoke<RunConfig>('run_config');
 

@@ -11,7 +11,7 @@ use om_ui::settings::{PluginSession, PluginWindow, PluginWindowMode};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{
     AppHandle, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
@@ -106,16 +106,34 @@ fn open_embedded(
 }
 
 /// Keeps the window as big as the plugin asks, and closes the plugin's window before ours goes.
+/// True when a container resize is the DJ dragging the window and not the echo of a size the
+/// plugin asked for; the echo is consumed.
+fn from_drag(own: &mut Option<(u32, u32)>, size: (u32, u32)) -> bool {
+    if *own == Some(size) {
+        *own = None;
+        false
+    } else {
+        true
+    }
+}
+
 fn follow(window: &WebviewWindow, id: &str, source: Arc<dyn PluginWindow>) {
     let alive = Arc::new(AtomicBool::new(true));
-    let (poll_alive, poll_source, poll_window) =
-        (Arc::clone(&alive), Arc::clone(&source), window.clone());
+    // The size last set for a plugin request, so its `Resized` echo is not sent back to the plugin.
+    let own = Arc::new(Mutex::new(None::<(u32, u32)>));
+    let (poll_alive, poll_source, poll_window, poll_own) = (
+        Arc::clone(&alive),
+        Arc::clone(&source),
+        window.clone(),
+        Arc::clone(&own),
+    );
     let polled = std::thread::Builder::new()
         .name("plugin-window".to_owned())
         .spawn(move || {
             while poll_alive.load(Ordering::Acquire) {
                 std::thread::sleep(RESIZE_POLL);
                 if let Some((w, h)) = poll_source.take_resize_request() {
+                    *poll_own.lock().unwrap_or_else(|e| e.into_inner()) = Some((w, h));
                     let _ = poll_window.set_size(PhysicalSize::new(w, h));
                     if let Err(error) = poll_source.resize(w, h) {
                         tracing::warn!(%error, "plugin window resize");
@@ -127,7 +145,20 @@ fn follow(window: &WebviewWindow, id: &str, source: Arc<dyn PluginWindow>) {
         tracing::warn!(%error, "plugin window resize thread");
     }
     let id = id.to_owned();
+    let event_window = window.clone();
     window.on_window_event(move |event| {
+        if let WindowEvent::Resized(size) = event {
+            let size = (size.width, size.height);
+            let dragged = from_drag(&mut own.lock().unwrap_or_else(|e| e.into_inner()), size);
+            // A plugin window that refuses the size is pinned so our frame cannot leave it in a gap.
+            if dragged {
+                if let Err(error) = source.resize(size.0, size.1) {
+                    tracing::warn!(%error, "plugin window resize");
+                    let _ = event_window.set_resizable(false);
+                }
+            }
+            return;
+        }
         let ending = matches!(
             event,
             WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed
@@ -154,6 +185,15 @@ mod tests {
         let wl =
             RawWindowHandle::Wayland(WaylandWindowHandle::new(NonNull::<u8>::dangling().cast()));
         assert_eq!(native_of(&wl), (PluginSession::Wayland, None));
+    }
+
+    #[test]
+    fn a_size_the_plugin_asked_for_is_not_sent_back_as_a_drag() {
+        let mut own = Some((640, 480));
+        assert!(!from_drag(&mut own, (640, 480)), "echo");
+        assert_eq!(own, None);
+        assert!(from_drag(&mut own, (800, 600)), "dragged");
+        assert_eq!(own, None);
     }
 
     #[test]

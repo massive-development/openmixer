@@ -5,6 +5,7 @@
 //! composition (engine, router, theme, demo library) comes from the `openmixer` binary.
 //! [`run`] runs on the main thread; see each module for the thread its code runs on.
 
+mod about;
 mod artwork;
 mod awake;
 mod bench;
@@ -52,7 +53,7 @@ pub use decks::{DeckChanged, DeckLibrary, LibrarySetup, LoadFailed};
 pub use devices::{
     Choice, ClapSection, DevicesHost, HidSection, LearnChange, MappingChange, MappingConflict,
     MappingFilter, MappingForm, MappingPage, MappingRow, MidiChange, MidiPage, Notice, PluginParam,
-    PluginRow, PluginsChange, PluginsPage, View,
+    PluginRow, PluginSlotRow, PluginsChange, PluginsPage, View,
 };
 pub use drive::{
     drive_state, parse_layout, write_json_atomic, ControlRect, DriveError, DriveLayout, DriveOut,
@@ -525,6 +526,7 @@ fn build_app(
         .manage(state)
         .manage(header::HeaderSlot(header))
         .invoke_handler(tauri::generate_handler![
+            about::about_info,
             commands::theme_css,
             commands::window_resized,
             commands::save_notice,

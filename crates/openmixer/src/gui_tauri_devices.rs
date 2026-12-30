@@ -16,10 +16,13 @@ use om_ui::theme::Source;
 use om_ui_tauri::{
     Choice, ClapSection, DevicesHost, HidSection, LearnChange, MappingChange, MappingConflict,
     MappingFilter, MappingForm, MappingPage, MappingRow, MidiChange, MidiPage, Notice, PluginParam,
-    PluginRow, PluginsChange, PluginsPage, View,
+    PluginRow, PluginSlotRow, PluginsChange, PluginsPage, View,
 };
 use openmixer::composition::AppComposition;
 use openmixer::midi::MidiService;
+use openmixer::plugin_slots::{
+    cost_text, fault_text, put_bypass, put_slot, slot_channels, slot_label,
+};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -310,6 +313,16 @@ impl Devices {
         PluginsPage {
             available: true,
             folder: prefs.effective_plugin_folder().display().to_string(),
+            disabled: composition.plugins.disabled(),
+            slots: slot_rows(&composition),
+            slot_choices: slot_choices(&composition),
+            errors: composition.plugins.load_errors().to_vec(),
+            skipped: composition
+                .plugins
+                .skipped_files()
+                .iter()
+                .map(|f| f.display().to_string())
+                .collect(),
             loaded,
             builtins: PluginHost::builtins(&*composition)
                 .into_iter()
@@ -328,12 +341,12 @@ impl Devices {
     fn apply_plugins(&self, change: PluginsChange) -> Option<Notice> {
         let outcome = match change {
             PluginsChange::Refresh => return None,
-            PluginsChange::Reload => {
-                self.run_plugin(|c| c.reload(), "Reloaded the plugin folder".into())
-            }
-            PluginsChange::LoadBuiltin(id) => {
-                self.run_plugin(|c| c.load_builtin(&id), format!("Loaded {id}"))
-            }
+            PluginsChange::Reload => self
+                .run_plugin(|c| c.reload(), "Reloaded the plugin folder".into())
+                .map(|done| self.with_problem_count(done)),
+            PluginsChange::LoadBuiltin(id) => self
+                .run_plugin(|c| c.load_builtin(&id), format!("Loaded {id}"))
+                .map(|done| self.with_problem_count(done)),
             PluginsChange::Unload(id) => {
                 self.run_plugin(|c| c.unload(&id), format!("Unloaded {id}"))
             }
@@ -345,7 +358,17 @@ impl Devices {
                 result.map(|()| None).map_err(|e| e.to_string())
             }
             PluginsChange::ClapScan(allow) => Ok(self.set_clap_scan(allow)),
-            PluginsChange::ClapAcceptWarning => Ok(self.accept_clap_warning()),
+            PluginsChange::ClapAcceptWarning => {
+                let done = self.accept_clap_warning();
+                Ok(self.with_problem_count(done))
+            }
+            PluginsChange::ClapRevokeWarning => Ok(self.withdraw_clap_warning()),
+            PluginsChange::SetSlot { channel, plugin } => self.set_slot(channel, plugin),
+            PluginsChange::SlotBypass { channel, bypass } => {
+                self.edit_prefs(|p| put_bypass(p, channel, bypass));
+                Ok(None)
+            }
+            PluginsChange::RetrySkipped(file) => self.retry_skipped(&file),
         };
         match outcome {
             Ok(notice) => notice,
@@ -385,6 +408,72 @@ impl Devices {
             true
         });
         Some(Notice::info("Loading CLAP plugins"))
+    }
+
+    /// Takes the acceptance back: the policy change unloads the CLAP plugins and lists them as
+    /// waiting again.
+    fn withdraw_clap_warning(&self) -> Option<Notice> {
+        self.edit_prefs(|p| {
+            p.plugins.clap_warning_accepted = false;
+            true
+        });
+        Some(Notice::info(
+            "CLAP plugins are unloaded and wait until you accept the warning again",
+        ))
+    }
+
+    /// Says how many plugins failed where a load has just run.
+    fn with_problem_count(&self, done: Option<Notice>) -> Option<Notice> {
+        let composition = self.composition().borrow();
+        let plugins = &composition.plugins;
+        match plugins.load_errors().len() + plugins.skipped_files().len() {
+            0 => done,
+            n => Some(Notice::error(format!(
+                "{n} plugin problem(s), listed on this page"
+            ))),
+        }
+    }
+
+    fn set_slot(
+        &self,
+        channel: Option<usize>,
+        plugin: Option<String>,
+    ) -> Result<Option<Notice>, String> {
+        let plugin = plugin.filter(|p| !p.is_empty());
+        {
+            let composition = self.composition().borrow();
+            let channels = composition.engine.num_decks();
+            if !slot_channels(channels).any(|c| c == channel) {
+                return Err("there is no such plugin slot".to_owned());
+            }
+            let offered = slot_choices(&composition);
+            if plugin
+                .as_ref()
+                .is_some_and(|id| !offered.iter().any(|c| &c.id == id))
+            {
+                return Err("that plugin cannot go in a slot".to_owned());
+            }
+        }
+        self.edit_prefs(|p| {
+            put_slot(p, channel, plugin);
+            true
+        });
+        let composition = self.composition().borrow();
+        Ok(composition
+            .plugin_slot_error(channel)
+            .map(|e| Notice::error(e.to_owned())))
+    }
+
+    fn retry_skipped(&self, file: &str) -> Result<Option<Notice>, String> {
+        {
+            let mut composition = self.composition().borrow_mut();
+            composition
+                .plugins
+                .retry_skipped(std::path::Path::new(file))
+                .map_err(|e| format!("could not try {file} again: {e}"))?;
+            composition.reload_plugins();
+        }
+        Ok(self.with_problem_count(Some(Notice::info(format!("Tried {file} again")))))
     }
 }
 
@@ -635,6 +724,11 @@ fn run_mapping(page: &mut MappingEditorPage, change: MappingChange) -> Option<Re
 }
 
 fn plugin_row(composition: &AppComposition, id: String) -> PluginRow {
+    let name = composition
+        .plugins
+        .plugin_name(&id)
+        .unwrap_or_else(|| id.clone());
+    let (fault, cost) = plugin_health(composition, &id);
     let params = PluginHost::plugin_parameters(composition, &id)
         .into_iter()
         .map(|p| PluginParam {
@@ -648,11 +742,88 @@ fn plugin_row(composition: &AppComposition, id: String) -> PluginRow {
         })
         .collect();
     PluginRow {
+        name,
+        fault,
+        cost,
         latency: PluginHost::plugin_latency(composition, &id).map(|l| l.labelled()),
         has_window: has_window(composition, &id),
         params,
         id,
     }
+}
+
+/// Fault and cost of plugin `id`, as reported by the slots it sits in.
+fn plugin_health(composition: &AppComposition, id: &str) -> (Option<String>, Option<String>) {
+    let mut fault = None;
+    let mut costs = Vec::new();
+    for slot in composition
+        .prefs
+        .plugin_slots
+        .iter()
+        .filter(|s| s.plugin == id)
+    {
+        let Some(status) = composition.plugin_slot_status(slot.channel) else {
+            continue;
+        };
+        if let Some(text) = fault_text(&status) {
+            fault = Some(text.to_owned());
+        }
+        if status.fault().is_none() {
+            costs.push(format!(
+                "{}: {}",
+                slot_label(slot.channel),
+                cost_text(&status)
+            ));
+        }
+    }
+    (fault, (!costs.is_empty()).then(|| costs.join("; ")))
+}
+
+fn slot_rows(composition: &AppComposition) -> Vec<PluginSlotRow> {
+    let chosen = &composition.prefs.plugin_slots;
+    slot_channels(composition.engine.num_decks())
+        .map(|channel| {
+            let slot = chosen.iter().find(|s| s.channel == channel);
+            let status = composition.plugin_slot_status(channel);
+            let problem = match (slot, &status) {
+                (None, _) => None,
+                (Some(_), Some(status)) => fault_text(status).map(str::to_owned),
+                (Some(_), None) => Some(composition.plugin_slot_error(channel).map_or_else(
+                    || "Not loaded, the sound passes dry.".to_owned(),
+                    str::to_owned,
+                )),
+            };
+            PluginSlotRow {
+                channel,
+                label: slot_label(channel),
+                plugin: slot.map(|s| s.plugin.clone()),
+                bypass: slot.is_some_and(|s| s.bypass),
+                problem,
+                cost: status
+                    .filter(|s| s.fault().is_none())
+                    .map(|s| cost_text(&s)),
+            }
+        })
+        .collect()
+}
+
+/// Loaded plugins that have a stage, then the built-ins (choosing one in a slot loads it).
+fn slot_choices(composition: &AppComposition) -> Vec<Choice> {
+    let plugins = &composition.plugins;
+    plugins
+        .plugin_ids()
+        .into_iter()
+        .filter(|id| plugins.has_stage(id))
+        .map(|id| {
+            let name = plugins.plugin_name(&id).unwrap_or_else(|| id.clone());
+            Choice::new(id, name)
+        })
+        .chain(
+            PluginHost::builtins(composition)
+                .into_iter()
+                .map(|(id, name)| Choice::new(id, name)),
+        )
+        .collect()
 }
 
 #[cfg(feature = "clap")]
@@ -1018,5 +1189,149 @@ mod tests {
             value: 1.0,
         };
         assert!(d.change_plugins(bad).notice.is_some_and(|n| n.error));
+    }
+
+    /// Pages over a fresh preferences file in `dir`, so slots and errors stay out of the user's.
+    fn devices_in(dir: &TempDir) -> Devices {
+        let prefs_file = dir.path().join("prefs.json");
+        let composition = AppComposition::new(&prefs_file, None);
+        let store = PrefsStore::new(
+            Rc::new(RefCell::new(composition)),
+            mock_output(),
+            prefs_file,
+        );
+        Devices::new(Rc::new(store))
+    }
+
+    #[test]
+    fn slots_hold_bypass_and_clear_a_plugin_and_have_names_and_cost() {
+        let dir = TempDir::new().unwrap();
+        let d = devices_in(&dir);
+        let page = d.plugins().page;
+        assert_eq!(
+            page.slots
+                .iter()
+                .map(|s| s.label.as_str())
+                .collect::<Vec<_>>(),
+            ["Deck A", "Deck B", "Master"]
+        );
+        let gain = page
+            .slot_choices
+            .iter()
+            .find(|c| c.id == "org.openmixer.example.gain")
+            .expect("built-in offered")
+            .id
+            .clone();
+
+        let view = d.change_plugins(PluginsChange::SetSlot {
+            channel: Some(1),
+            plugin: Some(gain.clone()),
+        });
+        assert!(view.notice.is_none(), "{:?}", view.notice);
+        let deck_b = view
+            .page
+            .slots
+            .iter()
+            .find(|s| s.channel == Some(1))
+            .expect("deck B");
+        assert_eq!(deck_b.plugin.as_deref(), Some(gain.as_str()));
+        assert!(deck_b.problem.is_none());
+        assert!(deck_b.cost.is_some(), "cost shown for a running stage");
+        assert!(view
+            .page
+            .loaded
+            .iter()
+            .any(|p| p.id == gain && p.name == "Example Gain"));
+
+        let view = d.change_plugins(PluginsChange::SlotBypass {
+            channel: Some(1),
+            bypass: true,
+        });
+        assert!(view
+            .page
+            .slots
+            .iter()
+            .find(|s| s.channel == Some(1))
+            .is_some_and(|s| s.bypass));
+
+        let view = d.change_plugins(PluginsChange::SetSlot {
+            channel: Some(1),
+            plugin: None,
+        });
+        assert!(view
+            .page
+            .slots
+            .iter()
+            .find(|s| s.channel == Some(1))
+            .is_some_and(|s| s.plugin.is_none()));
+    }
+
+    #[test]
+    fn a_slot_refuses_a_channel_or_plugin_it_does_not_have_and_says_why() {
+        let dir = TempDir::new().unwrap();
+        let d = devices_in(&dir);
+        let bad_channel = d.change_plugins(PluginsChange::SetSlot {
+            channel: Some(9),
+            plugin: None,
+        });
+        assert!(bad_channel.notice.is_some_and(|n| n.error));
+        let bad_plugin = d.change_plugins(PluginsChange::SetSlot {
+            channel: None,
+            plugin: Some("no.such.plugin".into()),
+        });
+        assert!(bad_plugin.notice.is_some_and(|n| n.error));
+    }
+
+    #[test]
+    fn a_failed_load_shows_its_error_and_the_notice_counts_it() {
+        let dir = TempDir::new().unwrap();
+        let bad = dir.path().join("bad.so");
+        std::fs::write(&bad, "not a library").expect("write");
+        let prefs_file = dir.path().join("prefs.json");
+        let mut composition = AppComposition::new(&prefs_file, None);
+        composition.prefs.plugin_folder = dir.path().display().to_string();
+        let (_router, pairs) = om_audio::OutputRouter::new();
+        composition.apply_preferences(&pairs, None, None);
+        assert_eq!(composition.plugins.load_errors().len(), 1);
+        let store = PrefsStore::new(
+            Rc::new(RefCell::new(composition)),
+            mock_output(),
+            prefs_file,
+        );
+        let d = Devices::new(Rc::new(store));
+        let view = d.change_plugins(PluginsChange::Reload);
+        let notice = view.notice.expect("a notice");
+        assert!(
+            notice.error && notice.text.contains("1 plugin problem"),
+            "{}",
+            notice.text
+        );
+        assert_eq!(view.page.errors.len(), 1);
+        assert!(
+            view.page.errors[0].contains("bad.so"),
+            "{:?}",
+            view.page.errors
+        );
+    }
+
+    #[test]
+    fn the_page_says_when_plugins_are_off_for_the_run() {
+        let dir = TempDir::new().unwrap();
+        let prefs_file = dir.path().join("prefs.json");
+        let mut composition = AppComposition::new(&prefs_file, None);
+        composition.disable_plugins();
+        let store = PrefsStore::new(
+            Rc::new(RefCell::new(composition)),
+            mock_output(),
+            prefs_file,
+        );
+        let d = Devices::new(Rc::new(store));
+        let page = d.plugins().page;
+        assert!(page.disabled);
+        let view = d.change_plugins(PluginsChange::LoadBuiltin(
+            "org.openmixer.example.gain".into(),
+        ));
+        assert!(view.notice.is_some_and(|n| n.error), "nothing loads");
+        assert!(view.page.loaded.is_empty());
     }
 }
