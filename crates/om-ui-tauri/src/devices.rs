@@ -74,6 +74,8 @@ pub struct MidiPage {
     pub enabled_inputs: Vec<String>,
     /// The map file in use (the preference, or the default one).
     pub map_file: String,
+    /// Why the map file would not load, in words for the page.
+    pub map_error: Option<String>,
     /// What MIDI learn can bind, with the words the page shows.
     pub targets: Vec<Choice>,
     /// The target an armed learn waits on.

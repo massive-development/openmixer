@@ -30,6 +30,8 @@ export interface MidiPage {
   enabledInputs: string[];
   /** The map file in use. */
   mapFile: string;
+  /** Why the map file did not load, in words for the page. */
+  mapError: string | null;
   /** What MIDI learn can bind. */
   targets: Choice[];
   /** The target an armed learn waits on. */

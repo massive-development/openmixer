@@ -429,3 +429,52 @@ fn every_edit_bumps_the_generation() {
     assert!(g1 > g0);
     assert!(f.m.generation() > g1);
 }
+
+fn read(path: &std::path::Path) -> String {
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn a_map_that_did_not_load_is_copied_aside_before_a_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("map.json");
+    for broken in [r#"{"mappings":"#, r#"{"version":99,"mappings":[]}"#] {
+        std::fs::write(&file, broken).unwrap();
+        let f = fixture();
+        assert!(f.m.load_from_file(&file).is_err());
+        assert!(f.m.load_failure(&file).unwrap().kept_as.is_none());
+        f.learn(LearnRequest::new("deck.0.play"), "90 24 64");
+        f.m.save_to_file(&file).unwrap();
+        let kept = f.m.load_failure(&file).unwrap().kept_as.unwrap();
+        assert_eq!(read(&kept), broken);
+    }
+    // The second round did not overwrite the first copy.
+    assert_eq!(read(&dir.path().join("map.json.bad")), r#"{"mappings":"#);
+}
+
+#[test]
+fn a_map_that_was_never_loaded_is_copied_aside_before_a_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("map.json");
+    std::fs::write(&file, "earlier map").unwrap();
+    let f = fixture();
+    f.learn(LearnRequest::new("deck.0.play"), "90 24 64");
+    f.m.save_to_file(&file).unwrap();
+    assert_eq!(read(&dir.path().join("map.json.old")), "earlier map");
+}
+
+#[test]
+fn saving_over_the_loaded_map_keeps_a_bak_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("map.json");
+    let first = r#"{"version":2,"mappings":[]}"#;
+    std::fs::write(&file, first).unwrap();
+    let f = fixture();
+    f.m.load_from_file(&file).unwrap();
+    f.learn(LearnRequest::new("deck.0.play"), "90 24 64");
+    f.m.save_to_file(&file).unwrap();
+    assert_eq!(read(&dir.path().join("map.json.bak")), first);
+    assert!(!dir.path().join("map.json.old").exists());
+    f.m.save_to_file(&file).unwrap();
+    assert!(!dir.path().join("map.json.old").exists());
+}

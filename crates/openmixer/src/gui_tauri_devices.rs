@@ -88,6 +88,7 @@ impl Devices {
             enable_all: prefs.midi.enable_all,
             enabled_inputs: prefs.midi.enabled_inputs.clone(),
             map_file: prefs.effective_map_file().display().to_string(),
+            map_error: midi.map_error(&prefs.effective_map_file()),
             targets: learn_choices(&learnable_targets(decks)),
             learning: self.learning.borrow().as_ref().map(|(t, _)| t.clone()),
         }
@@ -780,6 +781,28 @@ mod tests {
             MidiKind::PitchBend,
             "an unknown kind changes nothing"
         );
+    }
+
+    #[test]
+    fn a_map_that_did_not_load_is_shown_and_survives_a_learn() {
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("map.json");
+        std::fs::write(&file, "{ broken").unwrap();
+        let d = devices(&dir);
+        let midi = d.midi_service().unwrap();
+        assert!(MidiHost::load_map(&*midi, &file).is_err());
+        let error = d.midi().page.map_error.expect("the page says why");
+        assert!(error.contains("did not load"), "{error}");
+        assert!(d.composition().borrow().midi_map_banner().is_some());
+
+        d.change_midi(MidiChange::Learn("deck.0.play".into()));
+        midi.mapper().handle_message(&[0x90, 36, 100]);
+        let view = d.midi();
+        assert!(view.notice.is_some_and(|n| !n.error), "learned and saved");
+        let kept = dir.path().join("map.json.bad");
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{ broken");
+        let error = view.page.map_error.expect("still says where the file went");
+        assert!(error.contains("kept as"), "{error}");
     }
 
     #[test]

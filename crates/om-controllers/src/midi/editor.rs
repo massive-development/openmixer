@@ -565,7 +565,7 @@ impl MapEditor {
             .clone()
             .ok_or_else(|| invalid("No map file is set; choose one in the MIDI settings first"))?;
         let json = self.mapper.to_json();
-        write_atomic(&path, &json, true)?;
+        self.mapper.write_map(&path, &json)?;
         self.saved_json = json;
         Ok(path)
     }

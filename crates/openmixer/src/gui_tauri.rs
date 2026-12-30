@@ -333,6 +333,8 @@ fn run_window(
     let Some((output, banner)) = start_audio(&mut composition, &device, window.smoke) else {
         return ExitCode::FAILURE;
     };
+    // The audio start's preferences push loaded the map; an audio warning goes first.
+    let banner = banner.or_else(|| composition.midi_map_banner());
     // After the audio start, so the input can match the output rate. Mock and demo runs stay off
     // the sound card.
     composition.dvs.attach_input(if device.mock {

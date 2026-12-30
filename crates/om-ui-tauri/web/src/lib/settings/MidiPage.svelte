@@ -60,6 +60,7 @@
     <section class="s-stack" aria-label="Controller map">
       <h3 class="s-title">Controller map</h3>
       <p class="s-note path">Map file: {page.mapFile}</p>
+      {#if page.mapError}<p class="s-notice error path" role="alert">{page.mapError}</p>{/if}
       <div class="s-row">
         <button type="button" class="s-btn" onclick={() => void chooseMap()}>Load map file…</button>
         <button type="button" class="s-btn" onclick={() => void change({ field: 'loadCurrentMap' })}>Load the current map</button>
