@@ -73,6 +73,12 @@ impl<'a> DmxSettingsPage<'a> {
         self.edit(|d| d.sensitivity = percent)
     }
 
+    pub fn set_max_flashes(&mut self, flashes: u32) -> SettingsResult<bool> {
+        let range = om_lighting::MIN_FLASHES..=om_lighting::MAX_FLASHES;
+        let flashes = within(flashes, range, "maximum flashes")?;
+        self.edit(|d| d.max_flashes = flashes)
+    }
+
     pub fn set_auto_gain(&mut self, on: bool) -> SettingsResult<bool> {
         self.edit(|d| d.auto_gain = on)
     }
@@ -165,6 +171,7 @@ mod tests {
         assert!(page.set_fps(45).is_err());
         assert!(page.set_priority(201).is_err());
         assert!(page.set_brightness(256).is_err());
+        assert!(page.set_max_flashes(11).is_err());
         assert!(page.set_deck_color(4, "#000000").is_err());
         assert!(page.set_host("http://x").is_err());
         let bad = Fixture {

@@ -11,14 +11,14 @@ use om_lighting::dmx::{
     artnet_dmx, render_universes, sacn_data, sacn_multicast, DmxProtocol, SacnSource, ShowInput,
     ARTNET_PORT, SACN_PORT, UNIVERSE_SIZE,
 };
-use om_lighting::{LightingFeed, SpectrumAnalyzer, SpectrumFrame};
+use om_lighting::{FlashLimit, LightingFeed, SpectrumAnalyzer, SpectrumFrame};
 use om_ui::preferences::DmxPrefs;
 use om_ui::settings::DmxHost;
 use std::collections::BTreeSet;
 use std::f32::consts::FRAC_PI_2;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Used until the engine's output has been prepared.
 const FALLBACK_RATE: u32 = 48_000;
@@ -216,6 +216,8 @@ struct DmxPump {
     rate: u32,
     samples: Vec<f32>,
     wire: Wire,
+    flashes: FlashLimit,
+    started: Instant,
 }
 
 impl DmxPump {
@@ -232,6 +234,8 @@ impl DmxPump {
             rate: 0,
             samples,
             wire: Wire::default(),
+            flashes: FlashLimit::default(),
+            started: Instant::now(),
         }
     }
 
@@ -337,7 +341,10 @@ impl Pump for DmxPump {
         }
         self.wire.route = Some(route.clone());
         let show = self.show(prefs, frame);
-        let universes = render_universes(&prefs.fixtures, &show, prefs.brightness);
+        self.flashes
+            .frame(self.started.elapsed(), prefs.max_flashes);
+        let universes =
+            render_universes(&prefs.fixtures, &show, prefs.brightness, &mut self.flashes);
         // A universe dropped from the patch must not stay lit.
         let gone: Vec<u16> = self
             .wire

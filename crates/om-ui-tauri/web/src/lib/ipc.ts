@@ -1223,6 +1223,8 @@ export interface LightingLimits {
   maxGamma: number;
   minSensitivity: number;
   maxSensitivity: number;
+  minFlashes: number;
+  maxFlashes: number;
   bandCount: number;
 }
 
@@ -1281,6 +1283,8 @@ export interface LightingPage {
   /** Percent. */
   sensitivity: number;
   autoGain: boolean;
+  /** Flashes OpenMixer may start in any one second. */
+  maxFlashes: number;
   syncMulticast: boolean;
   mirror: boolean;
   reverse: boolean;
@@ -1296,7 +1300,7 @@ export interface LightingPage {
 export type LightingChange =
   | { field: 'enable'; value: boolean }
   | { field: 'host'; value: string }
-  | { field: 'ddpPort' | 'syncPort' | 'ledCount' | 'brightness' | 'fps' | 'gamma' | 'sensitivity'; value: number }
+  | { field: 'ddpPort' | 'syncPort' | 'ledCount' | 'brightness' | 'fps' | 'gamma' | 'sensitivity' | 'maxFlashes'; value: number }
   | { field: 'mode'; value: LightingMode }
   | { field: 'pattern'; value: LightingPattern }
   | { field: 'autoGain' | 'syncMulticast' | 'mirror' | 'reverse' | 'manualSpectrum'; value: boolean }
@@ -1373,6 +1377,8 @@ export interface LaserPage {
   color: string;
   brightness: number;
   size: number;
+  /** Below this Size some figures are too small to be drawn. */
+  minVisibleSize: number;
   minHeight: number;
   status: LaserStatus;
 }
@@ -1420,6 +1426,8 @@ export interface DmxLimits {
   maxPriority: number;
   minSensitivity: number;
   maxSensitivity: number;
+  minFlashes: number;
+  maxFlashes: number;
 }
 
 /** The DMX settings page. */
@@ -1434,6 +1442,8 @@ export interface DmxPage {
   /** Percent. */
   sensitivity: number;
   autoGain: boolean;
+  /** Flashes the fixtures may start in any one second. */
+  maxFlashes: number;
   /** `#rrggbb`, decks A to D. */
   deckColors: string[];
   fixtures: Fixture[];
@@ -1445,7 +1455,7 @@ export type DmxChange =
   | { field: 'enable' | 'multicast' | 'autoGain'; value: boolean }
   | { field: 'protocol'; value: DmxProtocol }
   | { field: 'host'; value: string }
-  | { field: 'priority' | 'fps' | 'brightness' | 'sensitivity'; value: number }
+  | { field: 'priority' | 'fps' | 'brightness' | 'sensitivity' | 'maxFlashes'; value: number }
   | { field: 'deckColor'; index: number; value: string }
   | { field: 'fixtures'; value: Fixture[] };
 
