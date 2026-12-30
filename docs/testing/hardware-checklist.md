@@ -116,6 +116,26 @@ Needs a second display or projector, `ffmpeg`, and two or three short video clip
 - [ ] The anamorphic clip has the right shape; a JPEG stays on screen with **Loop clips** off.
 - [ ] Four decks with video for 10 minutes: no audio dropouts; note CPU and memory use.
 
+## 8. Turntables (DVS) (#457)
+
+None of this has been tried with a real turntable or interface. See [DVS](../features/dvs.md).
+
+**Without a turntable:** export the timecode (Settings → Turntables → Timecode file), copy the WAV to a phone or a second computer, and connect its headphone output to a line input with a stereo cable. Set **Record length** to the file's length, play it at full volume, and use the player's speed and seek controls as the platter.
+
+- [ ] The Turntables page lists the interface, and with **Input channels** set to the pair you are wired to (try 3 and 4 if it has them) calibration reports nothing.
+- [ ] Swap the plugs: it reports swapped. Invert one channel (crossed lead or a phase switch): it reports inverted.
+- [ ] **Absolute:** the deck follows speed and position; a needle drop (or seek in the player) jumps the track.
+- [ ] **Relative:** the deck starts at once when the record moves, also after holding it for several seconds; hot cues stay where you put them.
+- [ ] A 1/4-beat loop or loop roll in relative mode keeps a steady pitch.
+- [ ] Sync on the DVS deck does not change its speed; the other deck can sync to it.
+- [ ] Turn DVS off (and separately switch to Internal) while playing: the deck keeps the platter's steady speed, not a braking one.
+- [ ] A slow brake stops the deck; a dusty or scratched patch does not pause it.
+- [ ] A fast backspin is heard backwards and the deck lands where the needle is in relative mode.
+- [ ] Reverse or backspin a stem track after muting a stem: the mute applies to the reversed audio.
+- [ ] The deck chip shows the state, and its ABS / REL / INT switch works, at your window size and at 1280×720.
+- [ ] Unplug the interface and plug it back (also change its sample rate in the system): the input comes back by itself.
+- [ ] **Thru:** with **System default** it stays silent and says why. With the interface chosen, play a record for 30 minutes: no clicks, gaps or growing delay.
+
 ## Reporting
 
 For each failed item, note: the build commit, the OS and desktop (X11 or Wayland), the hardware, and what you saw. The areas most likely to need fixes are the X11 plugin embedding, the visual parity of the UI rewrite, the live-stem and stem-separation listening checks, and the varispeed path by ear.
