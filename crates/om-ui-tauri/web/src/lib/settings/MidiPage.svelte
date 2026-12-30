@@ -12,10 +12,14 @@
   const pager = new Pager(midiPage);
   const page = $derived(pager.page);
   let target = $state('');
+  let control = $state('auto');
+  let pickup = $state(false);
 
   const change = (c: MidiChange): Promise<void> => pager.send(() => midiChange(c));
   const learning = $derived(page?.learning ?? null);
   const labelOf = (id: string): string => page?.targets.find((t) => t.id === id)?.label ?? id;
+
+  const learn = (value: string): Promise<void> => change({ field: 'learn', value: { target: value, control, pickup } });
 
   async function chooseMap(): Promise<void> {
     const file = await open({ multiple: false, directory: false, filters: [{ name: 'Controller map', extensions: ['json'] }] });
@@ -82,14 +86,24 @@
     <section class="s-stack" aria-label="MIDI learn">
       <h3 class="s-title">MIDI learn: pick a target, then move a control</h3>
       <div class="s-row">
-        <TargetPicker targets={page.targets} bind:value={target} label="Learn target" disabled={learning !== null} onpick={(value) => void change({ field: 'learn', value })} />
+        <TargetPicker targets={page.targets} bind:value={target} label="Learn target" disabled={learning !== null} onpick={(value) => void learn(value)} />
         {#if learning !== null}
           <button type="button" class="s-btn on" onclick={() => void change({ field: 'cancelLearn' })}>Cancel learn</button>
           <span class="s-note" role="status">Learning {labelOf(learning)}…</span>
         {:else}
-          <button type="button" class="s-btn" disabled={!target} onclick={() => void change({ field: 'learn', value: target })}>Learn</button>
+          <button type="button" class="s-btn" disabled={!target} onclick={() => void learn(target)}>Learn</button>
         {/if}
       </div>
+      <div class="s-row">
+        <label class="s-check">
+          Control
+          <select class="s-field" bind:value={control} disabled={learning !== null}>
+            {#each page.learnControls as c (c.id)}<option value={c.id}>{c.label}</option>{/each}
+          </select>
+        </label>
+        <label class="s-check"><input type="checkbox" bind:checked={pickup} disabled={learning !== null} /> Soft takeover</label>
+      </div>
+      <p class="s-note">Choose an encoder type for endless knobs and jog wheels. Soft takeover ignores a knob or fader until it reaches the value on screen. Hold a control bound to Shift while you learn to bind the shift layer.</p>
     </section>
 
     {#if pager.notice}<p class="s-notice" class:error={pager.notice.error} role="status">{pager.notice.text}</p>{/if}

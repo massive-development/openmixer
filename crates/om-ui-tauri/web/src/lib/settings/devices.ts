@@ -37,6 +37,7 @@ export interface MidiPage {
   /** The maps that ship with the app. */
   builtinMaps: Choice[];
   /** What MIDI learn can bind. */
+  learnControls: Choice[];
   targets: Choice[];
   /** The target an armed learn waits on. */
   learning: string | null;
@@ -49,7 +50,7 @@ export type MidiChange =
   | { field: 'loadCurrentMap' }
   | { field: 'useDefaultMap' }
   | { field: 'useBuiltinMap'; value: string }
-  | { field: 'learn'; value: string }
+  | { field: 'learn'; value: { target: string; control: string; pickup: boolean } }
   | { field: 'cancelLearn' };
 
 /** The MIDI page as it stands; a learn that ended reports its notice here. */
@@ -84,6 +85,8 @@ export interface MappingForm {
   step: string;
   initial: string;
   invert: boolean;
+  pickup: boolean;
+  shift: boolean;
   lsb: string;
   error: string | null;
 }

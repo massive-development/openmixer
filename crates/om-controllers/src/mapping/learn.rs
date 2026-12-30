@@ -130,6 +130,22 @@ impl LearnRequest {
         r
     }
 
+    /// Applies what the user picked for the control, over the target's own type. A target that
+    /// takes encoder ticks only reads as an encoder.
+    pub fn choose(mut self, control: Option<LearnType>, pickup: bool) -> Self {
+        let encoder = |c| {
+            matches!(
+                c,
+                LearnType::Relative | LearnType::RelativeTwosComplement
+            )
+        };
+        if let Some(c) = control.filter(|&c| !ParamId::is_delta_id(&self.target) || encoder(c)) {
+            self.learn_type = c;
+        }
+        self.pickup = pickup;
+        self
+    }
+
     /// The requested step, or `(max - min) / 127`.
     pub fn step_or_default(&self) -> f64 {
         if self.step >= 0.0 {

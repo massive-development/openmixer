@@ -2,6 +2,7 @@
 //! through the map, deck state lights the controller's LED, and hot-plug follows the device list.
 //! No hardware is opened.
 
+use om_ui::settings::LearnOptions;
 use om_controllers::midi::MockBackend;
 use openmixer::composition::AppComposition;
 use std::time::Duration;
@@ -88,7 +89,7 @@ fn learn_controls_drive_the_mapper() {
     let service = c.services.midi.clone().expect("attached");
     service.select_inputs(true, &[]);
 
-    service.arm_learn("mixer.ch0.fader");
+    service.arm_learn("mixer.ch0.fader", LearnOptions::default());
     assert!(service.is_learning());
     assert!(
         mock.inject("Pad", &[0xB0, 9, 64]),
@@ -113,7 +114,7 @@ fn a_learned_binding_is_saved_and_survives_a_reload() {
     service.select_inputs(false, &["Pad".to_owned()]);
 
     // Learn a fader from the controller's CC 7, then save the live map.
-    service.arm_learn("mixer.ch0.fader");
+    service.arm_learn("mixer.ch0.fader", LearnOptions::default());
     assert!(mock.inject("Pad", &[0xB0, 7, 64]));
     assert!(!service.is_learning(), "the first control ends the learn");
     let file = scratch.path().join("user-map.json");

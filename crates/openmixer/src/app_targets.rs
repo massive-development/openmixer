@@ -219,6 +219,7 @@ impl PreferencesTargets for AppPreferencesTargets<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+    use om_ui::settings::LearnOptions;
     use super::*;
     use om_ui::preferences::Preferences;
     use om_ui::preferences_applier::PreferencesApplier;
@@ -305,7 +306,7 @@ mod tests {
         fn save_map(&self, _file: &Path) -> Result<(), SettingsError> {
             Ok(())
         }
-        fn arm_learn(&self, _target: &str) {}
+        fn arm_learn(&self, _target: &str, _options: LearnOptions) {}
         fn cancel_learn(&self) {}
         fn is_learning(&self) -> bool {
             false
