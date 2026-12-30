@@ -303,6 +303,7 @@ impl RecorderControl {
             Some(s) => sanitise_stem(s),
             None => default_stem(),
         };
+        recover_unfinished(&folder);
         let stem = unique_stem(&folder, &stem);
         let path = part_path(&folder, &stem, 1);
         let first = WavOut::create(&settings.open, &path, settings.format, whole_rate(rate))
@@ -481,9 +482,28 @@ fn part_path(folder: &Path, stem: &str, part: u32) -> PathBuf {
     }
 }
 
-/// A stem none of whose first two files exist yet.
+/// Names the files a crash left unfinished (their headers are patched as they grow, so they play).
+/// Only this app's own default names are touched.
+fn recover_unfinished(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(finished) = name.to_str().and_then(|n| n.strip_suffix(".part")) else {
+            continue;
+        };
+        if finished.starts_with("OpenMixer-") && finished.ends_with(".wav") {
+            // A failure leaves the file as it was, for the next start to try.
+            let _ = wav::publish(&folder.join(finished));
+        }
+    }
+}
+
+/// A stem none of whose first two files exist yet, finished or not.
 fn unique_stem(folder: &Path, stem: &str) -> String {
-    let taken = |s: &str| part_path(folder, s, 1).exists() || part_path(folder, s, 2).exists();
+    let used = |p: PathBuf| p.exists() || wav::pending_path(&p).exists();
+    let taken = |s: &str| used(part_path(folder, s, 1)) || used(part_path(folder, s, 2));
     if !taken(stem) {
         return stem.to_string();
     }
