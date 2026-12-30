@@ -153,6 +153,9 @@ jobs:
         with:
           node-version: 22
 
+      - name: Install web dependencies for the notices check
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund --prefix crates/om-ui-tauri/web
+
       - name: Install cargo-about 0.9.3
         shell: bash
         run: |
