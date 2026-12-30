@@ -45,7 +45,9 @@ export function speedText(speed: number): string {
 
 /** The input choices: the system default, the devices found and a stored one that is absent. */
 export function deviceChoices(devices: readonly string[], stored: string): { value: string; label: string }[] {
-  const choices = [{ value: '', label: 'System default' }, ...devices.map((name) => ({ value: name, label: name }))];
+  // Inputs are stored by name, so a repeated one is one choice (and the list is keyed by it).
+  const names = [...new Set(devices)];
+  const choices = [{ value: '', label: 'System default' }, ...names.map((name) => ({ value: name, label: name }))];
   if (stored !== '' && !devices.includes(stored)) choices.push({ value: stored, label: `${stored} (not connected)` });
   return choices;
 }

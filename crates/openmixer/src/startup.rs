@@ -1,5 +1,5 @@
 //! Start-up steps the window uses (Tauri, in the binary's `gui_tauri.rs`): the
-//! output (cpal, or the silent mock), starting an output on the engine once the preferences reached it, and the
+//! output (cpal, or the mock for `--mock-device`), starting an output on the engine once the preferences reached it, and the
 //! demo library's tracks and decks (always in the scratch folder).
 
 use crate::audio_settings::{
@@ -15,10 +15,10 @@ use om_ui::labels::{notice_text, Notice};
 use om_ui::library::{LibraryServices, TrackLoader};
 use std::path::{Path, PathBuf};
 
-/// The silent mock output, started by the window like the cpal one.
+/// The silent mock output, started by the window like the cpal one. It stores no choice.
 pub fn mock_output() -> SharedOutput {
     let backend: Box<dyn OutputBackend> = Box::new(MockBackend::default());
-    let output = SharedOutput::new(OutputSettings::new(backend));
+    let output = SharedOutput::new(OutputSettings::new(backend).without_memory());
     if let Err(error) = output.lock().start_up("") {
         // The default mock cannot fail to open; keep the window up with no device if it does.
         eprintln!("openmixer: mock device: {error}");
@@ -35,8 +35,7 @@ pub struct OpenedOutput {
 }
 
 /// The cpal output at the `stored` setup (else the default output), or the silent mock when `mock`
-/// is set or no device opens. The mock shows the demo notice unless `demo_run` (staged for
-/// screenshots); a failed device shows the no-device notice.
+/// is set. The mock shows the demo notice unless `demo_run` (staged for screenshots).
 pub fn open_output(mock: bool, demo_run: bool, stored: &str) -> OpenedOutput {
     if mock {
         let banner = (!demo_run).then(|| notice_text(Notice::Demo).to_owned());
@@ -46,23 +45,23 @@ pub fn open_output(mock: bool, demo_run: bool, stored: &str) -> OpenedOutput {
             started_with: None,
         };
     }
-    let cpal = SharedOutput::new(OutputSettings::new(Box::new(CpalBackend)));
-    let opened = cpal.lock().start_up(stored);
-    match opened {
-        Ok(()) => OpenedOutput {
-            output: cpal,
-            banner: None,
-            started_with: (!stored.is_empty()).then(|| stored.to_owned()),
-        },
-        Err(error) => {
-            eprintln!("openmixer: no audio device ({error}); running silent on the mock device");
-            OpenedOutput {
-                output: mock_output(),
-                banner: Some(notice_text(Notice::NoDevice).to_owned()),
-                started_with: None,
-            }
-        }
+    open_on(Box::new(CpalBackend), stored)
+}
+
+/// The output on `backend`. When no device opens it stays there with none, so one can be chosen.
+pub fn open_on(backend: Box<dyn OutputBackend>, stored: &str) -> OpenedOutput {
+    let output = SharedOutput::new(OutputSettings::new(backend));
+    let banner = output.lock().start_up(stored).err().map(|e| no_sound(&e));
+    OpenedOutput {
+        output,
+        banner,
+        // Tried either way: the preferences must not try it again.
+        started_with: (!stored.is_empty()).then(|| stored.to_owned()),
     }
+}
+
+fn no_sound(error: &AppError) -> String {
+    format!("No sound: {error}. Pick a device in Settings, Audio.")
 }
 
 /// Pushes the preferences into `output`'s routing and device, then starts it on `audio`.
@@ -81,8 +80,8 @@ pub fn start_output(
     output.lock().start(Box::new(audio))
 }
 
-/// Starts `opened` on `audio` and returns it with its banner. A device that does not start leaves
-/// the window up without sound, saying why; a check (`must_sound`) fails instead.
+/// Starts `opened` on `audio` and returns it with its banner. With no device, or one that does not
+/// start, the window stays up without sound and says why; a check (`must_sound`) fails instead.
 pub fn start_or_stay_silent(
     composition: &mut AppComposition,
     opened: OpenedOutput,
@@ -95,7 +94,8 @@ pub fn start_or_stay_silent(
         Err(error) if must_sound => Err(error),
         Err(error) => {
             eprintln!("openmixer: could not start the audio device: {error}");
-            let banner = format!("No sound: {error}. Pick a device in Settings, Audio.");
+            // Why it did not open says more than "no device" from the start.
+            let banner = opened.banner.unwrap_or_else(|| no_sound(&error));
             Ok((opened.output, Some(banner)))
         }
     }

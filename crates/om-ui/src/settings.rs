@@ -28,7 +28,7 @@ mod sync;
 mod video;
 
 pub use appearance::AppearanceSettingsPage;
-pub use audio::{stats_text, AudioSettingsModel, AudioSettingsPage, AudioStats};
+pub use audio::{stats_text, AudioSettingsModel, AudioSettingsPage, AudioStats, DeviceChoice};
 pub use automix::{
     length_label, AutomixControl, AutomixSettingsPage, QueueChoice, LENGTH_CHOICES, STYLE_LABELS,
 };

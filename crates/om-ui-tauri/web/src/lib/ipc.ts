@@ -428,6 +428,10 @@ export interface AudioBarState {
   detail: string;
   /** Dropouts since the device was opened, or no device at all. */
   alert: boolean;
+  /** A device is open and playing. */
+  running: boolean;
+  /** What is wrong with the output (lost, or a stand-in device); empty for nothing. */
+  notice: string;
 }
 
 /** The master's loudness; levels come printed (an em dash for nothing measured yet). */
@@ -651,11 +655,18 @@ export function onSamplerState(cb: (state: SamplerState) => void): Promise<Unlis
 export function onStemsState(cb: (state: StemsState) => void): Promise<UnlistenFn> {
   return listen<StemsState>('stems-state', (event) => cb(event.payload));
 }
+/** One output to choose: `id` picks it, `label` names it. */
+export interface AudioDeviceEntry {
+  id: string;
+  label: string;
+}
+
 /** The audio settings page: what the device offers and the current pick (`SettingsHost`). */
 export interface AudioPage {
   deviceTypes: string[];
   deviceType: string;
-  devices: string[];
+  devices: AudioDeviceEntry[];
+  /** The `id` of the open device; empty when none is open. */
   device: string;
   sampleRates: number[];
   sampleRate: number;

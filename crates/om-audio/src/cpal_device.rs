@@ -8,11 +8,16 @@
 //! The device generates no sound itself. Nothing here writes audio other than what the callback
 //! renders; tests open a device only with a callback that writes zeros.
 
-use crate::device::{AudioDevice, AudioError, StartError};
+use crate::device::{AudioDevice, AudioError, StartError, StreamHealth};
+use crate::format::{best_range, rank, to_device};
+use crate::identity::match_device;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{BufferSize, ErrorKind, OutputCallbackInfo, Stream, StreamConfig};
+use cpal::{
+    BufferSize, ErrorKind, FromSample, OutputCallbackInfo, SampleFormat, SizedSample, Stream,
+    StreamConfig, I24,
+};
 use om_engine::{AudioCallback, LatencyMonitor, OutputPairs, OutputRouter};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -31,8 +36,11 @@ pub const COMMON_BUFFERS: [u32; 7] = [64, 128, 256, 512, 1024, 2048, 4096];
 /// Summary of one output device, for the settings UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputDeviceInfo {
+    /// Unique among the host's devices, unlike the name; empty when the device cannot say.
+    pub id: String,
     pub name: String,
-    pub max_channels: u16,
+    /// Channels the device is opened with: see [`open_channels`].
+    pub channels: u16,
     pub default_sample_rate: u32,
     /// Rates the device accepts for its default channel count, ascending, default included.
     pub sample_rates: Vec<u32>,
@@ -47,6 +55,8 @@ pub struct OutputRequest {
     pub host: Option<String>,
     /// Device name as listed by [`output_devices`]. `None` uses the default output.
     pub device: Option<String>,
+    /// The listed id, to pick among devices of that name (see [`match_device`]).
+    pub device_id: Option<String>,
     pub sample_rate: Option<u32>,
     pub buffer_size: Option<u32>,
     pub channels: Option<u16>,
@@ -69,27 +79,53 @@ pub fn output_devices() -> Result<Vec<OutputDeviceInfo>, AudioError> {
     output_devices_on(None)
 }
 
-/// Name of the default output device of `host` (`None` for the default host).
-pub fn default_output_name(host: Option<&str>) -> Option<String> {
-    let host = host_by_name(host).ok()?;
-    let device = host.default_output_device()?;
-    device.description().ok().map(|d| d.name().to_owned())
-}
-
 /// Lists the output devices of `host` (`None` for the default host). Lists only; opens nothing.
 pub fn output_devices_on(host: Option<&str>) -> Result<Vec<OutputDeviceInfo>, AudioError> {
     let host = host_by_name(host)?;
     let devices = host
         .output_devices()
         .map_err(|e| AudioError::Stream(e.to_string()))?;
-    let mut out = Vec::new();
-    for device in devices {
-        let Some(info) = describe(&device) else {
-            continue;
-        };
-        out.push(info);
+    let mut listed: Vec<(String, OutputDeviceInfo)> = devices
+        .filter_map(|device| Some((device_id(&device), describe(&device)?)))
+        .collect();
+    // The default may be missing from the list (ALSA's is made up), yet it must be choosable.
+    if let Some(default) = concrete_default(&host) {
+        let id = device_id(&default);
+        if !listed.iter().any(|(other, _)| *other == id) {
+            listed.extend(describe(&default).map(|info| (id, info)));
+        }
     }
-    Ok(out)
+    count_converting_devices(&mut listed);
+    Ok(listed.into_iter().map(|(_, info)| info).collect())
+}
+
+/// cpal's id as `host:device`; empty when the device cannot say.
+fn device_id(device: &cpal::Device) -> String {
+    device.id().map(|id| id.to_string()).unwrap_or_default()
+}
+
+/// Channels to open a device with: all of them where the count is the card's own, else the
+/// default count. A sound server or ALSA plugin takes layouts the card lacks and mixes them down,
+/// which would put the headphone cue into the speakers.
+pub fn open_channels(id: &str, default: u16, max: u16) -> u16 {
+    match id.strip_prefix("alsa:") {
+        Some(pcm) if !pcm.starts_with("hw:") => default,
+        _ => max,
+    }
+}
+
+/// A `plughw:` device converts to any layout, so it takes the count of the card behind it.
+fn count_converting_devices(listed: &mut [(String, OutputDeviceInfo)]) {
+    let cards: Vec<(String, u16)> = listed
+        .iter()
+        .filter_map(|(id, info)| Some((id.strip_prefix("alsa:hw:")?.to_owned(), info.channels)))
+        .collect();
+    for (id, info) in listed {
+        let card = id.strip_prefix("alsa:plughw:");
+        if let Some((_, channels)) = cards.iter().find(|(name, _)| Some(name.as_str()) == card) {
+            info.channels = *channels;
+        }
+    }
 }
 
 fn describe(device: &cpal::Device) -> Option<OutputDeviceInfo> {
@@ -102,11 +138,12 @@ fn describe(device: &cpal::Device) -> Option<OutputDeviceInfo> {
         .map(|range| range.channels())
         .max()
         .unwrap_or(default.channels());
-    // Rates and buffers are offered for the f32 ranges of the default channel count, the ones
-    // `open` can use with the default request.
+    let channels = open_channels(&device_id(device), default.channels(), max_channels);
+    // Rates and buffers are offered for the ranges of the default channel count in a format the
+    // callback fills, the ones `open` can use with the default request.
     let usable: Vec<&cpal::SupportedStreamConfigRange> = ranges
         .iter()
-        .filter(|r| r.sample_format() == cpal::SampleFormat::F32)
+        .filter(|r| rank(r.sample_format()).is_some())
         .filter(|r| r.channels() == default.channels())
         .collect();
     let mut sample_rates: Vec<u32> = COMMON_RATES
@@ -138,24 +175,57 @@ fn describe(device: &cpal::Device) -> Option<OutputDeviceInfo> {
     buffer_sizes.sort_unstable();
     buffer_sizes.dedup();
     Some(OutputDeviceInfo {
+        id: device_id(device),
         name,
-        max_channels,
+        channels,
         default_sample_rate: default_rate,
         sample_rates,
         buffer_sizes,
     })
 }
 
+/// What the stream's error callback saw. It only stores: on some hosts it runs on the audio thread.
 #[derive(Default)]
 struct Counters {
     xruns: AtomicU64,
     stream_errors: AtomicU64,
+    lost: AtomicBool,
+    realtime_refused: AtomicBool,
+}
+
+impl Counters {
+    fn note(&self, kind: ErrorKind) {
+        match kind {
+            ErrorKind::Xrun => {
+                self.xruns.fetch_add(1, Relaxed);
+            }
+            ErrorKind::RealtimeDenied => self.realtime_refused.store(true, Relaxed),
+            // The stream renders nothing after these; every other error leaves it running.
+            ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated => {
+                self.lost.store(true, Relaxed);
+            }
+            _ => {
+                self.stream_errors.fetch_add(1, Relaxed);
+            }
+        }
+    }
+
+    fn health(&self) -> StreamHealth {
+        StreamHealth {
+            lost: self.lost.load(Relaxed),
+            xruns: self.xruns.load(Relaxed),
+            errors: self.stream_errors.load(Relaxed),
+            realtime_refused: self.realtime_refused.load(Relaxed),
+        }
+    }
 }
 
 pub struct CpalAudioDevice {
     device: cpal::Device,
+    id: String,
     name: String,
     config: StreamConfig,
+    format: SampleFormat,
     block: usize,
     pairs: OutputPairs,
     monitor: Arc<LatencyMonitor>,
@@ -167,7 +237,7 @@ pub struct CpalAudioDevice {
 
 impl CpalAudioDevice {
     /// Opens the requested output on the default host. Fails when no device matches, when the
-    /// device has no f32 configuration for the request, or when it has more than
+    /// device has no configuration in a supported format for the request, or when it asks for more than
     /// [`MAX_DEVICE_CHANNELS`] channels. Does not start the stream.
     pub fn open(request: &OutputRequest) -> Result<Self, AudioError> {
         Self::open_with_pairs(request, OutputRouter::new().1)
@@ -180,7 +250,8 @@ impl CpalAudioDevice {
         pairs: OutputPairs,
     ) -> Result<Self, AudioError> {
         let host = host_by_name(request.host.as_deref())?;
-        let device = pick_device(&host, request.device.as_deref())?;
+        let wanted_id = request.device_id.as_deref();
+        let device = pick_device(&host, wanted_id, request.device.as_deref())?;
         let name = device
             .description()
             .map_err(|e| AudioError::Stream(e.to_string()))?
@@ -194,17 +265,12 @@ impl CpalAudioDevice {
             return Err(AudioError::Unsupported(format!("{channels} channels")));
         }
         let rate = request.sample_rate.unwrap_or(default.sample_rate());
-        let range = device
+        let ranges = device
             .supported_output_configs()
-            .map_err(|e| AudioError::Unsupported(e.to_string()))?
-            .find(|r| {
-                r.channels() == channels
-                    && r.sample_format() == cpal::SampleFormat::F32
-                    && (r.min_sample_rate()..=r.max_sample_rate()).contains(&rate)
-            })
-            .ok_or_else(|| {
-                AudioError::Unsupported(format!("no f32 config for {channels} ch at {rate} Hz"))
-            })?;
+            .map_err(|e| AudioError::Unsupported(e.to_string()))?;
+        let range = best_range(ranges, channels, rate).ok_or_else(|| {
+            AudioError::Unsupported(format!("no usable config for {channels} ch at {rate} Hz"))
+        })?;
         let supported = range.with_sample_rate(rate);
         let (buffer_size, block) = match (request.buffer_size, supported.buffer_size()) {
             (Some(frames), cpal::SupportedBufferSize::Range { min, max })
@@ -237,9 +303,11 @@ impl CpalAudioDevice {
             buffer_size,
         };
         Ok(Self {
+            id: device_id(&device),
             device,
             name,
             config,
+            format: supported.sample_format(),
             block,
             pairs,
             monitor: Arc::new(LatencyMonitor::default()),
@@ -252,16 +320,6 @@ impl CpalAudioDevice {
     /// Control handle for the master and cue pairs. Settings survive a stop/start.
     pub fn output_pairs(&self) -> OutputPairs {
         self.pairs.clone()
-    }
-
-    /// Xruns reported by the backend (cpal `ErrorKind::Xrun`).
-    pub fn xrun_count(&self) -> u64 {
-        self.counters.xruns.load(Relaxed)
-    }
-
-    /// Other backend stream errors since the device was opened.
-    pub fn stream_error_count(&self) -> u64 {
-        self.counters.stream_errors.load(Relaxed)
     }
 
     /// What the data callback owns, and the ring that returns the engine when it is dropped.
@@ -291,33 +349,38 @@ impl CpalAudioDevice {
     }
 
     /// Builds the stream and plays it. On failure `render` is dropped before this returns.
-    fn play_stream(&self, mut render: Render) -> Result<Stream, AudioError> {
-        let channels = render.channels;
-        let counters = Arc::clone(&self.counters);
-        let stream = self
-            .device
-            .build_output_stream::<f32, _, _>(
-                self.config,
-                move |data: &mut [f32], info: &OutputCallbackInfo| {
-                    render.note_device_latency(data.len() / channels, info);
-                    render.run(data);
-                },
-                move |err: cpal::Error| match err.kind() {
-                    ErrorKind::Xrun => {
-                        counters.xruns.fetch_add(1, Relaxed);
-                    }
-                    _ => {
-                        counters.stream_errors.fetch_add(1, Relaxed);
-                        tracing::warn!(error = %err, "audio stream error");
-                    }
-                },
-                None,
-            )
-            .map_err(|e| AudioError::Stream(e.to_string()))?;
+    fn play_stream(&self, render: Render) -> Result<Stream, AudioError> {
+        let stream = match self.format {
+            SampleFormat::I32 => self.build_stream::<i32>(render),
+            SampleFormat::I24 => self.build_stream::<I24>(render),
+            SampleFormat::I16 => self.build_stream::<i16>(render),
+            SampleFormat::U16 => self.build_stream::<u16>(render),
+            // `open` only takes a ranked format, so this is f32.
+            _ => self.build_stream::<f32>(render),
+        }?;
         stream
             .play()
             .map_err(|e| AudioError::Stream(e.to_string()))?;
         Ok(stream)
+    }
+
+    fn build_stream<T>(&self, mut render: Render) -> Result<Stream, AudioError>
+    where
+        T: SizedSample + FromSample<f32>,
+    {
+        let channels = render.channels;
+        let counters = Arc::clone(&self.counters);
+        self.device
+            .build_output_stream::<T, _, _>(
+                self.config,
+                move |data: &mut [T], info: &OutputCallbackInfo| {
+                    render.note_device_latency(data.len() / channels, info);
+                    render.run(data);
+                },
+                move |err: cpal::Error| counters.note(err.kind()),
+                None,
+            )
+            .map_err(|e| AudioError::Stream(e.to_string()))
     }
 }
 
@@ -341,15 +404,51 @@ fn host_by_name(name: Option<&str>) -> Result<cpal::Host, AudioError> {
         .and_then(|id| cpal::host_from_id(id).map_err(|e| AudioError::Stream(e.to_string())))
 }
 
-fn pick_device(host: &cpal::Host, name: Option<&str>) -> Result<cpal::Device, AudioError> {
-    match name {
-        None => host.default_output_device().ok_or(AudioError::NoDevice),
-        Some(wanted) => host
-            .output_devices()
-            .map_err(|e| AudioError::Stream(e.to_string()))?
-            .find(|d| d.description().is_ok_and(|desc| desc.name() == wanted))
-            .ok_or(AudioError::NoDevice),
+/// The default output without a name, else the device `id` and `name` mean.
+fn pick_device(
+    host: &cpal::Host,
+    id: Option<&str>,
+    name: Option<&str>,
+) -> Result<cpal::Device, AudioError> {
+    let Some(name) = name else {
+        return concrete_default(host).ok_or(AudioError::NoDevice);
+    };
+    // The exact device is found without probing every other one.
+    if let Some(device) = id.and_then(|id| by_id(host, id, name)) {
+        return Ok(device);
     }
+    let mut devices: Vec<cpal::Device> = host
+        .output_devices()
+        .map_err(|e| AudioError::Stream(e.to_string()))?
+        .collect();
+    devices.extend(concrete_default(host));
+    let listed: Vec<(String, String)> = devices
+        .iter()
+        .map(|d| (device_id(d), device_name(d)))
+        .collect();
+    let listed: Vec<(&str, &str)> = listed.iter().map(|(i, n)| (&**i, &**n)).collect();
+    let index = match_device(&listed, id, name).ok_or(AudioError::NoDevice)?;
+    Ok(devices.swap_remove(index))
+}
+
+/// The device with exactly this id, if it still goes by `name`.
+fn by_id(host: &cpal::Host, id: &str, name: &str) -> Option<cpal::Device> {
+    let default = concrete_default(host).filter(|d| device_id(d) == id);
+    let device = default.or_else(|| host.device_by_id(&id.parse().ok()?))?;
+    (device_name(&device) == name).then_some(device)
+}
+
+fn device_name(device: &cpal::Device) -> String {
+    let description = device.description();
+    description.map_or_else(|_| String::new(), |d| d.name().to_owned())
+}
+
+/// The default output as the device it is now, where the host can name it: a stream on the
+/// "follow the default" handle would move to another output by itself.
+fn concrete_default(host: &cpal::Host) -> Option<cpal::Device> {
+    let default = host.default_output_device()?;
+    let listed = default.id().ok().and_then(|id| host.device_by_id(&id));
+    Some(listed.unwrap_or(default))
 }
 
 /// Everything the cpal data callback needs. Owned by the stream closure. Dropping it (on stop)
@@ -390,7 +489,7 @@ impl Render {
     }
 
     /// Audio thread. Renders `data` (interleaved) in blocks of at most `self.block` frames.
-    fn run(&mut self, data: &mut [f32]) {
+    fn run<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T]) {
         let started = Instant::now();
         let channels = self.channels;
         let frames = data.len() / channels;
@@ -418,7 +517,7 @@ impl Render {
             }
             for (c, buf) in self.scratch.iter().enumerate() {
                 for (i, sample) in buf[..n].iter().enumerate() {
-                    data[(done + i) * channels + c] = *sample;
+                    data[(done + i) * channels + c] = to_device(*sample);
                 }
             }
             done += n;
@@ -471,8 +570,16 @@ impl AudioDevice for CpalAudioDevice {
         self.stream.is_some()
     }
 
+    fn health(&self) -> StreamHealth {
+        self.counters.health()
+    }
+
     fn name(&self) -> String {
         self.name.clone()
+    }
+
+    fn id(&self) -> String {
+        self.id.clone()
     }
 
     fn output_channels(&self) -> u16 {
@@ -505,6 +612,10 @@ impl Drop for CpalAudioDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use assert_no_alloc::{assert_no_alloc, AllocDisabler};
+
+    #[global_allocator]
+    static ALLOCATOR: AllocDisabler = AllocDisabler;
 
     /// Writes channel c as the constant c + 1, so routing is visible in the interleaved output.
     struct Constants;
@@ -547,6 +658,32 @@ mod tests {
     }
 
     #[test]
+    fn integer_output_is_converted_without_allocating() {
+        let (_, pairs) = OutputRouter::new();
+        let mut router = OutputRouter::with_pairs(&pairs);
+        router.prepare(32);
+        let mut render = Render {
+            router,
+            engine: Box::new(Constants),
+            scratch: vec![vec![0.0; 32]; 2],
+            block: 32,
+            channels: 2,
+            monitor: Arc::new(LatencyMonitor::default()),
+            handback: rtrb::RingBuffer::new(1).0,
+            sample_rate: 48_000.0,
+            configured_frames: 32,
+        };
+        let (mut short, mut packed) = ([7_i16; 200], [I24::new_unchecked(7); 200]);
+        assert_no_alloc(|| {
+            render.run(&mut short);
+            render.run(&mut packed);
+        });
+        // The master is 1.0 and 2.0, both at or past full scale.
+        assert!(short.iter().all(|&s| s == i16::MAX));
+        assert!(packed.iter().all(|s| s.inner() == 8_388_607));
+    }
+
+    #[test]
     fn budget_follows_the_frames_the_backend_delivers() {
         let (_, pairs) = OutputRouter::new();
         let mut router = OutputRouter::with_pairs(&pairs);
@@ -572,6 +709,29 @@ mod tests {
         let stats = monitor.stats();
         assert_eq!(stats.buffer_size, 256);
         assert!((stats.budget_us - 1.0e6 * 256.0 / 48_000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn only_a_gone_stream_counts_as_lost() {
+        let counters = Counters::default();
+        // Some hosts report errors on the audio thread.
+        assert_no_alloc(|| {
+            counters.note(ErrorKind::Xrun);
+            counters.note(ErrorKind::RealtimeDenied);
+            counters.note(ErrorKind::BackendError);
+        });
+        let expected = StreamHealth {
+            lost: false,
+            xruns: 1,
+            errors: 1,
+            realtime_refused: true,
+        };
+        assert_eq!(counters.health(), expected);
+        for gone in [ErrorKind::DeviceNotAvailable, ErrorKind::StreamInvalidated] {
+            let counters = Counters::default();
+            counters.note(gone);
+            assert!(counters.health().lost, "{gone:?}");
+        }
     }
 
     #[test]

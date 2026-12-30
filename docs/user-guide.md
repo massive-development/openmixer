@@ -65,9 +65,9 @@ See [docs/packaging.md](packaging.md) for the full signing matrix and release pr
 
 ## First run and the mock device
 
-A plain run opens the stored audio output (or the system default). If no device can be opened, the window still starts on the silent mock device and shows **"No audio device: running silent."** in the top bar; open **Settings → Audio** to pick an output. If a device opens but does not start, the window starts without sound, the top bar says why, and picking another device under **Settings → Audio** brings sound back without a restart.
+A plain run opens the stored audio output (or the system default). If no device can be opened or started, the window starts without sound and the top bar says why (**"No sound: …"**); plug a device in, open **Settings → Audio** and pick it, with no restart. If the stored device is missing and the system default is used instead, the top bar names both; your stored choice is kept until you pick another on the Audio page. A sound server or default device is opened with its own channel count (usually stereo), so there is no separate headphone pair on it: pick the interface itself for headphone cue.
 
-`--mock-device` always uses the silent mock device and shows **"Demo mode: no audio output. Choose an output in Settings."** The Audio settings page notes that choices do not reach a sound card in a mock run; changes are saved for the next normal run. Nothing in the mock path plays audio.
+`--mock-device` always uses the silent mock device and shows **"Demo mode: no audio output. Choose an output in Settings."** The Audio settings page notes that choices do not reach a sound card in a mock run. The device, rate and buffer chosen there are not saved; the master and cue pairs are. Nothing in the mock path plays audio.
 
 `--demo-library` and `--demo-scene=NAME` use a scratch library, samples, stems and preferences under the temp directory (`openmixer-smoke-<pid>`), run on the silent mock device and never touch your library or preferences; that scratch folder is removed when the window closes unless it holds a bench report. Any `--demo-*` flag redirects preference saves to a scratch path and suppresses the mock-device notice.
 
@@ -111,7 +111,7 @@ The window has two decks (A and B), a mixer, waveform lanes, an optional sampler
 - **Sampler** toggles the pad drawer; **FX** toggles the effects strip and shows how many units are running.
 - **AUTOMIX** has Off/On, a transition-length chip, the next track/state, a progress bar, and Start/Skip/Cancel when available.
 - **Library** toggles the library band so the stage can take its height.
-- The notice area shows the mock-device or no-device message when there is one.
+- The notice area shows the mock-device message or what is wrong with the audio output when there is one.
 - **Latency** shows output latency and dropouts (for example `11 ms 0 dropouts`); it turns amber after a dropout or when no audio device is open.
 - **LUFS** opens the master loudness panel: momentary and short-term loudness, integrated loudness, loudness range, true peak, an **OVER** lamp above -1 dBTP, dropped-frame warning and Reset.
 - **Record** starts and stops mix recording; `R` does the same when you are not typing in a text field. While recording it shows elapsed time, and an amber "Low disk" when less than 1 GB is left; a failure shows "Recording stopped" with the reason.
@@ -171,9 +171,12 @@ USB HID controllers have no settings page: you write a report map for your devic
 ### Audio
 
 - **Audio system** (host), **Output device**, **Sample rate**, **Buffer size**, **Master output** pair (`Outputs 1-2`, `Outputs 3-4`, …), **Headphone cue output** (`None` or an output pair).
-- A change the device refuses keeps the previous setup. If that cannot be reopened either (an unplugged interface), sound stops until you pick a device that works.
-- The stats line shows latency, round trip, sample rate/buffer, CPU load, peak callback time against budget, and dropouts. With no device open it shows the setup error or "No audio device running".
-- In a `--mock-device` run a note says choices do not reach a sound card; they are saved for the next real run.
+- Up to 16 outputs of an interface are opened; the ones not chosen for master or headphones stay silent. Devices that take only integer samples (16, 24 or 32 bit) work as well.
+- The device list is read again each time the page opens, so a device plugged in meanwhile appears. Devices that share a name are marked apart (on ALSA with their address, such as `hw:1,0`); the choice is remembered by device, not only by name.
+- A change the device refuses keeps the previous setup. If that cannot be reopened either, sound stops and that device is retried (see below) while you pick one that works.
+- **Unplugged output:** the top bar says **"… disconnected. Reconnecting…"** and the latency readout shows **No audio**. The same device is retried every two seconds and, once it is back, plays on from where the music stopped. OpenMixer never moves to another output by itself; pick one here to stop waiting.
+- The stats line shows latency, round trip, sample rate/buffer, CPU load, peak callback time against budget, and dropouts (late callbacks plus underruns the audio system reports, so one glitch can count twice). With no device open it shows the setup error or "No audio device running".
+- In a `--mock-device` run a note says choices do not reach a sound card.
 
 ### Appearance
 

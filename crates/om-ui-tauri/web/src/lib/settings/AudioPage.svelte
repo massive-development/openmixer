@@ -45,7 +45,7 @@
       <span>Output device</span>
       <select value={page.device} disabled={busy} onchange={(e) => void change({ field: 'device', value: e.currentTarget.value })}>
         {#if !page.device}<option value="" disabled>Choose a device</option>{/if}
-        {#each page.devices as d (d)}<option value={d}>{d}</option>{/each}
+        {#each page.devices as d (d.id)}<option value={d.id}>{d.label}</option>{/each}
       </select>
     </label>
     <label>

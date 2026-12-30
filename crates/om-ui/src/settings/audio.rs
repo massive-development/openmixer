@@ -3,6 +3,13 @@
 use super::{set_if_changed, SettingsError, SettingsResult};
 use crate::preferences::{AudioPrefs, Preferences};
 
+/// One output to choose: `id` picks it, `label` names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceChoice {
+    pub id: String,
+    pub label: String,
+}
+
 /// What the audio page needs from the audio layer. The layer's errors arrive as
 /// [`SettingsError::Audio`].
 pub trait AudioSettingsModel {
@@ -10,9 +17,10 @@ pub trait AudioSettingsModel {
     fn device_type(&self) -> String;
     fn set_device_type(&mut self, device_type: &str) -> SettingsResult<()>;
 
-    fn output_devices(&self) -> Vec<String>;
+    fn output_devices(&self) -> Vec<DeviceChoice>;
+    /// The `id` of the open device; empty when none is open.
     fn output_device(&self) -> String;
-    fn set_output_device(&mut self, name: &str) -> SettingsResult<()>;
+    fn set_output_device(&mut self, id: &str) -> SettingsResult<()>;
 
     fn sample_rates(&self) -> Vec<u32>;
     fn sample_rate(&self) -> u32;
@@ -24,7 +32,7 @@ pub trait AudioSettingsModel {
 
     /// Channels of the open device; 0 when none is open.
     fn output_channels(&self) -> usize;
-    /// Restorable device state, stored in `AudioPrefs::device_state`.
+    /// Restorable device state, stored in `AudioPrefs::device_state`; empty stores nothing.
     fn state_string(&self) -> String;
 }
 
@@ -88,8 +96,8 @@ impl<'a> AudioSettingsPage<'a> {
         self.store_state()
     }
 
-    pub fn set_output_device(&mut self, name: &str) -> SettingsResult {
-        self.model.set_output_device(name)?;
+    pub fn set_output_device(&mut self, id: &str) -> SettingsResult {
+        self.model.set_output_device(id)?;
         self.store_state()
     }
 
@@ -132,6 +140,10 @@ impl<'a> AudioSettingsPage<'a> {
 
     fn store_state(&mut self) -> SettingsResult {
         let state = self.model.state_string();
+        // An output that keeps nothing (the mock) leaves the stored choice alone.
+        if state.is_empty() {
+            return Ok(false);
+        }
         Ok(set_if_changed(&mut self.prefs.audio.device_state, state))
     }
 
@@ -183,8 +195,13 @@ mod tests {
             self.device_type = t.into();
             Ok(())
         }
-        fn output_devices(&self) -> Vec<String> {
-            vec!["Built-in".into(), "USB DJ Interface".into()]
+        fn output_devices(&self) -> Vec<DeviceChoice> {
+            ["Built-in", "USB DJ Interface"]
+                .map(|name| DeviceChoice {
+                    id: name.into(),
+                    label: name.into(),
+                })
+                .into()
         }
         fn output_device(&self) -> String {
             self.device.clone()
@@ -358,7 +375,7 @@ mod tests {
             fn set_device_type(&mut self, _: &str) -> SettingsResult<()> {
                 Err(SettingsError::Audio("must not be called".into()))
             }
-            fn output_devices(&self) -> Vec<String> {
+            fn output_devices(&self) -> Vec<DeviceChoice> {
                 Vec::new()
             }
             fn output_device(&self) -> String {

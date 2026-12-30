@@ -74,10 +74,12 @@ fn lists_device_types_devices_and_their_rates_and_buffers() {
     let model = model();
     model.lock().refresh();
     assert_eq!(model.device_types(), vec!["Mock".to_owned()]);
-    assert_eq!(
-        model.output_devices(),
-        vec!["Mock Output".to_owned(), "Mock Stereo".to_owned()]
-    );
+    let labels: Vec<String> = model
+        .output_devices()
+        .into_iter()
+        .map(|c| c.label)
+        .collect();
+    assert_eq!(labels, ["Mock Output", "Mock Stereo"]);
     // Nothing is open yet, so there are no rates or buffers to offer.
     assert!(model.sample_rates().is_empty());
     assert!(model.buffer_sizes().is_empty());
@@ -205,6 +207,7 @@ fn a_stored_state_for_a_device_that_is_gone_falls_back() {
     let gone = Current {
         host: "Mock".to_owned(),
         device: "Removed device".to_owned(),
+        device_id: String::new(),
         sample_rate: 48_000,
         buffer_size: 512,
         channels: 2,
@@ -224,6 +227,7 @@ fn the_control_side_initialises_a_device_from_a_state_and_reports_it() {
     let state = Current {
         host: "Mock".to_owned(),
         device: "Mock Stereo".to_owned(),
+        device_id: "Mock Stereo".to_owned(),
         sample_rate: 44_100,
         buffer_size: 256,
         channels: 2,
