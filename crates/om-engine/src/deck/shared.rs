@@ -284,6 +284,12 @@ impl LiveStemStatus {
         self.hard_switches.store(stats.hard_switches, Relaxed);
     }
 
+    /// Any thread: the live source asked for, or `None` outside live stem mode.
+    pub fn source(&self) -> Option<u64> {
+        let requested = self.requested.load(Acquire);
+        (requested != NO_SOURCE).then_some(requested)
+    }
+
     /// Any thread: the status as plain values.
     pub fn report(&self) -> LiveStemReport {
         let requested = self.requested.load(Acquire);

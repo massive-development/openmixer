@@ -239,7 +239,7 @@ Turn on video mixing, then give each of decks A to D a clip: a PNG picture, a fo
 
 Stems split a track into drums, bass, vocals and other. Two paths exist:
 
-- **Prepared (offline) stems** are the high-quality path, cached under `<library folder>/stems` beside the library database. Real separation needs an `onnx` build and the htdemucs model; the default build and packages have the `onnx` feature off, so the page reports separation unavailable until you build with it. The model manifest and weights are not bundled in the repository.
+- **Prepared (offline) stems** are the high-quality path, cached under `<library folder>/stems` beside the library database. A replaced track file or a new model makes the old stems count as not prepared, so prepare the track again. A preparation running while a deck separates live pauses until the decks are done. Real separation needs an `onnx` build and the htdemucs model; the default build and packages have the `onnx` feature off, so the page reports separation unavailable until you build with it. The model manifest and weights are not bundled in the repository.
 - **Live stems** (ADR 0010) separate while a track plays; the preference is on by default, live stems start when a track loads without cached stems, and the first seconds after a load or seek use the full mix. They need an `onnx` build and the model; without them the deck shows why live stems cannot run (for example `This build can't split stems while playing.`). **--mock-stems** and `--demo-scene=stems` use the mock separator.
 
 The **Stems** settings page:
@@ -247,7 +247,7 @@ The **Stems** settings page:
 - **Live stems:** status line, **Split stems while playing** switch, **Processor** (Automatic, CPU and the graphics devices; the default build lists CUDA (NVIDIA), Graphics card, ROCm, Core ML and DirectML disabled because no GPU provider is built in, while a Linux `--features ep-cuda` build offers CUDA and Graphics card, not yet run on GPU hardware), **Quality** (Automatic/Full; shorter tiers are not hosted yet and are disabled), memory in use (whole app, Linux only), **Test speed again**.
 - **Stem model:** state line; when a model manifest is installed beside the library, it shows the licence text and **Accept licence and download** (nothing is fetched before you accept) or **Cancel download** while downloading. Model weights are not bundled.
 - **Cache:** used and cap, **Cache size (GB)** 1–1000 (default 20), **Prepare stems for newly analysed tracks** (off by default; only newly analysed tracks after the library opened), **Load a track's stems with it (from the next start)** (on by default), **Clear stem cache…** with an inline confirmation that removes every prepared set.
-- On a deck's **Stems** tab: status, **Load stems**/**Stems off** (only while the deck is stopped), **Prepare**, **All on**, and per-stem mute, solo, volume and filter controls (filter reads Off, Low-pass or High-pass with depth). A Live chip shows whether live stems are active. While live separation is pending, stem changes are queued and shown as queued.
+- On a deck's **Stems** tab: status, **Load stems**/**Stems off** (only while the deck is stopped), **Prepare**, **All on**, and per-stem mute, solo, volume and filter controls (filter reads Off, Low-pass or High-pass with depth). A Live chip shows whether live stems are active. While live separation is pending, stem changes (from the window, a controller or Automix) are queued and shown as queued. If live stems stop (switched off or restarted, failed, or too slow for this computer) the deck goes on with the plain track, the stem controls disable and a note says why.
 - Stems and live stems have been tested headlessly and on synthetic audio only; they have not been listened to by ear.
 
 ## Preferences, data and environment variables
@@ -273,7 +273,7 @@ Environment variables read by the current app:
 - `OPENMIXER_MOCK_STEMS`: non-empty uses the mock stem separator.
 - `OPENMIXER_DEMO_TRACK`: the audio file for `--demo-scene=track`.
 - `OPENMIXER_BENCH_OUT`: bench report path for `--ui-bench` (default `ui-bench.json` in the scratch folder).
-- `OPENMIXER_STEMS_DEVICE`: compute device override for stems (`auto`, `cpu`, `gpu`, `cuda`, `rocm`, `coreml`, `directml`; in the default build only `auto` and `cpu` are available and any other choice falls back to CPU with one log line. A Linux build with `--features ep-cuda` registers CUDA for `auto`, `gpu` and `cuda`; it has not been run on GPU hardware).
+- `OPENMIXER_STEMS_DEVICE`: compute device override for stems (`auto`, `cpu`, `cuda`, `rocm`, `coreml`, `directml`; in the default build only `auto` and `cpu` are available and any other choice falls back to CPU with one log line. A Linux build with `--features ep-cuda` registers CUDA for `auto` and `cuda`; it has not been run on GPU hardware).
 - `OPENMIXER_STEMS_ORT`: ONNX Runtime session option overrides for debugging in `onnx` builds.
 - `OPENMIXER_FFMPEG`: `ffmpeg` executable path in builds with the `ffmpeg` feature.
 

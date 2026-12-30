@@ -363,18 +363,14 @@ impl StemService {
     }
 }
 
-/// Removes every committed stem set under `root` and every `track_stems` row of the library at
-/// `library_path`, without a running service (the settings page can clear with no model). Returns
+/// Removes every stem set under `root`, damaged ones too, and every `track_stems` row of the
+/// library at `library_path`, without a running service (the settings page can clear with no model). Returns
 /// the number of directories removed. Cancel running jobs first: a job still writing would be left
 /// with a directory it cannot commit.
 pub fn clear_stem_cache(root: &Path, library_path: &str) -> Result<usize, StemServiceError> {
     let cache = StemCache::open_no_sweep(root)?;
     let library = Library::open(library_path, OpenMode::ReadWrite, core_migrations())?;
-    let mut removed = 0;
-    for entry in cache.entries()? {
-        cache.remove(&entry.dir_name)?;
-        removed += 1;
-    }
+    let removed = cache.remove_all()?;
     for row in library.track_stems().list_all_bytes()? {
         library.track_stems().delete_by_dir(&row.dir)?;
     }

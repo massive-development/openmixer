@@ -28,6 +28,7 @@ use crate::lighting_service::LightingService;
 use crate::link_service::LinkService;
 use crate::live_setup::{LiveSettings, RateSource};
 use crate::midi::{FeedbackThread, MidiService};
+use crate::offline_hold::HoldCheck;
 use crate::osc_service::OscService;
 use crate::plugin_state::{state_file_for, PluginStateStore};
 use crate::record_service::RecordService;
@@ -60,6 +61,15 @@ pub const STEM_MANIFEST_FILE: &str = "htdemucs.manifest.json";
 /// The separator's id and version: part of every stem cache key.
 pub const STEM_SEPARATOR_ID: &str = "htdemucs";
 pub const STEM_SEPARATOR_VERSION: i32 = 1;
+
+/// The id stems are cached under. It names the model file's hash, so a new model finds no old
+/// stems and offers to prepare them again.
+pub fn separator_id(manifest: Option<&ModelManifest>) -> String {
+    match manifest.and_then(|m| m.sha256.get(..12)) {
+        Some(model) => format!("{STEM_SEPARATOR_ID}-{model}"),
+        None => STEM_SEPARATOR_ID.to_owned(),
+    }
+}
 const GIB: u64 = 1024 * 1024 * 1024;
 
 /// Environment variable that selects a theme for the session (wins over the saved preference).
@@ -648,6 +658,7 @@ fn load_plugin_states(store: &mut PluginStateStore, plugins: &mut PluginRegistry
 pub(crate) fn installed_separator(
     weights: &WeightManager,
     manifest: &ModelManifest,
+    hold: HoldCheck,
 ) -> Result<Option<Arc<dyn StemSeparator>>, AppError> {
     use om_stems::{
         default_threads, effective_device, effective_ort_options, Device, HtDemucsSeparator,
@@ -676,12 +687,13 @@ pub(crate) fn installed_separator(
     )
     .map_err(|e| AppError::Stems(e.to_string()))?;
     let separator = HtDemucsSeparator::new(
-        STEM_SEPARATOR_ID,
+        separator_id(Some(manifest)),
         STEM_SEPARATOR_VERSION,
         inference,
         contract,
     )
-    .map_err(|e| AppError::Stems(e.to_string()))?;
+    .map_err(|e| AppError::Stems(e.to_string()))?
+    .pausing_while(hold);
     Ok(Some(Arc::new(separator)))
 }
 
@@ -689,6 +701,7 @@ pub(crate) fn installed_separator(
 pub(crate) fn installed_separator(
     _weights: &WeightManager,
     _manifest: &ModelManifest,
+    _hold: HoldCheck,
 ) -> Result<Option<Arc<dyn StemSeparator>>, AppError> {
     eprintln!("openmixer: built without the onnx feature; stem separation is off");
     Ok(None)

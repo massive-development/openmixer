@@ -57,8 +57,8 @@ pub use ort_options::{
     ORT_OPTIONS_ENV,
 };
 pub use pipeline::{
-    HtDemucsPipeline, HtDemucsSeparator, RunStop, SegmentInput, SegmentOutput, StemInference,
-    EMIT_CHUNK, MIN_STD,
+    HoldCheck, HtDemucsPipeline, HtDemucsSeparator, RunStop, SegmentInput, SegmentOutput,
+    StemInference, EMIT_CHUNK, MIN_STD,
 };
 pub use resample::{ResampleSpan, StreamResampler};
 pub use segment::{

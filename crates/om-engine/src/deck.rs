@@ -289,6 +289,31 @@ impl Deck {
         self.shared.stems.is_available()
     }
 
+    /// Ends live stem mode without a reposition, for a separation that stopped: the live window
+    /// closes, the stem mixer is bypassed (the four buses sum to the track, so it plays on
+    /// unbroken) and stems read as unloaded. Does nothing unless live stems are attached.
+    /// Control thread.
+    pub fn retire_live_stems(&self) {
+        let sh = &self.shared;
+        let _guard = sh.reposition_lock.lock_unpoisoned();
+        let mut pending = sh.pending.lock_unpoisoned();
+        if sh.live.source().is_none() {
+            return;
+        }
+        if let Some(window) = &pending.live_window {
+            window.close();
+        }
+        pending.live_window = None;
+        sh.stems.set_bypassed(true);
+        sh.stems.set_available(false);
+        sh.live.request(None);
+    }
+
+    /// Names the live source last attached; `None` outside live stem mode.
+    pub(crate) fn live_source(&self) -> Option<u64> {
+        self.shared.live.source()
+    }
+
     /// Live stem progress; [`LiveStemState::Off`](om_core::LiveStemState::Off) unless the deck is
     /// in live stem mode. Any control thread.
     pub fn live_stems(&self) -> LiveStemReport {
@@ -360,6 +385,7 @@ impl Deck {
         if let Some(stems) = stems {
             let live = matches!(stems, Some(StemSource::Live(_)));
             sh.live.request(live.then_some(pending.load_id));
+            sh.stems.set_bypassed(false);
             pending.stems = stems;
             pending.has_stems = true;
         }

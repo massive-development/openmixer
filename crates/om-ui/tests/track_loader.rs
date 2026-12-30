@@ -758,10 +758,17 @@ fn load_by_path_reports_missing_files_and_bad_decks() {
     assert!(!rig.engine.deck(0).is_loaded());
 }
 
+/// The cache directory name of `track_id`'s file as it is now.
+fn entry_name(rig: &LoaderRig, track_id: i64) -> String {
+    let tracks = rig.services.library().tracks();
+    let hash = tracks.find_by_id(track_id).unwrap().unwrap().content_hash;
+    format!("{hash}-htdemucs-v1")
+}
+
 /// A complete four-stem set for `track_id` in the rig's cache, registered as the track's row.
 /// `corrupt` writes a garbage `vocals.wav` instead of a stereo file.
 fn cache_stems(rig: &LoaderRig, track_id: i64, corrupt: bool) -> std::path::PathBuf {
-    let dir_name = format!("cache-{track_id}-htdemucs-v1");
+    let dir_name = entry_name(rig, track_id);
     let dir = rig.dir.path().join("stems").join(&dir_name);
     std::fs::create_dir_all(&dir).unwrap();
     for (i, name) in ["drums", "bass", "vocals", "other"].iter().enumerate() {
@@ -799,6 +806,21 @@ fn stereo_stem(path: &std::path::Path, freq: f64) {
         })
         .collect();
     om_testing::wav::write_pcm16_wav(path, 2, 44_100, &samples);
+}
+
+#[test]
+fn stems_made_from_an_earlier_version_of_the_file_do_not_count() {
+    let mut rig = LoaderRig::new();
+    let id = rig.add_file("a.wav", "8A", true);
+    let root = cache_stems(&rig, id, false);
+    rig.loader.configure_stems(source(root), true, None);
+    let library = rig.services.library();
+    assert!(rig.loader.cached_stems(library, id).is_some());
+    let tracks = library.tracks();
+    let mut track = tracks.find_by_id(id).unwrap().unwrap();
+    track.content_hash = "cd".repeat(32);
+    tracks.update(&track).unwrap();
+    assert!(rig.loader.cached_stems(library, id).is_none());
 }
 
 fn source(root: std::path::PathBuf) -> Option<om_ui::library::StemSource> {
@@ -880,7 +902,7 @@ fn a_cache_row_whose_files_are_gone_loads_plain_without_a_note() {
     let mut rig = LoaderRig::new();
     let track = rig.add_file("song.wav", "8A", true);
     let root = cache_stems(&rig, track, false);
-    std::fs::remove_dir_all(root.join(format!("cache-{track}-htdemucs-v1"))).unwrap();
+    std::fs::remove_dir_all(root.join(entry_name(&rig, track))).unwrap();
     rig.loader.configure_stems(source(root), true, None);
     rig.load(0, track).expect("the track still loads");
     assert!(!rig.engine.deck(0).has_stems());
@@ -910,7 +932,7 @@ fn starting_cached_stems_marks_the_entry_as_recently_used() {
     let mut rig = LoaderRig::new();
     let track = rig.add_file("song.wav", "8A", true);
     let root = cache_stems(&rig, track, false);
-    let entry = root.join(format!("cache-{track}-htdemucs-v1"));
+    let entry = root.join(entry_name(&rig, track));
     let meta = entry.join("meta.json");
     std::fs::write(&meta, "{}").unwrap();
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
@@ -1197,6 +1219,51 @@ impl om_ui::stems::LiveStemProvider for FakeLive {
     fn unregister(&self, id: u64) {
         self.unregistered.lock().unwrap().push(id);
     }
+
+    fn is_live(&self, id: u64) -> bool {
+        self.state().is_ready() && !self.unregistered().contains(&id)
+    }
+}
+
+#[test]
+fn a_deck_whose_live_stems_stop_goes_back_to_the_plain_track() {
+    use om_ui::stems::{LiveStemsState, LiveUnavailable};
+    let mut rig = LoaderRig::new();
+    let first = rig.add_file("a.wav", "8A", true);
+    let live = FakeLive::new(ready());
+    with_live(&mut rig, &live);
+    rig.load(0, first).expect("loads");
+    let deck = rig.engine.deck(0);
+    assert!(deck.has_stems());
+    let control = deck.stem_control();
+    control.set_muted(2, true);
+    deck.play();
+
+    live.set(LiveStemsState::Unavailable(LiveUnavailable::Failed(
+        "the model broke".into(),
+    )));
+    rig.loader.pump(&rig.engine, &rig.services);
+
+    let deck = rig.engine.deck(0);
+    assert!(!deck.has_stems(), "the pads go back to disabled");
+    assert_eq!(deck.live_stems().state, om_core::LiveStemState::Off);
+    assert!(deck.is_playing(), "playback is not interrupted");
+    assert_eq!(rig.loader.live_id(0), None);
+    assert_eq!(live.unregistered(), [1]);
+    let note = rig.loader.stem_note(0).expect("says why");
+    assert!(note.contains("the model broke"), "{note}");
+
+    // Switched off says so too, and a later load starts clean.
+    live.set(ready());
+    rig.engine.deck(0).pause();
+    rig.load(0, first).expect("loads again");
+    live.set(LiveStemsState::Off);
+    rig.loader.pump(&rig.engine, &rig.services);
+    assert!(!rig.engine.deck(0).has_stems());
+    assert_eq!(
+        rig.loader.stem_note(0),
+        Some("live stems stopped; playing the plain track")
+    );
 }
 
 fn with_live(rig: &mut LoaderRig, live: &std::sync::Arc<FakeLive>) {

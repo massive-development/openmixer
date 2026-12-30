@@ -14,7 +14,7 @@ use om_core::{
     CommandSink, LiveStemState, ParamId, ParameterRouter, ParameterTarget, StemSnapshot,
 };
 use om_dsp::STEM_COUNT;
-use om_engine::DjEngine;
+use om_engine::{DjEngine, QueuedStem};
 
 use crate::binding::{deliver, DeckBinding};
 
@@ -176,6 +176,12 @@ impl StemBinding {
         self.engine
             .stem_snapshot(self.index)
             .unwrap_or([StemSnapshot::default(); STEM_COUNT])
+    }
+
+    /// What waits for one stem while the deck's live stems separate. [`Self::stems`] already reads
+    /// it as applied.
+    pub fn queued(&self, stem: usize) -> QueuedStem {
+        self.engine.queued_stem(self.index, stem)
     }
 
     /// True while the deck plays from stems. Pads are enabled only then.

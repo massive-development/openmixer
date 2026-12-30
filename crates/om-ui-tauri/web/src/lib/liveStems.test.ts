@@ -19,7 +19,7 @@ const stem = (queued: Partial<Stem['queued']> = {}, muted = false): Stem => ({
   volume: 1,
   filter: 0,
   level: 0,
-  queued: { mute: null, solo: null, volume: false, filter: false, allOn: false, ...queued },
+  queued: { mute: null, solo: false, volume: false, filter: false, ...queued },
 });
 
 const deck = (live: Partial<LiveDeck>, rest: Partial<StemsState> = {}): StemsState => ({
@@ -101,8 +101,6 @@ test('a change made while separating is named in the row', () => {
   expect(stemSpoken(stem({ mute: true }, true))).toBe('Drums, muted, queued mute');
   expect(queuedText(stem({ mute: false }))).toBe('queued unmute');
   expect(queuedText(stem({ solo: true, mute: true }))).toBe('queued solo');
-  expect(queuedText(stem({ solo: false }))).toBe('queued solo off');
-  expect(queuedText(stem({ allOn: true }))).toBe('queued all on');
   expect(queuedText(stem({ volume: true }))).toBe('queued change');
   expect(stemLabel(stem())).toBe('Drums');
   expect(stemSpoken(stem())).toBe('Drums, playing');

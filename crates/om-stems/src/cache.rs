@@ -20,7 +20,7 @@ use crate::separator::{StemError, StemKind, StemSink};
 use crate::wav::{WavReader, WavWriter};
 use serde_json::{json, Value};
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -415,6 +415,16 @@ impl StemCache {
         self.remove_dir(dir_name)
     }
 
+    /// Removes every entry directory, the unreadable ones too, and returns how many there were.
+    /// Directories of writes still running are left.
+    pub fn remove_all(&self) -> Result<usize, CacheError> {
+        let found = self.scan_all()?;
+        for item in &found {
+            self.remove_dir(&item.dir_name)?;
+        }
+        Ok(found.len())
+    }
+
     fn remove_dir(&self, dir_name: &str) -> Result<(), CacheError> {
         let path = self.root.join(dir_name);
         match fs::remove_dir_all(&path) {
@@ -516,7 +526,7 @@ pub struct StemCacheSink {
 impl StemCacheSink {
     /// Commits the entry: writes `meta.json`, renames the directory into place and returns it.
     /// If an entry for the same key already exists (another writer won), this one is discarded
-    /// and the existing entry is returned.
+    /// and the existing entry is returned. A damaged entry is replaced.
     pub fn finish(mut self) -> Result<StemEntry, CacheError> {
         let tmp = self
             .tmp
@@ -553,16 +563,24 @@ impl StemCacheSink {
             created_ms,
         };
         let meta_path = tmp.join(META_FILE);
-        fs::write(&meta_path, meta.to_json()).map_err(io_at(&meta_path))?;
+        File::create(&meta_path)
+            .and_then(|mut file| {
+                file.write_all(meta.to_json().as_bytes())?;
+                file.sync_all()
+            })
+            .map_err(io_at(&meta_path))?;
 
         let final_path = self.cache_root.join(self.key.dir_name());
         if final_path.exists() {
-            let _ = fs::remove_dir_all(&tmp);
-            return StemCache {
+            let cache = StemCache {
                 root: self.cache_root.clone(),
+            };
+            if let Some(winner) = cache.lookup(&self.key) {
+                let _ = fs::remove_dir_all(&tmp);
+                return Ok(winner);
             }
-            .lookup(&self.key)
-            .ok_or_else(|| CacheError::Invalid("entry exists but is unreadable".into()));
+            // Left in place it would block every later separation of this track.
+            fs::remove_dir_all(&final_path).map_err(io_at(&final_path))?;
         }
         fs::rename(&tmp, &final_path).map_err(io_at(&final_path))?;
         Ok(StemEntry {

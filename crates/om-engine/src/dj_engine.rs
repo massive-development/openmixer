@@ -19,6 +19,7 @@ use crate::mixer::{ChannelInput, Mixer, MixerControl, MAX_CHANNELS};
 use crate::recorder::{Recorder, RecorderControl, RecorderTap};
 use crate::sampler::{Sample, SampleRegistry, SamplerAudio, SamplerControl, SamplerError};
 use crate::stem_control::{snapshot_stems, EngineCommands, StemBank, StemSetRegistry};
+use crate::stem_gate::{QueuedStem, StemGate};
 use crate::sync::{Sync, SyncDeckState};
 use crate::timecode::{DeckTime, TimecodeLink, TimecodeTap};
 use crate::video::VideoLink;
@@ -51,6 +52,7 @@ pub struct DjEngine {
     mixer: Arc<MixerControl>,
     fx: Arc<FxRouting>,
     stem_sets: Arc<StemSetRegistry>,
+    stem_gate: Arc<StemGate>,
     sampler: Arc<SamplerControl>,
     samples: Arc<SampleRegistry>,
     recorder: Arc<RecorderControl>,
@@ -162,6 +164,7 @@ impl DjEngine {
         let (dmx_tap, dmx_audio) = LightingTap::channel();
         let (dvs_tap, dvs_audio, dvs) = crate::dvs::create();
         let engine = Self {
+            stem_gate: Arc::new(StemGate::new(&decks)),
             decks,
             controls,
             sync,
@@ -370,7 +373,10 @@ impl DjEngine {
         router.register_typed(Namespace::Mixer, self.mixer.clone());
         router.register_typed(Namespace::Fx, self.fx.clone());
         router.register_typed(Namespace::Sync, self.sync.clone());
-        router.register_typed(Namespace::Stem, Arc::new(StemBank::new(&self.decks)));
+        router.register_typed(
+            Namespace::Stem,
+            Arc::new(StemBank::new(Arc::clone(&self.stem_gate))),
+        );
         router.register_typed(Namespace::Sampler, self.sampler.clone());
     }
 
@@ -384,6 +390,7 @@ impl DjEngine {
         for control in &self.controls {
             control.tick(elapsed_seconds);
         }
+        self.stem_gate.service();
         // Free samples the audio thread has handed back (finished voices, replaced pad samples).
         self.sampler.reclaim();
         self.report_excess_latency();
@@ -462,11 +469,19 @@ impl DjEngine {
         }
     }
 
-    /// The four stems of one deck as plain values, without a whole-engine snapshot. `None` for an
-    /// unknown deck. Control thread only.
+    /// The four stems of one deck as plain values, without a whole-engine snapshot. Changes still
+    /// waiting for live stems read as applied, so pads, lamps and toggles follow the last press.
+    /// `None` for an unknown deck. Control thread only.
     pub fn stem_snapshot(&self, index: usize) -> Option<[StemSnapshot; om_dsp::STEM_COUNT]> {
         let deck = self.decks.get(index)?;
-        Some(snapshot_stems(&deck.stem_control()))
+        let mut stems = snapshot_stems(&deck.stem_control());
+        self.stem_gate.overlay(index, &mut stems);
+        Some(stems)
+    }
+
+    /// What waits for one stem of a deck whose live stems are separating.
+    pub fn queued_stem(&self, deck: usize, stem: usize) -> QueuedStem {
+        self.stem_gate.queued(deck, stem)
     }
 
     /// One state value, read straight from its source: what [`Self::snapshot`] would report for
@@ -547,10 +562,8 @@ impl DjEngine {
             master_peak_left: self.mixer.master_peak_left(),
             master_peak_right: self.mixer.master_peak_right(),
         };
-        let stems = self
-            .decks
-            .iter()
-            .map(|deck| snapshot_stems(&deck.stem_control()))
+        let stems = (0..self.decks.len())
+            .filter_map(|index| self.stem_snapshot(index))
             .collect();
         EngineSnapshot {
             ticks: self.ticks.load(Relaxed),

@@ -12,7 +12,7 @@ use om_ui::binding::MixerBinding;
 use om_ui::library::hub::{LibraryHub, LibraryPanel};
 use om_ui::sampler_binding::{mode_hint, mode_label, PadView, SamplerBinding};
 use om_ui::stem_binding::{StemBinding, FILTER_DETENT, MAX_VOLUME, STEM_NAMES};
-use om_ui::stem_queue::{PendingStemChanges, QueuedPad, StemChange, StemPads};
+use om_ui::stem_queue::{QueuedPad, StemChange};
 use om_ui::stems::{LiveStemsState, StemJob, StemLabel};
 use serde::Serialize;
 use std::path::Path;
@@ -88,12 +88,10 @@ pub struct StemDto {
 pub struct QueuedDto {
     /// The mute it will get; null when none is queued.
     pub mute: Option<bool>,
-    /// A solo press: true when it will play alone, false when its solo will end; null for none.
-    pub solo: Option<bool>,
+    /// The stem will play alone.
+    pub solo: bool,
     pub volume: bool,
     pub filter: bool,
-    /// The all-on reset waits.
-    pub all_on: bool,
 }
 
 impl From<QueuedPad> for QueuedDto {
@@ -103,7 +101,6 @@ impl From<QueuedPad> for QueuedDto {
             solo: q.solo,
             volume: q.volume,
             filter: q.filter,
-            all_on: q.all_on,
         }
     }
 }
@@ -155,8 +152,6 @@ pub(crate) struct Instruments {
     notes: Mutex<Vec<Option<String>>>,
     /// Each deck's stems as the control thread last reported them, for `stems_state`.
     latest: Mutex<Vec<StemsDto>>,
-    /// Each deck's pad changes waiting for its live stems.
-    pending: Mutex<Vec<PendingStemChanges>>,
     /// When each deck began separating, for the countdown.
     separating_since: Mutex<Vec<Option<Instant>>>,
 }
@@ -164,10 +159,6 @@ pub(crate) struct Instruments {
 impl Instruments {
     pub(crate) fn new(sampler: Option<SamplerBinding>, stems: Vec<StemBinding>) -> Self {
         let notes = vec![None; stems.len()];
-        let pending = stems
-            .iter()
-            .map(|_| PendingStemChanges::default())
-            .collect();
         let since = vec![None; stems.len()];
         Self {
             sampler,
@@ -177,7 +168,6 @@ impl Instruments {
             actions: Mutex::new(Vec::new()),
             notes: Mutex::new(notes),
             latest: Mutex::new(Vec::new()),
-            pending: Mutex::new(pending),
             separating_since: Mutex::new(since),
         }
     }
@@ -266,22 +256,19 @@ impl Instruments {
         live_stems: LiveDeckDto,
     ) -> Option<StemsDto> {
         let binding = self.stems.get(deck)?;
-        let base = binding.view();
-        let pending = lock(&self.pending);
-        let queue = pending.get(deck)?;
-        let shown = queue.overlay(base);
+        let shown = binding.stems();
+        let soloed = binding.soloed();
         let stems = (0..STEM_NAMES.len())
             .map(|i| StemDto {
                 name: STEM_NAMES[i],
-                muted: shown.muted[i],
-                soloed: shown.solo.stem == Some(i),
-                volume: shown.gain[i],
-                filter: shown.filter[i],
+                muted: shown[i].muted,
+                soloed: soloed == Some(i),
+                volume: shown[i].gain,
+                filter: shown[i].filter,
                 level: binding.level(i),
-                queued: queue.queued(i, base).into(),
+                queued: binding.queued_pad(i).into(),
             })
             .collect();
-        drop(pending);
         Some(StemsDto {
             deck,
             live: binding.has_stems(),
@@ -298,39 +285,28 @@ impl Instruments {
         })
     }
 
-    /// One press or move on deck `deck`'s stem pads: it waits while the deck's live stems
-    /// separate (the fallback must keep its level), else reaches the engine at once.
+    /// One press or move on deck `deck`'s stem pads. While the deck's live stems separate the
+    /// engine holds it (the fallback must keep its level).
     pub(crate) fn stem_change(&self, deck: usize, change: StemChange) -> Result<(), String> {
         let binding = self
             .stems
             .get(deck)
             .ok_or_else(|| format!("no deck {deck}"))?;
-        let mut pending = lock(&self.pending);
-        let queue = pending
-            .get_mut(deck)
-            .ok_or_else(|| format!("no deck {deck}"))?;
-        if queue.route(binding.live_state(), change, binding) {
+        if binding.change(change) {
             Ok(())
         } else {
             Err("the engine did not take the stem change".to_owned())
         }
     }
 
-    /// The control thread's step for each deck's live stems: hands queued changes over or drops
-    /// them, and keeps when each deck began separating. The countdown of each deck, in order.
-    fn observe_live(&self, registrations: &[Option<u64>]) -> Vec<Duration> {
+    /// Keeps when each deck began separating. The countdown of each deck, in order.
+    fn separating(&self) -> Vec<Duration> {
         let now = Instant::now();
-        let mut pending = lock(&self.pending);
         let mut since = lock(&self.separating_since);
         let mut out = Vec::with_capacity(self.stems.len());
         for (deck, binding) in self.stems.iter().enumerate() {
-            let state = binding.live_state();
-            let registration = registrations.get(deck).copied().flatten();
-            if let Some(queue) = pending.get_mut(deck) {
-                queue.observe(state, registration, binding);
-            }
             let started = since.get_mut(deck);
-            out.push(match (state, started) {
+            out.push(match (binding.live_state(), started) {
                 (LiveStemState::Pending, Some(slot)) => now - *slot.get_or_insert(now),
                 (_, Some(slot)) => {
                     *slot = None;
@@ -447,10 +423,7 @@ impl Instruments {
         if let Some(sampler) = &self.sampler {
             sampler.prune_pending();
         }
-        let registrations: Vec<Option<u64>> = (0..self.stems.len())
-            .map(|deck| panel.as_deref().and_then(|p| live_id(p, deck)))
-            .collect();
-        let separating = self.observe_live(&registrations);
+        let separating = self.separating();
         let app = panel.as_deref().map_or(LiveStemsState::Off, app_live_state);
         let stems: Vec<StemsDto> = (0..self.stems.len())
             .filter_map(|deck| {
@@ -479,11 +452,6 @@ impl Instruments {
 
 fn loaded_track(panel: &LibraryPanel, deck: usize) -> Option<i64> {
     panel.hub().borrow().loader.loaded_track(deck).map(|t| t.id)
-}
-
-/// The deck's live registration: a new one means another track.
-fn live_id(panel: &LibraryPanel, deck: usize) -> Option<u64> {
-    panel.hub().borrow().loader.live_id(deck)
 }
 
 /// Where live stems stand for the whole app; off without a stem host.
@@ -593,14 +561,15 @@ mod tests {
     fn a_queued_stem_reads_in_camel_case_with_null_for_nothing() {
         let queued = QueuedDto::from(QueuedPad {
             mute: Some(true),
-            all_on: true,
             ..QueuedPad::default()
         });
         let json = serde_json::to_string(&queued).unwrap();
         assert_eq!(
             json,
-            r#"{"mute":true,"solo":null,"volume":false,"filter":false,"allOn":true}"#
+            r#"{"mute":true,"solo":false,"volume":false,"filter":false}"#
         );
+        let none = serde_json::to_string(&QueuedDto::default()).unwrap();
+        assert!(none.contains(r#""mute":null"#));
         let live = LiveDeckDto::new(LiveStemState::Off, &LiveStemsState::Off, Duration::ZERO);
         let json = serde_json::to_string(&live).unwrap();
         assert_eq!(
