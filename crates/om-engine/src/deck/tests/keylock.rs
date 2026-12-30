@@ -397,26 +397,17 @@ fn published_position_tracks_the_heard_frame_over_loops_and_seeks() {
                 }),
                 "keylock {keylock} rate {rate}: seek handshake did not settle"
             );
-            let mut reached = false;
-            let mut worst_after = 0.0_f64;
-            for b in 0..600 {
-                render_block(&deck, &mut audio, &mut l, &mut r);
-                let ms = position_error_ms(&deck).expect("seek block publishes heard clock");
-                worst_after = worst_after.max(ms);
-                let pos = deck.position_frames();
-                if pos >= target {
-                    assert!(
-                        (pos - target) as f64 <= 4.0 * BLOCK as f64 * rate.max(1.0),
-                        "keylock {keylock} rate {rate} seek block {b}: position {pos} overshot {target}"
-                    );
-                    reached = true;
-                    break;
-                }
-            }
-            assert!(reached, "keylock {keylock} rate {rate}: seek never reached");
+            // The first block after the handshake is already at the target.
+            render_block(&deck, &mut audio, &mut l, &mut r);
+            let pos = deck.position_frames();
             assert!(
-                worst_after < POSITION_TOLERANCE_MS,
-                "seek keylock {keylock} rate {rate}: {worst_after} ms"
+                pos >= target && (pos - target) as f64 <= 4.0 * BLOCK as f64 * rate.max(1.0),
+                "keylock {keylock} rate {rate}: position {pos} is not at {target}"
+            );
+            let ms = position_error_ms(&deck).expect("seek block publishes heard clock");
+            assert!(
+                ms < POSITION_TOLERANCE_MS,
+                "seek keylock {keylock} rate {rate}: {ms} ms"
             );
             let mut after = BurstErrors::default();
             let mut after_clock = 0.0_f64;
@@ -574,4 +565,74 @@ fn sync_lines_up_a_keylocked_deck_with_a_plain_one() {
     );
     assert!(sync.is_enabled(1));
     assert_eq!(sync.leader(), Some(0));
+}
+
+const QUIET: f32 = 0.05;
+const JUMP_TARGET: i64 = 150_000;
+
+/// A loud tone up to 100,000 frames, then a quiet one, so audio from before a jump stands out.
+fn write_loud_then_quiet(path: &Path) {
+    let mut samples = stereo_sine(TONE_HZ, 0.5, RATE, 100_000);
+    samples.extend(stereo_sine(TONE_HZ, QUIET, RATE, 100_000));
+    write_float_wav(path, 2, RATE as u32, &samples);
+}
+
+fn write_quiet(path: &Path) {
+    let samples = stereo_sine(TONE_HZ, QUIET, RATE, LONG_FRAMES);
+    write_float_wav(path, 2, RATE as u32, &samples);
+}
+
+/// Plays the loud section with key lock settled, applies `jump`, and returns the peak of every
+/// block rendered once the decoder has answered.
+fn block_peaks_after_jump(fixture: &TempDir, jump: impl FnOnce(&Deck)) -> Vec<f32> {
+    let wav = fixture.file("loud-then-quiet.wav");
+    write_loud_then_quiet(&wav);
+    let (deck, mut audio) = load_wav(&wav);
+    let (mut l, mut r) = ([0.0_f32; BLOCK], [0.0_f32; BLOCK]);
+    deck.set_keylock(true);
+    deck.set_rate(1.1);
+    deck.play();
+    for _ in 0..80 {
+        render_block(&deck, &mut audio, &mut l, &mut r);
+    }
+    assert!(l.iter().any(|v| v.abs() > 0.4), "the loud section plays");
+    jump(&deck);
+    deck.play(); // a load or a cue jump may have paused it
+    assert!(wait_until(Duration::from_secs(10), DEFAULT_POLL, || {
+        audio.render_stereo(&mut l, &mut r);
+        deck.handshake_settled()
+    }));
+    let peak = |block: &[f32]| block.iter().fold(0.0_f32, |p, v| p.max(v.abs()));
+    let mut peaks = Vec::new();
+    for _ in 0..80 {
+        render_block(&deck, &mut audio, &mut l, &mut r);
+        peaks.push(peak(&l));
+    }
+    peaks
+}
+
+fn assert_only_quiet_audio(peaks: &[f32], what: &str) {
+    for (block, &peak) in peaks.iter().enumerate() {
+        assert!(
+            peak < 2.0 * QUIET,
+            "{what}: old audio in block {block}, {peak}"
+        );
+        assert!(peak > 0.5 * QUIET, "{what}: gap in block {block}, {peak}");
+    }
+}
+
+#[test]
+fn keylocked_seek_plays_only_the_new_position() {
+    let fixture = TempDir::new("om_engine");
+    let peaks = block_peaks_after_jump(&fixture, |deck| deck.seek(JUMP_TARGET));
+    assert_only_quiet_audio(&peaks, "seek");
+}
+
+#[test]
+fn keylocked_load_plays_nothing_of_the_previous_track() {
+    let fixture = TempDir::new("om_engine");
+    let next = fixture.file("quiet.wav");
+    write_quiet(&next);
+    let peaks = block_peaks_after_jump(&fixture, |deck| deck.load(&next).expect("loads"));
+    assert_only_quiet_audio(&peaks, "load");
 }
