@@ -26,6 +26,7 @@ mod media_keys;
 mod notifications;
 mod pacer;
 mod plugin_window;
+mod quit;
 mod settings;
 mod smoke;
 mod stems_settings;
@@ -149,6 +150,8 @@ pub struct RunOptions {
     pub settings_tab: Option<String>,
     /// Open the video output window at start (`--video-output`).
     pub video_output: bool,
+    /// The main window's opening size (`--ui-window-size=WxH`); `None` keeps `tauri.conf.json`'s.
+    pub window_size: Option<(u32, u32)>,
     /// Registers with the OS media controls (media keys, now-playing). Off for `--smoke`, bench
     /// and drive runs.
     pub media_keys: bool,
@@ -173,6 +176,7 @@ impl Default for RunOptions {
             stems_tab: false,
             settings_tab: None,
             video_output: false,
+            window_size: None,
             media_keys: true,
             notifications: false,
         }
@@ -242,7 +246,14 @@ pub fn run(
         None => (None, None),
     };
     let closing_host = host.clone();
-    let app = build_app(Arc::clone(&engine), router, state, host, media_worker)?;
+    let app = build_app(
+        Arc::clone(&engine),
+        router,
+        state,
+        host,
+        media_worker,
+        options.window_size,
+    )?;
     app.manage(video_feed);
     if options.video_output {
         if let Err(error) = commands::video_output_open(app.handle().clone()) {
@@ -469,10 +480,19 @@ fn build_app(
     state: ShellState,
     header: Option<Arc<dyn HeaderHost>>,
     media_worker: Option<MediaWorker>,
+    window_size: Option<(u32, u32)>,
 ) -> Result<App, ShellError> {
+    let mut context = tauri::generate_context!();
+    if let (Some((width, height)), Some(main)) =
+        (window_size, context.config_mut().app.windows.first_mut())
+    {
+        main.width = f64::from(width);
+        main.height = f64::from(height);
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
+            quit::exit_on_signals(app.handle().clone());
             if let Some(worker) = media_worker {
                 let hwnd = app
                     .get_webview_window("main")
@@ -486,12 +506,15 @@ fn build_app(
         })
         .manage(engine)
         .manage(Arc::new(video_output::VideoOutput::default()))
+        .manage(quit::QuitPrompt::default())
         .on_window_event(on_window_event)
         .manage(router)
         .manage(state)
         .manage(header::HeaderSlot(header))
         .invoke_handler(tauri::generate_handler![
             commands::theme_css,
+            commands::window_resized,
+            commands::save_notice,
             commands::run_config,
             commands::bench_done,
             commands::smoke_play,
@@ -628,7 +651,7 @@ fn build_app(
             commands::sync_change,
             header::automix_playlists,
         ])
-        .build(tauri::generate_context!())?;
+        .build(context)?;
     Ok(app)
 }
 
@@ -636,6 +659,11 @@ fn build_app(
 /// work once it is focused.
 fn on_window_event<R: tauri::Runtime>(window: &tauri::Window<R>, event: &tauri::WindowEvent) {
     let app = window.app_handle();
+    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        if window.label() == "main" {
+            quit::confirm_close(window, api);
+        }
+    }
     // Opened without focus, its webview never takes the keyboard by itself.
     if matches!(event, tauri::WindowEvent::Focused(true)) && window.label() == OUTPUT_LABEL {
         if let Some(output) = app.get_webview_window(OUTPUT_LABEL) {

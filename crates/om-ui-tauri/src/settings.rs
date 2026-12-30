@@ -798,6 +798,14 @@ pub trait SettingsHost {
     /// Applies one edit (saved, and the theme switched in the composition); the page and the
     /// theme to show, or the reason it was refused.
     fn change_appearance(&self, change: AppearanceChange) -> Result<AppearanceResult, String>;
+    /// The window is now `size` logical px: the theme again when that changes the density.
+    fn window_resized(&self, _size: (i32, i32)) -> Option<crate::ShellTheme> {
+        None
+    }
+    /// Why the last settings change was not saved to disk, if it was not.
+    fn save_notice(&self) -> Option<String> {
+        None
+    }
     /// The stems preferences as they stand.
     fn stems_prefs(&self) -> StemsPrefsPage;
     /// Applies one edit (saved); the preferences afterwards, or why it was refused.
