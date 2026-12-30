@@ -72,15 +72,21 @@ impl LaserService {
         *self.connect.lock_unpoisoned() = connect;
     }
 
-    /// Edits of the figure and zone reach a running stream on its next frame; a new destination
-    /// disarms.
+    /// Edits of the figure and tighter limits reach a running stream on its next frame. A new
+    /// destination or a looser limit disarms: the operator checked the beam path for the old ones.
     pub fn set_prefs(&self, prefs: &LaserPrefs) {
-        let moved = {
+        let (moved, loosened) = {
             let current = self.shared.prefs.lock_unpoisoned();
-            current.protocol != prefs.protocol || current.host.trim() != prefs.host.trim()
+            let moved =
+                current.protocol != prefs.protocol || current.host.trim() != prefs.host.trim();
+            (moved, loosens(&current, prefs))
         };
+        // Stopped before the new values are stored, so no frame is drawn with them.
         if moved {
             self.disarm();
+        } else if loosened && self.disarm() {
+            self.shared
+                .set(LaserPhase::Disarmed, Some(LOOSENED.to_owned()));
         }
         *self.shared.prefs.lock_unpoisoned() = prefs.clone();
     }
@@ -130,17 +136,22 @@ impl LaserService {
         Ok(())
     }
 
-    /// Blanks, stops and disconnects; returns once that is done.
-    pub fn disarm(&self) {
+    /// Blanks, stops and disconnects; returns once that is done. True when an output was
+    /// running until now.
+    pub fn disarm(&self) -> bool {
         let mut worker = self.worker.lock_unpoisoned();
-        if let Some((quit, thread)) = worker.take() {
-            quit.store(true, Ordering::Release);
-            if thread.join().is_err() {
-                // The device connection closed itself while the thread unwound.
-                self.shared
-                    .set(LaserPhase::Fault, Some("the laser thread failed".into()));
-            }
+        let Some((quit, thread)) = worker.take() else {
+            return false;
+        };
+        let running = !thread.is_finished();
+        quit.store(true, Ordering::Release);
+        if thread.join().is_err() {
+            // The device connection closed itself while the thread unwound.
+            self.shared
+                .set(LaserPhase::Fault, Some("the laser thread failed".into()));
+            return false;
         }
+        running
     }
 
     /// Disarms for good: the window is going, so nothing may arm again.
@@ -152,6 +163,13 @@ impl LaserService {
     pub fn status(&self) -> LaserStatus {
         self.shared.status.lock_unpoisoned().clone()
     }
+}
+
+const LOOSENED: &str = "Disarmed: a limit was loosened. Check the beam path and arm again.";
+
+/// Whether `next` lets the beam be brighter or reach further than `now`.
+fn loosens(now: &LaserPrefs, next: &LaserPrefs) -> bool {
+    next.brightness > now.brightness || next.size > now.size || next.min_height < now.min_height
 }
 
 impl Drop for LaserService {
@@ -291,6 +309,49 @@ mod tests {
         assert!(seen.lock_unpoisoned().closed);
         assert!(service.arm(true).is_err());
         assert_eq!(service.status().phase, LaserPhase::Disarmed);
+    }
+
+    fn limits(brightness: u8, size: u8, min_height: i8) -> LaserPrefs {
+        LaserPrefs {
+            host: "dac".into(),
+            brightness,
+            size,
+            min_height,
+            ..LaserPrefs::default()
+        }
+    }
+
+    #[test]
+    fn tightening_a_limit_stays_armed() {
+        let (service, seen) = service(usize::MAX);
+        service.arm(true).unwrap();
+        for tighter in [limits(5, 50, 0), limits(5, 30, 0), limits(5, 30, 20)] {
+            service.set_prefs(&tighter);
+            let frames = seen.lock_unpoisoned().frames;
+            wait(|| seen.lock_unpoisoned().frames > frames + 2);
+            assert_eq!(service.status().phase, LaserPhase::Armed);
+        }
+        assert!(!seen.lock_unpoisoned().closed);
+    }
+
+    #[test]
+    fn loosening_any_limit_disarms() {
+        for looser in [limits(11, 50, 0), limits(10, 51, 0), limits(10, 50, -1)] {
+            let (service, seen) = service(usize::MAX);
+            service.arm(true).unwrap();
+            wait(|| seen.lock_unpoisoned().frames > 3);
+            service.set_prefs(&looser);
+            assert_eq!(service.status().phase, LaserPhase::Disarmed, "{looser:?}");
+            assert_eq!(service.status().error.as_deref(), Some(LOOSENED));
+            assert!(seen.lock_unpoisoned().closed);
+        }
+    }
+
+    #[test]
+    fn a_looser_limit_while_disarmed_says_nothing() {
+        let (service, _) = service(usize::MAX);
+        service.set_prefs(&limits(100, 100, -100));
+        assert_eq!(service.status(), LaserStatus::default());
     }
 
     #[test]

@@ -16,6 +16,7 @@ Protocols: both are implemented from their public descriptions (ADR 0001), the I
 | --- | --- |
 | Unintended output | Disarmed at every start; no armed or enabled state is stored. Arming needs a per-arm operator confirmation on the Laser page. No control id or MIDI mapping can arm. Nothing is connected while disarmed. Mock and demo runs refuse to connect. |
 | Wrong destination | Changing the protocol or address disarms. |
+| Limits loosened after the check | While armed, raising Power limit or Size, or lowering "Lowest beam", disarms; tightening applies on the next frame. |
 | Static or near-static beam | Every frame passes `om_laser::Gate`: a lit point resting for more than 8 samples (0.4 ms), also across frames, is blanked; a lit figure spanning under 5 % of the field, or visiting only a few spots, is blanked whole. |
 | Beam into the crowd | Points outside the size limit or below "Lowest beam" are blanked (not clamped onto the border). Default: upper half, half size. What that means in the room depends on mounting. |
 | Too bright | Every colour channel is capped at "Power limit", default 10 %. A damaged preference reads as the default. |
