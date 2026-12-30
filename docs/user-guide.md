@@ -166,7 +166,7 @@ The show-output pages are all off by default and none has been tried on real har
 - **OSC:** performance state as OSC messages, output only ([OSC](features/osc.md)).
 - **Link:** your tempo and bar over Ableton Link, for software that supports it. Turning it on moves every app in the session to your beat ([Ableton Link](features/link.md)).
 
-USB HID controllers have no settings page: you write a report map for your device and put it in the `hid-maps` folder ([HID controllers](features/hid-controllers.md)).
+USB HID controllers have no editor: you write a report map for your device and put it in the `hid-maps` folder ([HID controllers](features/hid-controllers.md)); the MIDI settings page shows their status.
 
 ### Audio
 
@@ -216,15 +216,19 @@ Turn on video mixing, then give each of decks A to D a clip: a PNG picture, a fo
 
 ### MIDI
 
-- **Input devices:** **All inputs** is on by default; turn it off to choose devices individually. The list is polled so a controller plugged in while the page is open appears within about a second. A device that is replugged or does not open at first is retried on the same poll. If the MIDI backend failed to start, the page says MIDI is unavailable and points at the terminal.
+- **Input devices:** **All inputs** is on by default; turn it off to choose devices individually. The list is polled so a controller plugged in while the page is open appears within about a second. A device that is replugged or does not open at first is retried on the same poll. If the MIDI backend failed to start, the page says MIDI is unavailable and points at the terminal. Two identical controllers are listed as `Name` and `Name #2`. Unplugging one releases the buttons it held.
 - **Controller map:** shows the map file in use; **Load map file…** (JSON), **Load the current map**, **Use the default map**. Default map: `<user config>/OpenMixer/controller_map.json`; learned bindings go to `<user config>/OpenMixer/midi-user-map.json` when no map file is set. A map that does not load is reported here and in the top bar, and is copied to `<file>.bad` before anything is saved over it. A save over a file that was never loaded keeps it as `<file>.old`, and every save keeps the previous file as `<file>.bak`.
 - **Built-in maps:** a new install has no bindings. **Generic 2-deck, 4-channel mixer** and **Generic 8 knobs, 8 pads** copy that map into the settings folder, load it and make it the map in use; learned bindings are saved into the copy, and using the button again keeps it (delete the file for a fresh copy). The layouts are generic, so check the controls against your controller.
-- **MIDI learn:** pick a target, press **Learn**, then move a control on the controller; a finished learn saves the live map and reports where or why no control arrived. **Cancel learn** or leaving the page stops waiting. Learnable targets cover deck transport/tempo, mixer channel controls, sync, stem controls and every sampler pad's trigger, gate, volume, pitch and mode. Learned sampler pad targets default to useful ranges (volume 0..1.5, pitch -12..12, mode 0..2); MIDI changes to pad settings last for the session, while pad edits in the drawer store them in `sampler.json`.
+- **MIDI learn:** pick a target, press **Learn**, then move a control on the controller; a finished learn saves the live map and reports where or why no control arrived. **Cancel learn** or leaving the page stops waiting. Learnable targets cover deck transport/tempo, mixer channel controls, sync, stem controls and every sampler pad's trigger, gate, volume, pitch and mode. Learned sampler pad targets default to useful ranges (volume 0..1.5, pitch -12..12, mode 0..2); MIDI changes to pad settings last for the session, while pad edits in the drawer store them in `sampler.json`. Targets also include jog wheels, library browse and **Load into Deck**, and **Shift**.
+- **Control type and soft takeover:** **Control** says how to read the control being learned; **Automatic** suits buttons and ordinary knobs, choose an encoder type for endless knobs. **Soft takeover** ignores a knob or fader until it reaches the value on screen.
+- **Shift layer:** bind a button to **Shift**, then hold it while learning another control to give that control a second function.
+- **Recording and going live:** controllers start or stop these once per press, and the page names what the loaded map can start or stop.
+- **HID controllers:** the page lists HID devices in use and why one would not open.
 
 ### Mapping
 
 - The binding table with a text/group/channel filter, add, duplicate, delete, undo/redo, and an edit form that shows parse errors as you type and refuses **Apply** while invalid.
-- Learn selected or **Learn new binding**, **Save** (writes a `.bak`), **Import**/**Export** JSON controller maps, **Reset** (asks first), conflict resolution (**Keep first**/**Keep second**), and a MIDI monitor polled twice a second (newest first). Edits reach the running mapper at once; undo history lasts for the window session.
+- Learn selected or **Learn new binding**, **Save** (writes a `.bak`), **Import**/**Export** JSON controller maps, **Reset** (asks first), conflict resolution (**Keep first**/**Keep second**), and a MIDI monitor polled twice a second (newest first). Edits reach the running mapper at once; undo history lasts for the window session. Each binding has **Invert**, **Soft takeover** and **Shift layer** boxes.
 
 ### Plugins
 
