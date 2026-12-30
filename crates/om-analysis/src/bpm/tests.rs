@@ -306,6 +306,7 @@ fn analysed_grid_drives_sync_and_quantize_through_the_engine() {
         looping: false,
         length_frames: 0,
         reposition_pending: false,
+        external_clock: false,
     };
     let rate = sync.step(&[playing, playing])[1].expect("follower syncs to the analysed leader");
     assert!((rate - 128.0 / 120.0).abs() < 0.01, "rate {rate}");

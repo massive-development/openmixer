@@ -432,6 +432,7 @@ impl DjEngine {
                 looping: deck.is_looping(),
                 length_frames: deck.length_frames(),
                 reposition_pending: deck.reposition_pending(),
+                external_clock: deck.is_externally_clocked(),
             };
         }
         states

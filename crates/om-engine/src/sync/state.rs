@@ -25,6 +25,8 @@ pub(super) struct Slot {
     touches: Option<Arc<DeckTouches>>,
     seen: TouchCounts,
     handling: Handling,
+    /// Tempo comes from a turntable, as of the last observation.
+    external: bool,
     held: Option<Held>,
     /// The step this run of play started at.
     started: Option<u64>,
@@ -95,6 +97,7 @@ impl Slot {
             has_grid: self.grid.is_some(),
             playing,
             sync_on: self.enabled,
+            external: self.external,
             handled: self.handling.is_handled(now),
             moving_playhead: self.handling.is_moving_playhead(now),
             stopped_long: self.last_played.is_none_or(|at| now - at >= STOP_GRACE),
@@ -231,6 +234,11 @@ impl State {
                 slot.force_align = None;
             }
             let playing = decks.get(deck).is_some_and(|d| d.playing);
+            slot.external = decks.get(deck).is_some_and(|d| d.external_clock);
+            if slot.external {
+                slot.force_align = None;
+                slot.held = None;
+            }
             slot.observe(playing, self.steps, now);
         }
         if !self.pinned {
@@ -254,7 +262,8 @@ impl State {
         let leader = self.leader?;
         let slot = self.slots.get(follower)?;
         let (ld, fd) = (decks.get(leader)?, decks.get(follower)?);
-        if follower == leader || !slot.enabled || !ld.playing {
+        // A turntable deck keeps its own tempo: it is never steered.
+        if follower == leader || !slot.enabled || !ld.playing || fd.external_clock {
             return None;
         }
         let lead_slot = self.slots.get(leader)?;
@@ -337,7 +346,7 @@ impl State {
         let Some(slot) = self.slots.get(follower) else {
             return DeckAction::Release;
         };
-        if !slot.enabled {
+        if !slot.enabled || decks.get(follower).is_some_and(|d| d.external_clock) {
             return DeckAction::Release;
         }
         let Some(decision) = self.decide(decks, follower) else {

@@ -63,6 +63,8 @@ pub(super) struct Shared {
     pub keylock: AtomicBool,
     /// Play backwards at the effective rate.
     pub reverse: AtomicBool,
+    /// Tempo comes from outside (a turntable); control threads only.
+    pub external_clock: AtomicBool,
     /// Set when the decoder thread panicked. The deck renders silence from then on.
     pub errored: AtomicBool,
 
@@ -155,6 +157,7 @@ impl Shared {
             stop: AtomicBool::new(false),
             keylock: AtomicBool::new(false),
             reverse: AtomicBool::new(false),
+            external_clock: AtomicBool::new(false),
             errored: AtomicBool::new(false),
             rate: AtomicF64::new(1.0),
             rate_correction: AtomicF64::new(1.0),
