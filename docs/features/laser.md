@@ -2,7 +2,7 @@
 
 OpenMixer can drive a laser DAC with a few figures that move with the music, set up in Settings → Laser.
 
-**A laser can blind. OpenMixer is not a safety system and meets no laser regulation.** The software limits below reduce accidents; they are not protection. Use a qualified operator, a projector with its own scan-fail safety, key switch and hardware emergency stop, a beam path a person has checked, and whatever permits your jurisdiction requires (audience scanning in particular). No real projector or DAC has been tested with this code.
+**A laser can blind. OpenMixer is not a safety system and meets no laser regulation.** The software limits below reduce accidents; they are not protection. Use a qualified operator, a projector with its own scan-fail safety, key switch and hardware emergency stop, a beam path a person has checked, and whatever permits your jurisdiction requires (audience scanning in particular). No real projector or DAC has been tested with this code; see the laser hardware check (#481).
 
 ## Spike decision: draw, don't forward
 

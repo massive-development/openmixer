@@ -136,6 +136,33 @@ None of this has been tried with a real turntable or interface. See [DVS](../fea
 - [ ] Unplug the interface and plug it back (also change its sample rate in the system): the input comes back by itself.
 - [ ] **Thru:** with **System default** it stays silent and says why. With the interface chosen, play a record for 30 minutes: no clicks, gaps or growing delay.
 
+## 9. DMX output (#479)
+
+None of this has been tried on a real node or fixture. See [DMX](../features/dmx.md).
+
+- [ ] Art-Net output reaches a real node and fixture on the expected universe and channels.
+- [ ] sACN output reaches a real node on the expected universe and priority.
+- [ ] Turning DMX output off or closing the app leaves fixtures dark.
+- [ ] The **Maximum flashes per second** setting (default 3) and the photosensitivity warning behave as expected on real fixtures.
+- [ ] Output resumes or reports a clear status after a node is unplugged or its address changes.
+
+## 10. Timecode output (#480)
+
+None of this has been tried with a real desk or LTC reader. See [Timecode](../features/timecode.md).
+
+- [ ] MTC output locks a real desk or DAW at the expected frame rate, offset and full-frame locate.
+- [ ] LTC output reads on a real reader or desk; a negative offset shows zero and stopped until the value passes zero.
+- [ ] Start, stop, pause, seek, loop and reverse match the desk's display and audio.
+
+## 11. Laser output (#481)
+
+Read [Laser](../features/laser.md) before touching a projector. Use a qualified operator and the hardware emergency stop; never scan an audience.
+
+- [ ] Ether Dream and IDN output reach a real projector or DAC; figures, blanking and disarm behave as expected.
+- [ ] The safety gate limits, jitter-neighbourhood check, repeated tracing of small figures, and the Size and Lowest beam limits match the docs.
+- [ ] Closing the main window, SIGTERM/SIGINT, an audio stall, and a mapped `laser.disarm` control all disarm or go dark.
+- [ ] Loosening a limit while armed disarms; the header ARMED badge is always reachable.
+
 ## Reporting
 
 For each failed item, note: the build commit, the OS and desktop (X11 or Wayland), the hardware, and what you saw. The areas most likely to need fixes are the X11 plugin embedding, the visual parity of the UI rewrite, the live-stem and stem-separation listening checks, and the varispeed path by ear.

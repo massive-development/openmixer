@@ -35,4 +35,4 @@ LTC is generated on the audio thread and is sample-aligned with the music. While
 
 `om-timecode` is pure (frame maths, MTC, LTC, decoders used by the round-trip tests, lead selection). `om-engine/src/timecode.rs` is the audio-thread tap. `openmixer/src/timecode_service.rs` sends MTC. Written from the public MIDI Time Code and SMPTE 12M frame layouts (ADR 0001).
 
-Not yet checked against a real desk or LTC reader.
+Not yet checked against a real desk or LTC reader; see the timecode hardware check (#480).
