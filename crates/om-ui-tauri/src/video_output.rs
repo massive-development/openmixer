@@ -10,9 +10,15 @@ mod follow;
 pub use follow::{Display, Follower, Placement};
 
 use crate::lock;
+#[cfg(target_os = "linux")]
+use gtk::prelude::{GtkWindowExt, WidgetExt};
+use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tauri::window::Color;
+#[cfg(target_os = "linux")]
+use tauri::WebviewWindow;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
 /// The output window's label; its front end shows the picture and nothing else.
@@ -31,6 +37,8 @@ pub(crate) trait Screen {
     fn create(&self) -> Result<(), String>;
     fn place(&self, placement: &Placement) -> Result<(), String>;
     fn destroy(&self);
+    /// The window system places windows itself (Wayland): only fullscreen can name a display.
+    fn places_windows_itself(&self) -> bool;
 }
 
 /// One display the Settings page offers.
@@ -53,6 +61,9 @@ pub struct VideoOutputStatus {
     pub fullscreen: bool,
     /// The chosen display is not connected, so the window waits on the primary display.
     pub waiting: bool,
+    /// The desktop decides where a window goes (Wayland), so a windowed output cannot be put
+    /// on a display.
+    pub fixed_position: bool,
 }
 
 #[derive(Default)]
@@ -155,6 +166,11 @@ impl VideoOutput {
         state.delivered = None;
     }
 
+    /// The output window is up.
+    pub(crate) fn is_open(&self) -> bool {
+        lock(&self.state).session.is_some()
+    }
+
     pub(crate) fn status(&self, screen: &dyn Screen) -> VideoOutputStatus {
         let displays = screen.displays();
         let state = lock(&self.state);
@@ -165,6 +181,7 @@ impl VideoOutput {
             display: placed.map_or_else(String::new, |p| label(&p.display)),
             fullscreen: placed.is_some_and(|p| p.fullscreen),
             waiting: follower.is_some_and(Follower::waiting),
+            fixed_position: screen.places_windows_itself(),
             displays: displays
                 .iter()
                 .map(|d| VideoDisplayDto {
@@ -250,6 +267,8 @@ impl Screen for TauriScreen {
             .inner_size(640.0, 360.0)
             // The DJ's keys keep going to the main window.
             .focused(false)
+            // Black before the page draws: a projector must not flash white.
+            .background_color(Color(0, 0, 0, 255))
             .build()
             .map(|_| ())
             .map_err(|e| e.to_string())
@@ -261,6 +280,13 @@ impl Screen for TauriScreen {
         };
         let at = &placement.display;
         let text = |e: tauri::Error| e.to_string();
+        // Wayland ignores a window's position, so GTK is told which monitor to fill.
+        #[cfg(target_os = "linux")]
+        if placement.fullscreen {
+            if let Some(monitor) = self.displays().iter().position(|d| d.id == at.id) {
+                return fill_monitor(&window, at, monitor).map_err(text);
+            }
+        }
         // A fullscreen window cannot be moved between displays.
         window.set_fullscreen(false).map_err(text)?;
         let (width, height) = if placement.fullscreen {
@@ -280,6 +306,12 @@ impl Screen for TauriScreen {
         Ok(())
     }
 
+    fn places_windows_itself(&self) -> bool {
+        self.0
+            .display_handle()
+            .is_ok_and(|h| matches!(h.as_raw(), RawDisplayHandle::Wayland(_)))
+    }
+
     fn destroy(&self) {
         if let Some(window) = self.0.get_webview_window(OUTPUT_LABEL) {
             if let Err(error) = window.destroy() {
@@ -287,6 +319,34 @@ impl Screen for TauriScreen {
             }
         }
     }
+}
+
+/// Puts `window` fullscreen on GDK monitor number `monitor` (the order Tauri lists them in).
+/// Every step is one GTK call on the window's thread: mixed with Tauri's queued requests, a late
+/// one could undo the fullscreen.
+#[cfg(target_os = "linux")]
+fn fill_monitor(window: &WebviewWindow, at: &Display, monitor: usize) -> tauri::Result<()> {
+    let target = window.clone();
+    let (x, y) = (at.x, at.y);
+    let whole = |n: u32| i32::try_from(n).unwrap_or(i32::MAX);
+    let (width, height) = (whole(at.width), whole(at.height));
+    window.run_on_main_thread(move || {
+        let Ok(gtk) = target.gtk_window() else {
+            tracing::warn!("video output: no GTK window to make fullscreen");
+            return;
+        };
+        let (Some(screen), Ok(monitor)) = (WidgetExt::screen(&gtk), i32::try_from(monitor)) else {
+            return;
+        };
+        // GTK counts in logical pixels, the displays in physical ones.
+        let scale = gtk.scale_factor().max(1);
+        // A fullscreen window cannot be moved between displays. The move and size cover the
+        // display where no window manager honours fullscreen (both ignored on Wayland).
+        gtk.unfullscreen();
+        gtk.move_(x / scale, y / scale);
+        gtk.resize(width / scale, height / scale);
+        gtk.fullscreen_on_monitor(&screen, monitor);
+    })
 }
 
 /// Opens the window (or moves the open one) and starts watching the displays for it.

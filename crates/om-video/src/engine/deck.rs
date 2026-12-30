@@ -2,8 +2,8 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use crate::{
-    clip_frame_index, ClipLength, FfmpegSource, OutputConfig, PngSource, VideoError, VideoFrame,
-    VideoSource,
+    clip_frame_index, BackgroundSource, ClipLength, OutputConfig, PngSource, VideoError,
+    VideoFrame, VideoSource,
 };
 
 /// A clip assigned to a deck.
@@ -37,6 +37,8 @@ pub enum DeckStatus {
     Empty,
     /// A clip is loaded but the deck gave no position.
     Idle,
+    /// The first picture is still being decoded.
+    Loading,
     /// The position is before the clip's offset.
     Waiting,
     Showing {
@@ -64,8 +66,8 @@ pub(super) fn open(
     }
     let (w, h, fps) = (output.width(), output.height(), output.fps());
     let source = match ffmpeg {
-        Some(binary) => FfmpegSource::with_binary(binary, path, w, h, fps)?,
-        None => FfmpegSource::open(path, w, h, fps)?,
+        Some(binary) => BackgroundSource::with_binary(binary, path, w, h, fps)?,
+        None => BackgroundSource::open(path, w, h, fps)?,
     };
     Ok(Box::new(source))
 }
@@ -132,28 +134,48 @@ impl Deck {
             return None;
         };
         let (status, frame) = match self.fetch(position) {
-            Ok(Some((index, frame))) => (DeckStatus::Showing { frame: index }, Some(frame)),
-            Ok(None) if position < self.offset_seconds => (DeckStatus::Waiting, None),
-            Ok(None) => (DeckStatus::Ended, None),
+            Ok(Fetched::Frame(index, frame)) => (DeckStatus::Showing { frame: index }, Some(frame)),
+            Ok(Fetched::Pending) => (DeckStatus::Loading, None),
+            Ok(Fetched::Missed) if position < self.offset_seconds => (DeckStatus::Waiting, None),
+            Ok(Fetched::Missed) => (DeckStatus::Ended, None),
             Err(error) => (DeckStatus::Failed(error), None),
         };
         self.status = status;
         frame
     }
 
-    fn fetch(&mut self, position: f64) -> Result<Option<(u64, VideoFrame)>, VideoError> {
+    fn fetch(&mut self, position: f64) -> Result<Fetched, VideoError> {
         let (offset, looping) = (self.offset_seconds, self.loop_clip);
         let Some(source) = self.source.as_mut() else {
-            return Ok(None);
+            return Ok(Fetched::Missed);
         };
         let first = fetch_once(source.as_mut(), position, offset, looping)?;
-        // A stream of unknown length only reveals its end by running out; then the loop can wrap.
-        let ran_out = first.is_none() && looping && position >= offset;
-        if !ran_out || source.resolve_length()? == ClipLength::Unknown {
+        if !matches!(first, Fetched::Missed) || position < offset {
             return Ok(first);
         }
-        fetch_once(source.as_mut(), position, offset, looping)
+        // The end may only just have been found: a loop wraps, and a one-frame clip is a still.
+        // Only a loop asks a source to find its length, which may read the whole file.
+        let length = if looping {
+            source.resolve_length()?
+        } else {
+            source.metadata().length
+        };
+        match length {
+            ClipLength::Still => fetch_once(source.as_mut(), position, offset, looping),
+            ClipLength::Frames(_) if looping => {
+                fetch_once(source.as_mut(), position, offset, looping)
+            }
+            _ => Ok(first),
+        }
     }
+}
+
+/// What one request to a source came to.
+enum Fetched {
+    Frame(u64, VideoFrame),
+    Pending,
+    /// Nothing shows at this position.
+    Missed,
 }
 
 fn fetch_once(
@@ -161,7 +183,7 @@ fn fetch_once(
     position: f64,
     offset: f64,
     looping: bool,
-) -> Result<Option<(u64, VideoFrame)>, VideoError> {
+) -> Result<Fetched, VideoError> {
     let meta = source.metadata();
     let count = match meta.length {
         ClipLength::Still => None,
@@ -169,7 +191,11 @@ fn fetch_once(
         ClipLength::Unknown => Some(u64::MAX),
     };
     let Some(index) = clip_frame_index(position, offset, meta.fps, count, looping) else {
-        return Ok(None);
+        return Ok(Fetched::Missed);
     };
-    Ok(source.frame_at(index)?.map(|frame| (index, frame)))
+    Ok(match source.frame_at(index)? {
+        Some(frame) => Fetched::Frame(index, frame),
+        None if source.is_pending() => Fetched::Pending,
+        None => Fetched::Missed,
+    })
 }

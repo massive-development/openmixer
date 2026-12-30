@@ -80,6 +80,13 @@ impl<'a> BroadcastSettingsPage<'a> {
         self.edit(|b| set_if_changed(&mut b.genre, genre.to_owned()))
     }
 
+    /// The full path of a PEM file; empty trusts only the public authorities.
+    pub fn set_certificate_file(&mut self, path: &str) -> SettingsResult<bool> {
+        let path = path.trim();
+        check(|c| c.certificate_file = (!path.is_empty()).then(|| path.into()))?;
+        self.edit(|b| set_if_changed(&mut b.certificate_file, path.to_owned()))
+    }
+
     pub fn set_bitrate_kbps(&mut self, kbps: u32) -> SettingsResult<bool> {
         if !(MIN_BITRATE_KBPS..=MAX_BITRATE_KBPS).contains(&kbps) {
             return Err(SettingsError::InvalidValue { field: "bitrate" });
@@ -133,7 +140,11 @@ mod tests {
         assert!(page.set_description("d").unwrap());
         assert!(page.set_genre("house").unwrap());
         assert!(page.set_bitrate_kbps(192).unwrap());
-        assert_eq!(host.0.len(), 8);
+        let certificate = std::env::temp_dir().join("server.pem");
+        assert!(page
+            .set_certificate_file(&certificate.display().to_string())
+            .unwrap());
+        assert_eq!(host.0.len(), 9);
         assert_eq!(prefs.broadcast.server, "http://radio.example:8000");
         assert_eq!(prefs.broadcast.password, " pw ");
     }
@@ -167,6 +178,7 @@ mod tests {
         assert!(page.set_password("x\r\nIce: 1").is_err());
         assert!(page.set_name("x\ny").is_err());
         assert!(page.set_bitrate_kbps(8).is_err());
+        assert!(page.set_certificate_file("relative.pem").is_err());
         assert!(page.set_bitrate_kbps(10_000).is_err());
         assert!(host.0.is_empty());
         assert_eq!(prefs.broadcast, BroadcastPrefs::default());

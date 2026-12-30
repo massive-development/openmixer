@@ -25,3 +25,5 @@ webpki-roots = "0.26"
 [dev-dependencies]
 assert_no_alloc = "1.1"
 om-testing.workspace = true
+# Certificates made at test time for the TLS tests; no keys are kept in the repository.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }

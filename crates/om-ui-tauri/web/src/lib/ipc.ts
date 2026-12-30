@@ -836,6 +836,7 @@ export interface BroadcastPage {
   name: string;
   description: string;
   genre: string;
+  certificateFile: string;
   bitrateKbps: number;
   bitrates: number[];
   /** Why a broadcast cannot start; empty when it can try. */
@@ -844,7 +845,7 @@ export interface BroadcastPage {
 
 /** One edit of the Broadcast page; an empty password clears the stored one. */
 export type BroadcastChange =
-  | { field: 'server' | 'mount' | 'username' | 'password' | 'name' | 'description' | 'genre'; value: string }
+  | { field: 'server' | 'mount' | 'username' | 'password' | 'name' | 'description' | 'genre' | 'certificateFile'; value: string }
   | { field: 'bitrateKbps'; value: number };
 
 export const broadcastSettings = (): Promise<BroadcastPage> => invoke<BroadcastPage>('broadcast_settings');
@@ -1022,7 +1023,7 @@ export type VideoChange =
   | { field: 'width' | 'height' | 'fps'; value: number }
   | { field: 'reload' };
 
-export type VideoDeckState = 'empty' | 'idle' | 'waiting' | 'showing' | 'ended' | 'failed';
+export type VideoDeckState = 'empty' | 'idle' | 'loading' | 'waiting' | 'showing' | 'ended' | 'failed';
 
 export interface VideoDeckStatus {
   path: string;
@@ -1050,7 +1051,7 @@ export interface VideoStatus {
 export interface VideoFrame {
   width: number;
   height: number;
-  /** Rises with every rendered frame. */
+  /** The picture's number: it changes when the picture does. */
   frame: number;
   pngBase64: string;
 }
@@ -1079,6 +1080,8 @@ export interface VideoOutputStatus {
   fullscreen: boolean;
   /** The chosen display is not connected, so the window waits on the primary one. */
   waiting: boolean;
+  /** The desktop places windows itself (Wayland): only fullscreen can name a display. */
+  fixedPosition: boolean;
 }
 
 export const videoOutputState = (): Promise<VideoOutputStatus> => invoke<VideoOutputStatus>('video_output_state');

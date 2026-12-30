@@ -282,6 +282,7 @@ pub struct BroadcastPage {
     pub description: String,
     pub genre: String,
     pub bitrate_kbps: u32,
+    pub certificate_file: String,
     pub bitrates: Vec<u32>,
     /// Why a broadcast cannot start with these settings; empty when it can try.
     pub problem: String,
@@ -299,6 +300,7 @@ pub enum BroadcastChange {
     Name(String),
     Description(String),
     Genre(String),
+    CertificateFile(String),
     BitrateKbps(u32),
 }
 
@@ -312,6 +314,7 @@ impl std::fmt::Debug for BroadcastChange {
             Self::Name(v) => ("Name", v.as_str()),
             Self::Description(v) => ("Description", v.as_str()),
             Self::Genre(v) => ("Genre", v.as_str()),
+            Self::CertificateFile(v) => ("CertificateFile", v.as_str()),
             Self::BitrateKbps(v) => return write!(f, "BitrateKbps({v})"),
         };
         write!(f, "{field}({value:?})")

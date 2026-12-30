@@ -60,7 +60,7 @@ impl<R: Read> OggPacketReader<R> {
                 Ok(0) => return Ok(false),
                 Ok(_) => break,
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(e) => return Err(DiscordError::Network(e.to_string())),
+                Err(e) => return Err(read_error(e)),
             }
         }
         self.fill(&mut header[1..])?;
@@ -68,9 +68,7 @@ impl<R: Read> OggPacketReader<R> {
     }
 
     fn fill(&mut self, buffer: &mut [u8]) -> Result<(), DiscordError> {
-        self.inner
-            .read_exact(buffer)
-            .map_err(|e| DiscordError::Network(e.to_string()))
+        self.inner.read_exact(buffer).map_err(read_error)
     }
 
     // A lacing value of 255 means the packet goes on in the next segment (or page).
@@ -115,8 +113,29 @@ impl<R: Read> Iterator for OggPacketReader<R> {
     }
 }
 
+// A quiet source is told apart from a broken one: it can be opened again.
+fn read_error(error: std::io::Error) -> DiscordError {
+    match error.kind() {
+        ErrorKind::TimedOut | ErrorKind::WouldBlock => {
+            DiscordError::Timeout("audio from the local connector")
+        }
+        _ => DiscordError::Network(error.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_read_that_times_out_is_told_apart() {
+        for kind in [std::io::ErrorKind::TimedOut, std::io::ErrorKind::WouldBlock] {
+            assert!(matches!(
+                super::read_error(kind.into()),
+                crate::DiscordError::Timeout(_)
+            ));
+        }
+        let broken = super::read_error(std::io::ErrorKind::ConnectionReset.into());
+        assert!(matches!(broken, crate::DiscordError::Network(_)));
+    }
     use super::*;
 
     fn page(flags: u8, table: &[u8], body: &[u8]) -> Vec<u8> {

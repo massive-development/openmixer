@@ -20,7 +20,7 @@ pub struct BroadcastBar {
     pub sent: String,
     /// `128 kbit/s`; empty before the first broadcast.
     pub bitrate: String,
-    /// `12 frames dropped`; empty when none were.
+    /// `no audio, sending silence` or `12 frames dropped`; empty when all is well.
     pub warning: String,
     /// Why the last start or broadcast failed; empty when nothing did.
     pub error: String,
@@ -50,10 +50,21 @@ impl BroadcastBar {
                 0 => String::new(),
                 kbps => format!("{kbps} kbit/s"),
             },
-            warning: dropped_text(snapshot.dropped_frames),
+            warning: warning(snapshot),
             error: error.to_owned(),
         }
     }
+}
+
+fn warning(snapshot: &BroadcastSnapshot) -> String {
+    let silent = snapshot
+        .no_audio
+        .then(|| "no audio, sending silence".to_owned());
+    let parts: Vec<String> = silent
+        .into_iter()
+        .chain(Some(dropped_text(snapshot.dropped_frames)).filter(|t| !t.is_empty()))
+        .collect();
+    parts.join(", ")
 }
 
 #[cfg(test)]
@@ -90,6 +101,14 @@ mod tests {
             ("1.2 MB", "128 kbit/s")
         );
         assert_eq!(bar.warning, "2 frames dropped");
+        let silent = BroadcastSnapshot {
+            no_audio: true,
+            ..live
+        };
+        assert_eq!(
+            BroadcastBar::new(&silent, "").warning,
+            "no audio, sending silence, 2 frames dropped"
+        );
         let failed = BroadcastSnapshot {
             failed: true,
             ..Default::default()

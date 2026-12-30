@@ -148,12 +148,26 @@ pub struct Call {
     pub execute: Arc<AtomicBool>,
 }
 
+/// Switches a test flips to make the gateway misbehave.
+#[derive(Clone, Default)]
+pub struct Faults {
+    /// Drop the current connection once, without a close frame.
+    pub drop: Arc<AtomicBool>,
+    /// While set, a resume is left unanswered.
+    pub hold_resume: Arc<AtomicBool>,
+    /// Answer resumes with "invalid session".
+    pub refuse_resume: Arc<AtomicBool>,
+    /// Say once that the session is over and cannot be resumed.
+    pub end_session: Arc<AtomicBool>,
+    /// Name a new voice server once.
+    pub new_server: Arc<AtomicBool>,
+}
+
 pub struct Discord {
     pub endpoints: BotEndpoints,
     pub voice_url: String,
     pub call: Call,
-    /// Set it to make the gateway drop its current connection once.
-    pub drop_gateway: Arc<AtomicBool>,
+    pub gateway: Faults,
     /// Ends the voice link: without a close frame, or with this close code.
     pub fail_voice: Once<Option<u16>>,
     /// Puts the bot in this voice channel, or out of voice.
@@ -171,9 +185,9 @@ impl Discord {
         let move_bot: Once<Option<String>> = Arc::default();
         let fail = fail_voice.clone();
         let voice_url = voice_server(voice, udp_port, call.clone(), fail, seen.clone());
-        let drop_gateway = Arc::new(AtomicBool::new(false));
-        let (drop, moves) = (drop_gateway.clone(), move_bot.clone());
-        let gateway_url = gateway_server(voice_url.clone(), drop, moves, seen.clone());
+        let gateway = Faults::default();
+        let (faults, moves) = (gateway.clone(), move_bot.clone());
+        let gateway_url = gateway_server(voice_url.clone(), faults, moves, seen.clone());
         let api_base = format!("{}/api", http_server(route, seen));
         Self {
             endpoints: BotEndpoints {
@@ -183,7 +197,7 @@ impl Discord {
             },
             voice_url,
             call,
-            drop_gateway,
+            gateway,
             fail_voice,
             move_bot,
             log,
@@ -313,7 +327,7 @@ fn receive(socket: &mut WebSocket<TcpStream>) -> Result<Option<Incoming>, ()> {
 
 fn gateway_server(
     voice_url: String,
-    drop_once: Arc<AtomicBool>,
+    faults: Faults,
     move_bot: Once<Option<String>>,
     seen: Sender<Seen>,
 ) -> String {
@@ -324,7 +338,7 @@ fn gateway_server(
             let Some(socket) = accept(stream) else {
                 continue;
             };
-            gateway_connection(socket, &own, &voice_url, &drop_once, &move_bot, &seen);
+            gateway_connection(socket, &own, &voice_url, &faults, &move_bot, &seen);
         }
     });
     url
@@ -334,7 +348,7 @@ fn gateway_connection(
     mut socket: WebSocket<TcpStream>,
     own_url: &str,
     voice_url: &str,
-    drop_once: &AtomicBool,
+    faults: &Faults,
     move_bot: &Mutex<Option<Option<String>>>,
     seen: &Sender<Seen>,
 ) {
@@ -352,13 +366,31 @@ fn gateway_connection(
             "session_id": "voice-session" })
     };
     let server = json!({ "guild_id": GUILD, "token": "voice-token", "endpoint": voice_url });
+    let mut resume_waiting = false;
     // Returning drops the TCP stream without a close frame.
-    while !drop_once.swap(false, Ordering::Relaxed) {
+    while !faults.drop.swap(false, Ordering::Relaxed) {
+        if faults.end_session.swap(false, Ordering::Relaxed) {
+            send(&mut socket, json!({ "op": 9, "d": false }));
+        }
+        if faults.new_server.swap(false, Ordering::Relaxed) {
+            let next = json!({ "guild_id": GUILD, "token": "voice-token-2",
+                "endpoint": voice_url });
+            dispatch(&mut socket, "VOICE_SERVER_UPDATE", next);
+        }
         let moved = move_bot.lock().unwrap().take();
         if let Some(channel) = moved {
             dispatch(&mut socket, "VOICE_STATE_UPDATE", state(channel.as_deref()));
             if channel.is_some() {
                 dispatch(&mut socket, "VOICE_SERVER_UPDATE", server.clone());
+            }
+        }
+        // After anything that happened while the bot was away, as Discord replays it.
+        if resume_waiting && !faults.hold_resume.load(Ordering::Relaxed) {
+            resume_waiting = false;
+            if faults.refuse_resume.load(Ordering::Relaxed) {
+                send(&mut socket, json!({ "op": 9, "d": false }));
+            } else {
+                dispatch(&mut socket, "RESUMED", json!({}));
             }
         }
         let message = match receive(&mut socket) {
@@ -380,7 +412,7 @@ fn gateway_connection(
             }
             Some(6) => {
                 let _ = seen.send(Seen::Resume(data));
-                dispatch(&mut socket, "RESUMED", json!({}));
+                resume_waiting = true;
             }
             Some(4) => {
                 let channel = data["channel_id"].as_str().map(str::to_string);

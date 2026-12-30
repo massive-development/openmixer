@@ -443,6 +443,7 @@ impl SettingsHost for TauriSettings {
                 BroadcastChange::Name(v) => page.set_name(&v),
                 BroadcastChange::Description(v) => page.set_description(&v),
                 BroadcastChange::Genre(v) => page.set_genre(&v),
+                BroadcastChange::CertificateFile(v) => page.set_certificate_file(&v),
                 BroadcastChange::BitrateKbps(kbps) => page.set_bitrate_kbps(kbps),
             }
             .map_err(|e| e.to_string())?
@@ -1004,6 +1005,7 @@ fn broadcast_page(b: &om_ui::preferences::BroadcastPrefs) -> BroadcastPage {
         name: b.name.clone(),
         description: b.description.clone(),
         genre: b.genre.clone(),
+        certificate_file: b.certificate_file.clone(),
         bitrate_kbps: b.bitrate_kbps,
         bitrates: BITRATE_CHOICES.to_vec(),
         problem: b.problem().unwrap_or_default(),

@@ -1,12 +1,14 @@
-//! The socket to the server: plain TCP or TLS verified against the webpki roots.
+//! The socket to the server: plain TCP or verified TLS (see `trust`).
 
 use crate::cancel::Cancel;
 use crate::endpoint::Endpoint;
-use crate::BroadcastError;
+use crate::http::ReadLimit;
+use crate::{trust, BroadcastError};
 use rustls::pki_types::ServerName;
-use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+use rustls::{ClientConnection, StreamOwned};
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -20,11 +22,15 @@ pub(crate) enum Connection {
 }
 
 impl Connection {
-    pub fn open(endpoint: &Endpoint, cancel: &Cancel) -> Result<Self, BroadcastError> {
+    pub fn open(
+        endpoint: &Endpoint,
+        certificate: Option<&Path>,
+        cancel: &Cancel,
+    ) -> Result<Self, BroadcastError> {
         let socket = dial(endpoint, cancel).map_err(BroadcastError::Connect)?;
         cancel.watch(&socket)?;
         if endpoint.tls {
-            tls(endpoint, socket)
+            tls(endpoint, certificate, socket)
         } else {
             Ok(Self::Plain(socket))
         }
@@ -76,21 +82,27 @@ fn configure(socket: TcpStream) -> io::Result<TcpStream> {
     Ok(socket)
 }
 
-fn tls(endpoint: &Endpoint, socket: TcpStream) -> Result<Connection, BroadcastError> {
-    let tls_error = |e: rustls::Error| BroadcastError::Tls(e.to_string());
-    let roots = RootCertStore {
-        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    };
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(tls_error)?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+fn tls(
+    endpoint: &Endpoint,
+    certificate: Option<&Path>,
+    socket: TcpStream,
+) -> Result<Connection, BroadcastError> {
+    let config = trust::client_config(certificate)?;
     let name = ServerName::try_from(endpoint.host.clone())
         .map_err(|_| BroadcastError::InvalidConfig("the host name is not valid for TLS"))?;
-    let client = ClientConnection::new(Arc::new(config), name).map_err(tls_error)?;
+    let client = ClientConnection::new(Arc::new(config), name)
+        .map_err(|e| BroadcastError::Tls(e.to_string()))?;
     Ok(Connection::Tls(Box::new(StreamOwned::new(client, socket))))
+}
+
+impl ReadLimit for Connection {
+    fn limit_reads(&mut self, limit: Option<Duration>) -> io::Result<()> {
+        let socket = match self {
+            Self::Plain(s) => s,
+            Self::Tls(s) => &s.sock,
+        };
+        socket.set_read_timeout(Some(limit.unwrap_or(IO_TIMEOUT)))
+    }
 }
 
 impl Read for Connection {

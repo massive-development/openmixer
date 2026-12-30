@@ -58,6 +58,25 @@ pub struct VideoEngine {
     ffmpeg: Option<OsString>,
     decks: [Deck; DECKS],
     last: VideoFrame,
+    /// What `last` was mixed from, so an unchanged picture is not mixed again.
+    mixed: Option<Mixed>,
+}
+
+struct Mixed {
+    decks: [Option<(VideoFrame, FadeSide)>; DECKS],
+    crossfader: u32,
+}
+
+impl Mixed {
+    fn same_as(&self, other: &Self) -> bool {
+        // By identity: comparing pixels would cost as much as mixing.
+        type Shown = Option<(VideoFrame, FadeSide)>;
+        let same = |pair: (&Shown, &Shown)| match pair {
+            (&Some((ref a, x)), &Some((ref b, y))) => a.shares_pixels(b) && x == y,
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        self.crossfader == other.crossfader && self.decks.iter().zip(&other.decks).all(same)
+    }
 }
 
 impl VideoEngine {
@@ -69,6 +88,7 @@ impl VideoEngine {
             mixer,
             ffmpeg: None,
             decks: Default::default(),
+            mixed: None,
         }
     }
 
@@ -122,20 +142,36 @@ impl VideoEngine {
     }
 
     /// Renders the frame for these inputs. Failures show in [`VideoEngine::status`] and drop
-    /// that deck from the picture.
+    /// that deck from the picture. While nothing changes the same frame is returned (the same
+    /// pixels, not only equal ones).
     pub fn tick(&mut self, inputs: &[DeckInput; DECKS], crossfader: f32) -> &VideoFrame {
         let config = self.mixer.config();
+        let mut decks: [Option<(VideoFrame, FadeSide)>; DECKS] = Default::default();
+        for ((deck, input), shown) in self.decks.iter_mut().zip(inputs).zip(&mut decks) {
+            *shown = deck
+                .fitted_frame(input.position, config)
+                .map(|frame| (frame, input.side));
+        }
+        let mixed = Mixed {
+            decks,
+            crossfader: crossfader.to_bits(),
+        };
+        if !self.mixed.as_ref().is_some_and(|last| last.same_as(&mixed)) {
+            self.last = self.mix(&mixed.decks, crossfader);
+            self.mixed = Some(mixed);
+        }
+        &self.last
+    }
+
+    fn mix(&self, decks: &[Option<(VideoFrame, FadeSide)>; DECKS], crossfader: f32) -> VideoFrame {
         let mut sides: [Vec<VideoFrame>; 2] = Default::default();
-        for (deck, input) in self.decks.iter_mut().zip(inputs) {
-            if let Some(frame) = deck.fitted_frame(input.position, config) {
-                sides[input.side as usize].push(frame);
-            }
+        for (frame, side) in decks.iter().flatten() {
+            sides[*side as usize].push(frame.clone());
         }
         let [left, right] = sides;
         let left = self.mixer.group(&left);
         let right = self.mixer.group(&right);
-        self.last = self.mixer.mix(left.as_ref(), right.as_ref(), crossfader);
-        &self.last
+        self.mixer.mix(left.as_ref(), right.as_ref(), crossfader)
     }
 
     /// The most recent mixed frame (black before the first tick).
