@@ -1,8 +1,9 @@
 use super::{
-    AutomixParam, BroadcastParam, ChannelParam, ConnectorParam, DeckParam, DiscordParam, DvsParam,
-    ControllerParam, EqBand, FxParam, FxRack, FxRackParam, LaserParam, LibraryParam, LightingParam, MixerParam, ParamError,
-    ParamId, RecordParam, SamplerParam, StemParam, SyncParam, VideoParam, HOTCUES_PER_DECK,
-    MAX_CHANNELS, MAX_DECKS, MAX_FX_UNIT, MAX_LOOP_BEATS, SAMPLER_PADS, STEMS_PER_DECK,
+    AutomixParam, BroadcastParam, ChannelParam, ConnectorParam, ControllerParam, DeckParam,
+    DiscordParam, DvsParam, EqBand, FxParam, FxRack, FxRackParam, LaserParam, LibraryParam,
+    LightingParam, MixerParam, ParamError, ParamId, RecordParam, SamplerParam, StemParam,
+    SyncParam, VideoParam, HOTCUES_PER_DECK, MAX_CHANNELS, MAX_DECKS, MAX_FX_UNIT, MAX_LOOP_BEATS,
+    SAMPLER_PADS, STEMS_PER_DECK,
 };
 use std::str::FromStr;
 

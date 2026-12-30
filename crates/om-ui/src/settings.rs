@@ -44,9 +44,7 @@ pub use learn_targets::{learn_group, learnable_targets};
 pub use library::{LibraryControl, LibrarySettingsPage};
 pub use lighting::{LightingHost, LightingSettingsPage};
 pub use link::{LinkHost, LinkSettingsPage};
-pub use midi::{
-    LearnOptions, MidiHost, MidiInputs, MidiPage, MidiSettingsPage, LEARN_CONTROLS,
-};
+pub use midi::{LearnOptions, MidiHost, MidiInputs, MidiPage, MidiSettingsPage, LEARN_CONTROLS};
 pub use osc::{OscHost, OscSettingsPage};
 pub use panel::{PageKind, SettingsPanel};
 pub use plugins::{

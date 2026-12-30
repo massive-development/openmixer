@@ -49,9 +49,9 @@ pub use deck_info::{
 };
 pub use decks::{DeckChanged, DeckLibrary, LibrarySetup, LoadFailed};
 pub use devices::{
-    Choice, ClapSection, DevicesHost, HidSection, LearnChange, MappingChange, MappingConflict, MappingFilter, MappingForm,
-    MappingPage, MappingRow, MidiChange, MidiPage, Notice, PluginParam, PluginRow, PluginsChange,
-    PluginsPage, View,
+    Choice, ClapSection, DevicesHost, HidSection, LearnChange, MappingChange, MappingConflict,
+    MappingFilter, MappingForm, MappingPage, MappingRow, MidiChange, MidiPage, Notice, PluginParam,
+    PluginRow, PluginsChange, PluginsPage, View,
 };
 pub use drive::{
     drive_state, parse_layout, write_json_atomic, ControlRect, DriveError, DriveLayout, DriveOut,

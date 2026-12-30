@@ -2,8 +2,8 @@
 //! through the map, deck state lights the controller's LED, and hot-plug follows the device list.
 //! No hardware is opened.
 
-use om_ui::settings::LearnOptions;
 use om_controllers::midi::MockBackend;
+use om_ui::settings::LearnOptions;
 use openmixer::composition::AppComposition;
 use std::time::Duration;
 

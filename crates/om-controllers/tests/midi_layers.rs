@@ -75,7 +75,9 @@ fn learning_with_shift_held_binds_the_shift_layer_and_keeps_the_other() {
     mapper.handle_message(&[0x90, 3, 100]);
     assert!(!mapper.is_learning());
     let bound = mapper.bindings();
-    assert!(bound.iter().any(|m| m.target == "deck.0.hotcue0" && m.shift));
+    assert!(bound
+        .iter()
+        .any(|m| m.target == "deck.0.hotcue0" && m.shift));
     assert!(bound.iter().any(|m| m.target == "deck.0.play" && !m.shift));
     mapper.handle_message(&SHIFT_OFF);
     mapper.handle_message(&[0x90, 3, 100]);

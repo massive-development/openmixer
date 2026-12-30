@@ -219,10 +219,10 @@ impl PreferencesTargets for AppPreferencesTargets<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use om_ui::settings::LearnOptions;
     use super::*;
     use om_ui::preferences::Preferences;
     use om_ui::preferences_applier::PreferencesApplier;
+    use om_ui::settings::LearnOptions;
     use om_ui::settings::SettingsError;
     use std::cell::RefCell;
 

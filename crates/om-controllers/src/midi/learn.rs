@@ -60,8 +60,7 @@ impl MidiLearn {
                 shift,
                 ..Mapping::default()
             };
-            m.pickup = request.pickup
-                && matches!(m.mode, MapMode::Absolute | MapMode::Absolute14);
+            m.pickup = request.pickup && matches!(m.mode, MapMode::Absolute | MapMode::Absolute14);
             // An unresolvable pair stays armed: the user can wiggle another control.
             (m.mode != MapMode::Absolute14 || resolve14(&mut m)).then(|| {
                 commit(&m);

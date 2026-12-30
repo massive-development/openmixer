@@ -220,9 +220,8 @@ pub fn find_conflicts(bindings: &[Mapping]) -> Vec<Conflict> {
     for (i, a) in bindings.iter().enumerate() {
         for (j, b) in bindings.iter().enumerate().skip(i + 1) {
             // The two layers never fire together, unless one side is the shift button itself.
-            let layered = a.shift != b.shift
-                && a.target != SHIFT_TARGET
-                && b.target != SHIFT_TARGET;
+            let layered =
+                a.shift != b.shift && a.target != SHIFT_TARGET && b.target != SHIFT_TARGET;
             if layered || a.kind != b.kind || !channels_overlap(a.channel, b.channel) {
                 continue;
             }

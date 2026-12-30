@@ -3,8 +3,8 @@
 //! composition), turned into the page data the front end draws.
 
 use crate::gui_tauri_settings::PrefsStore;
-use om_core::ParamId;
 use om_controllers::midi::{BindingDraft, Conflict, Keep, MapMode, MidiKind, BUILTIN_MAPS};
+use om_core::ParamId;
 use om_ui::labels::param_label;
 use om_ui::mapping_editor::{mode_label, MappingEditorPage, MappingFilter as UiFilter};
 use om_ui::preferences::{ClapScan, Preferences};
@@ -14,9 +14,9 @@ use om_ui::settings::{
 };
 use om_ui::theme::Source;
 use om_ui_tauri::{
-    Choice, ClapSection, DevicesHost, HidSection, LearnChange, MappingChange, MappingConflict, MappingFilter, MappingForm,
-    MappingPage, MappingRow, MidiChange, MidiPage, Notice, PluginParam, PluginRow, PluginsChange,
-    PluginsPage, View,
+    Choice, ClapSection, DevicesHost, HidSection, LearnChange, MappingChange, MappingConflict,
+    MappingFilter, MappingForm, MappingPage, MappingRow, MidiChange, MidiPage, Notice, PluginParam,
+    PluginRow, PluginsChange, PluginsPage, View,
 };
 use openmixer::composition::AppComposition;
 use openmixer::midi::MidiService;

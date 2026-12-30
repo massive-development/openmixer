@@ -7,8 +7,8 @@ use crate::widgets::loops::SIZES;
 use om_core::param_id::{
     AutomixParam, BroadcastParam, ChannelParam, ConnectorParam, ControllerParam, DeckParam,
     DiscordParam, DvsParam, EqBand, FxParam, FxRack, LaserParam, LibraryParam, LightingParam,
-    MixerParam, RecordParam, SamplerParam,
-    StemParam, SyncParam, VideoParam, HOTCUES_PER_DECK, SAMPLER_PADS, STEMS_PER_DECK,
+    MixerParam, RecordParam, SamplerParam, StemParam, SyncParam, VideoParam, HOTCUES_PER_DECK,
+    SAMPLER_PADS, STEMS_PER_DECK,
 };
 use om_core::ParamId;
 use om_engine::fx::builtin_params;

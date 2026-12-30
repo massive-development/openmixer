@@ -894,9 +894,7 @@ impl LibraryPanel {
         }
         let next = match self.browser.selected_row() {
             None => 0,
-            Some(row) => (row as i64)
-                .saturating_add(rows)
-                .clamp(0, count as i64 - 1) as usize,
+            Some(row) => (row as i64).saturating_add(rows).clamp(0, count as i64 - 1) as usize,
         };
         self.browser.select_row(next);
         true

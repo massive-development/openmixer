@@ -205,8 +205,8 @@ impl MidiMapper {
             layers.hold(key, e.is_press());
             return 0;
         }
-        let buttons = listeners()
-            .any(|i| matches!(map.mappings[i].mode, MapMode::Button | MapMode::Toggle));
+        let buttons =
+            listeners().any(|i| matches!(map.mappings[i].mode, MapMode::Button | MapMode::Toggle));
         let shifted = layers.layer(key, e.is_press(), buttons);
         // A control with nothing on the shift layer keeps working while shift is held.
         let layer = shifted && listeners().any(|i| map.mappings[i].shift);
@@ -534,7 +534,11 @@ fn takes_over(
         return true;
     };
     let (low, high) = (m.min.min(m.max), m.min.max(m.max));
-    pickup.admits(wanted.clamp(low, high), current, (high - low) * PICKUP_TRAVEL)
+    pickup.admits(
+        wanted.clamp(low, high),
+        current,
+        (high - low) * PICKUP_TRAVEL,
+    )
 }
 
 /// What the event means to a binding in this mode.

@@ -286,7 +286,10 @@ fn two_identical_controllers_each_open_once() {
     let report = router.enable(&mut backend, true, &[]).unwrap();
     assert_eq!((report.opened, report.failed.len()), (2, 0));
     assert_eq!(router.open_ids(), ["Pad", "Pad #2"]);
-    assert!(backend.inject("Pad #2", &[0xB0, 7, 127]), "the second is heard");
+    assert!(
+        backend.inject("Pad #2", &[0xB0, 7, 127]),
+        "the second is heard"
+    );
     assert!((target.last("mixer.ch0.fader") - 1.0).abs() < 1e-9);
 
     // Unplugging the first renames the second to the plain id.
@@ -325,7 +328,12 @@ fn unplugging_releases_held_buttons_and_nothing_else() {
     backend.add_device("Pad");
     router.enable(&mut backend, true, &[]).unwrap();
     router.refresh(&mut backend).unwrap();
-    for message in [[0x90, 1, 100], [0xB0, 2, 127], [0x90, 3, 100], [0xB0, 4, 90]] {
+    for message in [
+        [0x90, 1, 100],
+        [0xB0, 2, 127],
+        [0x90, 3, 100],
+        [0xB0, 4, 90],
+    ] {
         assert!(backend.inject("Pad", &message));
     }
     let fader = target.last("mixer.ch0.fader");

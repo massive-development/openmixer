@@ -1,9 +1,9 @@
 //! Deck tests, and the engine-level track loading cases. Fixtures are
 //! generated in-test: 32-bit float WAVs whose samples are exact, so the tight tolerances apply.
 
-use om_core::ParameterTarget;
 use super::{Deck, DeckAudio};
 use crate::callback::AudioCallback;
+use om_core::ParameterTarget;
 use om_testing::wait::{wait_until, DEFAULT_POLL};
 use std::time::Duration;
 

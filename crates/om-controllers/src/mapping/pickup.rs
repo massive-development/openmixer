@@ -15,7 +15,8 @@ impl Pickup {
     pub fn admits(&mut self, wanted: f64, current: f64, tolerance: f64) -> bool {
         let near = |v: f64| (v - current).abs() <= tolerance;
         let crossed = |last: f64| (last - current) * (wanted - current) <= 0.0;
-        let admitted = self.sent.is_some_and(near) || near(wanted) || self.wanted.is_some_and(crossed);
+        let admitted =
+            self.sent.is_some_and(near) || near(wanted) || self.wanted.is_some_and(crossed);
         self.wanted = Some(wanted);
         self.sent = admitted.then_some(wanted);
         admitted

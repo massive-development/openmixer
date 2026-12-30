@@ -21,7 +21,10 @@ pub struct LibraryRemote {
 impl LibraryRemote {
     /// Applies what arrived since the last call: the moves first, so a load takes the new row.
     pub fn apply(&self, panel: &mut LibraryPanel) {
-        let steps = self.steps.swap(0, Ordering::AcqRel).clamp(-MAX_STEPS, MAX_STEPS);
+        let steps = self
+            .steps
+            .swap(0, Ordering::AcqRel)
+            .clamp(-MAX_STEPS, MAX_STEPS);
         if steps != 0 {
             panel.move_selection(steps);
         }

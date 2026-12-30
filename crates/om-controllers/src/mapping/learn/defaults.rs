@@ -3,8 +3,9 @@
 
 use super::{LearnRequest, LearnType};
 use om_core::param_id::{
-    AutomixParam, BroadcastParam, ChannelParam, ConnectorParam, ControllerParam, DeckParam, DiscordParam, DvsParam,
-    FxParam, LaserParam, LibraryParam, MixerParam, RecordParam, StemParam, SyncParam, VideoParam, MAX_DECKS,
+    AutomixParam, BroadcastParam, ChannelParam, ConnectorParam, ControllerParam, DeckParam,
+    DiscordParam, DvsParam, FxParam, LaserParam, LibraryParam, MixerParam, RecordParam, StemParam,
+    SyncParam, VideoParam, MAX_DECKS,
 };
 use om_core::{AutomixStyle, ParamId};
 use om_engine::fx::{builtin_params, MAX_BPM, MIN_BPM};

@@ -2,8 +2,9 @@
 //! an index or a shape the grammar cannot print back. [`ParamId::validate`] is the check.
 
 use super::{
-    LibraryParam, DeckParam, FxParam, FxRack, MixerParam, ParamError, ParamId, SyncParam, HOTCUES_PER_DECK,
-    MAX_CHANNELS, MAX_DECKS, MAX_FX_UNIT, MAX_LOOP_BEATS, SAMPLER_PADS, STEMS_PER_DECK,
+    DeckParam, FxParam, FxRack, LibraryParam, MixerParam, ParamError, ParamId, SyncParam,
+    HOTCUES_PER_DECK, MAX_CHANNELS, MAX_DECKS, MAX_FX_UNIT, MAX_LOOP_BEATS, SAMPLER_PADS,
+    STEMS_PER_DECK,
 };
 
 impl ParamId {

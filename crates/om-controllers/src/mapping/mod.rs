@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub use lamps::{Blink, Lamps, Light, OutputMode};
-pub use pickup::Pickup;
 pub(crate) use learn::default_center;
 pub use learn::{LearnRequest, LearnSlot, LearnType};
+pub use pickup::Pickup;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

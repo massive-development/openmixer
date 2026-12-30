@@ -17,7 +17,11 @@ pub struct LearnOptions {
 pub const LEARN_CONTROLS: [(&str, &str, Option<LearnType>); 7] = [
     ("auto", "Automatic", None),
     ("absolute", "Knob or fader", Some(LearnType::Absolute)),
-    ("relative", "Encoder, 64 is still", Some(LearnType::Relative)),
+    (
+        "relative",
+        "Encoder, 64 is still",
+        Some(LearnType::Relative),
+    ),
     (
         "relative2c",
         "Encoder, two's complement",
