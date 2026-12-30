@@ -150,11 +150,15 @@ impl Outlet<'_> {
             return false;
         };
         let value = raw.clamp(scale.min.min(scale.max), scale.min.max(scale.max));
+        let held = ParamId::is_edge_id(id) && !(stored < 0.5 && value >= 0.5);
         match self.values.get_mut(id) {
             Some(slot) => *slot = value,
             None => {
                 self.values.insert(id.to_owned(), value);
             }
+        }
+        if held {
+            return false;
         }
         if let Some(target) = self.target {
             target.set_parameter(id, value);

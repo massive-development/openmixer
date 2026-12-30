@@ -22,6 +22,13 @@ export interface Choice {
 
 // ---- MIDI ----
 
+export interface HidSection {
+  maps: string[];
+  devices: string[];
+  errors: string[];
+  hint: string | null;
+}
+
 export interface MidiPage {
   /** False when no MIDI backend started. */
   available: boolean;
@@ -38,6 +45,8 @@ export interface MidiPage {
   builtinMaps: Choice[];
   /** What MIDI learn can bind. */
   learnControls: Choice[];
+  hid: HidSection;
+  liveTargets: string[];
   targets: Choice[];
   /** The target an armed learn waits on. */
   learning: string | null;

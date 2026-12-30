@@ -110,3 +110,27 @@ fn an_encoder_sends_its_ticks_not_a_running_total() {
         assert_eq!(target.last("library.browse"), ticks);
     }
 }
+
+#[test]
+fn a_knob_on_record_or_broadcast_fires_only_on_a_rising_edge() {
+    let (mapper, target, _) = mapper();
+    mapper
+        .load_from_json(
+            r#"{"version":2,"mappings":[
+              {"type":"cc","channel":1,"number":30,"target":"record.toggle"},
+              {"type":"note","channel":1,"number":31,"target":"broadcast.toggle","mode":"button"}]}"#,
+        )
+        .unwrap();
+    for value in [0, 70, 100, 127, 90] {
+        mapper.handle_message(&[0xB0, 30, value]);
+    }
+    assert_eq!(target.count("record.toggle"), 1);
+    mapper.handle_message(&[0xB0, 30, 10]);
+    mapper.handle_message(&[0xB0, 30, 100]);
+    assert_eq!(target.count("record.toggle"), 2);
+    for _ in 0..2 {
+        mapper.handle_message(&[0x90, 31, 127]);
+        mapper.handle_message(&[0x80, 31, 0]);
+    }
+    assert_eq!(target.count("broadcast.toggle"), 2, "once per press");
+}

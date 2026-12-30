@@ -63,6 +63,17 @@ pub struct View<P> {
 
 // ---- MIDI ----
 
+/// HID controllers: what is in use and what went wrong.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HidSection {
+    pub maps: Vec<String>,
+    pub devices: Vec<String>,
+    pub errors: Vec<String>,
+    /// How to fix a device that would not open.
+    pub hint: Option<String>,
+}
+
 /// The MIDI page: the inputs, the controller map in use and MIDI learn.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +91,9 @@ pub struct MidiPage {
     pub unmapped: bool,
     /// The maps that ship with the app.
     pub builtin_maps: Vec<Choice>,
+    pub hid: HidSection,
+    /// The words for what this map can start or stop (recording, going on air).
+    pub live_targets: Vec<String>,
     /// How learn may read a control.
     pub learn_controls: Vec<Choice>,
     /// What MIDI learn can bind, with the words the page shows.

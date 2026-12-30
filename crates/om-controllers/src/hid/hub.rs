@@ -30,6 +30,8 @@ pub struct HidStatus {
 
 struct Session {
     id: String,
+    /// The product name and id, for people.
+    name: String,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -78,6 +80,11 @@ impl HidHub {
         self.sessions.iter().map(|s| s.id.as_str()).collect()
     }
 
+    /// The open devices as people would name them.
+    pub fn open_names(&self) -> Vec<String> {
+        self.sessions.iter().map(|s| s.name.clone()).collect()
+    }
+
     /// Opens newly plugged devices a map names and drops gone or failed ones. Call about once a
     /// second.
     pub fn refresh(&mut self) -> Result<HidStatus, HidError> {
@@ -102,7 +109,7 @@ impl HidHub {
                     self.sessions.push(session);
                     status.opened.push(info.id.clone());
                 }
-                Err(error) => status.failed.push(format!("{}: {error}", info.id)),
+                Err(error) => status.failed.push(format!("{}: {error}", name_of(info))),
             }
         }
         Ok(status)
@@ -124,9 +131,18 @@ impl HidHub {
             .spawn(move || run(device, &mapper, state.as_ref(), &flag))?;
         Ok(Session {
             id: info.id.clone(),
+            name: name_of(info),
             stop,
             thread: Some(thread),
         })
+    }
+}
+
+fn name_of(info: &HidDeviceInfo) -> String {
+    if info.product.is_empty() {
+        info.id.clone()
+    } else {
+        format!("{} ({})", info.product, info.id)
     }
 }
 

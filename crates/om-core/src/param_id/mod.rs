@@ -384,6 +384,17 @@ impl ParamId {
         id == "library.browse" || (id.starts_with("deck.") && id.ends_with(".jog"))
     }
 
+    /// Whether `id` starts or stops something live, so a control surface may only fire it on a
+    /// rising edge: a knob held above the middle must not press it again and again.
+    pub fn is_edge_id(id: &str) -> bool {
+        id.starts_with("record.") || id.starts_with("broadcast.")
+    }
+
+    /// Whether `id` reaches other people or starts a recording, worth naming when a map loads.
+    pub fn is_live_id(id: &str) -> bool {
+        Self::is_edge_id(id) || id == "connector.enable" || id == "discord.enable"
+    }
+
     /// The engine namespace this id belongs to, or `None` for plugin (`Ext`) ids.
     pub fn namespace(&self) -> Option<Namespace> {
         match self {

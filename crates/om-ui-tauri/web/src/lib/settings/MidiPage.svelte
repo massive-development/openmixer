@@ -1,7 +1,7 @@
 <script lang="ts">
   import { open } from '@tauri-apps/plugin-dialog';
   import { onDestroy, onMount } from 'svelte';
-  import { midiChange, midiPage, type MidiChange } from './devices';
+  import { midiChange, midiPage, type HidSection, type MidiChange } from './devices';
   import { Pager } from './pager.svelte';
   import './shared.css';
   import TargetPicker from './TargetPicker.svelte';
@@ -38,10 +38,27 @@
   });
 </script>
 
+{#snippet hidSection(hid: HidSection)}
+  <section class="s-stack" aria-label="HID controllers">
+    <h3 class="s-title">HID controllers</h3>
+    {#each hid.devices as device (device)}<p class="s-note path">In use: {device}</p>{/each}
+    {#each hid.errors as error, i (i)}<p class="s-notice error path" role="alert">{error}</p>{/each}
+    {#if hid.hint}<p class="s-note">{hid.hint}</p>{/if}
+    {#if hid.maps.length === 0 && hid.errors.length === 0}
+      <p class="s-note">No HID map is installed. A HID controller needs one in the hid-maps folder beside the preferences.</p>
+    {:else if hid.devices.length === 0 && hid.errors.length === 0}
+      <p class="s-note">No device for {hid.maps.join(', ')} is connected.</p>
+    {/if}
+  </section>
+{/snippet}
+
 {#if !page}
   <p class="s-note">Loading MIDI settings…</p>
 {:else if !page.available}
-  <p class="s-note" role="status">MIDI is not available (see the terminal for the reason).</p>
+  <div class="s-stack">
+    <p class="s-note" role="status">MIDI is not available (see the terminal for the reason).</p>
+    {@render hidSection(page.hid)}
+  </div>
 {:else}
   <div class="s-stack" aria-busy={pager.busy}>
     <fieldset class="inputs">
@@ -69,6 +86,9 @@
       <h3 class="s-title">Controller map</h3>
       <p class="s-note path">Map file: {page.mapFile}</p>
       {#if page.mapError}<p class="s-notice error path" role="alert">{page.mapError}</p>{/if}
+      {#if page.liveTargets.length > 0}
+        <p class="s-note" role="status">This map can start or stop: {page.liveTargets.join(', ')}.</p>
+      {/if}
       <div class="s-row">
         <button type="button" class="s-btn" onclick={() => void chooseMap()}>Load map file…</button>
         <button type="button" class="s-btn" onclick={() => void change({ field: 'loadCurrentMap' })}>Load the current map</button>
@@ -105,6 +125,8 @@
       </div>
       <p class="s-note">Choose an encoder type for endless knobs and jog wheels. Soft takeover ignores a knob or fader until it reaches the value on screen. Hold a control bound to Shift while you learn to bind the shift layer.</p>
     </section>
+
+    {@render hidSection(page.hid)}
 
     {#if pager.notice}<p class="s-notice" class:error={pager.notice.error} role="status">{pager.notice.text}</p>{/if}
   </div>

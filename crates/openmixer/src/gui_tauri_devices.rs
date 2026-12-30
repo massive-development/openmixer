@@ -3,6 +3,7 @@
 //! composition), turned into the page data the front end draws.
 
 use crate::gui_tauri_settings::PrefsStore;
+use om_core::ParamId;
 use om_controllers::midi::{BindingDraft, Conflict, Keep, MapMode, MidiKind, BUILTIN_MAPS};
 use om_ui::labels::param_label;
 use om_ui::mapping_editor::{mode_label, MappingEditorPage, MappingFilter as UiFilter};
@@ -13,7 +14,7 @@ use om_ui::settings::{
 };
 use om_ui::theme::Source;
 use om_ui_tauri::{
-    Choice, ClapSection, DevicesHost, LearnChange, MappingChange, MappingConflict, MappingFilter, MappingForm,
+    Choice, ClapSection, DevicesHost, HidSection, LearnChange, MappingChange, MappingConflict, MappingFilter, MappingForm,
     MappingPage, MappingRow, MidiChange, MidiPage, Notice, PluginParam, PluginRow, PluginsChange,
     PluginsPage, View,
 };
@@ -78,7 +79,10 @@ impl Devices {
 
     fn midi_page(&self) -> MidiPage {
         let Some(midi) = self.midi_service() else {
-            return MidiPage::default();
+            return MidiPage {
+                hid: hid_section(&self.composition().borrow()),
+                ..MidiPage::default()
+            };
         };
         let composition = self.composition().borrow();
         let prefs = &composition.prefs;
@@ -92,6 +96,8 @@ impl Devices {
             map_error: midi.map_error(&prefs.effective_map_file()),
             unmapped: midi.mapper().num_mappings() == 0,
             builtin_maps: builtin_choices(),
+            hid: hid_section(&composition),
+            live_targets: live_targets(&midi),
             learn_controls: LEARN_CONTROLS
                 .iter()
                 .map(|(id, label, _)| Choice::new(*id, *label))
@@ -501,6 +507,30 @@ fn kind_id(kind: MidiKind) -> &'static str {
         .iter()
         .find(|(k, _, _)| *k == kind)
         .map_or("cc", |(_, id, _)| id)
+}
+
+fn hid_section(composition: &AppComposition) -> HidSection {
+    let report = composition.hid_report();
+    HidSection {
+        hint: report.hint().map(str::to_owned),
+        errors: [report.errors, report.refused].concat(),
+        maps: report.maps,
+        devices: report.devices,
+    }
+}
+
+/// The live-affecting targets the map binds, each named once.
+fn live_targets(midi: &MidiService) -> Vec<String> {
+    let mut ids: Vec<String> = midi
+        .mapper()
+        .bindings()
+        .into_iter()
+        .map(|m| m.target)
+        .filter(|t| ParamId::is_live_id(t))
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids.iter().map(|id| param_label(id)).collect()
 }
 
 fn form_dto(draft: &BindingDraft) -> MappingForm {
@@ -928,6 +958,20 @@ mod tests {
             .expect("a form");
         assert_eq!(form.mode, "relative");
         assert!(!form.pickup, "soft takeover is for knobs and faders");
+    }
+
+    #[test]
+    fn the_midi_page_names_what_a_loaded_map_can_start_or_stop() {
+        let dir = TempDir::new().unwrap();
+        let d = devices(&dir);
+        let file = dir.path().join("live.json");
+        let map = r#"{"version":2,"mappings":[
+            {"type":"note","number":1,"target":"record.toggle","mode":"button"},
+            {"type":"note","number":2,"target":"deck.0.play","mode":"button"}]}"#;
+        std::fs::write(&file, map).unwrap();
+        let view = d.change_midi(MidiChange::LoadMap(file.to_string_lossy().into_owned()));
+        assert_eq!(view.page.live_targets, ["Record Toggle"]);
+        assert_eq!(view.page.hid, HidSection::default());
     }
 
     #[test]
