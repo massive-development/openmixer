@@ -22,6 +22,13 @@ export interface Choice {
 
 // ---- MIDI ----
 
+export interface HidSection {
+  maps: string[];
+  devices: string[];
+  errors: string[];
+  hint: string | null;
+}
+
 export interface MidiPage {
   /** False when no MIDI backend started. */
   available: boolean;
@@ -37,6 +44,9 @@ export interface MidiPage {
   /** The maps that ship with the app. */
   builtinMaps: Choice[];
   /** What MIDI learn can bind. */
+  learnControls: Choice[];
+  hid: HidSection;
+  liveTargets: string[];
   targets: Choice[];
   /** The target an armed learn waits on. */
   learning: string | null;
@@ -49,7 +59,7 @@ export type MidiChange =
   | { field: 'loadCurrentMap' }
   | { field: 'useDefaultMap' }
   | { field: 'useBuiltinMap'; value: string }
-  | { field: 'learn'; value: string }
+  | { field: 'learn'; value: { target: string; control: string; pickup: boolean } }
   | { field: 'cancelLearn' };
 
 /** The MIDI page as it stands; a learn that ended reports its notice here. */
@@ -84,6 +94,8 @@ export interface MappingForm {
   step: string;
   initial: string;
   invert: boolean;
+  pickup: boolean;
+  shift: boolean;
   lsb: string;
   error: string | null;
 }

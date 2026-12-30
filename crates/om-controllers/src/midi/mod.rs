@@ -47,7 +47,7 @@ pub use input::{EnableReport, MidiInputRouter};
 pub use learn::MidiLearn;
 pub use map::{MapMode, Mapping, MidiMap, MAP_VERSION};
 pub use map_files::LoadFailure;
-pub use mapper::{MidiMapper, MonitorEntry, MONITOR_CAPACITY};
+pub use mapper::{MidiMapper, MonitorEntry, MONITOR_CAPACITY, SHIFT_TARGET};
 pub use message::{control_change, message_length, note_off, note_on, pitch_bend, program_change};
 pub use midir_backend::MidirBackend;
 pub use mock::MockBackend;

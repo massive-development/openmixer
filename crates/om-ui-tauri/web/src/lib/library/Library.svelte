@@ -75,6 +75,13 @@
   let main: HTMLElement | undefined = $state();
   let mainWidth = $state(0);
   let follow: number | null = $state(null);
+  // The table scrolls with a controller's browse knob as it does with the arrow keys.
+  let browsedSeen = 0;
+  $effect(() => {
+    if (!view || view.browsed === browsedSeen) return;
+    browsedSeen = view.browsed;
+    follow = view.selected[0] ?? null;
+  });
   // The box's own text while it is focused: it is what the user types, whatever the shell last said.
   let typed = $state('');
   let boxFocused = $state(false);

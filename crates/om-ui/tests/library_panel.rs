@@ -7,11 +7,12 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use om_core::{ParamId, ParamTarget};
 use om_engine::DjEngine;
 use om_library::TrackRecord;
 use om_testing::wav::write_pcm16_wav;
 use om_ui::library::hub::{KeyOutcome, LibraryHub, LibraryPanel, SharedHub, HISTORY_PAGE_SIZE};
-use om_ui::library::{describe_track_drag, LibraryServices, Options};
+use om_ui::library::{describe_track_drag, LibraryRemote, LibraryServices, Options};
 use om_ui::sidebar::SidebarKind;
 use tempfile::TempDir;
 
@@ -588,4 +589,39 @@ fn a_playlist_is_named_with_the_keys_filled_by_a_drop_and_emptied_with_remove() 
     panel.select_row(0);
     assert_eq!(panel.remove_selected_from_playlist(), 1);
     assert_eq!(panel.row_count(), 0);
+}
+
+#[test]
+fn a_controller_browses_the_table_and_loads_the_selected_track() {
+    let fx = fixture("remote");
+    for title in ["Alpha", "Bravo", "Charlie"] {
+        add(&fx, title, "8A", true);
+    }
+    let (mut panel, engine) = panel(&fx);
+    panel.tick();
+    let remote = LibraryRemote::default();
+    let send = |id: &str, value: f64| {
+        assert!(remote.set_param(&id.parse::<ParamId>().unwrap(), value));
+    };
+
+    // The first move takes the first row; later ones add up and stop at the ends.
+    send("library.browse", 1.0);
+    remote.apply(&mut panel);
+    assert_eq!(panel.browser.selected_row(), Some(0));
+    assert_eq!(panel.browsed, 1, "the window is told to scroll");
+    send("library.browse.down", 1.0);
+    send("library.browse.down", 0.0);
+    send("library.browse", 40.0);
+    remote.apply(&mut panel);
+    assert_eq!(panel.browser.selected_row(), Some(2));
+    send("library.browse.up", 1.0);
+    send("library.load.1", 0.0);
+    remote.apply(&mut panel);
+    assert_eq!(panel.browser.selected_row(), Some(1));
+    assert!(!engine.deck(1).is_loaded(), "a release does not load");
+
+    send("library.load.1", 1.0);
+    remote.apply(&mut panel);
+    assert!(engine.deck(1).is_loaded());
+    assert!(!engine.deck(0).is_loaded());
 }

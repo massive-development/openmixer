@@ -50,9 +50,9 @@ pub use deck_info::{
 };
 pub use decks::{DeckChanged, DeckLibrary, LibrarySetup, LoadFailed};
 pub use devices::{
-    Choice, ClapSection, DevicesHost, MappingChange, MappingConflict, MappingFilter, MappingForm,
-    MappingPage, MappingRow, MidiChange, MidiPage, Notice, PluginParam, PluginRow, PluginsChange,
-    PluginsPage, View,
+    Choice, ClapSection, DevicesHost, HidSection, LearnChange, MappingChange, MappingConflict,
+    MappingFilter, MappingForm, MappingPage, MappingRow, MidiChange, MidiPage, Notice, PluginParam,
+    PluginRow, PluginsChange, PluginsPage, View,
 };
 pub use drive::{
     drive_state, parse_layout, write_json_atomic, ControlRect, DriveError, DriveLayout, DriveOut,
@@ -117,6 +117,8 @@ use tauri::{App, Emitter, Manager};
 pub const DECK_CHANGED_EVENT: &str = "deck-changed";
 /// Event the control thread emits when a load the front end asked for did not happen.
 pub const LOAD_FAILED_EVENT: &str = "load-failed";
+/// A controller moved the library selection.
+pub const LIBRARY_BROWSED_EVENT: &str = "library-browsed";
 
 /// The lanes' frame cap when none is given (the plan's default).
 pub const DEFAULT_FPS_CAP: u32 = 60;
@@ -437,6 +439,7 @@ impl Shared {
             artwork_runtime: None,
             cue_meta: crate::decks::CueMetaCache::default(),
             suggestions: crate::decks::SuggestionCache::default(),
+            remote: Arc::default(),
         };
         let handle = app.handle().clone();
         let emit = move |change: DeckChanged| {
@@ -457,6 +460,7 @@ impl Shared {
                 InstrumentEvent::Sampler(state) => handle.emit(SAMPLER_EVENT, state),
                 InstrumentEvent::Stems(state) => handle.emit(STEMS_EVENT, state),
                 InstrumentEvent::Fx(rack) => handle.emit(FX_EVENT, rack),
+                InstrumentEvent::Browsed => handle.emit(LIBRARY_BROWSED_EVENT, ()),
             };
             if let Err(error) = sent {
                 tracing::debug!(%error, "instrument state not delivered");

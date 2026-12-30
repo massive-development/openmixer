@@ -3,14 +3,16 @@
 
 mod lamps;
 mod learn;
+mod pickup;
 
-use om_core::{ParameterTarget, StateReader};
+use om_core::{ParamId, ParameterTarget, StateReader};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub use lamps::{Blink, Lamps, Light, OutputMode};
 pub(crate) use learn::default_center;
 pub use learn::{LearnRequest, LearnSlot, LearnType};
+pub use pickup::Pickup;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -134,19 +136,29 @@ impl Outlet<'_> {
     /// Applies `input` to `id`. True when a parameter update was produced.
     pub fn apply(&mut self, id: &str, scale: &Scale, input: Input) -> bool {
         let stored = self.values.get(id).copied().unwrap_or(0.0);
+        // A delta target gets this turn's ticks, not a running total.
+        let current = if ParamId::is_delta_id(id) {
+            0.0
+        } else {
+            stored
+        };
         let current = match self.reader {
-            Some(reader) if scale.mode.reads_current() => reader.read_state(id).unwrap_or(stored),
-            _ => stored,
+            Some(reader) if scale.mode.reads_current() => reader.read_state(id).unwrap_or(current),
+            _ => current,
         };
         let Some(raw) = scale.next(input, current) else {
             return false;
         };
         let value = raw.clamp(scale.min.min(scale.max), scale.min.max(scale.max));
+        let held = ParamId::is_edge_id(id) && !(stored < 0.5 && value >= 0.5);
         match self.values.get_mut(id) {
             Some(slot) => *slot = value,
             None => {
                 self.values.insert(id.to_owned(), value);
             }
+        }
+        if held {
+            return false;
         }
         if let Some(target) = self.target {
             target.set_parameter(id, value);

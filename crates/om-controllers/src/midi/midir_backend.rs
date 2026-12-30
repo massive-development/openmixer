@@ -4,10 +4,12 @@
 //! On Linux midir names a port `Client:Port client:port`, where the trailing `client:port` is the
 //! sequencer address and changes when a device is replugged. A port's id is that name with the
 //! address stripped (`Launchpad Mini:Launchpad Mini MIDI 1`), so a saved preference survives a
-//! replug. Two identical devices therefore share an id, and the first one wins on open.
+//! replug. Two identical devices would share an id, so later ones get an ordinal
+//! (`... MIDI 1 #2`) in listing order: unplugging the first renames the second.
 
 use crate::midi::backend::{
-    MidiBackend, MidiCallback, MidiInputConnection, MidiOutputPort, MidiPortInfo, PortSnapshot,
+    number_duplicates, MidiBackend, MidiCallback, MidiInputConnection, MidiOutputPort,
+    MidiPortInfo, PortSnapshot,
 };
 use crate::midi::error::MidiError;
 use midir::{Ignore, MidiIO, MidiInput, MidiOutput};
@@ -50,7 +52,8 @@ fn device_error(error: impl std::fmt::Display) -> MidiError {
 /// The ports of `io` as (info, port) pairs, skipped ports removed. A port that vanishes between
 /// listing and naming is left out.
 fn list<T: MidiIO>(io: &T) -> Vec<(MidiPortInfo, T::Port)> {
-    io.ports()
+    let (mut infos, ports): (Vec<_>, Vec<_>) = io
+        .ports()
         .into_iter()
         .filter_map(|port| {
             let full = io.port_name(&port).ok()?;
@@ -68,7 +71,9 @@ fn list<T: MidiIO>(io: &T) -> Vec<(MidiPortInfo, T::Port)> {
                 port,
             ))
         })
-        .collect()
+        .unzip();
+    number_duplicates(&mut infos);
+    infos.into_iter().zip(ports).collect()
 }
 
 fn not_available(id: &str) -> MidiError {

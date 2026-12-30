@@ -204,6 +204,8 @@ impl MappingEditorPage {
             step: String::new(),
             initial: String::new(),
             invert: false,
+            pickup: false,
+            shift: false,
             lsb: String::new(),
             center: None,
         });

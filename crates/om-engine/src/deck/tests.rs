@@ -3,7 +3,7 @@
 
 use super::{source, Deck, DeckAudio, DeckError};
 use crate::callback::AudioCallback;
-use om_core::DeckFault;
+use om_core::{DeckFault, ParameterTarget};
 use om_testing::wait::{wait_until, DEFAULT_POLL};
 use std::time::Duration;
 
@@ -504,4 +504,34 @@ fn a_read_error_stops_the_deck_with_a_fault_until_the_next_load() {
     deck.load(&wav).expect("loads again");
     assert_eq!(deck.fault(), None);
     assert!(pump_until_buffered(&deck, &mut audio, 512, 0));
+}
+
+#[test]
+fn jog_seeks_finely_while_paused() {
+    let fixture = TempDir::new("om_engine");
+    let (deck, mut audio, _) = deck_with_ramp(&fixture);
+    deck.seek(4000);
+    assert!(pump_until_buffered(&deck, &mut audio, 1, 4000));
+    let step = (deck.file_sample_rate() * 0.01).round() as i64;
+    assert!(deck.set_parameter("jog", 2.0));
+    assert!(pump_until_buffered(&deck, &mut audio, 1, 4000 + 2 * step));
+    assert!(deck.set_parameter("jog", -1.0));
+    assert!(pump_until_buffered(&deck, &mut audio, 1, 4000 + step));
+}
+
+#[test]
+fn jog_bends_the_speed_while_playing_and_fades_out() {
+    let fixture = TempDir::new("om_engine");
+    let (deck, mut audio, _) = deck_with_ramp(&fixture);
+    deck.play();
+    deck.set_parameter("jog", 5.0);
+    assert!((deck.effective_rate() - 1.05).abs() < 1e-9);
+    deck.set_parameter("jog", 500.0);
+    assert!((deck.effective_rate() - 1.25).abs() < 1e-9, "capped");
+    let (mut l, mut r) = (vec![0.0_f32; 256], vec![0.0_f32; 256]);
+    for _ in 0..600 {
+        audio.render_stereo(&mut l, &mut r);
+    }
+    assert_eq!(deck.effective_rate(), 1.0);
+    assert_eq!(deck.rate(), 1.0, "the tempo fader is not moved");
 }

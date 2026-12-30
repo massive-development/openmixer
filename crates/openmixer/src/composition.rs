@@ -21,7 +21,7 @@ use crate::dmx_service::DmxService;
 use crate::dvs_service::DvsService;
 use crate::engine_state::EngineStateReader;
 use crate::error::AppError;
-use crate::hid_service::{self, HidService};
+use crate::hid_service::{self, HidReport, HidService, SharedHidReport};
 use crate::laser_level::engine_level;
 use crate::laser_service::LaserService;
 use crate::lighting_service::LightingService;
@@ -39,6 +39,7 @@ use om_audio::{DjEngine, DjEngineAudio};
 use om_controllers::hid::{HidBackend, HidError};
 use om_controllers::midi::MidiBackend;
 use om_core::param_id::Namespace;
+use om_core::sync::LockExt;
 use om_core::{AutomixSink, CommandSink, ParamId, ParameterRouter, StateReader};
 use om_plugins::{InsertAt, InsertPoint, PluginError, PluginRegistry};
 use om_stems::{ModelManifest, StemSeparator, StemService, WeightManager};
@@ -207,6 +208,7 @@ pub struct AppComposition {
     midi_feedback: Option<FeedbackThread>,
     /// The HID hot-plug thread, when the user has report maps.
     hid: Option<HidService>,
+    hid_report: SharedHidReport,
     /// Where the preferences live; the HID map folder sits beside it.
     prefs_dir: PathBuf,
     /// Drives the engine's control clock (sync, slip, FX tempo) from its own thread.
@@ -335,6 +337,7 @@ impl AppComposition {
             plugin_state,
             midi_feedback: None,
             hid: None,
+            hid_report: SharedHidReport::default(),
             prefs_dir: prefs_file.parent().map(PathBuf::from).unwrap_or_default(),
             applier: PreferencesApplier::new(),
             targets: AppTargetsState::default(),
@@ -456,6 +459,8 @@ impl AppComposition {
         let (maps, errors) = hid_service::load_maps(&self.prefs_dir.join(hid_service::MAP_DIR));
         for error in errors {
             eprintln!("openmixer: HID map {error}");
+            let line = format!("HID map {error}");
+            self.hid_report.lock_unpoisoned().errors.push(line);
         }
         if maps.is_empty() {
             return;
@@ -464,12 +469,22 @@ impl AppComposition {
             Arc::new(EngineStateReader::new(Arc::clone(&self.engine)));
         let target: Arc<dyn om_core::ParameterTarget> = self.router.clone();
         let started = backend().map_err(|e| e.to_string()).and_then(|backend| {
-            HidService::start(backend, maps, state, target).map_err(|e| e.to_string())
+            let report = Arc::clone(&self.hid_report);
+            HidService::start(backend, maps, state, target, report).map_err(|e| e.to_string())
         });
         match started {
             Ok(service) => self.hid = Some(service),
-            Err(error) => eprintln!("openmixer: HID unavailable: {error}"),
+            Err(error) => {
+                eprintln!("openmixer: HID unavailable: {error}");
+                let line = format!("HID is unavailable: {error}");
+                self.hid_report.lock_unpoisoned().errors.push(line);
+            }
         }
+    }
+
+    /// HID as the MIDI page shows it.
+    pub fn hid_report(&self) -> HidReport {
+        self.hid_report.lock_unpoisoned().clone()
     }
 
     /// Pushes every changed preference section to its subsystem (first call pushes everything).

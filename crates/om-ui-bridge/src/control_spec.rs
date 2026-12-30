@@ -280,6 +280,8 @@ fn deck_shape(p: &DeckParam) -> Option<Shape> {
         DeckParam::Hotcue { index, .. } => Some(trigger((index + 1).to_string())),
         DeckParam::LoopQuantized(beats) => Some(trigger(loop_name(*beats))),
         DeckParam::LoopExit => Some(trigger(String::new())),
+        // A controller's wheel: there is nothing on screen to draw.
+        DeckParam::Jog => None,
     }
 }
 

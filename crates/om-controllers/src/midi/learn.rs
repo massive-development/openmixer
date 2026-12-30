@@ -35,7 +35,12 @@ impl MidiLearn {
     /// MIDI thread: returns the new mapping and disarms, or nothing (not armed, or an event that
     /// cannot bind, such as a note-off). The event is consumed whenever a mapping is returned.
     /// `commit` runs before learn reads as disarmed.
-    pub fn capture(&self, e: &MidiEvent, commit: impl FnOnce(&Mapping)) -> Option<Mapping> {
+    pub fn capture(
+        &self,
+        e: &MidiEvent,
+        shift: bool,
+        commit: impl FnOnce(&Mapping),
+    ) -> Option<Mapping> {
         if e.kind == MidiKind::Note && !e.note_on {
             return None;
         }
@@ -52,8 +57,10 @@ impl MidiLearn {
                 invert: request.invert,
                 center: request.center,
                 step: request.step_or_default(),
+                shift,
                 ..Mapping::default()
             };
+            m.pickup = request.pickup && matches!(m.mode, MapMode::Absolute | MapMode::Absolute14);
             // An unresolvable pair stays armed: the user can wiggle another control.
             (m.mode != MapMode::Absolute14 || resolve14(&mut m)).then(|| {
                 commit(&m);

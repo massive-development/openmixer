@@ -19,9 +19,11 @@ use crate::library::LibraryQueue;
 use crate::media_keys::{MediaCommand, MediaSession};
 use crate::notifications::{recording_notice, FinishedWatcher, Notifier};
 use crate::pacer::Pacer;
+use om_core::param_id::Namespace;
 use om_core::ParameterRouter;
 use om_engine::DjEngine;
 use om_ui::library::hub::{LibraryHub, LibraryPanel};
+use om_ui::library::LibraryRemote;
 use om_ui_bridge::dispatch_control;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -63,6 +65,8 @@ pub(crate) struct ControlLoop {
     /// Saved cue metadata per deck, refreshed only on track, cue or library changes.
     pub(crate) cue_meta: CueMetaCache,
     pub(crate) suggestions: SuggestionCache,
+    /// Browse and load requests from controllers, routed here while the library is open.
+    pub(crate) remote: Arc<LibraryRemote>,
 }
 
 impl ControlLoop {
@@ -97,6 +101,7 @@ impl ControlLoop {
         let mut pacer = Pacer::new(CONTROL_HZ);
         let mut watcher = FinishedWatcher::default();
         let mut ticks: u64 = 0;
+        let mut browsed = 0;
         while !self.stop.load(Ordering::Acquire) {
             let now = started.elapsed().as_secs_f64();
             let (failures, changes) = self.step(panel.as_mut(), ticker.as_mut(), now);
@@ -110,6 +115,10 @@ impl ControlLoop {
                 .for_each(&artwork_changed);
             let events = self.instruments.tick(panel.as_mut(), &mut reported);
             events.into_iter().for_each(&instrument);
+            if let Some(panel) = panel.as_ref().filter(|p| p.browsed != browsed) {
+                browsed = panel.browsed;
+                instrument(InstrumentEvent::Browsed);
+            }
             self.step_media(panel.as_ref());
             if ticks.is_multiple_of(STATE_EVERY) {
                 self.write_drive_state();
@@ -134,6 +143,7 @@ impl ControlLoop {
             return (self.decks.run_loads(None), self.decks.tick(&self.engine));
         };
         self.library.run(panel);
+        self.remote.apply(panel);
         let failures = self.run_loads(panel);
         panel.tick();
         // Automix steps after the panel has pumped the loader, before the decks are published, so a
@@ -264,6 +274,8 @@ impl ControlLoop {
             Arc::clone(&self.artwork),
         ));
         let panel = LibraryPanel::new(hub, Arc::clone(&self.engine));
+        let remote = Arc::clone(&self.remote);
+        self.router.register_typed(Namespace::Library, remote);
         let changes = self.decks.publish(
             &self.engine,
             published(
@@ -450,6 +462,7 @@ mod tests {
             artwork_runtime: None,
             cue_meta: CueMetaCache::default(),
             suggestions: SuggestionCache::default(),
+            remote: Arc::default(),
         }
     }
 

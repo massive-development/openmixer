@@ -5,6 +5,7 @@
 //! sequencer, CoreMIDI or WinMM) and [`crate::MockBackend`] (tests); see `openmixer-workbench/docs/spikes/DECISIONS.md`.
 
 use crate::midi::error::MidiError;
+use std::collections::HashSet;
 
 /// One MIDI port as the host names it. `id` is stable across restarts (it is what a preference
 /// stores); `name` is what the user sees. `address` names this connection of the device, so a
@@ -51,6 +52,24 @@ pub trait MidiBackend: Send {
     /// Re-reads the port lists. True when the set of inputs or outputs changed since the last
     /// refresh (the first refresh reports true). Hot-plug handling polls this.
     fn refresh(&mut self) -> Result<bool, MidiError>;
+}
+
+/// Gives a second port with the same id an ordinal (`Pad`, `Pad #2`), in listing order, so each of
+/// two identical controllers opens once. The first keeps the plain id that preferences store.
+pub fn number_duplicates(ports: &mut [MidiPortInfo]) {
+    let mut taken: HashSet<String> = HashSet::new();
+    for port in ports {
+        let mut ordinal = 1;
+        let mut id = port.id.clone();
+        while !taken.insert(id.clone()) {
+            ordinal += 1;
+            id = format!("{} #{ordinal}", port.id);
+        }
+        if ordinal > 1 {
+            port.name.clone_from(&id);
+            port.id = id;
+        }
+    }
 }
 
 /// The last port lists a backend reported, for [`MidiBackend::refresh`] to compare against.
