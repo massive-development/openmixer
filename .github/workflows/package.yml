@@ -151,11 +151,13 @@ jobs:
           appimage=$(ls target/packages/linux/*.AppImage | head -1)
           rm -rf "$RUNNER_TEMP/appimage" && mkdir -p "$RUNNER_TEMP/appimage"
           (cd "$RUNNER_TEMP/appimage" && "$GITHUB_WORKSPACE/$appimage" --appimage-extract >/dev/null)
+          dpkg-deb -c "$deb" > "$RUNNER_TEMP/deb.list"
+          rpm -qlp "$rpm" > "$RUNNER_TEMP/rpm.list"
           for f in licenses/LICENSE licenses/NOTICE licenses/THIRD-PARTY-NOTICES.txt \
             licenses/fonts/Sansation-OFL.txt licenses/fonts/SourceSans3-OFL.txt licenses/fonts/UbuntuMono-UFL.txt; do
-            dpkg-deb -c "$deb" | grep -q "/$f$" || { echo "missing $f in $deb"; exit 1; }
-            rpm -qlp "$rpm" | grep -q "/$f$" || { echo "missing $f in $rpm"; exit 1; }
-            find "$RUNNER_TEMP/appimage/squashfs-root/usr/lib" -path "*/$f" | grep -q . || { echo "missing $f in $appimage"; exit 1; }
+            grep -q "/$f$" "$RUNNER_TEMP/deb.list" || { echo "missing $f in $deb"; exit 1; }
+            grep -q "/$f$" "$RUNNER_TEMP/rpm.list" || { echo "missing $f in $rpm"; exit 1; }
+            [ -n "$(find "$RUNNER_TEMP/appimage/squashfs-root/usr/lib" -path "*/$f" -print -quit)" ] || { echo "missing $f in $appimage"; exit 1; }
           done
           ort=$(ls target/onnxruntime/*/libonnxruntime.so.1 2>/dev/null | head -1 || true)
           if [ -n "$ort" ]; then
@@ -167,12 +169,12 @@ jobs:
           PY
             for archive in "$deb" "$rpm"; do
               case "$archive" in
-                *.deb) dpkg-deb -c "$archive" | grep -q "/libonnxruntime.so.1$" ;;
-                *.rpm) rpm -qlp "$archive" | grep -q "/libonnxruntime.so.1$" ;;
+                *.deb) grep -q "/libonnxruntime.so.1$" "$RUNNER_TEMP/deb.list" ;;
+                *.rpm) grep -q "/libonnxruntime.so.1$" "$RUNNER_TEMP/rpm.list" ;;
               esac || { echo "missing ONNX Runtime in $archive"; exit 1; }
             done
-            find "$RUNNER_TEMP/appimage/squashfs-root/usr/lib" -name libonnxruntime.so.1 | grep -q . || { echo "missing ONNX Runtime in $appimage"; exit 1; }
-            find "$RUNNER_TEMP/appimage/squashfs-root/usr/lib" -path '*/licenses/onnxruntime/ThirdPartyNotices.txt' | grep -q . || { echo "missing ONNX Runtime notices in $appimage"; exit 1; }
+            [ -n "$(find "$RUNNER_TEMP/appimage/squashfs-root/usr/lib" -name libonnxruntime.so.1 -print -quit)" ] || { echo "missing ONNX Runtime in $appimage"; exit 1; }
+            [ -n "$(find "$RUNNER_TEMP/appimage/squashfs-root/usr/lib" -path '*/licenses/onnxruntime/ThirdPartyNotices.txt' -print -quit)" ] || { echo "missing ONNX Runtime notices in $appimage"; exit 1; }
           fi
 
       - name: Check macOS package licence files and runtime versions
