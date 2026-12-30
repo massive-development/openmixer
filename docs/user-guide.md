@@ -212,6 +212,14 @@ Off at every start; nothing is mixed automatically until you turn it on. The sty
 - **Folder** (typed or Browse; empty means the default `<music folder or home>/OpenMixer Recordings`), **Format** (16-bit, 24-bit default, 32-bit float), **Stop a recording that runs the disk below 200 MB** (on by default).
 - Changes apply to the next recording, not one in progress. Recordings are WAV files, split into `-partN.wav` parts before the 4 GiB WAV limit and where the sample rate changes; stopping sends a desktop notification with the path/parts or error. Quitting stops and finishes a recording that is still running.
 
+### Turntables
+
+Control one deck with a turntable playing **OpenMixer timecode** (other makers' timecode records are not read). Export the timecode as a WAV on this page, then cut or burn it, or play it from a phone or a second computer into a line input. Turn on **Control a deck with timecode vinyl** and choose the **Deck**, **Input device**, **Input channels** (the pair you are wired to) and **Record length**. The page shows what the input reads and what to fix.
+
+- **Mode:** **Absolute** follows the needle's position and speed; **Relative** follows speed and movement only, so hot cues and loops stay where you put them; **Internal** leaves the deck alone; **Thru** mixes the input into the master for ordinary records, and needs an input device chosen by name.
+- The controlled deck shows a chip with the signal state and an **ABS / REL / INT** switch. While the record drives a deck, **Sync** does not change its tempo, and other decks can sync to it.
+- Not tried with a real turntable or interface. See [DVS](features/dvs.md).
+
 ### Video
 
 Turn on video mixing, then give each of decks A to D a clip: a PNG picture, a folder of PNG frames or a video file (video files need `ffmpeg` installed, or `OPENMIXER_FFMPEG` set to it). Choose a clip with **File…** or **Folder…**, type its path, or drop it on the deck's row. The picture follows the deck's position and the crossfader fades between the clips on its two sides. The page shows a preview, and **Open output window** puts the mixed picture on a second display (fullscreen if you turn that on). The computer is asked not to sleep its displays while that window is open or a deck is playing. On Wayland only a fullscreen output can be put on a chosen display. Video has no sound. See [video](features/video.md).
@@ -282,6 +290,16 @@ Environment variables read by the current app:
 - `OPENMIXER_FFMPEG`: `ffmpeg` executable path in builds with the `ffmpeg` feature.
 
 The waveform palette names (`low-band`, `colour`, `three-band`, `mono`, `colour-blind`) exist in `om-ui`, but the current Tauri window's strip ink is fixed to Low-Band; `OPENMIXER_WAVE_STYLE` is not read by the app (it is only used by the `om-ui` example).
+
+### Turntables
+
+Control one deck with a turntable (or any player) playing OpenMixer's own timecode; other makers' timecode records are not read. Not yet tried with a real turntable.
+
+- **Control a deck with timecode vinyl**, **Mode** (Absolute, Relative, Internal, Thru), **Deck**, **Input device**, **Input channels** (which pair of a wider interface), **Record length** and **Latency correction**. **Timecode file** exports the signal as a WAV; with no turntable, play that file from a phone or a second computer into a line input.
+- The controlled deck shows a chip with what the record reads and an **ABS / REL / INT** switch. Sync never changes that deck's tempo, but other decks can sync to it. When the turntable lets go, the deck keeps the platter's last steady speed.
+- **Thru** plays ordinary records straight into the master output, and needs an input device chosen by name: with **System default** it stays silent, so a laptop microphone is not put on the speakers.
+
+See [DVS](features/dvs.md).
 
 ## Known limits and where to check hardware
 
