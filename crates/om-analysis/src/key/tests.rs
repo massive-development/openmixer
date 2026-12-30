@@ -84,6 +84,36 @@ fn survives_drums_and_noise() {
 }
 
 #[test]
+fn drums_have_no_key() {
+    // Kick, snare-ish clicks and accent pattern, no harmony or pitch content.
+    let drums = click_track(124.0, 10.0, 0.0, 0, 4, RATE);
+    assert!(
+        estimate(&drums).is_none(),
+        "synthetic drums must not get a musical key"
+    );
+    let payload = KeyAnalyzer::default()
+        .analyze(&drums, &NullAnalysisContext)
+        .expect("drums are a valid result");
+    let parsed = KeyResult::from_json(&payload).expect("payload parses");
+    assert!(!parsed.tonal);
+}
+
+#[test]
+fn noise_has_no_key() {
+    let mut clip = silence(8.0, RATE);
+    add_noise(&mut clip, 0.35, 98765);
+    assert!(
+        estimate(&clip).is_none(),
+        "white noise must not get a musical key"
+    );
+    let payload = KeyAnalyzer::default()
+        .analyze(&clip, &NullAnalysisContext)
+        .expect("noise is a valid result");
+    let parsed = KeyResult::from_json(&payload).expect("payload parses");
+    assert!(!parsed.tonal);
+}
+
+#[test]
 fn silence_has_no_key() {
     assert!(estimate(&silence(5.0, RATE)).is_none());
     let payload = KeyAnalyzer::default()

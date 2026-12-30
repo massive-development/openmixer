@@ -135,6 +135,12 @@ export interface DeckInfo {
   key: string | null;
   /** Source frame of the grid's beat 0, a downbeat. */
   firstBeatFrame: number | null;
+  /** Beats per bar of the grid (default 4). */
+  beatsPerBar: number;
+  /** 0..1 confidence of the analysed grid, or null for a stored/manual grid. */
+  gridConfidence: number | null;
+  /** True when the analysed grid is below the low-confidence threshold. */
+  gridLowConfidence: boolean;
   sampleRate: number;
   numSamples: number;
   /** False for a colourless silhouette (all height in the low byte). */

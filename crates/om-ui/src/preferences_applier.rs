@@ -92,6 +92,7 @@ mod tests {
             library: LibraryPrefs {
                 scan_on_start: false,
                 scan_interval_minutes: 15,
+                auto_gain: false,
             },
             plugin_folder: "/opt/openmixer/plugins".into(),
             plugins: Default::default(),

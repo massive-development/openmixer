@@ -9,6 +9,8 @@
   import CueSuggestion from './CueSuggestion.svelte';
   import DeckModes from './DeckModes.svelte';
   import DeckTag from './DeckTag.svelte';
+  import GridControls from './GridControls.svelte';
+  import { lowConfidenceNote } from './gridControls';
   import HotcuePads from './HotcuePads.svelte';
   import LoopRow from './LoopRow.svelte';
   import Nudge from './Nudge.svelte';
@@ -31,8 +33,8 @@
 
   let { deck, controls, info, ink, snapshot, stems = null, startOnStems = false, mirrored = false }: Props = $props();
 
-  // The drawer under the read-outs: the hot cue pads or the stems.
-  let tab: 'cues' | 'stems' = $state('cues');
+  // The drawer under the read-outs: hot cue pads, stems or beat-grid corrections.
+  let tab: 'cues' | 'stems' | 'grid' = $state('cues');
   $effect(() => {
     if (startOnStems) tab = 'stems';
   });
@@ -103,6 +105,12 @@
         <span class="label">Elapsed</span>
         <b class="num" bind:this={elapsedEl}>--</b>
       </div>
+      {#if loaded && info?.gridLowConfidence}
+        <div class="sub grid-low" role="status" title={lowConfidenceNote(info) ?? 'Check the beat grid'}>
+          <span class="label">Grid</span>
+          <b>Check</b>
+        </div>
+      {/if}
       <div class="tabs" role="group" aria-label="Deck drawer">
         <button type="button" class="tab" class:on={tab === 'cues'} aria-pressed={tab === 'cues'} onclick={() => (tab = 'cues')}>
           Cues
@@ -110,11 +118,22 @@
         <button type="button" class="tab" class:on={tab === 'stems'} aria-pressed={tab === 'stems'} onclick={() => (tab = 'stems')}>
           Stems
         </button>
+        <button
+          type="button"
+          class="tab"
+          class:on={tab === 'grid'}
+          aria-pressed={tab === 'grid'}
+          onclick={() => (tab = 'grid')}
+        >
+          Grid
+        </button>
       </div>
     </div>
     <div class="drawer" class:stems-open={tab === 'stems'}>
       {#if tab === 'stems'}
         <StemsPanel {deck} {stems} tint={ink?.cues[0] ?? null} {loaded} />
+      {:else if tab === 'grid'}
+        <div class="grid-panel"><GridControls {deck} {controls} {info} {loaded} /></div>
       {:else}
         <HotcuePads {deck} {controls} {info} {ink} {loaded} />
       {/if}
@@ -184,6 +203,20 @@
     grid-template-rows: minmax(0, 1fr) auto;
     gap: var(--om-gap);
     min-height: 0;
+  }
+
+  .grid-panel {
+    display: grid;
+    align-content: start;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .grid-low b {
+    color: var(--om-warning);
+    font-size: var(--om-type-label);
+    font-weight: 600;
+    text-transform: uppercase;
   }
 
   .readouts {

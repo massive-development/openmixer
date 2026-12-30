@@ -5,8 +5,8 @@ mod common;
 
 use common::{stored, write_wav, Tags, TempDir};
 use om_analysis::{
-    AnalysisContext, AnalysisService, Analyzer, AnalyzerRegistry, AudioClip, BeatGridModel,
-    BpmResult, ClipSource, KeyResult, MemoryClipSource, MusicalKey,
+    hash_clip, AnalysisContext, AnalysisService, Analyzer, AnalyzerRegistry, AudioClip,
+    BeatGridModel, BpmResult, ClipSource, KeyResult, MemoryClipSource, MusicalKey,
 };
 use om_library::{
     core_migrations, IngestSummary, Ingestor, Library, MetadataReaderRegistry, OpenMode, PrepEntry,
@@ -168,6 +168,12 @@ impl Fixture {
                 .into(),
         ));
         registry.add(vocal.clone()).unwrap();
+        registry
+            .add(Arc::new(FakeAnalyzer::new(
+                "loudness",
+                r#"{"lufs":-14.0,"truePeakDbtp":-1.0}"#.into(),
+            )))
+            .unwrap();
         let lib = Library::open(path, OpenMode::ReadWrite, core_migrations()).unwrap();
         let service = AnalysisService::new(Arc::clone(&registry), None, workers);
         Self {
@@ -436,6 +442,54 @@ fn a_focused_refresh_runs_only_its_analyzer_and_converges() {
     assert!(q.pump_until_idle(WAIT));
     assert_eq!(f.bpm.runs.load(Ordering::SeqCst), 1);
     assert_eq!(f.vocal.runs.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn focused_refresh_is_skipped_when_a_full_run_is_already_queued() {
+    let mut f = Fixture::new(1);
+    let a = f.add_track(None);
+    let mut q = PrepQueue::new(&f.lib, &f.service, f.options(1));
+    q.enqueue(a, false).unwrap();
+    q.enqueue_analyzers(a, vec!["vocal-activity".to_owned()], false)
+        .unwrap();
+    assert!(q.pump_until_idle(WAIT));
+    assert_eq!(f.bpm.runs.load(Ordering::SeqCst), 1, "full analysis runs");
+    assert_eq!(f.vocal.runs.load(Ordering::SeqCst), 1);
+    assert_eq!(f.status_of(a), PrepStatus::Done);
+}
+
+#[test]
+fn focused_refresh_for_a_track_that_never_ran_runs_the_full_analysis() {
+    let mut f = Fixture::new(1);
+    let a = f.add_track(None);
+    let mut q = PrepQueue::new(&f.lib, &f.service, f.options(1));
+    q.enqueue_analyzers(a, vec!["vocal-activity".to_owned()], false)
+        .unwrap();
+    assert!(q.pump_until_idle(WAIT));
+    assert_eq!(f.bpm.runs.load(Ordering::SeqCst), 1);
+    assert_eq!(f.vocal.runs.load(Ordering::SeqCst), 1);
+    assert_eq!(f.status_of(a), PrepStatus::Done);
+}
+
+#[test]
+fn a_watched_track_uses_an_extra_slot_beside_a_full_queue() {
+    let mut f = Fixture::new(2);
+    f.bpm.delay_ms.store(80, Ordering::SeqCst);
+    let (a, b, watched) = (f.add_track(None), f.add_track(None), f.add_track(None));
+    let mut q = PrepQueue::new(&f.lib, &f.service, f.options(1));
+    q.enqueue(a, false).unwrap();
+    q.enqueue(b, false).unwrap();
+    q.enqueue(watched, false).unwrap();
+    q.set_watched_tracks(vec![watched]);
+    q.pump();
+    assert!(q.pump_until_idle(WAIT));
+    assert!(
+        f.bpm.peak.load(Ordering::SeqCst) >= 2,
+        "the watched track starts beside the background job, even with max_in_flight 1"
+    );
+    assert_eq!(f.status_of(watched), PrepStatus::Done);
+    assert_eq!(f.status_of(a), PrepStatus::Done);
+    assert_eq!(f.status_of(b), PrepStatus::Done);
 }
 
 #[test]
@@ -913,4 +967,37 @@ fn scan_of_missing_folder_enqueues_nothing() {
     assert!(!ok);
     assert_eq!(summary.enqueued, 0);
     assert!(lib.prep_queue().all().unwrap().is_empty());
+}
+
+#[test]
+fn replaced_file_requeues_the_track_and_applies_the_new_results() {
+    let f = Fixture::new(1);
+    let old = AudioClip::new(vec![0.0; 44_100], 44_100.0);
+    let new = AudioClip::new(vec![0.25; 44_100], 44_100.0);
+    let new_hash = hash_clip(&new);
+    let id = f
+        .lib
+        .tracks()
+        .insert(&TrackRecord {
+            path: "/music/replaced.wav".into(),
+            content_hash: new_hash,
+            ..TrackRecord::default()
+        })
+        .unwrap();
+    let calls = Arc::new(AtomicU64::new(0));
+    let mut options = f.options(1);
+    let first_calls = Arc::clone(&calls);
+    options.source_factory = Some(Box::new(move |t: &TrackRecord| -> Box<dyn ClipSource> {
+        let n = first_calls.fetch_add(1, Ordering::SeqCst);
+        let clip = if n == 0 { old.clone() } else { new.clone() };
+        Box::new(MemoryClipSource::new(clip, t.path.clone()))
+    }));
+    let mut q = PrepQueue::new(&f.lib, &f.service, options);
+    q.enqueue(id, false).unwrap();
+    assert!(q.pump_until_idle(WAIT));
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "stale result runs again");
+    assert_eq!(f.status_of(id), PrepStatus::Done);
+    let row = f.lib.tracks().find_by_id(id).unwrap().unwrap();
+    assert_eq!(row.bpm, Some(128.0));
+    assert!(f.errors.lock().unwrap().is_empty());
 }

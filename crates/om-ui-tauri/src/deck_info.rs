@@ -144,6 +144,12 @@ pub struct DeckInfo {
     pub key: Option<String>,
     /// Source frame of the grid's beat 0, a downbeat.
     pub first_beat_frame: Option<i64>,
+    /// Beats per bar of the display grid (4 unless set manually).
+    pub beats_per_bar: i32,
+    /// Confidence 0..1 of the analysed grid; null for stored/manual grids.
+    pub grid_confidence: Option<f64>,
+    /// True when the analysed grid is below the low-confidence threshold.
+    pub grid_low_confidence: bool,
     pub sample_rate: f64,
     pub num_samples: i64,
     /// False for a colourless silhouette (all height in the low byte).
@@ -320,6 +326,7 @@ fn info_of(
     let sections = sections_of(view.structure.as_deref(), grid, source_rate);
     let vocal_regions = vocal_regions_of(view.vocal_activity.as_deref(), source_rate);
     let zoom = ZoomPlanDto::from(&ZoomPlan::for_track(grid, phrase, source_rate));
+    let grid_confidence = grid.is_some().then_some(view.grid_confidence).flatten();
     let track = view.track;
     let waveform = view.waveform.as_deref();
     let hotcue_meta = (0..hotcues.len())
@@ -336,6 +343,10 @@ fn info_of(
             .or((track.bpm > 0.0).then_some(track.bpm)),
         key: (!track.key.is_empty()).then_some(track.key),
         first_beat_frame: grid.map(|g| g.frame_at_beat(0.0)),
+        beats_per_bar: grid.map_or(4, BeatGrid::beats_per_bar),
+        grid_confidence,
+        grid_low_confidence: grid_confidence
+            .is_some_and(|confidence| confidence < om_analysis::LOW_CONFIDENCE),
         title: track.title,
         track_id: view.track_id,
         title_text: String::new(),
@@ -453,6 +464,7 @@ mod tests {
             waveform_progress: WaveformProgress::default(),
             structure: None,
             vocal_activity: None,
+            grid_confidence: None,
             track: TrackInfo::default(),
             hotcue_meta: Arc::new(Vec::new()),
             cue_suggestions: Arc::default(),
@@ -492,6 +504,7 @@ mod tests {
             waveform: Some(waveform()),
             waveform_progress: WaveformProgress::default(),
             structure: None,
+            grid_confidence: None,
             hotcue_meta: Arc::new(Vec::new()),
             cue_suggestions: Arc::default(),
         }
@@ -613,6 +626,24 @@ mod tests {
         ] {
             assert!(json.contains(name), "{name} missing from {json}");
         }
+    }
+
+    #[test]
+    fn low_confidence_grids_are_marked_and_meter_reaches_deck_info() {
+        let mut view = view();
+        view.grid_confidence = Some(0.2);
+        let grid = FixedTempoGrid::with_beats_per_bar(120.0, 44_100.0, 0, 3);
+        let info = info_of(view.clone(), Some(&grid), Vec::new(), None, None, 44_100.0);
+        assert_eq!(info.beats_per_bar, 3);
+        assert_eq!(info.grid_confidence, Some(0.2));
+        assert!(info.grid_low_confidence);
+        view.grid_confidence = Some(0.9);
+        let trusted = info_of(view.clone(), Some(&grid), Vec::new(), None, None, 44_100.0);
+        assert!(!trusted.grid_low_confidence);
+        view.grid_confidence = None;
+        let manual = info_of(view, Some(&grid), Vec::new(), None, None, 44_100.0);
+        assert_eq!(manual.grid_confidence, None);
+        assert!(!manual.grid_low_confidence);
     }
 
     #[test]
@@ -819,6 +850,7 @@ mod tests {
             waveform_progress: WaveformProgress::default(),
             structure: Some(structure()),
             vocal_activity: None,
+            grid_confidence: None,
             track: TrackInfo::default(),
             hotcue_meta: Arc::new(Vec::new()),
             cue_suggestions: Arc::default(),

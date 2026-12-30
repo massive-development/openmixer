@@ -246,6 +246,30 @@ fn deck_shape(p: &DeckParam) -> Option<Shape> {
         DeckParam::Hotcue { index, .. } => Some(trigger((index + 1).to_string())),
         DeckParam::LoopQuantized(beats) => Some(trigger(loop_name(*beats))),
         DeckParam::LoopExit => Some(trigger(String::new())),
+        DeckParam::GridDouble => Some(trigger("Double tempo".to_owned())),
+        DeckParam::GridHalf => Some(trigger("Halve tempo".to_owned())),
+        DeckParam::GridDownbeatHere => Some(trigger("Downbeat here".to_owned())),
+        DeckParam::GridNudgeBack => Some(trigger("Nudge grid back".to_owned())),
+        DeckParam::GridNudgeForward => Some(trigger("Nudge grid forward".to_owned())),
+        DeckParam::GridBeatsPerBar => Some(Shape {
+            min: 3.0,
+            max: 7.0,
+            default: 4.0,
+            detent: None,
+            kind: ControlKind::Choice,
+            label: "Meter".to_owned(),
+            options: vec![
+                (3.0, "3/4", "3 beats per bar"),
+                (4.0, "4/4", "4 beats per bar"),
+                (5.0, "5/4", "5 beats per bar"),
+                (6.0, "6/4", "6 beats per bar"),
+                (7.0, "7/4", "7 beats per bar"),
+            ]
+            .into_iter()
+            .map(|(value, label, hint)| ChoiceOption { value, label, hint })
+            .collect(),
+            ..plain()
+        }),
         // A controller's wheel: there is nothing on screen to draw.
         DeckParam::Jog => None,
     }

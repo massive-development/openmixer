@@ -800,6 +800,7 @@ impl SettingsHost for TauriSettings {
                     prefs.library.scan_interval_minutes =
                         minutes.clamp(1, LibrarySettingsPage::MAX_INTERVAL_MINUTES);
                 }
+                LibraryPrefsChange::AutoGain(on) => prefs.library.auto_gain = on,
             }
             prefs.library != before
         });
@@ -841,6 +842,7 @@ fn library_page(library: &LibraryPrefs) -> LibraryPrefsPage {
         scan_on_start: library.scan_on_start,
         scan_interval_minutes: library.scan_interval_minutes,
         max_interval_minutes: LibrarySettingsPage::MAX_INTERVAL_MINUTES,
+        auto_gain: library.auto_gain,
     }
 }
 

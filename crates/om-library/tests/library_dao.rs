@@ -1,9 +1,11 @@
 //! Track, cue/loop and playlist DAOs.
 
-use om_analysis::BeatGridModel;
+use om_analysis::{BeatGridModel, BpmResult, KeyResult, LoudnessResult, MusicalKey};
 use om_library::{
-    core_migrations, CuePoint, Library, OpenMode, Playlist, SavedLoop, TrackRecord, MAIN_CUE_SLOT,
+    apply_prep_results, core_migrations, CuePoint, Library, OpenMode, Playlist, PrepOutcome,
+    SavedLoop, TrackRecord, MAIN_CUE_SLOT,
 };
+use std::collections::BTreeMap;
 
 fn memory_library() -> Library {
     Library::open(":memory:", OpenMode::ReadWrite, core_migrations()).expect("open :memory:")
@@ -712,4 +714,64 @@ mod folder_cycles {
         assert_eq!(shape(Some(a)), [(b, 0)]);
         assert_eq!(shape(Some(b)), [(c, 0)]);
     }
+}
+
+#[test]
+fn stale_analysis_results_are_dropped_and_loudness_is_stored() {
+    let lib = memory_library();
+    let id = lib
+        .tracks()
+        .insert(&TrackRecord {
+            path: "/music/replaced.wav".into(),
+            content_hash: "new-hash".into(),
+            ..TrackRecord::default()
+        })
+        .unwrap();
+    let mut results = BTreeMap::new();
+    results.insert(
+        "bpm".into(),
+        BpmResult {
+            bpm: 128.0,
+            confidence: 0.8,
+            grid: BeatGridModel::constant(128.0, 44_100.0, 0.0, 4),
+        }
+        .to_json(),
+    );
+    results.insert(
+        "key".into(),
+        KeyResult {
+            key: MusicalKey::new(9, true),
+            confidence: 0.7,
+            chroma: [0.0; 12],
+            tonal: true,
+        }
+        .to_json(),
+    );
+    results.insert(
+        "loudness".into(),
+        LoudnessResult {
+            integrated_lufs: Some(-14.0),
+            true_peak_dbtp: Some(-1.0),
+        }
+        .to_json(),
+    );
+    assert_eq!(
+        apply_prep_results(&lib.tracks(), id, "old-hash", &results).unwrap(),
+        PrepOutcome::Stale
+    );
+    let unchanged = lib.tracks().find_by_id(id).unwrap().unwrap();
+    assert_eq!(unchanged.bpm, None);
+    assert!(unchanged.key.is_empty());
+    assert_eq!(unchanged.loudness_lufs, None);
+    assert_eq!(unchanged.true_peak_dbtp, None);
+
+    assert_eq!(
+        apply_prep_results(&lib.tracks(), id, "new-hash", &results).unwrap(),
+        PrepOutcome::Applied
+    );
+    let row = lib.tracks().find_by_id(id).unwrap().unwrap();
+    assert_eq!(row.bpm, Some(128.0));
+    assert_eq!(row.camelot, "8A");
+    assert_eq!(row.loudness_lufs, Some(-14.0));
+    assert_eq!(row.true_peak_dbtp, Some(-1.0));
 }

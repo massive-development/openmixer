@@ -55,7 +55,7 @@ fn master_controls() -> impl Iterator<Item = (String, ParamId)> {
     .map(|(key, p)| (key.to_owned(), ParamId::Mixer(p)))
 }
 
-const DECK_CONTROLS: [(&str, DeckParam); 13] = [
+const DECK_CONTROLS: [(&str, DeckParam); 19] = [
     ("play", DeckParam::Play),
     ("cue", DeckParam::Cue),
     ("sync", DeckParam::Sync),
@@ -69,6 +69,12 @@ const DECK_CONTROLS: [(&str, DeckParam); 13] = [
     ("reloop", DeckParam::LoopReloop),
     ("nudge.back", DeckParam::NudgeBack),
     ("nudge.forward", DeckParam::NudgeForward),
+    ("grid.x2", DeckParam::GridDouble),
+    ("grid.half", DeckParam::GridHalf),
+    ("grid.downbeat", DeckParam::GridDownbeatHere),
+    ("grid.nudge.back", DeckParam::GridNudgeBack),
+    ("grid.nudge.forward", DeckParam::GridNudgeForward),
+    ("grid.meter", DeckParam::GridBeatsPerBar),
 ];
 
 const CHANNEL_CONTROLS: [(&str, ChannelParam); 8] = [
@@ -218,6 +224,9 @@ mod tests {
         assert_eq!(id_for("deck1.leader"), "deck.1.sync.master");
         assert_eq!(id_for("deck0.reloop"), "deck.0.loop.reloop");
         assert_eq!(id_for("deck1.nudge.forward"), "deck.1.nudge.forward");
+        assert_eq!(id_for("deck0.grid.x2"), "deck.0.grid.x2");
+        assert_eq!(id_for("deck1.grid.downbeat"), "deck.1.grid.downbeat");
+        assert_eq!(id_for("deck0.grid.meter"), "deck.0.grid.meter");
         assert_eq!(id_for("deck0.hotcue3"), "deck.0.hotcue3");
         assert_eq!(id_for("deck0.hotcue3.clear"), "deck.0.hotcue3.clear");
         assert_eq!(id_for("deck1.loop.0.25"), "deck.1.loop.quantized.0.25");

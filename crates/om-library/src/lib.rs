@@ -129,7 +129,7 @@ pub use playlist_dao::{Playlist, PlaylistDao, PlaylistEntry};
 pub use plist_reader::PlistDict;
 pub use prep_queue::{ErrorHandler, Observer, PrepOptions, PrepQueue, SourceFactory};
 pub use prep_queue_dao::{PrepEntry, PrepQueueDao, PrepStatus};
-pub use prep_results::apply_prep_results;
+pub use prep_results::{apply_prep_results, PrepOutcome};
 pub use queue_position_dao::{QueuePosition, QueuePositionDao};
 pub use rekordbox_importer::RekordboxImporter;
 pub use search_compiler::{compile_search, like_pattern, CompileContext, CompiledSearch};

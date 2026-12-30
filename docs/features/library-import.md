@@ -132,3 +132,10 @@ other projects (`kLOsk/dub` format notes, `mixxxdj/mixxx` `traktorfeature.cpp`, 
 project was opened or used, and its unique claims were not relied on (the formats here come from
 the cited sources and fixtures). No source file of another DJ application or conversion library
 was opened or copied.
+
+## Analysis results, loudness and replaced files
+
+- Schema 16 adds `tracks.loudness_lufs` and `tracks.true_peak_dbtp`. The built-in `loudness` analyser measures EBU R128 integrated loudness and true peak with `ebur128` (mono analysis is metered as duplicated stereo channels so auto gain matches stereo playback); `apply_prep_results` writes them through a narrow DAO update.
+- Analysis results are keyed by the file hash captured when the job started. If the row's non-empty `content_hash` differs when results arrive (the file was replaced while analysis ran), `apply_prep_results` returns `PrepOutcome::Stale`, writes nothing, and the prep queue puts the row back at the front of the queue so the new content is analysed.
+- User grid corrections (`deck.<d>.grid.x2`, `grid.half`, `grid.downbeat`, `grid.nudge.back`, `grid.nudge.forward`, `grid.meter`) on a loaded track are persisted to `tracks.beat_grid` (marked manual) and `tracks.bpm`; the stored grid wins over analysis on the next load and clears the analysed low-confidence mark.
+- The Library settings `autoGain` preference (schema 15, off by default) applies `om_analysis::auto_gain_db`: toward -14 LUFS, never past -1 dBTP, bounded to ±12 dB, as the deck channel trim on track load.

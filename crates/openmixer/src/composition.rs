@@ -86,6 +86,8 @@ pub fn library_options(prefs: &LibraryPrefs, db_path: Option<PathBuf>) -> Option
     };
     options.scan_on_start = prefs.scan_on_start;
     options.scan_interval_ms = i64::from(prefs.scan_interval_minutes.max(1)) * 60_000;
+    options.auto_gain = prefs.auto_gain;
+    options.auto_gain = prefs.auto_gain;
     options.on_error = Some(Box::new(|message| {
         eprintln!("openmixer: library: {message}")
     }));
