@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { onMount } from 'svelte';
   import { audioChange, audioSettings, type AudioChange, type AudioPage } from '../ipc';
 
@@ -6,6 +7,7 @@
   // Why the last edit was refused, shown as the shell wrote it.
   let error: string | null = $state(null);
   let busy = $state(false);
+  const refusals = new Refusals();
 
   async function run(next: Promise<AudioPage>): Promise<void> {
     busy = true;
@@ -16,6 +18,7 @@
       error = String(e);
       // The device may now differ from what the choices show; read it again.
       page = await audioSettings().catch(() => page);
+      refusals.add();
     } finally {
       busy = false;
     }
@@ -29,6 +32,7 @@
 </script>
 
 {#if page}
+  {#key refusals.count}
   <form onsubmit={(e) => e.preventDefault()} aria-busy={busy}>
     {#if page.mock}
       <p class="note" role="status">The silent mock device is running; choices here do not reach a sound card.</p>
@@ -76,6 +80,7 @@
     <p class="stats num" role="status">{page.stats}</p>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </form>
+  {/key}
 {:else}
   <p class="note">Loading audio settings…</p>
 {/if}

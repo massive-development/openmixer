@@ -24,7 +24,7 @@ cargo run -p openmixer -- --mock-device --smoke
 - `npm run build` first runs `npm run fonts`, which copies `resources/fonts/` into `web/public/fonts/` (ignored by git), then `vite build` into `web/dist/` (ignored by git).
 - The front end is embedded at compile time (`tauri::generate_context!`), so rebuild `web/dist` before the cargo build that should show a front-end change. Without `web/dist`, `build.rs` writes a placeholder `index.html` so the crate compiles; the window is then blank and `--smoke` fails.
 - Demo flags it honours: `--demo-library` (two generated tracks into decks A and B, from a library in the scratch folder `openmixer-smoke-<pid>` under the temp dir) and `--demo-scene=NAME` (staged on deck A; implies the demo library). Without either, a plain run opens the user's library (as the GPUI window did) with empty decks; `--smoke`, `--ui-bench` and `--ui-drive-out` runs open no library. `--demo-map` attaches the mock controller and loads the demo map into the scratch folder; `--demo-automix` and `--demo-record` are in `DEMO_FLAGS` but stage nothing in this window. `--demo-lighting` streams lighting to a loopback stand-in strip ([lighting](lighting.md#demo)). The scratch folder is removed when the window closes, unless it holds a bench report.
-- Theme: the saved theme, or `OPENMIXER_THEME=<theme id>` for the session (`openmixer.dark`, `openmixer.daylight`, `openmixer.harbour`). The density is resolved for the faceplate's design size, 1600 × 780 (`gui_tauri::WINDOW_SIZE`), with `main_layout::resolve_density`, not the live window; the window opens at 1600 × 960 (`tauri.conf.json`). The theme is sent at start and again by each Appearance edit (live switch).
+- Theme: the saved theme, or `OPENMIXER_THEME=<theme id>` for the session (`openmixer.dark`, `openmixer.daylight`, `openmixer.harbour`). An `Automatic` density follows the window: the front end reports its size at start and after a resize (`window_resized`), and `main_layout::resolve_density` picks Roomy or Compact from it. The window opens at 1600 × 960 and cannot go below 1280 × 720 (`tauri.conf.json`). The theme is sent at start, on a density change and by each Appearance edit (live switch).
 - On Linux the app sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` unless it is already set (`om_ui_tauri::prepare_environment`, called first in `gui_tauri::main`). Under WSL run it with `WAYLAND_DISPLAY=` as other windows.
 
 ## The two crates
@@ -42,12 +42,12 @@ The composition (engine, router, theme, demo library) comes from the binary: `cr
 
 `start_stream` starts the thread `om-ui-stream`, which every 1/30 s pulls `DjEngine::snapshot()`, packs it with `pack_snapshot` into one reused buffer and sends the bytes through a Tauri `Channel`. A deadline pacer advances by one period per packet and resets when it falls behind, so a late tick never becomes a burst. The front end decodes each packet (`web/src/lib/packet.ts`), drops bytes that do not decode, and interpolates the playhead between packets (`clock.ts`: position + elapsed × file rate × effective rate, wrapped inside an active loop, clamped to the track). BPM and remaining-time estimates use the effective rate; the tempo fader shows `rate`.
 
-Packet layout (version 5, little-endian; `packet_len(2, 2)` is 256 bytes). Offsets are from the start of each block.
+Packet layout (version 6, little-endian; `packet_len(2, 2)` is 256 bytes). Offsets are from the start of each block.
 
 | Block | Offset | Size | Type | Field |
 |---|---|---|---|---|
 | Header (24) | 0 | 4 | u32 | magic `0x4F4D5331` |
-| | 4 | 2 | u16 | version, `4` |
+| | 4 | 2 | u16 | version, `6` |
 | | 6 | 1 | u8 | deck count (saturates at 255) |
 | | 7 | 1 | u8 | channel count (saturates at 255) |
 | | 8 | 8 | u64 | `EngineSnapshot::ticks` |
@@ -58,14 +58,15 @@ Packet layout (version 5, little-endian; `packet_len(2, 2)` is 256 bytes). Offse
 | | 16 | 8 | f64 | `rate`: the user's tempo fader |
 | | 24 | 8 | f64 | file sample rate |
 | | 32 | 1 | u8 | flags: bit 0 loaded, 1 playing, 2 looping, 3 sync, 4 keylock; bits 5-6 sync state (0 off, 1 armed, 2 tempo-matched, 3 locked) |
-| | 33 | 7 | | padding, 0 |
+| | 33 | 1 | u8 | modes: bit 0 slip, 1 snap to beat, 2 reverse, 3 tempo leader |
+| | 34 | 6 | | padding, 0 |
 | | 40 | 8 | i64 | loop start, source frames |
 | | 48 | 8 | i64 | loop end, source frames |
-| | 56 | 8 | f64 | `effective_rate`: fader × temporary sync correction |
+| | 56 | 8 | f64 | `effective_rate`: fader × temporary sync correction × held nudge |
 | Channel (40 each, after the decks) | 0 | 4 × 10 | f32 | peak left, peak right, fader, trim, filter, EQ low, EQ mid, EQ high, headphone cue (0 or 1), crossfader side (0 thru, 1 left, 2 right) |
 | Master (24, last) | 0 | 4 × 6 | f32 | peak left, peak right, master gain, crossfader, cue level, cue mix |
 
-A wrong magic, a wrong version or a buffer shorter than the counts say is refused. The golden packet `fixtures/ui-bridge/snapshot-v5.bin` is asserted by the Rust tests and decoded by the TypeScript tests; `cargo test -p om-ui-bridge write_golden -- --ignored` rewrites it. Version 5 (which added the crossfader side) replaces version 4 with no backward compatibility: older versions are refused, the shell and web front end ship together, and any layout change bumps `PACKET_VERSION` on both sides and regenerates the golden fixture.
+A wrong magic, a wrong version or a buffer shorter than the counts say is refused. The golden packet `fixtures/ui-bridge/snapshot-v6.bin` is asserted by the Rust tests and decoded by the TypeScript tests; `cargo test -p om-ui-bridge write_golden -- --ignored` rewrites it. Version 6 (which added the transport modes) replaces version 5 with no backward compatibility: older versions are refused, the shell and web front end ship together, and any layout change bumps `PACKET_VERSION` on both sides and regenerates the golden fixture.
 
 ### Controls (in)
 
@@ -119,6 +120,8 @@ Nothing in the web window runs on the audio thread or waits on a plugin.
 | Name | Signature (front end) | Returns |
 |---|---|---|
 | `theme_css` | `themeCss()` | the `:root` block of `--om-*` variables |
+| `window_resized` | `windowResized(width, height)` | records the window's size; returns the new `:root` block when that changed the density, else null |
+| `save_notice` | `saveNotice()` | why the last settings change was not saved, else null; the front end asks once a second and shows it in the top bar and in Settings |
 | `run_config` | `runConfig()` | `{ smoke, benchSeconds, fpsCap, banner, hud, drive }`: `banner` the mock-device notice or null, `hud` whether the frame counter shows, `drive` a `--ui-drive-out` run |
 | `ready` | `ready()` | nothing; marks the front end ready, and a smoke run exits 0 |
 | `smoke_play` | `isSmokePlay()` | whether a smoke run must start deck A through `control` first (true with a library) |
@@ -278,7 +281,7 @@ Function colours are theme tokens (`--om-pad-one-shot`, `--om-pad-gate`, `--om-p
 The overlay (`lib/settings/`) opens from the top bar and closes with Escape, its Close button or a click on the scrim. Pages are listed in `SettingsOverlay.svelte`; the Audio page is the first.
 
 - **Host seam:** `om_ui_tauri::SettingsHost` (`settings.rs`) is what the binary offers; `openmixer::gui_tauri_settings::TauriSettings` implements it over the same `om-ui` `AudioSettingsPage` and `SharedOutput` that GPUI's overlay used, then saves the preferences file and calls `apply_preferences`, as GPUI's `apply_changes` did. The composition holds library services that cannot leave their thread, so the host is not `Send`: `run` keeps it in a main-thread slot and the synchronous commands reach it there.
-- **Appearance page:** theme and density switch live: the front end replaces the `om-theme` style block with the returned CSS and bumps `themeEpoch`, so the decks and the waveform lanes read their ink again. The density is resolved for the faceplate's design size (1600 × 780, `gui_tauri::WINDOW_SIZE`), not the live window.
+- **Appearance page:** theme and density switch live: the front end replaces the `om-theme` style block with the returned CSS and bumps `themeEpoch`, so the decks and the waveform lanes read their ink again. An `Automatic` density follows the live window size.
 - **Saving:** demo runs write to the scratch folder's `preferences.json`, never the user's file (`prefs_save_target`); a preferences file that could not be read is left as it is.
 - **Automix page, Up next:** `QueuePanel.svelte` lists what the queue has lined up, with a Play next button per track and the skip reasons ([automix.md](automix.md)).
 - **Automix page:** `AutomixSettingsPage` over the composition's preferences, pushed into the controller through `AppAutomixSettings` (so a style, length, queue or tempo-gap edit applies to the running automix). The queue source is the whole library, the library browser's current search, or a playlist (listed through the control thread). The top bar's Off | On switch and length chip go through the same host, so the strip, this page and the preferences file always agree.
@@ -495,6 +498,15 @@ The top bar's **FX** button opens a strip with one panel per rack: channel A und
 - **Limitation.** `souvlaki` advertises next, previous and seek controls and offers no API to hide them, so desktops may still draw those buttons; the app ignores their events (next/previous would load tracks unasked, seeking is the platter's job).
 - **Windows metadata.** Empty title and artist are sent as `Some("")` on Windows so the previous track is cleared from SMTC; other platforms omit empty fields.
 - **Tests.** Event mapping, channel dedupe and failure retry, worker coalescing with a fake backend, Windows empty-metadata clearing, lead-deck choice (including Pause then Play on deck B), loaded-deck guarding and control-loop routing/now-playing updates are tested headless. Real MPRIS, SMTC and MediaPlayer command centre behaviour still needs the hardware checklist (#263).
+
+## Leaving, failures and small windows
+
+- **Closing** the main window while a deck plays, a recording runs or the broadcast is on asks first (**Quit** or **Keep playing**). SIGTERM, SIGINT and console-close signals ask nothing: they exit through the normal shutdown.
+- **Settings is modal:** the mixer behind it is `inert` and takes no keys; closing returns the focus to what had it. A refused edit redraws the page's controls from the stored values (`lib/settings/refusals.svelte.ts`).
+- **Unsaved settings:** a failed save is shown until a later one succeeds; a stored file that could not be read is named in the start banner.
+- **Short windows** (under 900 px high): the header, deck and waveform rows give up height so the library keeps its search row and tracks (`tauri_layout_fits_the_minimum_window`).
+- **Deck modes and tempo:** Key Lock, Snap (quantize), Slip, Reverse and Lead sit under the loop row, with Reloop at its start. The − / + buttons under the tempo fader nudge while held. The tempo fader drags from where it is (Shift for a tenth) and an arrow key moves it 0.05%.
+- **No WebGL2 or a lost context:** the lane area says so; when the context returns the lanes are rebuilt and the peaks uploaded again.
 
 ## Known gaps and next steps
 

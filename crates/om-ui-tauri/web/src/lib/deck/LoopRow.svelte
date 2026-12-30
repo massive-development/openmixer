@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { loopName } from '../a11y';
+  import { controlName, loopName } from '../a11y';
   import Button from '../controls/Button.svelte';
   import Icon from '../icons/Icon.svelte';
   import { control, type Controls, type DeckInfo } from '../ipc';
@@ -20,6 +20,7 @@
 
   const sizes = $derived(loopButtons(controls, deck));
   const exitKey = $derived(`deck${deck}.loop.exit`);
+  const reloopKey = $derived(`deck${deck}.reloop`);
   const loaded = $derived(frame?.loaded ?? false);
   const beats = $derived(
     frame?.looping ? loopBeats(frame.loopStart, frame.loopEnd, info?.bpm ?? null, frame.fileRate) : 0,
@@ -27,6 +28,13 @@
 
   function lit(size: number): boolean {
     return beats > 0 && Math.abs(beats - size) < MATCH_BEATS;
+  }
+
+  // A loop that was left keeps its bounds, so it can be entered again.
+  const canReloop = $derived(!(frame?.looping ?? false) && (frame?.loopEnd ?? 0) > (frame?.loopStart ?? 0));
+
+  function reloop(): void {
+    control(reloopKey, 1).catch((error: unknown) => console.error(`openmixer: ${reloopKey}`, error));
   }
 
   // A lit size ends its loop; any other starts a loop of that size.
@@ -38,7 +46,21 @@
 
 {#if sizes.length > 0}
   <div class="loops" role="group" aria-label="Loop">
-    <span class="label" aria-hidden="true"><Icon name="loop" />Loop</span>
+    {#if controls[reloopKey]}
+      <span class="label">
+        <Button
+          disabled={!loaded || !canReloop}
+          label={controlName(reloopKey, controls[reloopKey].label)}
+          title="Go back into the last loop"
+          control={reloopKey}
+          onpress={reloop}
+        >
+          <span class="reloop"><Icon name="loop" /><span class="reloop-word">{controls[reloopKey].label}</span></span>
+        </Button>
+      </span>
+    {:else}
+      <span class="label" aria-hidden="true"><Icon name="loop" />Loop</span>
+    {/if}
     {#each sizes as size (size.key)}
       <Button
         on={lit(size.beats)}
@@ -111,5 +133,41 @@
   .loops :global(.btn) {
     min-width: 0;
     padding: 0;
+  }
+
+  .reloop {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--om-density-space-3);
+    white-space: nowrap;
+  }
+
+  /* A short window has no height for two rows: all eight sizes share one, and Reloop is its icon. */
+  @media (max-height: 899px) {
+    @container (max-width: 360px) {
+      .loops {
+        grid-auto-flow: column;
+        grid-template-columns: auto;
+        gap: var(--om-inset-small);
+      }
+
+      .label {
+        grid-row: auto;
+        padding-right: 0;
+      }
+
+      .loops :global(.btn) {
+        min-width: 0;
+        padding: 0;
+      }
+
+      .label :global(.btn) {
+        padding: 0 var(--om-inset-small);
+      }
+
+      .reloop-word {
+        display: none;
+      }
+    }
   }
 </style>

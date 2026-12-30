@@ -94,3 +94,12 @@ test('one arrow step leaves a knob detent, though the drag pull would hold it th
   expect(up !== null && Math.abs(up) < 1.62 && up !== 0).toBe(true);
   expect(down !== null && Math.abs(down) < 1.62 && down !== 0).toBe(true);
 });
+
+test('a finer step moves a slider by it, ten times it with Shift and the page keys', () => {
+  const key = (name: string, shiftKey = false) => ({ key: name, shiftKey, ctrlKey: false, altKey: false, metaKey: false });
+  const step = 0.0005 / 0.16;
+  expect(sliderKey(key('ArrowUp'), 0.5, step)).toBeCloseTo(0.5 + step);
+  expect(sliderKey(key('ArrowDown', true), 0.5, step)).toBeCloseTo(0.5 - 10 * step);
+  expect(sliderKey(key('PageUp'), 0.5, step)).toBeCloseTo(0.5 + 10 * step);
+  expect(sliderKey(key('ArrowUp'), 0.5)).toBeCloseTo(0.51);
+});

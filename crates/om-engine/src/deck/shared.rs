@@ -70,6 +70,9 @@ pub(super) struct Shared {
     pub rate: AtomicF64,
     /// Temporary multiplier sync puts on top of `rate`; 1.0 when not following.
     pub rate_correction: AtomicF64,
+    /// Nudge buttons held down.
+    pub nudge_back: AtomicBool,
+    pub nudge_forward: AtomicBool,
     pub device_sample_rate: AtomicF64,
     pub file_sample_rate: AtomicF64,
     pub length_frames: AtomicI64,
@@ -125,9 +128,21 @@ pub(super) struct Shared {
 }
 
 impl Shared {
-    /// What the audio side plays at: the tempo fader times the temporary sync correction.
+    /// What the audio side plays at: the tempo fader times the sync correction times a held nudge.
     pub(super) fn effective_rate(&self) -> f64 {
-        (self.rate.load() * self.rate_correction.load()).clamp(0.0, super::MAX_RATE)
+        let rate = self.rate.load() * self.rate_correction.load() * self.nudge_bend();
+        rate.clamp(0.0, super::MAX_RATE)
+    }
+
+    // Both held cancel out.
+    fn nudge_bend(&self) -> f64 {
+        let held = |b: &AtomicBool| f64::from(u8::from(b.load(Relaxed)));
+        1.0 + super::NUDGE_AMOUNT * (held(&self.nudge_forward) - held(&self.nudge_back))
+    }
+
+    pub(super) fn release_nudge(&self) {
+        self.nudge_back.store(false, Relaxed);
+        self.nudge_forward.store(false, Relaxed);
     }
 
     /// Initial state of an unloaded deck. Device and file rates default to 44.1 kHz.
@@ -143,6 +158,8 @@ impl Shared {
             errored: AtomicBool::new(false),
             rate: AtomicF64::new(1.0),
             rate_correction: AtomicF64::new(1.0),
+            nudge_back: AtomicBool::new(false),
+            nudge_forward: AtomicBool::new(false),
             device_sample_rate: AtomicF64::new(44_100.0),
             file_sample_rate: AtomicF64::new(44_100.0),
             length_frames: AtomicI64::new(0),

@@ -1,4 +1,5 @@
 import { failure, type Notice, type View } from './devices';
+import { Refusals } from './refusals.svelte';
 
 /**
  * One settings page's state: the page as the shell last sent it and the notice it gave. Calls go
@@ -9,6 +10,8 @@ export class Pager<P> {
   page: P | null = $state(null);
   notice: Notice | null = $state(null);
   busy = $state(false);
+  /** Counts refused edits, for the page's `{#key}`. */
+  readonly refusals = new Refusals();
   private pending = 0;
   private tail: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -30,8 +33,11 @@ export class Pager<P> {
         this.page = view.page;
         if (view.notice) this.notice = view.notice;
         else if (edit) this.notice = null;
+        // The shell also refuses by answering with the page and an error notice.
+        if (edit && view.notice?.error) this.refusals.add();
       } catch (error) {
         this.notice = failure(error);
+        if (edit) this.refusals.add();
       } finally {
         this.pending -= 1;
         this.busy = this.pending > 0;

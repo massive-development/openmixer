@@ -149,6 +149,8 @@ pub struct AppComposition {
     /// False when the preferences file exists but could not be read or is from a newer schema:
     /// saving would replace data this build cannot read, so changes are not written.
     pub prefs_replaceable: bool,
+    /// Why the stored preferences were not used, for the start banner.
+    pub prefs_problem: Option<String>,
     pub services: Services,
     /// The plugins: loaded from the plugin folder by the preferences, or added in-process. Their
     /// parameter targets are routed through [`AppComposition::router`].
@@ -222,11 +224,18 @@ impl AppComposition {
         let mut plugin_state = PluginStateStore::new(state_file_for(prefs_file));
         load_plugin_states(&mut plugin_state, &mut plugins);
 
-        let (prefs, prefs_replaceable) = match Preferences::load(prefs_file) {
-            Ok(p) => (p, true),
+        let (prefs, prefs_replaceable, prefs_problem) = match Preferences::load(prefs_file) {
+            Ok(p) => (p, true, None),
             Err(error) => {
                 eprintln!("openmixer: {error}; using defaults");
-                (Preferences::default(), error.allows_replacing_file())
+                let replaceable = error.allows_replacing_file();
+                let kept = if replaceable {
+                    "A copy was kept beside it."
+                } else {
+                    "Changes will not be saved."
+                };
+                let said = format!("Settings could not be read, using defaults. {kept} ({error})");
+                (Preferences::default(), replaceable, Some(said))
             }
         };
 
@@ -310,6 +319,7 @@ impl AppComposition {
             themes,
             prefs,
             prefs_replaceable,
+            prefs_problem,
             services: Services::default(),
             plugins,
             plugin_state,

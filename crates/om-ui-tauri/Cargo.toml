@@ -28,6 +28,8 @@ raw-window-handle = "0.6"
 souvlaki = { version = "=0.9.3", default-features = false, features = ["use_zbus"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2.8"
+# SIGTERM, SIGINT and Windows console signals, so they reach the normal exit path.
+ctrlc = { version = "3.4", features = ["termination"] }
 thiserror.workspace = true
 tracing.workspace = true
 # Keeps displays awake while a show runs: freedesktop ScreenSaver and logind over zbus,

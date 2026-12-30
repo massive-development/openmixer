@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { onMount } from 'svelte';
   import { syncChange, syncSettings, type SyncChange, type SyncPage } from '../ipc';
   import './shared.css';
@@ -6,6 +7,7 @@
   let page: SyncPage | null = $state(null);
   let error: string | null = $state(null);
   let busy = $state(false);
+  const refusals = new Refusals();
   const noteOf = (p: SyncPage): string => p.modes.find((m) => m.id === p.mode)?.note ?? '';
 
   async function change(c: SyncChange): Promise<void> {
@@ -16,6 +18,7 @@
     } catch (e) {
       error = String(e);
       page = await syncSettings().catch(() => page);
+      refusals.add();
     } finally {
       busy = false;
     }
@@ -30,6 +33,7 @@
 </script>
 
 {#if page}
+  {#key refusals.count}
   <form class="s-stack" onsubmit={(e) => e.preventDefault()} aria-busy={busy}>
     <label class="mode">
       <span class="s-title">Lock to the leader</span>
@@ -49,6 +53,7 @@
     </fieldset>
     {#if error}<p class="s-error" role="alert">{error}</p>{/if}
   </form>
+  {/key}
 {:else if error}
   <p class="s-error" role="alert">{error}</p>
 {:else}

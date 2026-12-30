@@ -1,8 +1,8 @@
 <script lang="ts">
   import { controlName, valueText } from '../a11y';
   import { control, type ControlSpec } from '../ipc';
-  import { Held, PressTravel, faderValue } from './drag';
-  import { keyValue } from './keys';
+  import { Held, PressTravel, faderValue, relativeFaderValue } from './drag';
+  import { keyValue, STEP } from './keys';
   import { toPosition, toValue } from './range';
 
   interface Props {
@@ -18,9 +18,23 @@
     resettable?: boolean;
     /** dB labels on the right (deck B's strip mirrors deck A's). */
     mirrored?: boolean;
+    /** A drag moves from the current value instead of jumping to the pointer (the tempo fader). */
+    relative?: boolean;
+    /** What one arrow press moves, as a share of travel; Shift and the page keys move ten. */
+    keyStep?: number;
   }
 
-  let { key, spec, value, stamp, horizontal = false, resettable = true, mirrored = false }: Props = $props();
+  let {
+    key,
+    spec,
+    value,
+    stamp,
+    horizontal = false,
+    resettable = true,
+    mirrored = false,
+    relative = false,
+    keyStep = STEP,
+  }: Props = $props();
 
   const held = new Held();
   // A double-click whose second press dragged ends a drag; it does not reset.
@@ -45,15 +59,20 @@
     control(key, v).catch((error: unknown) => console.error(`openmixer: ${key}`, error));
   }
 
+  // Where a relative drag started: the travel position and pointer at the press.
+  let anchor = { position: 0, x: 0, y: 0, fine: false };
+
   // The thumb's centre travels between half a thumb in from each end.
   function positionAt(event: PointerEvent, track: HTMLElement): number {
     const r = track.getBoundingClientRect();
-    if (horizontal) {
-      const half = thumb.offsetWidth / 2;
-      return faderValue(event.clientX, r.left + half, r.width - 2 * half, false);
+    const size = horizontal ? thumb.offsetWidth : thumb.offsetHeight;
+    const length = (horizontal ? r.width : r.height) - size;
+    if (relative) {
+      const along = horizontal ? event.clientX - anchor.x : anchor.y - event.clientY;
+      return relativeFaderValue(anchor.position, along, length, anchor.fine);
     }
-    const half = thumb.offsetHeight / 2;
-    return faderValue(event.clientY, r.top + half, r.height - 2 * half, true);
+    if (horizontal) return faderValue(event.clientX, r.left + size / 2, length, false);
+    return faderValue(event.clientY, r.top + size / 2, length, true);
   }
 
   function onPointerDown(event: PointerEvent): void {
@@ -62,7 +81,8 @@
     track.setPointerCapture(event.pointerId);
     travel.begin(event.clientX, event.clientY);
     held.begin(shown);
-    send(toValue(positionAt(event, track), spec));
+    anchor = { position, x: event.clientX, y: event.clientY, fine: event.shiftKey };
+    if (!relative) send(toValue(positionAt(event, track), spec));
   }
 
   function onPointerMove(event: PointerEvent): void {
@@ -88,7 +108,7 @@
 
   function onKeyDown(event: KeyboardEvent): void {
     if (!spec) return;
-    const next = keyValue(event, shown, spec, resettable);
+    const next = keyValue(event, shown, spec, resettable, keyStep);
     if (next === null) return;
     event.preventDefault();
     setTo(next);
