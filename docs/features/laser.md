@@ -19,7 +19,7 @@ Protocols: both are implemented from their public descriptions (ADR 0001), the I
 | Static or near-static beam | Every frame passes `om_laser::Gate`: a lit point resting for more than 8 samples (0.4 ms), also across frames, is blanked; a lit figure spanning under 5 % of the field, or visiting only a few spots, is blanked whole. |
 | Beam into the crowd | Points outside the size limit or below "Lowest beam" are blanked (not clamped onto the border). Default: upper half, half size. What that means in the room depends on mounting. |
 | Too bright | Every colour channel is capped at "Power limit", default 10 %. A damaged preference reads as the default. |
-| Silence | Below 2 % master level the frame is dark. |
+| Silence | Below 2 % master level the frame is dark. The level is the master output after its gain, sampler included, so pulling the master down darkens the laser. |
 | Stop | Disarm, closing the main window and app exit send a blank and stop: Ether Dream `stop`; IDN an empty frame, a channel close and a link close. Closing the main window disarms for good before anything else stops, and closes plugin windows so the app cannot stay open without a Disarm button. |
 | Underrun | Ether Dream stops output itself; OpenMixer sees the underflow flag and disarms. IDN frames are sent with `once`, so nothing repeats when the stream stalls. |
 | Lost connection | Ether Dream: a missing reply within 500 ms disarms (the DAC also e-stops on link loss). IDN: the unit is pinged five times a second and 800 ms of silence disarms. |
