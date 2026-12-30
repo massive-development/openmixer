@@ -3,6 +3,7 @@
 
 use crate::database::{fts5_module_available, Database, Transaction};
 use crate::error::{LibraryError, Result};
+use std::path::{Path, PathBuf};
 
 /// One numbered schema step. Versions are strictly increasing and start at 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,6 +246,26 @@ CREATE TABLE dismissed_cue_suggestions (
 );
 "#;
 
+/// Which stored values came from another program (see [`crate::IMPORTED_BPM`]); analysis never
+/// replaces those. Rows that were never hashed here, and rows with an imported grid, can only hold
+/// imported values, so they are marked.
+const SCHEMA_V14: &str = r#"
+ALTER TABLE tracks ADD COLUMN imported_fields INTEGER NOT NULL DEFAULT 0;
+UPDATE tracks SET imported_fields =
+  (CASE WHEN bpm IS NOT NULL THEN 1 ELSE 0 END) |
+  (CASE WHEN musical_key != '' OR camelot != '' THEN 2 ELSE 0 END)
+  WHERE content_hash = '' OR beat_grid IS NOT NULL;
+"#;
+
+/// Indexes matching the case-insensitive ORDER BY of the text columns, so a page of a large
+/// library is read in order instead of sorted.
+const SCHEMA_V15: &str = r#"
+CREATE INDEX idx_tracks_title_nocase ON tracks (title COLLATE NOCASE);
+CREATE INDEX idx_tracks_artist_nocase ON tracks (artist COLLATE NOCASE);
+CREATE INDEX idx_tracks_album_nocase ON tracks (album COLLATE NOCASE);
+CREATE INDEX idx_tracks_genre_nocase ON tracks (genre COLLATE NOCASE);
+"#;
+
 const CORE_MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -324,6 +345,18 @@ const CORE_MIGRATIONS: &[Migration] = &[
         sql: SCHEMA_V13,
         needs_fts5: false,
     },
+    Migration {
+        version: 14,
+        name: "imported analysis values",
+        sql: SCHEMA_V14,
+        needs_fts5: false,
+    },
+    Migration {
+        version: 15,
+        name: "case-insensitive sort indexes",
+        sql: SCHEMA_V15,
+        needs_fts5: false,
+    },
 ];
 
 /// The library's own migrations, in order.
@@ -353,6 +386,7 @@ pub(crate) fn migrate_with(db: &Database, migrations: &[Migration], fts5: bool) 
             )));
         }
     }
+    back_up_before(db, migrations, fts5, current)?;
     for m in migrations {
         if migration_applied(db, m.version)? {
             continue;
@@ -398,8 +432,75 @@ fn is_strictly_increasing(list: &[Migration]) -> bool {
         && list.first().is_none_or(|m| m.version >= 1)
 }
 
+/// Backups kept beside the library file.
+const KEPT_BACKUPS: usize = 2;
+
+/// Copies a library that already has a schema to `<file>.v<N>.bak` before an upgrade changes it,
+/// so an earlier build can be given back its library. Fails the upgrade when no copy can be made.
+fn back_up_before(db: &Database, migrations: &[Migration], fts5: bool, current: i64) -> Result<()> {
+    let file = match db.connection().path() {
+        Some(path) if !path.is_empty() && current > 0 => PathBuf::from(path),
+        _ => return Ok(()),
+    };
+    let mut pending = false;
+    for m in migrations {
+        pending |= (fts5 || !m.needs_fts5) && !migration_applied(db, m.version)?;
+    }
+    if !pending {
+        return Ok(());
+    }
+    let failed = |e: String| LibraryError::Migration(format!("could not back up the library: {e}"));
+    let target = sibling(&file, &format!(".v{current}.bak"));
+    // Written aside first, so a full disk never destroys an earlier good copy.
+    let partial = sibling(&file, ".bak.tmp");
+    let _ = std::fs::remove_file(&partial);
+    let text = partial
+        .to_str()
+        .ok_or_else(|| failed("the path is not valid UTF-8".into()))?;
+    db.connection()
+        .execute("VACUUM INTO ?1;", rusqlite::params![text])
+        .map_err(|e| failed(e.to_string()))?;
+    std::fs::rename(&partial, &target).map_err(|e| failed(e.to_string()))?;
+    prune_backups(&file);
+    Ok(())
+}
+
+fn sibling(file: &Path, suffix: &str) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Removes all but the newest [`KEPT_BACKUPS`]; a copy that cannot be removed stays.
+fn prune_backups(file: &Path) {
+    let (Some(folder), Some(name)) = (file.parent(), file.file_name().and_then(|n| n.to_str()))
+    else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    let prefix = format!("{name}.v");
+    let mut versions: Vec<(u32, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let version = name.to_str()?.strip_prefix(&prefix)?.strip_suffix(".bak")?;
+            Some((version.parse().ok()?, entry.path()))
+        })
+        .collect();
+    versions.sort_by_key(|(version, _)| std::cmp::Reverse(*version));
+    for (_, path) in versions.into_iter().skip(KEPT_BACKUPS) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 fn apply(db: &Database, m: &Migration) -> Result<()> {
     let tx = Transaction::begin(db)?;
+    // why: another process may have applied it while this one waited for the write lock
+    if migration_applied(db, m.version)? {
+        return tx.commit();
+    }
     db.exec(m.sql).map_err(|e| {
         LibraryError::Migration(format!("migration {} ({}): {e}", m.version, m.name))
     })?;
@@ -414,4 +515,76 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::OpenMode;
+
+    fn open(path: &Path) -> Database {
+        Database::open(path.to_str().expect("utf-8 path"), OpenMode::ReadWrite).expect("open")
+    }
+
+    fn upgrade(db: &Database, to: usize) {
+        migrate(db, &CORE_MIGRATIONS[..to]).expect("migrate");
+    }
+
+    #[test]
+    fn an_upgrade_copies_the_old_library_and_keeps_two_copies() {
+        let dir = tempfile::tempdir().expect("dir");
+        let file = dir.path().join("library.db");
+        let db = open(&file);
+        upgrade(&db, 11);
+        let baks = || {
+            let mut names: Vec<String> = std::fs::read_dir(dir.path())
+                .expect("list")
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|n| n.contains(".bak"))
+                .collect();
+            names.sort();
+            names
+        };
+        assert!(baks().is_empty(), "a new library has nothing to keep");
+        upgrade(&db, 12);
+        assert_eq!(baks(), ["library.db.v11.bak"]);
+        upgrade(&db, 12);
+        assert_eq!(baks(), ["library.db.v11.bak"], "nothing pending, no copy");
+        upgrade(&db, 13);
+        upgrade(&db, 14);
+        assert_eq!(baks(), ["library.db.v12.bak", "library.db.v13.bak"]);
+        let old = open(&dir.path().join("library.db.v13.bak"));
+        assert_eq!(current_schema_version(&old).expect("version"), 13);
+    }
+
+    #[test]
+    fn a_step_another_process_applied_is_not_run_again() {
+        let dir = tempfile::tempdir().expect("dir");
+        let db = open(&dir.path().join("library.db"));
+        upgrade(&db, CORE_MIGRATIONS.len());
+        // Its ALTER TABLE would fail if it ran twice.
+        apply(&db, &CORE_MIGRATIONS[13]).expect("already applied");
+    }
+
+    #[test]
+    fn values_only_an_import_could_have_written_are_marked() {
+        let dir = tempfile::tempdir().expect("dir");
+        let db = open(&dir.path().join("library.db"));
+        upgrade(&db, 13);
+        db.exec(
+            "INSERT INTO tracks (path, content_hash, bpm, musical_key) VALUES
+             ('/imported', '', 120.0, 'Am'), ('/scanned', 'abc', 124.0, 'Cm');",
+        )
+        .expect("rows");
+        upgrade(&db, 14);
+        let flags: Vec<i64> = db
+            .query_rows(
+                "SELECT imported_fields FROM tracks ORDER BY id;",
+                [],
+                |row| row.get(0),
+            )
+            .expect("flags");
+        assert_eq!(flags, [3, 0]);
+    }
 }

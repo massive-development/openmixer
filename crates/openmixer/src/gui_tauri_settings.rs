@@ -71,6 +71,15 @@ use std::time::Duration;
 /// Longest the window waits for the keychain before showing the Discord page without it.
 const TOKEN_READ_WAIT: Duration = Duration::from_millis(500);
 
+/// Holds the settings folder for this run; a second copy is refused rather than overwriting the
+/// first copy's preferences.
+pub(crate) fn lock_instance(
+    prefs_file: &std::path::Path,
+) -> Result<Option<om_library::FileLock>, String> {
+    om_ui::preferences::lock_instance(prefs_file)
+        .map_err(|error| format!("could not lock the settings folder: {error}"))
+}
+
 /// The shared composition and where the preferences are saved. The settings pages share one
 /// store, and every page edits the composition's own preferences, so a page never saves a section
 /// another page changed since it last looked.

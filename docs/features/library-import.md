@@ -40,6 +40,13 @@ Beat grids and track colours use the shared import model:
   queues them, and an ingest pass queues a grid track it refreshes. Analysis then keeps the grid
   and its BPM.
 
+## Imported values and library safety
+
+- BPM and key supplied by another program are marked in `tracks.imported_fields` (bits `IMPORTED_BPM`, `IMPORTED_KEY`); analysis only fills empty values and never replaces them, including after a content change from a tag edit. Rows that predate schema 14 are inferred from their unhashed state or stored grid.
+- Import paths are spelled as the disk lists them (matched case-insensitively against the folder), so the same file is not listed twice after a folder scan on macOS or Windows.
+- Moving or renaming a file keeps its row when the content hash matches and the old file is gone; tracks of an unplugged watched drive stay missing rather than being claimed by copies.
+- Before upgrading a file library, migration writes `library.db.v<N>.bak` with `VACUUM INTO` (keep last two). Schema 14 marks imported values; schema 15 adds `COLLATE NOCASE` indexes for title, artist, album and genre so deep pages sort without a full sort.
+
 ## Rekordbox XML
 
 | Data | Where | Source |

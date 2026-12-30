@@ -332,6 +332,24 @@ fn run_window(
     sim: Option<MidiSim>,
     scratch: Option<&Path>,
 ) -> ExitCode {
+    let prefs_file = prefs_save_target(
+        device.demo_run,
+        om_ui::preferences::default_file(),
+        &library_smoke::scratch_dir(),
+    );
+    // One copy per settings folder: a second one would overwrite the first's preferences.
+    let _instance_lock = match crate::gui_tauri_settings::lock_instance(&prefs_file) {
+        Ok(Some(lock)) => Some(lock),
+        Ok(None) => {
+            eprintln!("openmixer: another copy is already running");
+            om_ui_tauri::notify_already_running();
+            return ExitCode::FAILURE;
+        }
+        Err(message) => {
+            eprintln!("openmixer: {message}");
+            None
+        }
+    };
     let mut composition = AppComposition::with_defaults();
     // Before the audio start and MIDI apply, so every demo path is scratch and the demo map loads
     // through the normal preferences apply, never from or into the user's folder.
@@ -428,11 +446,6 @@ fn run_window(
         (side(w), side(h))
     });
     let theme = shell_theme(&composition, engine.num_decks(), opening);
-    let prefs_file = prefs_save_target(
-        device.demo_run,
-        om_ui::preferences::default_file(),
-        &library_smoke::scratch_dir(),
-    );
     let connector = start_connector(&composition, &prefs_file, unattended);
     let discord = start_discord(&composition, unattended);
     let lighting = start_lighting(&composition, unattended);
@@ -832,7 +845,7 @@ fn user_library(
 ) -> LibrarySetup {
     let prefs = prefs.clone();
     Box::new(move || {
-        let mut services = LibraryServices::create(library_options(&prefs, None))
+        let mut services = LibraryServices::create_or_temporary(library_options(&prefs, None))
             .map_err(|error| eprintln!("openmixer: library unavailable: {error}"))
             .ok()?;
         let mut loader = TrackLoader::new(&mut services, engine.num_decks());

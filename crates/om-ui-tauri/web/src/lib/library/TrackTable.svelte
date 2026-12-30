@@ -117,6 +117,7 @@
           class:compatible={row.compatible}
           class:strong={row.mix === 'strong'}
           class:broken={row.error !== null}
+          class:missing={row.missing}
           class:odd={row.row % 2 === 1}
           style:top="{row.row * rowHeight}px"
           style:height="{rowHeight}px"
@@ -147,6 +148,7 @@
                 {#if row.onDeck !== null}<span class="mark" style:color="var(--om-accent-{row.onDeck})">{deckLetter(row.onDeck)}</span>{/if}
                 {#if trackColour(row.colourArgb) !== null}<span class="colour" style:background={trackColour(row.colourArgb)} aria-hidden="true"></span>{/if}
                 <span class="text">{cell}</span>
+                {#if row.missing}<span class="missing-tag">Missing</span>{/if}
                 {#if row.error}<span class="reason">{row.error}</span>{/if}
                 {#if row.preparing !== null}<span class="prep" title="Analysing">…</span>{/if}
               {:else}
@@ -282,6 +284,20 @@
   .row.broken {
     border: 1px dashed var(--om-border-strong);
     color: var(--om-text-muted);
+  }
+
+  /* A track whose file is gone: dimmed with a tag, never red. */
+  .row.missing .text {
+    color: var(--om-text-muted);
+  }
+
+  .missing-tag {
+    flex: none;
+    padding: 0 var(--om-density-space-1);
+    border-radius: var(--om-control-radius);
+    color: var(--om-warning);
+    font-size: var(--om-type-label);
+    text-transform: uppercase;
   }
 
   .td {

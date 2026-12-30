@@ -137,7 +137,8 @@ fn a_crash_leaves_a_playable_file() {
     std::thread::sleep(Duration::from_millis(150));
     let file = control.status().file.unwrap();
     control.crash_for_test();
-    let got = read(&file);
+    assert!(!file.exists(), "an unfinished recording has no final name");
+    let got = read(&wav::pending_path(&file));
     assert_eq!(
         got.len(),
         60_000,
@@ -612,4 +613,37 @@ fn free_space_reads_a_real_folder() {
     let dir = tempfile::tempdir().unwrap();
     assert!(free_space(dir.path()).is_some_and(|bytes| bytes > 0));
     assert_eq!(free_space(&dir.path().join("missing")), None);
+}
+
+#[test]
+fn a_recording_is_a_part_file_until_it_is_finished() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut tap, control) = prepared();
+    let mut s = settings(dir.path());
+    let rec = dir.path().join("rec");
+    s.file_stem = Some("live".into());
+    control.start(&s).unwrap();
+    feed(&mut tap, &signal(100));
+    assert!(rec.join("live.wav.part").exists());
+    assert!(!rec.join("live.wav").exists());
+    let summary = control.stop().unwrap();
+    assert_eq!(summary.files, [rec.join("live.wav")]);
+    assert!(!rec.join("live.wav.part").exists());
+}
+
+#[test]
+fn the_next_start_names_the_file_a_crash_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = dir.path().join("rec");
+    std::fs::create_dir_all(&rec).unwrap();
+    let left = rec.join("OpenMixer-2026-01-01-000000.wav.part");
+    let other = rec.join("download.wav.part");
+    std::fs::write(&left, b"RIFF").unwrap();
+    std::fs::write(&other, b"RIFF").unwrap();
+    let (_tap, control) = prepared();
+    control.start(&settings(dir.path())).unwrap();
+    control.stop().unwrap();
+    assert!(rec.join("OpenMixer-2026-01-01-000000.wav").exists());
+    assert!(!left.exists());
+    assert!(other.exists(), "not one of ours");
 }

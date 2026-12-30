@@ -7,9 +7,13 @@
 
   interface Props {
     detail: Detail | null;
+    /** Opens a file picker for the missing track. */
+    onlocate?: () => void;
+    /** Removes the missing track from the library. */
+    onremove?: () => void;
   }
 
-  let { detail }: Props = $props();
+  let { detail, onlocate, onremove }: Props = $props();
 </script>
 
 <section class="detail" aria-label="Track details">
@@ -39,12 +43,43 @@
       {/if}
     </dl>
     <p class="path" title={detail.path}>{detail.path}</p>
+    {#if detail.missing}
+      <p class="missing-note" role="status">The file is missing from this location.</p>
+      <div class="missing-actions">
+        <button type="button" class="action" onclick={() => onlocate?.()}>Locate…</button>
+        <button type="button" class="action" onclick={() => onremove?.()}>Remove</button>
+      </div>
+    {/if}
   {:else}
     <p class="empty">Select a track to see its details.</p>
   {/if}
 </section>
 
 <style>
+  .missing-note {
+    margin: 0;
+    color: var(--om-warning);
+    font-size: var(--om-type-label);
+  }
+
+  .missing-actions {
+    display: flex;
+    gap: var(--om-density-space-1);
+  }
+
+  .action {
+    border: var(--om-border-width) solid var(--om-border);
+    border-radius: var(--om-control-radius);
+    background: var(--om-surface-raised);
+    color: var(--om-text-primary);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .action:hover {
+    background: var(--om-surface-hover);
+  }
+
   .detail {
     display: flex;
     flex-direction: column;

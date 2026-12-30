@@ -627,7 +627,7 @@ fn prep_queue_atonal_key_and_unusable_bpm_leave_stored_values_alone() {
 }
 
 #[test]
-fn prep_queue_new_results_overwrite_old_analysis() {
+fn prep_queue_new_results_replace_the_old_bpm_but_keep_a_stored_key() {
     let mut f = Fixture::new(1);
     let a = f.add_track(None);
     f.lib.tracks().set_analysis(a, 90.0, "C", "8B").unwrap();
@@ -636,7 +636,7 @@ fn prep_queue_new_results_overwrite_old_analysis() {
     assert!(q.pump_until_idle(WAIT));
     let t = f.lib.tracks().find_by_id(a).unwrap().unwrap();
     assert_eq!(t.bpm.unwrap_or(0.0), 128.0);
-    assert_eq!(t.camelot, "8A");
+    assert_eq!(t.camelot, "8B");
 }
 
 #[test]

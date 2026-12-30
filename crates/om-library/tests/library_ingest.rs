@@ -6,8 +6,9 @@ mod common;
 use common::{stored, touch, write_flac, write_mp3, write_wav, Tags, TempDir};
 use om_analysis::{hash_file_content, BeatGridModel};
 use om_library::{
-    core_migrations, current_schema_version, migrate, Database, IngestSummary, Ingestor, Library,
-    MetadataReaderRegistry, OpenMode, TrackRecord, WatchFolderDao,
+    core_migrations, current_schema_version, migrate, CuePoint, Database, IngestSummary, Ingestor,
+    Library, MetadataReaderRegistry, OpenMode, ScanFailures, TrackRecord, WatchFolderDao,
+    IMPORTED_BPM, IMPORTED_KEY,
 };
 use std::path::{Path, PathBuf};
 
@@ -313,7 +314,7 @@ fn content_hash_is_stable_across_renames() {
             .content_hash,
         hash
     );
-    assert_eq!(f.lib.tracks().find_by_content_hash(&hash).unwrap().len(), 2); // old row stays, flagged missing
+    assert_eq!(f.lib.tracks().find_by_content_hash(&hash).unwrap().len(), 1); // the row followed
 }
 
 #[test]
@@ -424,4 +425,178 @@ fn deleting_a_track_cascades_its_file_state() {
     lib.track_files().set(id, 1, 2).unwrap();
     lib.tracks().remove(id).unwrap();
     assert!(lib.track_files().find(id).unwrap().is_none());
+}
+
+fn give_cue_and_playlist(f: &Fixture, id: i64) -> i64 {
+    f.lib
+        .cues()
+        .set_cue(&CuePoint {
+            track_id: id,
+            slot: 2,
+            position_frames: 4_410,
+            ..CuePoint::default()
+        })
+        .expect("cue");
+    let playlist = f
+        .lib
+        .playlists()
+        .create("set", None, false)
+        .expect("playlist");
+    f.lib.playlists().add_track(playlist, id, 0).expect("entry");
+    playlist
+}
+
+#[test]
+fn a_moved_file_keeps_its_row_cues_and_playlists() {
+    let f = Fixture::new();
+    let a = write_wav(&f.dir().join("a.wav"), 1.0, &Tags::default(), 440.0);
+    f.scan(&f.dir());
+    let id = f.id_of(&a);
+    let playlist = give_cue_and_playlist(&f, id);
+    let b = f.dir().join("sorted/b.wav");
+    std::fs::create_dir(f.dir().join("sorted")).unwrap();
+    std::fs::rename(&a, &b).unwrap();
+
+    let s = f.scan(&f.dir());
+
+    assert_eq!((s.moved, s.added, s.missing), (1, 0, 0));
+    assert_eq!(f.id_of(&b), id);
+    assert_eq!(f.lib.tracks().count().unwrap(), 1);
+    assert_eq!(f.lib.cues().cues(id).unwrap()[0].position_frames, 4_410);
+    assert_eq!(f.lib.playlists().entries(playlist).unwrap().len(), 1);
+    let title = f.lib.tracks().find_by_id(id).unwrap().unwrap().title;
+    assert_eq!(title, "b", "a title that was only the file name follows it");
+}
+
+#[test]
+fn a_copy_is_a_track_of_its_own() {
+    let f = Fixture::new();
+    let a = write_wav(&f.dir().join("a.wav"), 1.0, &Tags::default(), 440.0);
+    f.scan(&f.dir());
+    let id = f.id_of(&a);
+    std::fs::copy(&a, f.dir().join("b.wav")).unwrap();
+
+    let s = f.scan(&f.dir());
+
+    assert_eq!((s.moved, s.added), (0, 1));
+    assert_eq!(f.id_of(&a), id);
+    assert_eq!(f.lib.tracks().count().unwrap(), 2);
+}
+
+#[test]
+fn tracks_of_an_unplugged_drive_are_not_taken_by_copies() {
+    let f = Fixture::new();
+    let drive = f.dir().join("drive");
+    let music = f.dir().join("music");
+    std::fs::create_dir_all(&drive).unwrap();
+    std::fs::create_dir_all(&music).unwrap();
+    f.lib.watch_folders().add(&stored(&drive)).unwrap();
+    let a = write_wav(&drive.join("a.wav"), 1.0, &Tags::default(), 440.0);
+    f.scan(&drive);
+    let id = f.id_of(&a);
+    std::fs::copy(&a, music.join("a.wav")).unwrap();
+    std::fs::remove_dir_all(&drive).unwrap();
+
+    let s = f.scan(&music);
+
+    assert_eq!((s.moved, s.added), (0, 1));
+    assert_eq!(f.id_of(&a), id);
+}
+
+#[test]
+fn changed_content_keeps_what_another_program_said() {
+    let f = Fixture::new();
+    let a = write_wav(&f.dir().join("a.wav"), 1.0, &Tags::default(), 440.0);
+    f.scan(&f.dir());
+    let id = f.id_of(&a);
+    f.lib.tracks().set_analysis(id, 126.0, "Am", "8A").unwrap();
+    f.lib
+        .tracks()
+        .mark_imported(id, IMPORTED_BPM | IMPORTED_KEY)
+        .unwrap();
+    write_wav(&a, 2.0, &Tags::default(), 880.0);
+
+    assert_eq!(f.scan(&f.dir()).updated, 1);
+
+    let track = f.lib.tracks().find_by_id(id).unwrap().unwrap();
+    assert_eq!(track.bpm, Some(126.0));
+    assert_eq!((track.key.as_str(), track.camelot.as_str()), ("Am", "8A"));
+    f.lib
+        .tracks()
+        .update_analysis(id, Some(99.0), None)
+        .unwrap();
+    let track = f.lib.tracks().find_by_id(id).unwrap().unwrap();
+    assert_eq!(track.bpm, Some(126.0), "analysis never replaces it");
+}
+
+#[test]
+fn a_wrong_extension_is_read_by_its_contents() {
+    let f = Fixture::new();
+    write_flac(&f.dir().join("really-flac.mp3"), 1, &Tags::default());
+
+    let s = f.scan(&f.dir());
+
+    assert_eq!((s.added, s.failed), (1, 0), "{:?}", s.problems);
+}
+
+#[test]
+fn an_unreadable_file_is_named_until_it_changes() {
+    let f = Fixture::new();
+    let bad = f.dir().join("bad.wav");
+    std::fs::write(&bad, b"not audio").unwrap();
+    touch(&bad, 1_000_000);
+    let failures = ScanFailures::default();
+    let ingestor = Ingestor::new(&f.lib, &f.readers).remembering(&failures);
+    let pass = || {
+        let mut s = IngestSummary::default();
+        ingestor.ingest_folder(&f.dir(), &mut s, &|| false).unwrap();
+        s
+    };
+    for _ in 0..2 {
+        let s = pass();
+        assert_eq!(s.failed, 1);
+        assert!(s.problems[0].contains("bad.wav"), "{:?}", s.problems);
+    }
+    write_wav(&bad, 1.0, &Tags::default(), 440.0);
+    assert_eq!(pass().added, 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_name_that_is_not_utf8_is_refused_by_name() {
+    use std::os::unix::ffi::OsStrExt;
+    let f = Fixture::new();
+    let good = write_wav(&f.dir().join("a.wav"), 1.0, &Tags::default(), 440.0);
+    let bad = f.dir().join(std::ffi::OsStr::from_bytes(b"caf\xe9.wav"));
+    std::fs::copy(&good, &bad).unwrap();
+
+    let s = f.scan(&f.dir());
+
+    assert_eq!((s.added, s.failed), (1, 1));
+    assert!(s.problems[0].contains("UTF-8"), "{:?}", s.problems);
+}
+
+#[cfg(unix)]
+#[test]
+fn tracks_below_an_unreadable_folder_are_not_flagged_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let closed = f.dir().join("closed");
+    let a = write_wav(&closed.join("a.wav"), 1.0, &Tags::default(), 440.0);
+    let b = write_wav(&f.dir().join("b.wav"), 1.0, &Tags::default(), 880.0);
+    f.scan(&f.dir());
+    let id = f.id_of(&a);
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Root reads it anyway, so there is nothing to test then.
+    let blocked = std::fs::read_dir(&closed).is_err();
+    std::fs::remove_file(&b).unwrap();
+
+    let s = f.scan(&f.dir());
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    if blocked {
+        assert_eq!((s.missing, s.failed), (1, 1), "{:?}", s.problems);
+        let state = f.lib.track_files().find(id).unwrap().unwrap();
+        assert!(!state.missing);
+    }
 }

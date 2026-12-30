@@ -9,6 +9,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use om_library::{PrepStatus, TrackRecord};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use super::services::{LibraryEvent, LibraryServices};
 use super::track_loader::LoadError;
@@ -63,7 +64,12 @@ pub struct LibraryBrowser {
     analysed: Vec<i64>,
     /// The playlist a first Delete press named; a second press on the same one removes it.
     delete_armed: Option<i64>,
+    /// When finished analysis should be picked up by the next query.
+    refresh_at: Option<Instant>,
 }
+
+/// Wait after analysis finishes before sorting the table again, so a burst queries once.
+const ANALYSIS_SETTLE: Duration = Duration::from_millis(250);
 
 impl LibraryBrowser {
     /// Builds the sidebar from the library and shows all tracks.
@@ -104,6 +110,7 @@ impl LibraryBrowser {
             events,
             analysed: Vec::new(),
             delete_armed: None,
+            refresh_at: None,
         };
         browser.apply_query(services);
         browser
@@ -692,8 +699,12 @@ impl LibraryBrowser {
                     if entry.status == PrepStatus::Done {
                         self.analysed.push(entry.track_id);
                     }
-                    if self.on_queue() || entry.status == PrepStatus::Done {
+                    if self.on_queue() {
                         self.stale = true;
+                    } else if entry.status == PrepStatus::Done {
+                        // Several jobs finish together; wait a moment, then query once.
+                        self.stale = true;
+                        self.refresh_at = Some(Instant::now() + ANALYSIS_SETTLE);
                     }
                 }
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
@@ -701,7 +712,10 @@ impl LibraryBrowser {
         }
         if self.rebuild_sidebar {
             self.refresh(services);
-        } else if self.search_pending || self.stale {
+        } else if self.search_pending
+            || (self.stale && self.refresh_at.is_none_or(|at| Instant::now() >= at))
+        {
+            self.refresh_at = None;
             self.apply_query(services);
         }
         // Rows that could not be read while painting are reported here, once per change.

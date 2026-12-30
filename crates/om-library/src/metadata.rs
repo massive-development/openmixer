@@ -110,12 +110,16 @@ impl MetadataReader for LoftyMetadataReader {
     }
 
     fn read(&self, path: &Path, out: &mut TrackMetadata) -> Result<()> {
-        let tagged = lofty::read_from_path(path).map_err(|e| {
-            LibraryError::Metadata(format!(
-                "not a decodable audio file: {}: {e}",
-                file_name(path)
-            ))
-        })?;
+        // why: the container comes from the bytes, since a file may carry the wrong extension
+        let tagged = lofty::probe::Probe::open(path)
+            .and_then(|probe| Ok(probe.guess_file_type()?))
+            .and_then(lofty::probe::Probe::read)
+            .map_err(|e| {
+                LibraryError::Metadata(format!(
+                    "not a decodable audio file: {}: {e}",
+                    file_name(path)
+                ))
+            })?;
         *out = read_tagged(&tagged);
         if out.title.is_empty() {
             // why: library rows need something to show

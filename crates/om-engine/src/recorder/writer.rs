@@ -1,7 +1,7 @@
 //! The recorder's writer thread: drains the ring into WAV files.
 
 use super::feed::FeedRx;
-use super::wav::{WavOut, HEADER_LEN};
+use super::wav::{pending_path, WavOut, HEADER_LEN};
 use super::{part_path, RecordFormat, RecordSettings, Shared, MIN_FREE_BYTES, WARN_FREE_BYTES};
 use om_core::sync::LockExt;
 use std::path::PathBuf;
@@ -55,6 +55,7 @@ impl Totals {
 /// The files of one recording: the open part and the totals of the closed ones.
 struct Parts {
     cur: WavOut,
+    /// Where each finished part is.
     files: Vec<PathBuf>,
     closed: Totals,
     format: RecordFormat,
@@ -64,7 +65,7 @@ struct Parts {
 impl Parts {
     fn new(first: WavOut, settings: &RecordSettings) -> Self {
         Self {
-            files: vec![first.path.clone()],
+            files: Vec::new(),
             cur: first,
             closed: Totals::default(),
             format: settings.format,
@@ -102,15 +103,15 @@ impl Parts {
 
     /// Opens the next file before closing this one, so a failure keeps the current part.
     fn next_part(&mut self, ctx: &Context, rate: u32) -> std::io::Result<()> {
-        let number = self.files.len() as u32 + 1;
+        let number = self.files.len() as u32 + 2;
         let path = part_path(&ctx.folder, &ctx.stem, number);
         let next = WavOut::create(&ctx.settings.open, &path, self.format, rate)?;
         let done = std::mem::replace(&mut self.cur, next);
-        self.files.push(path.clone());
         *ctx.shared.file.lock_unpoisoned() = Some(path);
         ctx.shared.parts.store(u64::from(number), Relaxed);
         let done_rate = done.rate;
-        let (data, result) = done.finish();
+        let (data, landed, result) = done.finish();
+        self.files.push(landed);
         self.closed = self.closed.plus(data, self.format, done_rate);
         result
     }
@@ -124,15 +125,17 @@ impl Parts {
     }
 
     /// Finalises the open part, after an error too, so every file stays playable.
-    fn finish(self) -> (Vec<PathBuf>, Totals, std::io::Result<()>) {
+    fn finish(mut self) -> (Vec<PathBuf>, Totals, std::io::Result<()>) {
         let rate = self.cur.rate;
-        let (data, result) = self.cur.finish();
+        let (data, landed, result) = self.cur.finish();
+        self.files.push(landed);
         let totals = self.closed.plus(data, self.format, rate);
         (self.files, totals, result)
     }
 
     /// Leaves the files as they are, as a crash would.
-    fn abandon(self) -> Outcome {
+    fn abandon(mut self) -> Outcome {
+        self.files.push(pending_path(&self.cur.path));
         Outcome {
             files: self.files,
             ..Outcome::default()

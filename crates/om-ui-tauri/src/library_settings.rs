@@ -184,20 +184,21 @@ fn push_saved_interval(library: &LibraryQueue, saved_minutes: Option<i32>) -> Re
     })
 }
 
-/// One edit of the scan preferences: saved, and a new interval pushed to the running library.
-/// Async like the source commands beside it, so the wait for the control thread never holds
-/// the main thread.
+/// One edit of the scan preferences, saved on the main thread where the settings host lives.
+/// The new interval reaches the running library through [`library_apply_scan_interval`], so
+/// waiting for the control thread never holds the main thread.
+#[tauri::command]
+pub fn library_prefs_change(change: LibraryPrefsChange) -> Result<LibraryPrefsPage, String> {
+    with_host(|host| host.change_library_prefs(change))
+}
+
+/// Pushes the just-saved scan interval to the running library, off the main thread.
 #[tauri::command(async)]
-pub fn library_prefs_change(
-    change: LibraryPrefsChange,
+pub fn library_apply_scan_interval(
+    minutes: i32,
     state: State<'_, ShellState>,
-) -> Result<LibraryPrefsPage, String> {
-    let interval_edited = matches!(change, LibraryPrefsChange::ScanIntervalMinutes(_));
-    let prefs = with_host(|host| host.change_library_prefs(change))?;
-    // The stored (clamped) value is the one the running library must get.
-    let saved = interval_edited.then_some(prefs.scan_interval_minutes);
-    push_saved_interval(&state.library, saved)?;
-    Ok(prefs)
+) -> Result<(), String> {
+    push_saved_interval(&state.library, Some(minutes))
 }
 
 /// The watch folders, the scan and the import as they stand.

@@ -954,6 +954,13 @@ impl Preferences {
     }
 }
 
+/// Locks the file's folder for this run, so a second copy of the app cannot overwrite the
+/// preferences this one holds. `Ok(None)` when another copy already holds it; the lock lasts until
+/// the returned value is dropped or the process ends.
+pub fn lock_instance(prefs_file: &Path) -> std::io::Result<Option<om_library::FileLock>> {
+    om_library::FileLock::beside(prefs_file)
+}
+
 /// Saves share one temp file, and some come from helper threads.
 static SAVING: Mutex<()> = Mutex::new(());
 
@@ -2165,6 +2172,16 @@ mod tests {
             !newer.allows_replacing_file(),
             "a newer schema is not ours to overwrite"
         );
+    }
+
+    #[test]
+    fn only_one_copy_can_lock_the_settings_folder() {
+        let dir = tempfile::tempdir().expect("dir");
+        let prefs = dir.path().join("OpenMixer").join("preferences.json");
+        let first = lock_instance(&prefs).expect("lock").expect("free");
+        assert!(lock_instance(&prefs).expect("lock").is_none());
+        drop(first);
+        assert!(lock_instance(&prefs).expect("lock").is_some());
     }
 
     #[test]

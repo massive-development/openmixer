@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { open } from '@tauri-apps/plugin-dialog';
   import { onMount } from 'svelte';
   import Button from '../controls/Button.svelte';
   import { LibraryBrowser } from './browser.svelte';
@@ -20,8 +21,10 @@
     libraryHistoryNewer,
     libraryKey,
     libraryLoad,
+    libraryLocateTrack,
     libraryName,
     libraryRemoveFromPlaylist,
+    libraryRemoveTrack,
     librarySearch,
     librarySelectRow,
     librarySelectSidebar,
@@ -194,6 +197,21 @@
     searchSession.whenIdle(() => void browser.run((w) => libraryRemoveFromPlaylist(w)));
   }
 
+  async function locateTrack(trackId: number): Promise<void> {
+    try {
+      const path = await open({ directory: false, multiple: false, title: 'Locate the missing file' });
+      if (typeof path === 'string') {
+        searchSession.whenIdle(() => void browser.run((w) => libraryLocateTrack(trackId, path, w)));
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  function removeTrack(trackId: number): void {
+    searchSession.whenIdle(() => void browser.run((w) => libraryRemoveTrack(trackId, w)));
+  }
+
   function historyLoad(trackId: number): void {
     searchSession.whenIdle(() => void browser.run((w) => libraryHistoryLoad(trackId, w)));
   }
@@ -314,6 +332,9 @@
           </span>
         {/if}
       </div>
+      {#if view.notice}
+        <p class="notice" role="status">{view.notice}</p>
+      {/if}
       {#if view.history}
         <History
           history={view.history}
@@ -339,7 +360,11 @@
               searchSession.whenIdle(() => void browser.run((w) => libraryActivate(row, w)))}
           />
           {#if showDetail}
-            <TrackDetail detail={view.detail} />
+            <TrackDetail
+              detail={view.detail}
+              onlocate={() => view.detail && void locateTrack(view.detail.trackId)}
+              onremove={() => view.detail && removeTrack(view.detail.trackId)}
+            />
           {/if}
         </div>
       {/if}
@@ -354,6 +379,14 @@
 {/if}
 
 <style>
+  .notice {
+    margin: 0;
+    padding: var(--om-inner-gap) var(--om-gap);
+    border-bottom: var(--om-border-width) solid var(--om-border);
+    background: color-mix(in srgb, var(--om-warning) 14%, transparent);
+    color: var(--om-text-primary);
+  }
+
   .library {
     display: grid;
     grid-template-columns: var(--om-library-sidebar-width) minmax(0, 1fr);
