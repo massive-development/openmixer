@@ -15,6 +15,8 @@ pub struct LaserPage {
     /// Percent.
     pub brightness: u8,
     pub size: u8,
+    /// Percent; below this Size some figures are too small to be drawn.
+    pub min_visible_size: u8,
     /// -100..=100.
     pub min_height: i8,
     pub status: LaserStatusDto,

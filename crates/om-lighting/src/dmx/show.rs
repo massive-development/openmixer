@@ -1,7 +1,7 @@
 //! What the fixtures show: the master spectrum, the beat and the colour of the decks on air.
 
 use super::{Fixture, FixtureFollow, FixtureProfile, UNIVERSE_SIZE};
-use crate::{SpectrumFrame, BAND_COUNT};
+use crate::{FlashLimit, SpectrumFrame, BAND_COUNT};
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
@@ -22,19 +22,25 @@ pub struct ShowInput {
     pub color: [u8; 3],
 }
 
-/// Every universe the patch uses, filled for this moment. `brightness` scales the output.
+/// Every universe the patch uses, filled for this moment. `brightness` scales the output and
+/// `flashes`, whose frame the caller has started, holds back flashing.
 pub fn render_universes(
     patch: &[Fixture],
     show: &ShowInput,
     brightness: u8,
+    flashes: &mut FlashLimit,
 ) -> BTreeMap<u16, [u8; UNIVERSE_SIZE]> {
     let mut universes = BTreeMap::new();
+    let mut lamp = 0;
     for fixture in patch {
         let slots = universes
             .entry(fixture.universe)
             .or_insert([0; UNIVERSE_SIZE]);
         for index in 0..fixture.count {
-            let level = intensity(fixture, index, show) * f32::from(brightness) / 255.0;
+            let level = flashes.limit(lamp, intensity(fixture, index, show))
+                * f32::from(brightness)
+                / 255.0;
+            lamp += 1;
             let width = usize::from(fixture.profile.channels());
             let start = usize::from(fixture.address.max(1) - 1) + usize::from(index) * width;
             if let Some(out) = slots.get_mut(start..start + width) {
@@ -116,8 +122,19 @@ mod tests {
         }
     }
 
+    /// One frame with an unused limiter, so nothing is held back.
+    fn render(
+        patch: &[Fixture],
+        show: &ShowInput,
+        brightness: u8,
+    ) -> BTreeMap<u16, [u8; UNIVERSE_SIZE]> {
+        let mut flashes = FlashLimit::default();
+        flashes.frame(std::time::Duration::ZERO, crate::DEFAULT_FLASHES);
+        render_universes(patch, show, brightness, &mut flashes)
+    }
+
     fn first(fixture: Fixture, brightness: u8) -> Vec<u8> {
-        let out = render_universes(&[fixture], &show(), brightness);
+        let out = render(&[fixture], &show(), brightness);
         out[&1][..usize::from(fixture.profile.channels())].to_vec()
     }
 
@@ -150,7 +167,7 @@ mod tests {
         quiet.beat_phase = None;
         quiet.frame.peak = true;
         let patch = [entry(FixtureFollow::Beat, FixtureProfile::Dimmer)];
-        assert_eq!(render_universes(&patch, &quiet, 255)[&1][0], 255);
+        assert_eq!(render(&patch, &quiet, 255)[&1][0], 255);
     }
 
     #[test]
@@ -162,9 +179,25 @@ mod tests {
             profile: FixtureProfile::Dimmer,
             follow: FixtureFollow::Spectrum,
         }];
-        let slots = render_universes(&patch, &show(), 255)[&3];
+        let slots = render(&patch, &show(), 255)[&3];
         assert_eq!(slots[9], 255);
         assert_eq!(slots[10], 0);
         assert_eq!(slots[24], 128);
+    }
+
+    #[test]
+    fn a_fast_beat_flashes_no_more_than_the_limit() {
+        let patch = [entry(FixtureFollow::Beat, FixtureProfile::Dimmer)];
+        let mut flashes = FlashLimit::default();
+        let mut bright = 0;
+        // Six beats a second, for three seconds at 40 frames a second.
+        for i in 0..120_u32 {
+            flashes.frame(std::time::Duration::from_millis(25) * i, 3);
+            let mut show = show();
+            show.beat_phase = Some(f64::from(i) * 0.025 * 6.0 % 1.0);
+            let level = render_universes(&patch, &show, 255, &mut flashes)[&1][0];
+            bright += usize::from(level == 255);
+        }
+        assert!((3..=9).contains(&bright), "{bright}");
     }
 }

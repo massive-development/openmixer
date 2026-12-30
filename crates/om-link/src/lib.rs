@@ -75,6 +75,17 @@ impl LinkOutput {
 mod tests {
     use super::*;
 
+    /// Reads a steady deck until the session is moved to it.
+    fn settle(output: &mut LinkOutput, beat: &Beat, heard_in: i64) -> bool {
+        (0..200).any(|_| {
+            let moved = output.lead(beat, heard_in);
+            if !moved {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            moved
+        })
+    }
+
     #[test]
     fn the_session_takes_the_decks_tempo_and_bar() {
         let mut output = LinkOutput::offline();
@@ -84,7 +95,8 @@ mod tests {
             beats_per_bar: 4.0,
             hold_phase: false,
         };
-        assert!(output.lead(&beat, 0));
+        assert!(!output.lead(&beat, 0), "not steady yet");
+        assert!(settle(&mut output, &beat, 0));
         assert!((output.tempo() - 128.0).abs() < 0.01);
         let phase = output.state.phase_at_time(output.link.clock_micros(), 4.0);
         // A slow machine may let some time pass between the two reads.
@@ -100,8 +112,15 @@ mod tests {
             beats_per_bar: 4.0,
             hold_phase: false,
         };
+        assert!(settle(&mut output, &beat, 1_000_000));
+        // Moved again, so the two readings of the clock bracket the change.
+        let beat = Beat { beat: 6.0, ..beat };
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        output.lead(&Beat { beat: 5.0, ..beat }, 1_000_000);
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let beat = Beat { beat: 4.0, ..beat };
         let before = output.link.clock_micros();
-        output.lead(&beat, 1_000_000);
+        assert!(output.lead(&beat, 1_000_000));
         let after = output.link.clock_micros();
         output.link.capture_app_session_state(&mut output.state);
         // One second is two beats, so the bar starts between these two moments.

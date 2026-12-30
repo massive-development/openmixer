@@ -61,6 +61,7 @@ const page: LightingPage = {
   gamma: 2.2,
   sensitivity: 100,
   autoGain: true,
+  maxFlashes: 3,
   syncMulticast: true,
   mirror: false,
   reverse: false,
@@ -68,7 +69,7 @@ const page: LightingPage = {
   bandLevels: Array<number>(16).fill(0),
   bandColors: Array<string>(16).fill('red'),
   bandLabels: Array<string>(16).fill('43-86 Hz'),
-  limits: { maxLeds: 2048, minFps: 1, maxFps: 60, minGamma: 0.5, maxGamma: 4, minSensitivity: 25, maxSensitivity: 200, bandCount: 16 },
+  limits: { maxLeds: 2048, minFps: 1, maxFps: 60, minGamma: 0.5, maxGamma: 4, minSensitivity: 25, maxSensitivity: 200, minFlashes: 1, maxFlashes: 10, bandCount: 16 },
   status: off,
 };
 
@@ -220,6 +221,7 @@ describe('lighting edits', () => {
     expect(placeOf({ field: 'bandColor', index: 0, value: 'red' })).toBe('spectrum');
     expect(placeOf({ field: 'pattern', value: 'pulse' })).toBe('pattern');
     expect(placeOf({ field: 'sensitivity', value: 1 })).toBe('audio');
+    expect(placeOf({ field: 'maxFlashes', value: 3 })).toBe('flashing');
     expect(placeOf({ field: 'gamma', value: 1 })).toBe('pixels');
     expect(placeOf({ field: 'ddpPort', value: 1 })).toBe('network');
   });

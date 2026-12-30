@@ -49,6 +49,8 @@ pub use timecode::{
 /// and sACN output) and `osc` (OSC output).
 /// 13 adds `timecode` (MTC and LTC) and `laser`. 14 adds `link` (Ableton Link output).
 /// `dvs.inputPair` came without a bump: a file without it reads inputs 1 and 2.
+/// `maxFlashes` in `lighting` and `dmx` came without a bump: a file without it reads as the
+/// default.
 pub const PREFERENCES_VERSION: i64 = 14;
 
 /// Longest clip offset, in seconds of deck position.
@@ -148,6 +150,8 @@ pub struct LightingPrefs {
     /// Percent.
     pub sensitivity: u8,
     pub auto_gain: bool,
+    /// Flashes OpenMixer may start in any one second.
+    pub max_flashes: u8,
     /// Sound sync goes to the multicast group; off sends it to `host` alone.
     pub sync_multicast: bool,
     pub mirror: bool,
@@ -173,6 +177,7 @@ impl Default for LightingPrefs {
             gamma: 2.2,
             sensitivity: 100,
             auto_gain: true,
+            max_flashes: om_lighting::DEFAULT_FLASHES,
             sync_multicast: true,
             mirror: false,
             reverse: false,
@@ -1073,6 +1078,12 @@ fn read_connector(s: &Map<String, Value>, c: &mut ConnectorPrefs) {
     c.max_clients = int_or(s.get("maxClients"), 1, max, c.max_clients.into()) as u32;
 }
 
+/// A damaged or out-of-range limit reads as the default, never as more flashing.
+fn read_flashes(s: &Map<String, Value>, fallback: u8) -> u8 {
+    let (lo, hi) = (om_lighting::MIN_FLASHES, om_lighting::MAX_FLASHES);
+    int_or(s.get("maxFlashes"), lo.into(), hi.into(), fallback.into()) as u8
+}
+
 fn write_lighting(l: &LightingPrefs) -> Map<String, Value> {
     let mut m = Map::new();
     m.insert("enabled".into(), l.enabled.into());
@@ -1087,6 +1098,7 @@ fn write_lighting(l: &LightingPrefs) -> Map<String, Value> {
     m.insert("gamma".into(), l.gamma.into());
     m.insert("sensitivity".into(), l.sensitivity.into());
     m.insert("autoGain".into(), l.auto_gain.into());
+    m.insert("maxFlashes".into(), l.max_flashes.into());
     m.insert("syncMulticast".into(), l.sync_multicast.into());
     m.insert("mirror".into(), l.mirror.into());
     m.insert("reverse".into(), l.reverse.into());
@@ -1136,6 +1148,7 @@ fn read_lighting(s: &Map<String, Value>, l: &mut LightingPrefs) {
         MAX_LIGHTING_SENSITIVITY.into(),
     );
     l.sensitivity = clamped_or(s.get("sensitivity"), lo, hi, l.sensitivity.into()) as u8;
+    l.max_flashes = read_flashes(s, l.max_flashes);
     read_bands(s, l);
 }
 
@@ -1648,6 +1661,7 @@ mod tests {
             gamma: 1.8,
             sensitivity: 200,
             auto_gain: false,
+            max_flashes: 7,
             sync_multicast: false,
             mirror: true,
             reverse: true,
