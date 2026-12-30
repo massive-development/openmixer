@@ -5,8 +5,8 @@ use super::output::{Output, Target, SYNC_PERIOD};
 use super::{EffectiveLightingMode, LightingPhase, Shared};
 use om_core::sync::LockExt;
 use om_lighting::{
-    manual_frame, render_pixels, LightingMode, PixelConfig, SpectrumAnalyzer, SpectrumFrame,
-    DEFAULT_LED_COUNT, MAX_LED_COUNT, SOUND_SYNC_MULTICAST,
+    manual_frame, render_pixels, FlashLimit, LightingMode, PixelConfig, SpectrumAnalyzer,
+    SpectrumFrame, DEFAULT_LED_COUNT, MAX_LED_COUNT, SOUND_SYNC_MULTICAST,
 };
 use om_ui::preferences::LightingPrefs;
 use std::net::SocketAddr;
@@ -32,6 +32,8 @@ pub(super) fn run(shared: &Shared, stop: &Receiver<()>) {
         samples: Vec::new(),
         watch: Watch::new(),
         output: Output::new(shared.notifier_port),
+        flashes: FlashLimit::default(),
+        started: Instant::now(),
     };
     shared.feed.set_enabled(true);
     // Whatever was left from an earlier run is stale.
@@ -66,6 +68,8 @@ struct Frames<'a> {
     samples: Vec<f32>,
     watch: Watch,
     output: Output,
+    flashes: FlashLimit,
+    started: Instant,
 }
 
 /// What one tick did.
@@ -161,10 +165,16 @@ impl Frames<'_> {
         if let Err(error) = self.output.aim(Some(target), self.reported_port()) {
             return Sent::stuck(mode, error);
         }
+        self.flashes
+            .frame(self.started.elapsed(), prefs.max_flashes);
         let sent = match mode {
-            EffectiveLightingMode::WledEffects => self.output.send_sound(frame),
+            EffectiveLightingMode::WledEffects => {
+                let heard = self.limit_peak(*frame);
+                self.output.send_sound(&heard)
+            }
             _ => {
-                let pixels = self.draw(prefs, frame);
+                let mut pixels = self.draw(prefs, frame);
+                self.flashes.limit_pixels(&mut pixels);
                 self.output.send_pixels(&pixels)
             }
         };
@@ -229,6 +239,15 @@ impl Frames<'_> {
             EffectiveLightingMode::Off => None,
         }?;
         Some(Target { mode, destination })
+    }
+
+    // WLED draws its effects itself; the peak it flashes on is what can be held back.
+    fn limit_peak(&mut self, frame: SpectrumFrame) -> SpectrumFrame {
+        let level = f32::from(u8::from(frame.peak));
+        SpectrumFrame {
+            peak: self.flashes.limit(0, level) >= level && frame.peak,
+            ..frame
+        }
     }
 
     fn draw(&self, prefs: &LightingPrefs, frame: &SpectrumFrame) -> Vec<[u8; 3]> {

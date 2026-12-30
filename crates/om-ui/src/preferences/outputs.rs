@@ -30,6 +30,8 @@ pub struct DmxPrefs {
     pub brightness: u8,
     pub sensitivity: u8,
     pub auto_gain: bool,
+    /// Flashes the fixtures may start in any one second.
+    pub max_flashes: u8,
     pub deck_colors: [[u8; 3]; 4],
     pub fixtures: Vec<Fixture>,
     /// 32 hex digits naming this sender to sACN receivers; made when first enabled.
@@ -48,6 +50,7 @@ impl Default for DmxPrefs {
             brightness: 255,
             sensitivity: 100,
             auto_gain: true,
+            max_flashes: om_lighting::DEFAULT_FLASHES,
             deck_colors: DEFAULT_DMX_DECK_COLORS,
             fixtures: vec![Fixture::default()],
             cid: String::new(),
@@ -117,6 +120,7 @@ pub(super) fn write_dmx(d: &DmxPrefs) -> Map<String, Value> {
     m.insert("brightness".into(), d.brightness.into());
     m.insert("sensitivity".into(), d.sensitivity.into());
     m.insert("autoGain".into(), d.auto_gain.into());
+    m.insert("maxFlashes".into(), d.max_flashes.into());
     m.insert("deckColors".into(), serde_json::json!(d.deck_colors));
     m.insert("fixtures".into(), serde_json::json!(d.fixtures));
     m.insert("cid".into(), d.cid.clone().into());
@@ -163,6 +167,7 @@ pub(super) fn read_dmx(s: &Map<String, Value>, d: &mut DmxPrefs) {
         super::MAX_LIGHTING_SENSITIVITY.into(),
     );
     d.sensitivity = number(s, "sensitivity", lo, hi, d.sensitivity.into()) as u8;
+    d.max_flashes = super::read_flashes(s, d.max_flashes);
     d.deck_colors = serde_json::from_value(value("deckColors")).unwrap_or(d.deck_colors);
     // A patch is taken whole: half of one would light the wrong fixtures.
     if let Ok(fixtures) = serde_json::from_value::<Vec<Fixture>>(value("fixtures")) {
@@ -198,6 +203,23 @@ mod tests {
     use om_lighting::dmx::{FixtureFollow, FixtureProfile};
 
     #[test]
+    fn a_damaged_flash_limit_reads_as_the_default() {
+        for bad in ["0", "11", "1000", "-1", "\"9\"", "null"] {
+            let text = format!(
+                r#"{{"version":{PREFERENCES_VERSION},
+                    "dmx":{{"maxFlashes":{bad}}},"lighting":{{"maxFlashes":{bad}}}}}"#
+            );
+            let read = Preferences::from_json(&text).unwrap();
+            assert_eq!(read.dmx.max_flashes, om_lighting::DEFAULT_FLASHES, "{bad}");
+            assert_eq!(
+                read.lighting.max_flashes,
+                om_lighting::DEFAULT_FLASHES,
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
     fn the_sections_are_additive_and_roundtrip() {
         let old = Preferences::from_json(r#"{"version":11}"#).unwrap();
         assert_eq!(old.dmx, DmxPrefs::default());
@@ -213,6 +235,7 @@ mod tests {
             brightness: 10,
             sensitivity: 50,
             auto_gain: false,
+            max_flashes: 5,
             deck_colors: [[1, 2, 3]; 4],
             fixtures: vec![Fixture {
                 universe: 2,

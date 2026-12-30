@@ -28,6 +28,10 @@
   gap: var(--om-inset-small);
 }
 
+.o-wide {
+  width: min(100%, 36ch);
+}
+
 .o-field input[type='range'] {
   width: 100%;
 }

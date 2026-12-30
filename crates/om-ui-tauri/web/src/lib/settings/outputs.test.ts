@@ -73,11 +73,11 @@ describe('page fields match what Rust sends', () => {
   it('for DMX', () => {
     const page: Record<keyof DmxPage, true> = {
       enabled: true, protocol: true, host: true, multicast: true, priority: true, fps: true, brightness: true,
-      sensitivity: true, autoGain: true, deckColors: true, fixtures: true, limits: true, status: true,
+      sensitivity: true, maxFlashes: true, autoGain: true, deckColors: true, fixtures: true, limits: true, status: true,
     };
     const limits: Record<keyof DmxLimits, true> = {
       maxFixtures: true, maxUniverse: true, maxCount: true, minFps: true, maxFps: true, maxPriority: true,
-      minSensitivity: true, maxSensitivity: true,
+      minSensitivity: true, maxSensitivity: true, minFlashes: true, maxFlashes: true,
     };
     const fixture: Record<keyof Fixture, true> = { universe: true, address: true, count: true, profile: true, follow: true };
     const json = sent('dmx-page');
