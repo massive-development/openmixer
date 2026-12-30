@@ -5,7 +5,7 @@ use crate::lock;
 use crate::midi::backend::{MidiBackend, MidiInputConnection, MidiPortInfo};
 use crate::midi::echo::EchoGuard;
 use crate::midi::error::MidiError;
-use crate::midi::event::{MidiEvent, MidiKind};
+use crate::midi::event::MidiEvent;
 use crate::midi::mapper::MidiMapper;
 use crate::midi::trace::MidiTrace;
 use std::collections::HashMap;
@@ -45,10 +45,7 @@ impl Shared {
     }
 
     fn track_held(&self, port: &str, e: &MidiEvent) {
-        let pressed = match e.kind {
-            MidiKind::Note => e.note_on,
-            _ => e.value > 0,
-        };
+        let pressed = e.is_press();
         let same = |h: &MidiEvent| (h.kind, h.channel, h.number) == (e.kind, e.channel, e.number);
         let mut held = lock(&self.held);
         if pressed && self.mapper.is_momentary(e) {

@@ -40,6 +40,12 @@ fn mapping_to_value(m: &Mapping) -> Value {
     if m.invert {
         o.insert("invert".into(), json!(true));
     }
+    if m.pickup {
+        o.insert("pickup".into(), json!(true));
+    }
+    if m.shift {
+        o.insert("shift".into(), json!(true));
+    }
     if let Some(center) = m.center {
         o.insert("center".into(), json!(center));
     }

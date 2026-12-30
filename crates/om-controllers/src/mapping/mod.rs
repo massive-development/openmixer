@@ -3,12 +3,14 @@
 
 mod lamps;
 mod learn;
+mod pickup;
 
 use om_core::{ParamId, ParameterTarget, StateReader};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub use lamps::{Blink, Lamps, Light, OutputMode};
+pub use pickup::Pickup;
 pub(crate) use learn::default_center;
 pub use learn::{LearnRequest, LearnSlot, LearnType};
 

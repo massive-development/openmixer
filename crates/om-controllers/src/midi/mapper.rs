@@ -6,7 +6,7 @@
 //! this mapper on the same thread. Never call from the audio thread.
 
 use crate::lock;
-use crate::mapping::{Input, LearnRequest, Outlet};
+use crate::mapping::{Input, LearnRequest, Outlet, Pickup};
 use crate::midi::editor::{channels_overlap, write_atomic};
 use crate::midi::error::MidiError;
 use crate::midi::event::{MidiEvent, MidiKind};
@@ -24,6 +24,12 @@ use std::time::Instant;
 
 type LearnCallback = Arc<dyn Fn(&Mapping) + Send + Sync>;
 type ChannelKey = (MidiKind, i32, i32);
+
+/// The target that holds the shift layer; the mapper consumes it.
+pub const SHIFT_TARGET: &str = "controller.shift";
+
+/// How close, as a fraction of the range, a soft-takeover control must be: about three steps.
+const PICKUP_TRAVEL: f64 = 3.0 / 127.0;
 
 /// How many received events the monitor keeps.
 pub const MONITOR_CAPACITY: usize = 50;
@@ -51,6 +57,16 @@ struct State {
     reader: Option<Arc<dyn StateReader>>,
     /// The last [`MONITOR_CAPACITY`] events, oldest first.
     monitor: VecDeque<MonitorEntry>,
+    layers: Layers,
+    /// Soft takeover state by mapping index; dropped when the bindings change.
+    pickups: HashMap<usize, Pickup>,
+}
+
+/// Which shift controls are down, and the layer each held button was pressed on.
+#[derive(Default)]
+struct Layers {
+    shift_held: HashSet<ChannelKey>,
+    pressed: HashMap<ChannelKey, bool>,
 }
 
 #[derive(Default)]
@@ -155,7 +171,10 @@ impl MidiMapper {
                 at: Instant::now(),
             });
         }
-        if self.learn.is_armed() && self.capture_learned(e) {
+        let held_shift = self.learn.is_armed()
+            && self.is_shift_control(e)
+            && self.learn.request().target != SHIFT_TARGET;
+        if self.learn.is_armed() && !held_shift && self.capture_learned(e) {
             return 0;
         }
         self.dispatch(e, |_| true)
@@ -170,25 +189,59 @@ impl MidiMapper {
             halves14,
             target,
             reader,
+            layers,
+            pickups,
             ..
         } = &mut *guard;
+        let listeners = || {
+            [e.channel, 0]
+                .into_iter()
+                .filter_map(|channel| index.get(&(e.kind, channel, e.number)))
+                .flatten()
+                .copied()
+        };
+        let key = (e.kind, e.channel, e.number);
+        if listeners().any(|i| map.mappings[i].target == SHIFT_TARGET) {
+            layers.hold(key, e.is_press());
+            return 0;
+        }
+        let buttons = listeners()
+            .any(|i| matches!(map.mappings[i].mode, MapMode::Button | MapMode::Toggle));
+        let shifted = layers.layer(key, e.is_press(), buttons);
+        // A control with nothing on the shift layer keeps working while shift is held.
+        let layer = shifted && listeners().any(|i| map.mappings[i].shift);
         let mut fired = 0;
         let mut outlet = Outlet {
             values,
             target: target.as_deref(),
             reader: reader.as_deref(),
         };
-        for channel in [e.channel, 0] {
-            let Some(listeners) = index.get(&(e.kind, channel, e.number)) else {
+        for i in listeners() {
+            let m = &map.mappings[i];
+            if m.shift != layer || !wanted(m) {
                 continue;
-            };
-            for &i in listeners {
-                if wanted(&map.mappings[i]) && apply(&map.mappings[i], e, halves14, &mut outlet) {
-                    fired += 1;
-                }
+            }
+            let pickup = m.pickup.then(|| pickups.entry(i).or_default());
+            if apply(m, e, halves14, pickup, &mut outlet) {
+                fired += 1;
             }
         }
         fired
+    }
+
+    /// Whether `e` comes from a control bound to shift.
+    fn is_shift_control(&self, e: &MidiEvent) -> bool {
+        let s = lock(&self.state);
+        [e.channel, 0].iter().any(|&channel| {
+            s.index
+                .get(&(e.kind, channel, e.number))
+                .is_some_and(|l| l.iter().any(|&i| s.map.mappings[i].target == SHIFT_TARGET))
+        })
+    }
+
+    /// Whether a shift control is held now.
+    pub fn is_shifted(&self) -> bool {
+        !lock(&self.state).layers.shift_held.is_empty()
     }
 
     /// Whether `e` presses a control that a button binding holds until release.
@@ -197,7 +250,7 @@ impl MidiMapper {
         [e.channel, 0].iter().any(|&channel| {
             s.index
                 .get(&(e.kind, channel, e.number))
-                .is_some_and(|l| l.iter().any(|&i| s.map.mappings[i].mode == MapMode::Button))
+                .is_some_and(|l| l.iter().any(|&i| is_momentary_binding(&s.map.mappings[i])))
         })
     }
 
@@ -209,7 +262,7 @@ impl MidiMapper {
             note_on: false,
             ..*e
         };
-        self.dispatch(&released, |m| m.mode == MapMode::Button);
+        self.dispatch(&released, is_momentary_binding);
     }
 
     /// Last value produced for a target, or 0 when it has never been set.
@@ -360,7 +413,8 @@ impl MidiMapper {
     /// MIDI thread: a learned control replaces whatever the target or the control was bound to.
     fn capture_learned(&self, e: &MidiEvent) -> bool {
         let mut callback = None;
-        let captured = self.learn.capture(e, |learned| {
+        let shift = self.is_shifted();
+        let captured = self.learn.capture(e, shift, |learned| {
             let mut s = lock(&self.state);
             bind(&mut s, learned.clone());
             callback = s.on_learned.clone();
@@ -377,8 +431,36 @@ impl MidiMapper {
     }
 }
 
+fn is_momentary_binding(m: &Mapping) -> bool {
+    m.mode == MapMode::Button || m.target == SHIFT_TARGET
+}
+
+impl Layers {
+    fn hold(&mut self, key: ChannelKey, down: bool) {
+        if down {
+            self.shift_held.insert(key);
+        } else {
+            self.shift_held.remove(&key);
+        }
+    }
+
+    /// The layer this event belongs to. A button releases on the layer it was pressed on.
+    fn layer(&mut self, key: ChannelKey, down: bool, button: bool) -> bool {
+        let shifted = !self.shift_held.is_empty();
+        if !button {
+            shifted
+        } else if down {
+            self.pressed.insert(key, shifted);
+            shifted
+        } else {
+            self.pressed.remove(&key).unwrap_or(shifted)
+        }
+    }
+}
+
 fn rebuild_index(s: &mut State) {
     s.index.clear();
+    s.pickups.clear();
     for (i, m) in s.map.mappings.iter().enumerate() {
         s.index
             .entry((m.kind, m.channel, m.number))
@@ -392,14 +474,26 @@ fn rebuild_index(s: &mut State) {
         }
         s.values.entry(m.target.clone()).or_insert(m.initial);
     }
+    // A shift control that is no longer bound can never report its release.
+    let (index, mappings) = (&s.index, &s.map.mappings);
+    s.layers.shift_held.retain(|&(kind, channel, number)| {
+        [channel, 0].iter().any(|&c| {
+            index
+                .get(&(kind, c, number))
+                .is_some_and(|l| l.iter().any(|&i| mappings[i].target == SHIFT_TARGET))
+        })
+    });
 }
 
 fn bind(s: &mut State, learned: Mapping) {
+    // Several shift buttons may exist; a shift button takes over its control on both layers.
+    let shift_key = learned.target == SHIFT_TARGET;
     s.map.mappings.retain(|m| {
-        !(m.target == learned.target
-            || (m.kind == learned.kind
-                && channels_overlap(m.channel, learned.channel)
-                && m.number == learned.number))
+        let same_control = m.kind == learned.kind
+            && channels_overlap(m.channel, learned.channel)
+            && m.number == learned.number;
+        let same_target = m.target == learned.target && !shift_key;
+        !(same_target || (same_control && (shift_key || m.shift == learned.shift)))
     });
     s.values.insert(learned.target.clone(), learned.initial);
     s.map.mappings.push(learned);
@@ -411,13 +505,36 @@ fn apply(
     m: &Mapping,
     incoming: &MidiEvent,
     halves14: &mut HashMap<(i32, i32), i32>,
+    pickup: Option<&mut Pickup>,
     outlet: &mut Outlet<'_>,
 ) -> bool {
     let mut e = *incoming;
     if m.mode == MapMode::Absolute14 {
         combine14(halves14, m, &mut e);
     }
-    outlet.apply(&m.target, &m.scale(), input_of(m, &e))
+    let input = input_of(m, &e);
+    if pickup.is_some_and(|p| !takes_over(p, m, input, outlet.reader)) {
+        return false;
+    }
+    outlet.apply(&m.target, &m.scale(), input)
+}
+
+/// Soft takeover applies only to a position on a parameter the engine can report.
+fn takes_over(
+    pickup: &mut Pickup,
+    m: &Mapping,
+    input: Input,
+    reader: Option<&dyn StateReader>,
+) -> bool {
+    let current = reader.and_then(|r| r.read_state(&m.target));
+    let (Input::Position(_), Some(current)) = (input, current) else {
+        return true;
+    };
+    let Some(wanted) = m.scale().next(input, current) else {
+        return true;
+    };
+    let (low, high) = (m.min.min(m.max), m.min.max(m.max));
+    pickup.admits(wanted.clamp(low, high), current, (high - low) * PICKUP_TRAVEL)
 }
 
 /// What the event means to a binding in this mode.
@@ -433,11 +550,7 @@ fn input_of(m: &Mapping, e: &MidiEvent) -> Input {
         } else {
             e.value - 128
         })),
-        MapMode::Button | MapMode::Toggle => Input::Press(if e.kind == MidiKind::Note {
-            e.note_on
-        } else {
-            e.value > 0
-        }),
+        MapMode::Button | MapMode::Toggle => Input::Press(e.is_press()),
     }
 }
 

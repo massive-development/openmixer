@@ -20,6 +20,14 @@ pub struct MidiEvent {
 }
 
 impl MidiEvent {
+    /// Whether the control went down: a note-on, or any other value above zero.
+    pub fn is_press(&self) -> bool {
+        match self.kind {
+            MidiKind::Note => self.note_on,
+            _ => self.value > 0,
+        }
+    }
+
     /// Normalises one complete channel message. `None` for message types the mapper does not handle
     /// (and for truncated messages).
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {

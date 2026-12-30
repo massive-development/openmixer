@@ -35,6 +35,8 @@ pub struct LearnRequest {
     pub invert: bool,
     /// `None`: the control's own detent, if the range is its own.
     pub center: Option<f64>,
+    /// Soft takeover for a learned absolute control (MIDI).
+    pub pickup: bool,
 }
 
 impl Default for LearnRequest {
@@ -49,6 +51,7 @@ impl Default for LearnRequest {
             any_channel: false,
             invert: false,
             center: None,
+            pickup: false,
         }
     }
 }
