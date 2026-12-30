@@ -341,17 +341,15 @@ impl Playback {
             self.enter_loop_slot(sh);
         }
         let index = self.read_idx;
-        let frame = match self.read_slot_frame(sh) {
-            Some(raw) => self.fold(raw),
+        let raw = match self.read_slot_frame(sh) {
+            Some(raw) => raw,
             None => match self.read_history_frame() {
-                Some(frame) => frame,
-                None => {
-                    let raw = self.read_ring_frame(sh)?;
-                    self.fold(raw)
-                }
+                Some(raw) => raw,
+                None => self.read_ring_frame(sh)?,
             },
         };
-        self.record_history(index, frame);
+        self.record_history(index, &raw);
+        let frame = self.fold(raw);
         self.read_idx += 1;
         Some((index, frame))
     }

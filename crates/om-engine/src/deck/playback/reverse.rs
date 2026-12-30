@@ -1,63 +1,99 @@
 //! Audible reverse. The decoder only reads forward, so every frame pulled from it is also kept in a
 //! ring of recent source frames; reverse reads that ring backwards, and when the playhead nears its
 //! old end the decoder is asked to re-read an earlier block, which is prepended. Turning forward
-//! again reads the ring until it catches up with the decoder. Allocation happens in `prepare`; the
-//! audio thread only indexes.
+//! again reads the ring until it catches up with the decoder. Stem tracks keep every stem, not the
+//! mix, so reverse hears the stem controls as they are now; their ring holds fewer frames.
+//! Allocation happens in `prepare`; the audio thread only indexes.
 
 use super::{clear_tail, Playback, Shared};
 use om_dsp::STEM_FRAME_FLOATS;
 use std::sync::atomic::Ordering::Relaxed;
 
-/// Frames kept per deck (about 22 s at 48 kHz, 8 MB). A power of two.
+/// Floats kept per deck (16 MB).
+const HISTORY_FLOATS: usize = 1 << 22;
+/// Most frames kept: about 22 s at 48 kHz for a plain track (a stem track keeps 11 s).
 const HISTORY_FRAMES: usize = 1 << 20;
-/// Re-read this much earlier audio at once.
-const BACKFILL_FRAMES: i64 = 1 << 18;
-/// Start re-reading when this little history is left behind the playhead.
-const BACKFILL_MARGIN: i64 = 1 << 17;
+/// Re-read this share of the history at once.
+const BACKFILL_SHARE: i64 = 4;
+/// Start re-reading when this share of the history is left behind the playhead.
+const MARGIN_SHARE: i64 = 8;
 /// Most frames moved from the decode ring per block while re-reading.
 const BACKFILL_PER_BLOCK: usize = 16_384;
 /// Output frames over which the switch into reverse is blended from the last forward frame.
 const DECLICK: usize = 64;
 
+/// A source frame as the decoder gives it: stereo in the first two floats, or all stems.
+pub(super) type RawFrame = [f32; STEM_FRAME_FLOATS];
+
 /// Recent source frames, addressed by source frame index; holds the contiguous range `lo..hi`.
 pub(super) struct History {
-    frames: Box<[[f32; 2]]>,
+    data: Box<[f32]>,
+    /// Floats per frame.
+    stride: usize,
+    /// Frames the data holds at this stride, a power of two.
+    frames: usize,
+    most: usize,
     lo: i64,
     hi: i64,
 }
 
 impl History {
-    pub(super) fn new(capacity: usize) -> Self {
-        Self {
-            frames: vec![[0.0; 2]; capacity.next_power_of_two()].into_boxed_slice(),
+    pub(super) fn new(floats: usize, most_frames: usize) -> Self {
+        let mut history = Self {
+            data: vec![0.0; floats].into_boxed_slice(),
+            stride: 0,
+            frames: 1,
+            most: most_frames,
             lo: 0,
             hi: 0,
+        };
+        history.set_stride(2);
+        history
+    }
+
+    /// Changes the frame layout, which forgets everything held.
+    fn set_stride(&mut self, stride: usize) {
+        if stride == self.stride {
+            return;
         }
+        self.stride = stride;
+        // Rounded down to a power of two so a slot is a mask.
+        self.frames = 1 << (self.data.len() / stride).min(self.most).max(1).ilog2();
+        (self.lo, self.hi) = (0, 0);
     }
 
     fn capacity(&self) -> i64 {
-        self.frames.len() as i64
+        self.frames as i64
     }
 
     fn slot(&self, index: i64) -> usize {
-        index as usize & (self.frames.len() - 1)
+        (index as usize & (self.frames - 1)) * self.stride
+    }
+
+    fn write(&mut self, index: i64, frame: &RawFrame) {
+        let (slot, stride) = (self.slot(index), self.stride);
+        self.data[slot..slot + stride].copy_from_slice(&frame[..stride]);
     }
 
     pub(super) fn contains(&self, index: i64) -> bool {
         index >= self.lo && index < self.hi
     }
 
-    pub(super) fn get(&self, index: i64) -> Option<[f32; 2]> {
-        self.contains(index).then(|| self.frames[self.slot(index)])
+    pub(super) fn get(&self, index: i64) -> Option<RawFrame> {
+        self.contains(index).then(|| {
+            let slot = self.slot(index);
+            let mut frame = [0.0; STEM_FRAME_FLOATS];
+            frame[..self.stride].copy_from_slice(&self.data[slot..slot + self.stride]);
+            frame
+        })
     }
 
     /// Keeps a frame just decoded. A frame that does not touch the range starts a new one.
-    pub(super) fn record(&mut self, index: i64, frame: [f32; 2]) {
+    pub(super) fn record(&mut self, index: i64, frame: &RawFrame) {
         if index != self.hi && !self.contains(index) {
             (self.lo, self.hi) = (index, index);
         }
-        let slot = self.slot(index);
-        self.frames[slot] = frame;
+        self.write(index, frame);
         if index == self.hi {
             self.hi += 1;
             self.lo = self.lo.max(self.hi - self.capacity());
@@ -74,9 +110,8 @@ impl History {
         self.hi = self.hi.min(start + self.capacity()).max(self.lo);
     }
 
-    fn write_below(&mut self, index: i64, frame: [f32; 2]) {
-        let slot = self.slot(index);
-        self.frames[slot] = frame;
+    fn write_below(&mut self, index: i64, frame: &RawFrame) {
+        self.write(index, frame);
     }
 
     /// The prepended block is complete and joins the range.
@@ -102,13 +137,15 @@ pub(super) struct Reverse {
     backfill: Option<Backfill>,
     /// Source step of the last reversed block, ramped from to avoid zipper noise.
     step: f64,
+    /// The two frames last mixed down, so the stem mixer sees each source frame once.
+    folded: [Option<(i64, [f32; 2])>; 2],
 }
 
 impl Reverse {
     /// Allocates the history; control thread.
     pub(super) fn prepare(&mut self) {
         if self.history.is_none() {
-            self.history = Some(History::new(HISTORY_FRAMES));
+            self.history = Some(History::new(HISTORY_FLOATS, HISTORY_FRAMES));
         }
     }
 
@@ -116,6 +153,7 @@ impl Reverse {
     pub(super) fn reposition(&mut self, ring_idx: i64, same_track: bool) {
         self.pos = None;
         self.backfill = None;
+        self.folded = [None; 2];
         if let Some(history) = &mut self.history {
             if !same_track || !(history.contains(ring_idx) || ring_idx == history.hi) {
                 history.reset(ring_idx);
@@ -147,6 +185,9 @@ impl Playback {
             return;
         }
         let entering = self.rev.pos.is_none();
+        if entering {
+            self.rev.folded = [None; 2];
+        }
         let mut pos = match self.rev.pos {
             Some(pos) => pos,
             None => self.enter_reverse(sh),
@@ -187,15 +228,24 @@ impl Playback {
         pos.min(newest.max(0) as f64)
     }
 
-    fn reverse_frame(&self, pos: f64) -> [f32; 2] {
-        let Some(history) = &self.rev.history else {
-            return [0.0; 2];
-        };
+    /// The mix of one held frame, reusing the last ones mixed.
+    fn held_frame(&mut self, index: i64) -> Option<[f32; 2]> {
+        let mixed = self.rev.folded.iter().flatten();
+        if let Some(&(_, frame)) = mixed.into_iter().find(|(i, _)| *i == index) {
+            return Some(frame);
+        }
+        let raw = self.rev.history.as_ref()?.get(index)?;
+        let frame = self.fold(raw);
+        self.rev.folded = [Some((index, frame)), self.rev.folded[0]];
+        Some(frame)
+    }
+
+    fn reverse_frame(&mut self, pos: f64) -> [f32; 2] {
         let index = pos.floor() as i64;
-        let Some(a) = history.get(index) else {
+        let Some(a) = self.held_frame(index) else {
             return [0.0; 2];
         };
-        let b = history.get(index + 1).unwrap_or(a);
+        let b = self.held_frame(index + 1).unwrap_or(a);
         let t = (pos - index as f64) as f32;
         [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
     }
@@ -224,10 +274,11 @@ impl Playback {
             return;
         };
         let Some(backfill) = self.rev.backfill else {
-            if history.lo <= 0 || pos - (history.lo as f64) > BACKFILL_MARGIN as f64 {
+            let margin = history.capacity() / MARGIN_SHARE;
+            if history.lo <= 0 || pos - (history.lo as f64) > margin as f64 {
                 return;
             }
-            let start = (history.lo - BACKFILL_FRAMES).max(0);
+            let start = (history.lo - history.capacity() / BACKFILL_SHARE).max(0);
             history.prepare_prepend(start);
             self.rev.backfill = Some(Backfill { start, next: start });
             self.request_ring(sh, start);
@@ -251,9 +302,8 @@ impl Playback {
                 break;
             }
             self.consume(sh, self.stride);
-            let frame = self.fold(raw);
             if let Some(history) = &mut self.rev.history {
-                history.write_below(self.ring_idx, frame);
+                history.write_below(self.ring_idx, &raw);
             }
             self.ring_idx += 1;
             self.ring_wanted = self.ring_idx;
@@ -294,15 +344,16 @@ impl Playback {
     }
 
     /// A frame behind the decoder's head that is still held.
-    pub(super) fn read_history_frame(&self) -> Option<[f32; 2]> {
+    pub(super) fn read_history_frame(&self) -> Option<RawFrame> {
         if self.ring_idx == self.read_idx {
             return None;
         }
         self.rev.history.as_ref()?.get(self.read_idx)
     }
 
-    pub(super) fn record_history(&mut self, index: i64, frame: [f32; 2]) {
+    pub(super) fn record_history(&mut self, index: i64, frame: &RawFrame) {
         if let Some(history) = &mut self.rev.history {
+            history.set_stride(self.stride);
             history.record(index, frame);
         }
     }
@@ -310,43 +361,57 @@ impl Playback {
 
 #[cfg(test)]
 mod tests {
-    use super::History;
+    use super::{History, RawFrame};
 
-    fn frame(i: i64) -> [f32; 2] {
-        [i as f32, -(i as f32)]
+    fn frame(i: i64) -> RawFrame {
+        let mut frame = RawFrame::default();
+        frame[..2].copy_from_slice(&[i as f32, -(i as f32)]);
+        frame
     }
 
     #[test]
     fn recording_grows_a_range_bounded_by_the_capacity() {
-        let mut h = History::new(8);
+        let mut h = History::new(16, 8);
         for i in 0..20 {
-            h.record(i, frame(i));
+            h.record(i, &frame(i));
         }
         assert_eq!((h.lo, h.hi), (12, 20));
         assert_eq!(h.get(12), Some(frame(12)));
         assert_eq!(h.get(11), None);
         // Re-reading a held frame keeps the range; a jump starts over.
-        h.record(15, frame(15));
+        h.record(15, &frame(15));
         assert_eq!((h.lo, h.hi), (12, 20));
-        h.record(100, frame(100));
+        h.record(100, &frame(100));
         assert_eq!((h.lo, h.hi), (100, 101));
     }
 
     #[test]
     fn prepending_forgets_the_newest_frames_that_share_slots() {
-        let mut h = History::new(8);
+        let mut h = History::new(16, 8);
         for i in 16..24 {
-            h.record(i, frame(i));
+            h.record(i, &frame(i));
         }
         h.prepare_prepend(12);
         assert_eq!((h.lo, h.hi), (16, 20));
         for i in 12..16 {
-            h.write_below(i, frame(i));
+            h.write_below(i, &frame(i));
         }
         h.extend_down(12);
         assert_eq!((h.lo, h.hi), (12, 20));
         for i in 12..20 {
             assert_eq!(h.get(i), Some(frame(i)), "{i}");
         }
+    }
+
+    #[test]
+    fn stem_frames_are_kept_whole_and_a_new_layout_starts_over() {
+        let mut h = History::new(64, 16);
+        h.record(0, &frame(1));
+        h.set_stride(8);
+        assert_eq!(h.get(0), None);
+        assert_eq!(h.capacity(), 8);
+        let stems = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+        h.record(5, &stems);
+        assert_eq!(h.get(5), Some(stems));
     }
 }
