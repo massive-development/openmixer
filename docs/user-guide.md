@@ -218,6 +218,14 @@ Off at every start; nothing is mixed automatically until you turn it on. The sty
 - **Folder** (typed or Browse; empty means the default `<music folder or home>/OpenMixer Recordings`), **Format** (16-bit, 24-bit default, 32-bit float), **Stop a recording that runs the disk below 200 MB** (on by default).
 - Changes apply to the next recording, not one in progress. Recordings are WAV files, split into `-partN.wav` parts before the 4 GiB WAV limit and where the sample rate changes; each part is written as `name.wav.part` and renamed when it is finished, so a folder scan never takes a growing recording (a crash leaves the `.part`, named on the next start). Stopping sends a desktop notification with the path/parts or error. Quitting stops and finishes a recording that is still running.
 
+### Turntables
+
+Control one deck with a turntable playing **OpenMixer timecode** (other makers' timecode records are not read). Export the timecode as a WAV on this page, then cut or burn it, or play it from a phone or a second computer into a line input. Turn on **Control a deck with timecode vinyl** and choose the **Deck**, **Input device**, **Input channels** (the pair you are wired to) and **Record length** (**Latency correction** trims a deck that trails or leads the needle). The page shows what the input reads and what to fix.
+
+- **Mode:** **Absolute** follows the needle's position and speed; **Relative** follows speed and movement only, so hot cues and loops stay where you put them; **Internal** leaves the deck alone; **Thru** mixes the input into the master for ordinary records, and needs an input device chosen by name.
+- The controlled deck shows a chip with the signal state and an **ABS / REL / INT** switch. While the record drives a deck, **Sync** does not change its tempo, and other decks can sync to it. When the turntable lets go, the deck keeps the platter's last steady speed.
+- Not tried with a real turntable or interface. See [DVS](features/dvs.md).
+
 ### Video
 
 Turn on video mixing, then give each of decks A to D a clip: a PNG picture, a folder of PNG frames or a video file (video files need `ffmpeg` installed, or `OPENMIXER_FFMPEG` set to it). Choose a clip with **File…** or **Folder…**, type its path, or drop it on the deck's row. The picture follows the deck's position and the crossfader fades between the clips on its two sides. The page shows a preview, and **Open output window** puts the mixed picture on a second display (fullscreen if you turn that on). The computer is asked not to sleep its displays while that window is open or a deck is playing. On Wayland only a fullscreen output can be put on a chosen display. Video has no sound. See [video](features/video.md).

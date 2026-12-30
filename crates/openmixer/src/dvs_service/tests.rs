@@ -45,7 +45,7 @@ impl Rig {
         let opens = Arc::new(AtomicUsize::new(0));
         let lost = Arc::new(AtomicBool::new(false));
         let (slot, count, gone) = (handler.clone(), opens.clone(), lost.clone());
-        service.attach_input(Box::new(move |_, rate, h| {
+        service.attach_input(Box::new(move |_, _, rate, h| {
             assert_eq!(rate, Some(RATE), "asked for the output rate");
             count.fetch_add(1, Ordering::Relaxed);
             gone.store(false, Ordering::Relaxed);
@@ -276,7 +276,10 @@ fn leaving_absolute_mode_stops_holding_the_deck() {
 
 #[test]
 fn thru_puts_the_input_on_master_only_while_selected() {
-    let mut rig = Rig::new(&prefs("thru"));
+    let mut rig = Rig::new(&DvsPrefs {
+        input_device: "Phono".into(),
+        ..prefs("thru")
+    });
     let tone = [0.25_f32; BLOCK * 2];
     rig.tick(None);
     for _ in 0..10 {
@@ -397,7 +400,7 @@ fn a_missing_device_stays_enabled_with_the_reason_and_retries() {
     let rig = Rig::new(&prefs("absolute"));
     let attempts = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&attempts);
-    rig.service.attach_input(Box::new(move |_, _, _| {
+    rig.service.attach_input(Box::new(move |_, _, _, _| {
         count.fetch_add(1, Ordering::Relaxed);
         Err("no audio input device is available".into())
     }));
@@ -473,4 +476,85 @@ fn the_worker_thread_runs_and_ends_with_the_service() {
         || weak.upgrade().is_none(),
     );
     assert!(gone);
+}
+
+#[test]
+fn thru_stays_silent_until_an_input_device_is_chosen() {
+    let mut rig = Rig::new(&prefs("thru"));
+    let tone = [0.25_f32; BLOCK * 2];
+    rig.tick(None);
+    for _ in 0..10 {
+        rig.tick(Some(&tone));
+    }
+    assert_eq!(rig.master_peak, 0.0, "the default may be a microphone");
+    assert_eq!(rig.service.status().error, THRU_NEEDS_DEVICE);
+
+    rig.service.set_prefs(&DvsPrefs {
+        input_device: "Phono".into(),
+        ..prefs("thru")
+    });
+    rig.tick(None);
+    for _ in 0..10 {
+        rig.tick(Some(&tone));
+    }
+    near(f64::from(rig.master_peak), 0.25, 1e-6);
+    assert_eq!(rig.service.status().error, "");
+}
+
+#[test]
+fn another_input_pair_reopens_the_stream() {
+    let mut rig = Rig::new(&prefs("internal"));
+    rig.tick(None);
+    rig.service.set_prefs(&DvsPrefs {
+        input_pair: 1,
+        ..prefs("internal")
+    });
+    rig.tick(None);
+    assert_eq!(rig.opens.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn the_driven_deck_is_claimed_and_gets_its_steady_tempo_back() {
+    let mut rig = Rig::new(&prefs("absolute"));
+    rig.tick(None);
+    let deck = |rig: &Rig| rig.engine.deck(0).is_externally_clocked();
+    assert!(!deck(&rig), "nothing read yet");
+    rig.play_vinyl(1.04, 1.5);
+    assert!(deck(&rig));
+    // The platter is stopped by hand, then DVS is switched off.
+    for step in 0..20 {
+        rig.play_vinyl(1.04 - f64::from(step) * 0.05, 0.02);
+    }
+    rig.play_vinyl(0.0, 0.3);
+    assert!(rig.engine.deck(0).rate() < 0.9);
+    rig.router.set_parameter("dvs.enable", 0.0);
+    rig.tick(None);
+    near(rig.engine.deck(0).rate(), 1.04, 0.01);
+    assert!(!deck(&rig));
+}
+
+#[test]
+fn a_tempo_that_never_settled_gives_back_the_rate_from_before() {
+    let mut rig = Rig::new(&prefs("relative"));
+    rig.router.set_parameter("deck.0.rate", 0.97);
+    rig.tick(None);
+    rig.play_vinyl(1.3, 0.2);
+    assert!(rig.engine.deck(0).rate() > 1.2);
+    assert!(rig.router.set_parameter("dvs.mode", 2.0));
+    rig.tick(None);
+    near(rig.engine.deck(0).rate(), 0.97, 1e-9);
+    assert!(!rig.engine.deck(0).is_externally_clocked());
+}
+
+#[test]
+fn choosing_another_deck_releases_the_first() {
+    let mut rig = Rig::new(&prefs("absolute"));
+    rig.tick(None);
+    rig.play_vinyl(1.0, 1.0);
+    rig.service.set_prefs(&DvsPrefs {
+        deck: 1,
+        ..prefs("absolute")
+    });
+    rig.play_vinyl(1.0, 0.2);
+    assert!(!rig.engine.deck(0).is_externally_clocked());
 }

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use super::{set_if_changed, SettingsError, SettingsResult};
 use crate::preferences::{
-    DvsPrefs, Preferences, DVS_DECKS, MAX_DVS_LATENCY_MS, MAX_DVS_VINYL_SECONDS,
+    DvsPrefs, Preferences, DVS_DECKS, DVS_INPUT_PAIRS, MAX_DVS_LATENCY_MS, MAX_DVS_VINYL_SECONDS,
     MIN_DVS_LATENCY_MS, MIN_DVS_VINYL_SECONDS,
 };
 
@@ -67,6 +67,16 @@ impl<'a> DvsSettingsPage<'a> {
         self.edit(|d| set_if_changed(&mut d.input_device, name.to_owned()))
     }
 
+    /// 0 is inputs 1 and 2, 1 is 3 and 4.
+    pub fn set_input_pair(&mut self, pair: u8) -> SettingsResult<bool> {
+        if pair >= DVS_INPUT_PAIRS {
+            return Err(SettingsError::InvalidValue {
+                field: "input pair",
+            });
+        }
+        self.edit(|d| set_if_changed(&mut d.input_pair, pair))
+    }
+
     pub fn set_vinyl_length_seconds(&mut self, seconds: u32) -> SettingsResult<bool> {
         if !(MIN_DVS_VINYL_SECONDS..=MAX_DVS_VINYL_SECONDS).contains(&seconds) {
             return Err(SettingsError::InvalidValue {
@@ -117,9 +127,10 @@ mod tests {
         assert!(!page.set_mode("relative").unwrap());
         assert!(page.set_deck(1).unwrap());
         assert!(page.set_input_device("Phono").unwrap());
+        assert!(page.set_input_pair(1).unwrap());
         assert!(page.set_vinyl_length_seconds(600).unwrap());
         assert!(page.set_latency_offset_ms(15).unwrap());
-        assert_eq!(host.0.len(), 6);
+        assert_eq!(host.0.len(), 7);
         assert_eq!(prefs.dvs.mode, "relative");
         assert_eq!(host.0.last(), Some(&prefs.dvs));
     }
@@ -131,6 +142,7 @@ mod tests {
         let mut page = DvsSettingsPage::new(&mut prefs, &mut host);
         assert!(page.set_mode("warp").is_err());
         assert!(page.set_deck(4).is_err());
+        assert!(page.set_input_pair(DVS_INPUT_PAIRS).is_err());
         assert!(page.set_vinyl_length_seconds(29).is_err());
         assert!(page.set_vinyl_length_seconds(3_601).is_err());
         assert!(page.set_latency_offset_ms(201).is_err());

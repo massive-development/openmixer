@@ -2,9 +2,11 @@
 //!
 //! Every [`HOP_SECONDS`] a short window gives speed and direction and a long window gives an
 //! absolute position fix; in between, the position is dead-reckoned from the speed. Results do not
-//! depend on how the input is split into blocks. Nothing allocates after construction.
+//! depend on how the input is split into blocks. Nothing allocates after construction. A short
+//! unreadable span keeps the last speed (see `holdover`).
 
 mod history;
+mod holdover;
 pub(crate) mod pair;
 mod reading;
 mod track;
@@ -15,12 +17,13 @@ use crate::signal;
 use crate::tone::{self, Window};
 use crate::DvsError;
 use history::History;
+use holdover::Holdover;
 use track::Tracker;
 
 /// Slowest readable speed factor.
 pub const MIN_SPEED: f64 = 0.1;
 /// Fastest readable speed factor.
-pub const MAX_SPEED: f64 = 2.4;
+pub const MAX_SPEED: f64 = 3.4;
 /// Below this RMS (about -50 dBFS) a channel counts as silent.
 pub(crate) const MIN_RMS: f64 = 0.003_16;
 /// Analysis interval.
@@ -45,6 +48,7 @@ pub struct TimecodeDecoder {
     hop: usize,
     since_analysis: usize,
     tracker: Tracker,
+    holdover: Holdover,
     reading: DvsReading,
 }
 
@@ -64,6 +68,7 @@ impl TimecodeDecoder {
             hop: frames(HOP_SECONDS),
             since_analysis: 0,
             tracker: Tracker::default(),
+            holdover: Holdover::default(),
             reading: DvsReading {
                 remaining_seconds: vinyl_length,
                 ..DvsReading::default()
@@ -110,13 +115,26 @@ impl TimecodeDecoder {
         let step = self.hop as f64 / self.sample_rate;
         match self.measure_speed() {
             Ok(speed) => {
+                self.holdover.read(speed);
                 self.tracker.advance(speed * step, self.vinyl_length);
                 if let Some(fix) = self.measure_position(speed) {
                     self.tracker.fix(fix);
                 }
                 self.publish(speed, self.lock_state());
             }
-            Err(state) => {
+            Err(state) => self.unread(state, step),
+        }
+    }
+
+    /// Keeps the last speed through a short bad span, else reports the loss.
+    fn unread(&mut self, state: SignalState, step: f64) {
+        let audible = f64::from(self.reading.left_rms.max(self.reading.right_rms)) >= MIN_RMS;
+        match self.holdover.bridge(step, audible) {
+            Some(speed) => {
+                self.tracker.advance(speed * step, self.vinyl_length);
+                self.publish(speed, self.lock_state());
+            }
+            None => {
                 self.tracker.lose(step);
                 self.publish(0.0, state);
             }

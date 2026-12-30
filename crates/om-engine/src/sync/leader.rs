@@ -4,7 +4,7 @@
 //! deck takes over. A deck can take over when it has a grid, plays, is not being handled, and has
 //! another deck to lead (or is the only one playing, so that a deck started later adjusts to the
 //! one the room hears). Decks with their own sync off go first, then the one that has played
-//! longest. The current leader is left only when it has stopped for [`STOP_GRACE`] seconds, lost its
+//! longest. A deck clocked from outside ranks as one with sync off, as it cannot follow. The current leader is left only when it has stopped for [`STOP_GRACE`] seconds, lost its
 //! grid, or its playhead is being moved, and only for a deck that can take over: since the new leader
 //! then becomes the current one, two decks cannot trade places without a new move by the user.
 
@@ -17,6 +17,8 @@ pub(super) struct Candidate {
     pub has_grid: bool,
     pub playing: bool,
     pub sync_on: bool,
+    /// Clocked by a turntable: it cannot follow, so it is a natural leader.
+    pub external: bool,
     pub handled: bool,
     pub moving_playhead: bool,
     /// Stopped for longer than [`STOP_GRACE`].
@@ -56,7 +58,7 @@ pub(super) fn choose(current: Option<usize>, decks: &[Candidate]) -> Option<usiz
 fn best_other(current: Option<usize>, decks: &[Candidate]) -> Option<usize> {
     (0..decks.len())
         .filter(|&d| Some(d) != current && can_take_over(d, decks))
-        .min_by_key(|&d| (decks[d].sync_on, decks[d].started, d))
+        .min_by_key(|&d| (decks[d].sync_on && !decks[d].external, decks[d].started, d))
 }
 
 fn can_take_over(deck: usize, decks: &[Candidate]) -> bool {

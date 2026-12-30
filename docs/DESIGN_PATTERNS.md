@@ -446,7 +446,7 @@ pub trait AudioCallback: Send {
 
 ### Device input fanned into rings, with a control-side worker (DVS)
 - **Where:** `om-audio/src/input.rs` (`open_input`), `om-dvs` (`DvsInput`), `om-engine/src/dvs.rs` (`DvsThruTap`, `DvsLink`), `openmixer/src/dvs_service.rs`.
-- **Why:** the capture callback only pushes into preallocated rings, one for the decoder thread and one for the output audio thread. The worker opens the device, decides, and sends ordinary control ids; status returns to the engine snapshot through atomics.
+- **Why:** the capture callback only pushes into preallocated rings, one for the decoder thread and one for the output audio thread. The worker opens the device, decides, and sends ordinary control ids; status returns to the engine snapshot through atomics. A service that drives a deck's tempo marks it externally clocked (`Deck::set_externally_clocked`) so sync neither steers it nor reads its moves as the DJ's.
 - **Reuse when:** adding another live input (microphone, line-in). Inject the opener so tests run without hardware.
 
 ### Blocking media worker that follows the snapshot (video)

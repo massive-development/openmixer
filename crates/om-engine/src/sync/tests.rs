@@ -992,6 +992,7 @@ fn realign_stays_in_an_active_loop_and_refuses_a_loop_race() {
             loop_frames: 0,
             length_frames: leader.length_frames(),
             reposition_pending: false,
+            external_clock: false,
         },
         SyncDeckState {
             position: follower.position_frames(),
@@ -1001,6 +1002,7 @@ fn realign_stays_in_an_active_loop_and_refuses_a_loop_race() {
             loop_frames: 0,
             length_frames: follower.length_frames(),
             reposition_pending: false,
+            external_clock: false,
         },
     ];
     let actions = sync.plan(&states);
@@ -1097,6 +1099,54 @@ fn a_load_between_plan_and_apply_is_not_overwritten() {
         "stale sync realignment does not overwrite the load reposition"
     );
     assert_eq!(follower.pending_target(), 0, "the load target is kept");
+}
+
+#[test]
+fn a_turntable_deck_is_never_made_a_follower() {
+    let (sync, decks) = watched();
+    decks[1].set_externally_clocked(true);
+    decks[1].set_rate(1.03);
+    sync.set_leader(Some(0));
+    sync.set_enabled(1, true);
+    tick(&sync, &decks, 0.03);
+    assert!((decks[1].effective_rate() - 1.03).abs() < 1e-9);
+}
+
+#[test]
+fn a_following_deck_is_released_when_a_turntable_takes_it_over() {
+    let (sync, decks) = watched();
+    sync.set_leader(Some(0));
+    sync.set_enabled(1, true);
+    decks[0].set_rate(1.05);
+    tick(&sync, &decks, 1.5);
+    assert!((decks[1].effective_rate() - 1.05).abs() < 0.3, "following");
+    assert!((decks[1].effective_rate() - 1.0).abs() > 1e-6);
+    decks[1].set_externally_clocked(true);
+    tick(&sync, &decks, 0.03);
+    assert!((decks[1].effective_rate() - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_turntable_deck_leads_although_its_rate_keeps_moving() {
+    let (sync, decks) = watched();
+    decks[0].set_externally_clocked(true);
+    sync.set_enabled(1, true);
+    decks[0].set_deck_param(&DeckParam::Rate, 1.04);
+    tick(&sync, &decks, 0.03);
+    assert_eq!(sync.leader(), Some(0), "a platter move is not handling");
+    decks[0].set_deck_param(&DeckParam::Rate, 1.06);
+    tick(&sync, &decks, 0.03);
+    assert!((decks[1].effective_rate() - 1.06).abs() < 0.3);
+}
+
+#[test]
+fn a_turntable_deck_with_sync_on_still_leads_a_running_one() {
+    let (sync, decks) = watched();
+    decks[1].set_externally_clocked(true);
+    sync.set_enabled(0, true);
+    sync.set_enabled(1, true);
+    tick(&sync, &decks, 0.03);
+    assert_eq!(sync.leader(), Some(1));
 }
 
 /// A grid at 120 BPM for the first ten seconds and 150 BPM from there.
