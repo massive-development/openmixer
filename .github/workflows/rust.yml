@@ -65,6 +65,15 @@ jobs:
       - name: cargo clippy (headless binary)
         run: cargo clippy -p openmixer --no-default-features --all-targets -- -D warnings
 
+      - name: cargo clippy (with CLAP hosting)
+        run: cargo clippy -p openmixer --features clap --all-targets -- -D warnings
+
+      - name: cargo test (plugin hosting, with and without CLAP)
+        run: |
+          cargo test -p om-plugins
+          cargo test -p openmixer --features clap --lib --bins
+          cargo test -p openmixer --no-default-features --lib --bins
+
   # The web front end (ADR 0009): builds and checks it. The `gui-tauri` window tests under Xvfb
   # are in pre-release.yml.
   web:

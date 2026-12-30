@@ -5,8 +5,8 @@
 use crate::composition::AppComposition;
 use crate::plugins::builtin_catalog;
 use om_core::sync::LockExt;
-use om_plugins::{InsertAt, InsertPoint, StageStatus, FIRST_PLUGIN_SLOT};
-use om_ui::preferences::Preferences;
+use om_plugins::{InsertAt, InsertPoint, StageFault, StageStatus, FIRST_PLUGIN_SLOT};
+use om_ui::preferences::{PluginSlot, Preferences};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,54 @@ pub fn drop_builtin_slots(prefs: &mut Preferences, id: &str) -> bool {
     let before = prefs.plugin_slots.len();
     prefs.plugin_slots.retain(|s| s.plugin != id);
     prefs.plugin_slots.len() != before
+}
+
+/// Puts `plugin` in a slot (not bypassed), or empties it. The caller saves and applies.
+pub fn put_slot(prefs: &mut Preferences, channel: Option<usize>, plugin: Option<String>) {
+    prefs.plugin_slots.retain(|s| s.channel != channel);
+    if let Some(plugin) = plugin {
+        prefs.plugin_slots.push(PluginSlot {
+            channel,
+            plugin,
+            bypass: false,
+        });
+    }
+}
+
+/// Sets the bypass of a slot; false when it is empty.
+pub fn put_bypass(prefs: &mut Preferences, channel: Option<usize>, bypass: bool) -> bool {
+    let slot = prefs.plugin_slots.iter_mut().find(|s| s.channel == channel);
+    slot.map(|s| s.bypass = bypass).is_some()
+}
+
+/// Why a stage stopped processing, and what to do about it.
+pub fn fault_text(status: &StageStatus) -> Option<&'static str> {
+    status.fault().map(|fault| match fault {
+        StageFault::Failed => "Failed, the sound passes dry. Set None and back to restart it.",
+        StageFault::NotFinite => {
+            "Wrote invalid audio, the sound passes dry. Set None and back to restart it."
+        }
+    })
+}
+
+/// `0.12 ms a block, 0.40 ms at most`, with the late blocks once there are any.
+pub fn cost_text(status: &StageStatus) -> String {
+    if status.fault().is_some() {
+        return "stopped".to_owned();
+    }
+    if status.bypassed() {
+        return "bypassed".to_owned();
+    }
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    let mut text = format!(
+        "{:.2} ms a block, {:.2} ms at most",
+        ms(status.last_cost()),
+        ms(status.peak_cost())
+    );
+    if status.overruns() > 0 {
+        text += &format!(", {} late", status.overruns());
+    }
+    text
 }
 
 fn insert_at(channel: Option<usize>) -> InsertAt {
@@ -199,30 +247,6 @@ impl AppComposition {
         self.slot_errors.get(&channel).map(String::as_str)
     }
 
-    /// Puts `plugin` in a slot (not bypassed), or empties it. Saving and applying the preferences
-    /// is the caller's job.
-    pub fn set_slot_preference(&mut self, channel: Option<usize>, plugin: Option<String>) {
-        let slots = &mut self.prefs.plugin_slots;
-        slots.retain(|s| s.channel != channel);
-        if let Some(plugin) = plugin {
-            slots.push(om_ui::preferences::PluginSlot {
-                channel,
-                plugin,
-                bypass: false,
-            });
-        }
-    }
-
-    /// Sets the bypass of a slot's preference; false when the slot is empty.
-    pub fn set_slot_bypass(&mut self, channel: Option<usize>, bypass: bool) -> bool {
-        let slot = self
-            .prefs
-            .plugin_slots
-            .iter_mut()
-            .find(|s| s.channel == channel);
-        slot.map(|s| s.bypass = bypass).is_some()
-    }
-
     /// The start-up banner when something did not load, so it is not found out mid-set.
     pub fn plugin_banner(&self) -> Option<String> {
         let problems = self.plugins.load_errors().len() + self.plugins.skipped_files().len();
@@ -272,7 +296,7 @@ mod tests {
     #[test]
     fn a_stored_slot_fills_once_its_plugin_loads_and_empties_when_it_goes() {
         let (_dir, mut app) = composition();
-        app.set_slot_preference(Some(1), Some(ID.into()));
+        put_slot(&mut app.prefs, Some(1), Some(ID.into()));
         app.sync_plugin_slots();
         assert!(app.plugin_slot_status(Some(1)).is_none(), "not loaded yet");
 
@@ -283,10 +307,10 @@ mod tests {
         assert!(app.plugin_slot_status(Some(1)).is_some());
         assert!(app.plugin_slot_status(None).is_none());
 
-        assert!(app.set_slot_bypass(Some(1), true));
+        assert!(put_bypass(&mut app.prefs, Some(1), true));
         app.sync_plugin_slots();
         assert!(app.plugin_slot_status(Some(1)).expect("slot").bypassed());
-        assert!(!app.set_slot_bypass(None, true), "empty slot");
+        assert!(!put_bypass(&mut app.prefs, None, true), "empty slot");
 
         app.plugins.unload(ID);
         app.sync_plugin_slots();
@@ -300,7 +324,7 @@ mod tests {
         let status = app.plugin_slot_status(Some(1)).expect("attached again");
         assert!(status.bypassed(), "the bypass came back too");
 
-        app.set_slot_preference(Some(1), None);
+        put_slot(&mut app.prefs, Some(1), None);
         app.sync_plugin_slots();
         assert!(app.plugin_slot_status(Some(1)).is_none());
     }
@@ -310,7 +334,7 @@ mod tests {
     #[test]
     fn a_slotted_builtin_comes_back_after_a_reload_and_a_restart() {
         let (dir, mut app) = composition();
-        app.set_slot_preference(None, Some(GAIN.into()));
+        put_slot(&mut app.prefs, None, Some(GAIN.into()));
         app.sync_plugin_slots();
         assert!(app.plugin_slot_status(None).is_some());
         app.reload_plugins();
@@ -328,7 +352,7 @@ mod tests {
     fn nothing_is_loaded_when_plugins_are_off() {
         let (_dir, mut app) = composition();
         app.disable_plugins();
-        app.set_slot_preference(None, Some(GAIN.into()));
+        put_slot(&mut app.prefs, None, Some(GAIN.into()));
         app.sync_plugin_slots();
         assert!(app.plugin_slot_status(None).is_none());
         assert!(om_ui::settings::PluginHost::load_builtin(&mut app, GAIN).is_err());
@@ -340,7 +364,7 @@ mod tests {
     fn unloading_a_slotted_builtin_empties_its_slot_and_it_stays_unloaded() {
         use om_ui::settings::PluginHost as Page;
         let (_dir, mut app) = composition();
-        app.set_slot_preference(Some(0), Some(GAIN.into()));
+        put_slot(&mut app.prefs, Some(0), Some(GAIN.into()));
         app.sync_plugin_slots();
         Page::unload(&mut app, GAIN).expect("unloads");
         assert!(app.prefs.plugin_slots.is_empty());

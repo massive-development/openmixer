@@ -255,16 +255,37 @@ pub struct PluginParam {
     pub text: String,
 }
 
+/// The plugin slot of one deck, or of the master bus.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSlotRow {
+    /// The mixer channel; null is the master.
+    pub channel: Option<usize>,
+    pub label: String,
+    /// The stored plugin id, kept while that plugin is not loaded.
+    pub plugin: Option<String>,
+    pub bypass: bool,
+    /// Why the slot is not doing what it says: not loaded, failed, too slow.
+    pub problem: Option<String>,
+    /// `0.12 ms a block, peak 0.40 ms`, while a stage is in the mixer.
+    pub cost: Option<String>,
+}
+
 /// One loaded plugin.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginRow {
     pub id: String,
+    pub name: String,
     /// `Latency 128 fr / 2.9 ms`; null when the plugin reports none.
     pub latency: Option<String>,
     /// The plugin has a window of its own to open.
     pub has_window: bool,
     pub params: Vec<PluginParam>,
+    /// Why its stage stopped; null while it runs or is in no slot.
+    pub fault: Option<String>,
+    /// `0.12 ms a block, peak 0.40 ms`; null while it is in no slot.
+    pub cost: Option<String>,
 }
 
 /// What the page shows about CLAP plugins; absent in a build without CLAP.
@@ -289,6 +310,16 @@ pub struct PluginsPage {
     pub loaded: Vec<PluginRow>,
     /// Built-in plugins that are not loaded: id and name.
     pub builtins: Vec<Choice>,
+    /// Decks first, the master last.
+    pub slots: Vec<PluginSlotRow>,
+    /// What a slot can hold: loaded plugins with a stage, and the built-ins.
+    pub slot_choices: Vec<Choice>,
+    /// What failed or was refused on the last load.
+    pub errors: Vec<String>,
+    /// Plugin files skipped because they took the app down while loading.
+    pub skipped: Vec<String>,
+    /// Started with `--no-plugins`.
+    pub disabled: bool,
     pub clap: Option<ClapSection>,
     /// How many plugin themes Appearance lists.
     pub theme_count: usize,
@@ -310,6 +341,19 @@ pub enum PluginsChange {
     },
     ClapScan(bool),
     ClapAcceptWarning,
+    /// Takes the acceptance back: CLAP plugins are unloaded and wait again.
+    ClapRevokeWarning,
+    /// Puts a plugin in a slot, or empties it (`plugin` null).
+    SetSlot {
+        channel: Option<usize>,
+        plugin: Option<String>,
+    },
+    SlotBypass {
+        channel: Option<usize>,
+        bypass: bool,
+    },
+    /// Lets a skipped plugin file load again.
+    RetrySkipped(String),
 }
 
 /// What the app offers the MIDI, mapping and plugins pages.
