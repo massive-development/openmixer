@@ -86,7 +86,10 @@ stage_stems() {
     local os="$1" triple stage
     triple="$(host_triple)"
     stage="$ROOT/target/onnxruntime/$triple"
-    node "$ROOT/tools/package/fetch-ort.mjs" --root "$ROOT" --triple "$triple" --stage "$stage"
+    local manifest="${OPENMIXER_STEMS_MANIFEST:-$ROOT/resources/models/htdemucs.manifest.json}"
+    local extra=()
+    [ -f "$manifest" ] && extra+=(--manifest "$manifest")
+    node "$ROOT/tools/package/fetch-ort.mjs" --root "$ROOT" --triple "$triple" --stage "$stage" "${extra[@]}"
     if [ "$os" = windows ]; then
         local dll="$stage/onnxruntime.dll"
         if [ -n "${OPENMIXER_WINDOWS_SIGN_COMMAND:-}" ]; then

@@ -4,9 +4,11 @@
 // Nothing is committed: the archive is cached under target/onnxruntime-cache.
 //
 //   node tools/package/fetch-ort.mjs --triple x86_64-unknown-linux-gnu --stage target/onnxruntime/x86_64-unknown-linux-gnu
+//   [--manifest resources/models/htdemucs.manifest.json]
 //
 // Writes <stage>/tauri-config.json, a Tauri config fragment that bundles the library as a
-// resource (Linux/Windows) or a signed macOS framework, with licenses/onnxruntime/.
+// resource (Linux/Windows) or a signed macOS framework, with licenses/onnxruntime/ and, when
+// given, the model manifest under models/ (the app looks there, beside its library folder).
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, copyFileSync, statSync, writeFileSync } from 'node:fs';
@@ -71,12 +73,13 @@ const SOURCES = {
 };
 
 function parseArgs(argv) {
-  const args = { root: process.cwd(), stage: null, triple: null };
+  const args = { root: process.cwd(), stage: null, triple: null, manifest: null };
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
     if (key === '--root') args.root = resolve(argv[++i]);
     else if (key === '--stage') args.stage = resolve(argv[++i]);
     else if (key === '--triple') args.triple = argv[++i];
+    else if (key === '--manifest') args.manifest = resolve(argv[++i]);
     else throw new Error(`unknown argument ${key}`);
   }
   if (!args.triple || !args.stage) throw new Error('usage: fetch-ort.mjs --triple TRIPLE --stage DIR [--root DIR]');
@@ -111,7 +114,7 @@ function find(dir, matcher, files = []) {
 }
 
 async function main() {
-  const { root, stage, triple } = parseArgs(process.argv.slice(2));
+  const { root, stage, triple, manifest } = parseArgs(process.argv.slice(2));
   const source = SOURCES[triple];
   if (!source) {
     throw new Error(`no pinned ONNX Runtime build for ${triple}; supported: ${Object.keys(SOURCES).join(', ')}`);
@@ -165,6 +168,13 @@ async function main() {
   } else {
     // Linux resource dir (/usr/lib/OpenMixer) and Windows next to openmixer.exe.
     config.bundle.resources[libraryPath] = source.library;
+  }
+  if (manifest) {
+    if (!existsSync(manifest)) throw new Error(`manifest not found: ${manifest}`);
+    config.bundle.resources[manifest] = `models/htdemucs.manifest.json`;
+    console.log(`fetch-ort: staged model manifest ${manifest}`);
+  } else {
+    console.log('fetch-ort: no model manifest supplied (--manifest); the app falls back to one beside the library or in app resources');
   }
   const configPath = join(stage, 'tauri-config.json');
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);

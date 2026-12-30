@@ -35,6 +35,29 @@ const CACHE_DIR: &str = "stems";
 /// Name of the model folder beside the library file.
 const MODEL_DIR: &str = "models";
 
+/// Where the bundled manifest sits inside the installed app relative to the executable: Tauri
+/// resources on Linux (`/usr/lib/OpenMixer/models/`, also `../Resources` on macOS) or beside the
+/// exe on Windows. A source build can point `OPENMIXER_STEMS_MANIFEST` at one instead.
+pub(crate) fn bundled_manifest_candidates(exe_dir: &Path, target_os: &str) -> Vec<PathBuf> {
+    match target_os {
+        "linux" => vec![
+            exe_dir
+                .join("../lib/OpenMixer/models")
+                .join(STEM_MANIFEST_FILE),
+            exe_dir.join("../lib/OpenMixer").join(STEM_MANIFEST_FILE),
+        ],
+        "macos" => vec![
+            exe_dir.join("../Resources/models").join(STEM_MANIFEST_FILE),
+            exe_dir.join("../Resources").join(STEM_MANIFEST_FILE),
+        ],
+        "windows" => vec![
+            exe_dir.join("models").join(STEM_MANIFEST_FILE),
+            exe_dir.join(STEM_MANIFEST_FILE),
+        ],
+        _ => Vec::new(),
+    }
+}
+
 pub struct StemsHost {
     mock: bool,
     library_path: String,
@@ -91,18 +114,31 @@ impl StemsHost {
         host
     }
 
-    /// Reads the manifest beside the library and sets up the installer, or says why not.
+    /// Reads the manifest beside the library (or inside the installed app) and sets up the
+    /// installer, or says why not.
     fn read_manifest(&mut self) {
         let Some(folder) = self.folder.clone() else {
             self.problem = "the library is in memory".into();
             return;
         };
         let models = folder.join(MODEL_DIR);
-        let manifest_path = models.join(STEM_MANIFEST_FILE);
-        if !manifest_path.is_file() {
-            self.problem = format!("no model manifest at {}", manifest_path.display());
-            return;
+        let mut candidates = Vec::new();
+        if let Some(path) = std::env::var_os("OPENMIXER_STEMS_MANIFEST").filter(|v| !v.is_empty()) {
+            candidates.push(PathBuf::from(path));
         }
+        candidates.push(models.join(STEM_MANIFEST_FILE));
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                candidates.extend(bundled_manifest_candidates(dir, std::env::consts::OS));
+            }
+        }
+        let Some(manifest_path) = candidates.into_iter().find(|path| path.is_file()) else {
+            self.problem = format!(
+                "no model manifest at {}",
+                models.join(STEM_MANIFEST_FILE).display()
+            );
+            return;
+        };
         match std::fs::read_to_string(&manifest_path)
             .map_err(|e| e.to_string())
             .and_then(|json| ModelManifest::from_json(&json).map_err(|e| e.to_string()))
@@ -413,6 +449,33 @@ mod tests {
             .join("library.db")
             .to_string_lossy()
             .into_owned()
+    }
+
+    #[test]
+    fn bundled_manifest_paths_cover_every_installer_layout() {
+        let exe = Path::new("/opt/app/bin");
+        let linux = bundled_manifest_candidates(exe, "linux");
+        assert_eq!(
+            linux[0],
+            PathBuf::from(format!(
+                "/opt/app/bin/../lib/OpenMixer/models/{STEM_MANIFEST_FILE}"
+            ))
+        );
+        let mac = bundled_manifest_candidates(
+            Path::new("/Applications/OpenMixer.app/Contents/MacOS"),
+            "macos",
+        );
+        assert_eq!(
+            mac[0],
+            PathBuf::from(format!(
+                "/Applications/OpenMixer.app/Contents/MacOS/../Resources/models/{STEM_MANIFEST_FILE}"
+            ))
+        );
+        let win = bundled_manifest_candidates(exe, "windows");
+        assert_eq!(
+            win[0],
+            PathBuf::from(format!("/opt/app/bin/models/{STEM_MANIFEST_FILE}"))
+        );
     }
 
     #[test]
