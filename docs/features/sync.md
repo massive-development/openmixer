@@ -51,7 +51,7 @@ The track loader gives each deck its phrases with its grid (`LibraryServices::ph
 
 **Handling** is defined once, in `sync/handling.rs`: for one second after a seek, a hot cue jump, a load or unload, or a move of the deck's own tempo control. Phase correction is held while the follower is being handled (tempo matching still applies) or while the current leader's playhead is being moved, so sync does not chase a seek or hot cue run. When the hold ends, the quicker correction or a phrase alignment pulls the deck back into `Locked`. A follower jump with `sync.keep.jump` off turns sync off instead, and `sync.keep.load` and `sync.keep.pause` turn it off on their events. Loop wraps, stem hand-overs and slipping are not handling, so a loop wrap off the beat is corrected immediately.
 
-Moving the current leader's tempo does not cost it the lead: that is how a DJ changes the tempo of the set. There is no jog or scratch input yet; it belongs in `sync/handling.rs` as a playhead move when it comes.
+Moving the current leader's tempo does not cost it the lead: that is how a DJ changes the tempo of the set. For beatmatching by hand, `deck.N.nudge.back` and `deck.N.nudge.forward` (the − and + buttons under the tempo fader, and MIDI learn targets) bend the playback rate by 4% while held; the tempo fader does not move. There is no jog wheel or scratch input yet; it belongs in `sync/handling.rs` as a playhead move when it comes.
 
 ## Auto-sync triggers
 

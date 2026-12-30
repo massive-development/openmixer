@@ -115,14 +115,16 @@ The window has two decks (A and B), a mixer, waveform lanes, an optional sampler
 - **Latency** shows output latency and dropouts (for example `11 ms 0 dropouts`); it turns amber after a dropout or when no audio device is open.
 - **LUFS** opens the master loudness panel: momentary and short-term loudness, integrated loudness, loudness range, true peak, an **OVER** lamp above -1 dBTP, dropped-frame warning and Reset.
 - **Record** starts and stops mix recording; `R` does the same when you are not typing in a text field. While recording it shows elapsed time, and an amber "Low disk" when less than 1 GB is left; a failure shows "Recording stopped" with the reason.
-- **Settings** opens the settings overlay.
+- **Settings** opens the settings overlay; while it is open the mixer behind it takes no clicks or keys.
+- Closing the window while a deck plays, or while recording or on air, asks first.
 
 ### Decks
 
 - **Load** opens the system file dialog; files can also be dropped from the desktop onto a deck (its header, panel or waveform lane decides the deck; elsewhere the half of the window decides it). A file from a library is added and analysed first; a playing deck refuses a load, and the reason a load failed shows in the deck header for a few seconds.
 - The header shows cover art, title, artist, key, BPM, the bar and beat under the playhead (`bar.beat`, `--` without a beat grid) and remaining time. The deck you last clicked or tabbed into is outlined.
 - The overview bar seeks by click or drag. The waveform lane scrubs by drag and zooms with the mouse wheel between 1 and 64 seconds (default 8 seconds); clicking or dragging the overview also seeks. Focused lanes accept Left/Right (one beat, Shift four beats) or 0.5 s without a grid, Home/End, `+`/`=` and `-` to zoom, and `0` to reset zoom.
-- The tempo fader spans 0.92 to 1.08 (default 1.0) and does not reset on double-click. Read-outs show BPM, Pitch and Elapsed.
+- The tempo fader spans 0.92 to 1.08 (default 1.0), drags from where it is (hold Shift for fine moves), moves 0.05% per arrow key and does not reset on double-click. Hold **−** or **+** under it to nudge the deck slower or faster for beatmatching by ear. Read-outs show BPM, Pitch and Elapsed.
+- **Key Lock** keeps the pitch while the tempo changes, **Snap** puts cues and loops on the beat, **Slip** carries the track's position on underneath loops and reverse, **Rev** plays backwards, **Lead** makes this deck the tempo leader, and **Reloop** (left of the loop sizes) returns to the last loop.
 - **Cues** tab: eight hot-cue pads. Click an empty pad to set it at the playhead or a set pad to jump to it; Shift-click, Alt-click, Ctrl-click or Delete/Backspace on a focused pad clears it. Loop sizes run from 1/4, 1/2, 1, 2, 4, 8, 16 to 32 beats (on narrow deck columns they wrap into two rows); clicking a lit size ends its loop.
 - **Stems** tab: see [Stems](#stems).
 - Transport: **Cue** (stopped, it sets the deck's main cue at the playhead; playing, it jumps back to that cue, or the start when none is set, and pauses; the cue is saved with the library track), **Play/Pause**, and **Sync**. Double-clicking knobs and most faders restores their default; Shift drags knobs finely.
@@ -181,7 +183,7 @@ USB HID controllers have no settings page: you write a report map for your devic
 ### Appearance
 
 - **Theme:** Midnight (default), Daylight and Harbour (theme ids `openmixer.dark`, `openmixer.daylight`, `openmixer.harbour`).
-- **Density:** Automatic, Roomy or Compact. Automatic resolves from the window's design size (1600 × 780), not the live window. Theme and density switch immediately and are saved.
+- **Density:** Automatic, Roomy or Compact. Automatic follows the window: Roomy where it is tall enough, Compact in a smaller one. Theme and density switch immediately and are saved.
 
 ### Library
 

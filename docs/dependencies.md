@@ -26,3 +26,5 @@ Added for the web front end (ADR 0009, accepted 2026-11-16; `om-ui-tauri`, the `
 - Lucide icons (ISC), five glyphs copied into `web/src/lib/icons/icons.ts` with their licence.
 - `notify-rust` 4.19 (`default-features = false`, feature `z`, so zbus and no system libdbus on Linux) for the Tauri window's OS notifications when a recording stops and when the stem queue empties (`crates/om-ui-tauri/src/notifications.rs`). It replaced the notify-rust that GPUI linked internally; delivery runs on its own worker thread and fails soft when no notification service is reachable.
 - `notify` 9.0.1 (CC0-1.0; `notify-types` MIT/Apache-2.0, `xxhash-rust` BSL-1.0) in `om-library` for OS filesystem events in `watch_folders.rs`, debounced into one scan after a quiet window and falling back to interval polling when a watcher cannot start or fails.
+
+`ctrlc` 3.4 (MIT or Apache-2.0, `termination` feature) in `om-ui-tauri`: SIGTERM, SIGINT, SIGHUP and the Windows console events ask the app to exit, so recordings are finished and preferences saved.

@@ -17,6 +17,7 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 
 ## Deck reverse
 
+- `deck.<d>.nudge.back` and `deck.<d>.nudge.forward` (held from 0.5) play the deck 4% slower or faster while held, without moving the tempo fader; loading or unloading a track releases them.
 - `deck.<d>.reverse` (on from 0.5) plays the deck backwards at its rate, from the audio it keeps in memory; loading or unloading a track switches it off. A learned MIDI button plays backwards only while held. DVS sends it for backspins and scratches. See [DVS](../features/dvs.md#reverse-playback).
 
 ## Sync ids
@@ -24,7 +25,7 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 - `sync.mode`: 0 beat, 1 bar, 2 phrase, 3 tempo only. Saved maps use 0 and 1, so a new mode is only ever appended.
 - `sync.keep.pause | jump | load`: on from 0.5, on by default. Sync stays on when its deck is paused, jumps (seek or hot cue) or gets a new track.
 - `sync.leader` (deck index, negative for none) and `deck.<d>.sync.master` pick the leader explicitly. Without a pick, sync chooses one; see [sync](../features/sync.md).
-- `deck.<d>.rate` is the user's tempo fader; `DeckSnapshot::effective_rate` is what the deck plays at (fader × temporary sync correction). Read-only `deck.<d>.sync.state` is 0 off, 1 armed, 2 tempo-matched, 3 locked; a playing sync-enabled leader is 3 (locked to its own beat). `EngineSnapshot` and the snapshot packet carry the same state.
+- `deck.<d>.rate` is the user's tempo fader; `DeckSnapshot::effective_rate` is what the deck plays at (fader × temporary sync correction × a held nudge). Read-only `deck.<d>.sync.state` is 0 off, 1 armed, 2 tempo-matched, 3 locked; a playing sync-enabled leader is 3 (locked to its own beat). `EngineSnapshot` and the snapshot packet carry the same state.
 - A MIDI change of `sync.mode` or `sync.keep.*` lasts for the session; only the Sync settings page stores it.
 
 ## Broadcast ids
