@@ -125,11 +125,11 @@ The window has two decks (A and B), a mixer, waveform lanes, an optional sampler
 - The tempo fader spans 0.92 to 1.08 (default 1.0) and does not reset on double-click. Read-outs show BPM, Pitch and Elapsed.
 - **Cues** tab: eight hot-cue pads. Click an empty pad to set it at the playhead or a set pad to jump to it; Shift-click, Alt-click, Ctrl-click or Delete/Backspace on a focused pad clears it. Loop sizes run from 1/4, 1/2, 1, 2, 4, 8, 16 to 32 beats (on narrow deck columns they wrap into two rows); clicking a lit size ends its loop.
 - **Stems** tab: see [Stems](#stems).
-- Transport: **Cue** (stopped, it sets the deck's main cue at the playhead; playing, it jumps back to that cue, or the start when none is set, and pauses; the cue is saved with the library track), **Play/Pause**, and **Sync**. Double-clicking knobs and most faders restores their default; Shift drags knobs finely.
+- Transport: **Cue** (stopped, it sets the deck's main cue at the playhead; playing, it jumps back to that cue, or the start when none is set, and pauses; the cue is saved with the library track), **Play/Pause**, and **Sync**. Play and pause fade over 3 ms, so they do not click. If a file cannot be read further, or a deck's decoder crashes, the deck stops and its header says why; loading a track clears it. Loading or unloading a track also turns Slip off. Double-clicking knobs and most faders restores their default; Shift drags knobs finely.
 
 ### Mixer
 
-Each channel strip has **GAIN** (trim), **HIGH**, **MID**, **LOW** EQ, **FILTER**, a channel fader and a stereo level meter. The centre has master gain and meter plus the A/B crossfader. Under the fader, **Left / Thru / Right** choose which side of the crossfader brings the channel in; Thru means the crossfader does not fade it. Deck A starts on the left and deck B on the right. Each strip ends in a **Cue** (headphones) button, and the master column has **Phones** `MIX` (cued channels to master) and `VOL` knobs. Choose the headphone cue output pair on the Audio settings page to hear them.
+Each channel strip has **GAIN** (trim), **HIGH**, **MID**, **LOW** EQ, **FILTER**, a channel fader and a stereo level meter. The centre has master gain and meter plus the A/B crossfader. Under the fader, **Left / Thru / Right** choose which side of the crossfader brings the channel in; Thru means the crossfader does not fade it. Deck A starts on the left and deck B on the right. Each strip ends in a **Cue** (headphones) button, and the master column has **Phones** `MIX` (cued channels to master) and `VOL` knobs. Choose the headphone cue output pair on the Audio settings page to hear them. Turning an EQ band all the way down removes it completely. The master output is limited at 0 dBFS (instant attack, 200 ms release, no added delay): quieter audio passes unchanged, and louder sums are turned down instead of clipping.
 
 ### Library browser
 
@@ -139,7 +139,7 @@ The Library button shows the band under the decks: a sidebar (All tracks, Histor
 - Toolbar: **Copy** (copies selected tracks as text), **Analyse**, **Split stems** and **Cancel stems** when a stems host is attached, **New**, **Rename**, **New folder**, **Delete playlist**, **Remove from playlist**.
 - With the library focused and no text field active: Up/Down select, Enter loads, `p` prepares stems, `/` focuses search, Ctrl/Cmd+C copies. Escape clears the search only while the search box has focus.
 - The status line shows analysis progress, the selected track's BPM/key/duration, and whether it is analysed, queued, analysing or failed.
-- Supported audio file types, the same in the Load dialog and the library: MP3, WAV, AIFF/AIF, FLAC, OGG/OGA (Vorbis), AAC and M4A/M4B/MP4 (AAC or Apple Lossless). AAC must be the low-complexity profile with one or two channels, so HE-AAC files may not load. Opus is not decoded, so the Load dialog does not offer it and the library does not add it.
+- Supported audio file types, the same in the Load dialog and the library: MP3, WAV, AIFF/AIF, FLAC, OGG/OGA (Vorbis), AAC and M4A/M4B/MP4 (AAC or Apple Lossless). AAC must be the low-complexity profile with one or two channels, so HE-AAC files may not load. An MP3 without a length header is measured when it loads by counting its frames. Opus is not decoded, so the Load dialog does not offer it and the library does not add it.
 
 ### Sampler
 
@@ -192,7 +192,7 @@ USB HID controllers have no settings page: you write a report map for your devic
 
 ### Sync
 
-- **Lock to the leader** mode: **Tempo only**, **Tempo and beat** (default), **Tempo and bar**, **Tempo and phrase**. Each mode shows a note describing it. Phrase mode also moves a follower that is a bar or more off the phrase there in one step, except inside a loop or when the target is outside the track.
+- **Lock to the leader** mode: **Tempo only**, **Tempo and beat** (default), **Tempo and bar**, **Tempo and phrase**. Each mode shows a note describing it. Phrase mode also moves a follower that is a bar or more off the phrase there in one step, except inside a loop or when the target is outside the track. A loop shorter than half a beat on either deck keeps the tempo matched without nudging the phase, and when the leader stops the follower stays at the matched tempo.
 - **Keep sync on:** **When the deck is paused**, **After a hot cue or a jump in the track**, **When a new track is loaded** (all on by default).
 - Sync matches a follower deck to a leader, including half/double tempo choices; a MIDI map can also edit these settings. See [docs/features/sync.md](features/sync.md) for leader selection and details.
 
@@ -203,7 +203,7 @@ Off at every start; nothing is mixed automatically until you turn it on. The sty
 - **Automix on**, **Style** (Auto, Crossfade, Bass swap, Echo out, Cut, Stem bridge), **Transition length** (Auto, 8, 16 or 32 beats; stored default 16).
 - **Queue** source: **Whole library** (shuffled), **Current search** (the library search, live), or a playlist/folder in its order wrapping at the end.
 - **Smart pick** prefers matching key and tempo; **Largest tempo gap** is 0–20% (default 6%); **Start the next track by itself when the playing one nears its end**.
-- The top-bar strip has Off/On, the length chip, next-track/state text, progress/remaining, Start, Skip and Cancel. Moving a control or pausing/loading/seeked the deck cancels a running plan; underruns also turn Automix off. Three consecutive load failures turn it off. Unverified by ear.
+- The top-bar strip has Off/On, the length chip, next-track/state text, progress/remaining, Start, Skip and Cancel. Moving a control or pausing, loading or seeking a deck cancels a running plan; loops do not, and a looped outgoing deck does not lengthen it. Three separate audio dropouts on the mixing decks during one transition cancel it and turn Automix off. Three consecutive load failures turn it off. Unverified by ear.
 
 ### Recording
 
