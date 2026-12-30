@@ -4,17 +4,19 @@
 
 use crate::gui_tauri_settings::PrefsStore;
 use om_controllers::midi::{BindingDraft, Conflict, Keep, MapMode, MidiKind, BUILTIN_MAPS};
+use om_core::ParamId;
 use om_ui::labels::param_label;
 use om_ui::mapping_editor::{mode_label, MappingEditorPage, MappingFilter as UiFilter};
 use om_ui::preferences::{ClapScan, Preferences};
 use om_ui::settings::{
-    learn_group, learnable_targets, MidiHost, MidiInputs, MidiSettingsPage, PluginHost,
+    learn_group, learnable_targets, LearnOptions, MidiHost, MidiInputs, MidiSettingsPage,
+    PluginHost, LEARN_CONTROLS,
 };
 use om_ui::theme::Source;
 use om_ui_tauri::{
-    Choice, ClapSection, DevicesHost, MappingChange, MappingConflict, MappingFilter, MappingForm,
-    MappingPage, MappingRow, MidiChange, MidiPage, Notice, PluginParam, PluginRow, PluginsChange,
-    PluginsPage, View,
+    Choice, ClapSection, DevicesHost, HidSection, LearnChange, MappingChange, MappingConflict,
+    MappingFilter, MappingForm, MappingPage, MappingRow, MidiChange, MidiPage, Notice, PluginParam,
+    PluginRow, PluginsChange, PluginsPage, View,
 };
 use openmixer::composition::AppComposition;
 use openmixer::midi::MidiService;
@@ -77,7 +79,10 @@ impl Devices {
 
     fn midi_page(&self) -> MidiPage {
         let Some(midi) = self.midi_service() else {
-            return MidiPage::default();
+            return MidiPage {
+                hid: hid_section(&self.composition().borrow()),
+                ..MidiPage::default()
+            };
         };
         let composition = self.composition().borrow();
         let prefs = &composition.prefs;
@@ -91,6 +96,12 @@ impl Devices {
             map_error: midi.map_error(&prefs.effective_map_file()),
             unmapped: midi.mapper().num_mappings() == 0,
             builtin_maps: builtin_choices(),
+            hid: hid_section(&composition),
+            live_targets: live_targets(&midi),
+            learn_controls: LEARN_CONTROLS
+                .iter()
+                .map(|(id, label, _)| Choice::new(*id, *label))
+                .collect(),
             targets: learn_choices(&learnable_targets(decks)),
             learning: self.learning.borrow().as_ref().map(|(t, _)| t.clone()),
         }
@@ -122,10 +133,14 @@ impl Devices {
             changed
         });
         match saved {
-            Some(Ok((file, _))) => Notice::info(format!(
-                "Learned a control for {label} and saved to {}",
-                file.display()
-            )),
+            Some(Ok((file, _))) => {
+                // The Mapping page's editor still holds the map from before; make it anew.
+                *self.mapping.borrow_mut() = None;
+                Notice::info(format!(
+                    "Learned a control for {label} and saved to {}",
+                    file.display()
+                ))
+            }
             Some(Err(error)) => Notice::error(format!(
                 "Learned a control for {label}, but the map was not saved: {error}"
             )),
@@ -164,7 +179,7 @@ impl Devices {
                 ))
             }
             MidiChange::UseBuiltinMap(file) => Some(self.use_builtin(midi, &file)),
-            MidiChange::Learn(target) => Some(self.arm(midi, &target)),
+            MidiChange::Learn(learn) => Some(self.arm(midi, &learn)),
             MidiChange::CancelLearn => Some(self.cancel_learn(midi)),
         }
     }
@@ -227,9 +242,20 @@ impl Devices {
         Notice::info("Learn cancelled")
     }
 
-    fn arm(&self, midi: &MidiService, target: &str) -> Notice {
+    fn arm(&self, midi: &MidiService, learn: &LearnChange) -> Notice {
+        let target = learn.target.as_str();
+        let control = LEARN_CONTROLS
+            .iter()
+            .find(|(id, _, _)| *id == learn.control)
+            .and_then(|(_, _, control)| *control);
         let generation = midi.map_generation();
-        midi.arm_learn(target);
+        midi.arm_learn(
+            target,
+            LearnOptions {
+                control,
+                pickup: learn.pickup,
+            },
+        );
         *self.learning.borrow_mut() = Some((target.to_owned(), generation));
         Notice::info(format!(
             "Learning {}: move a control on the controller. Cancel stops it.",
@@ -483,6 +509,30 @@ fn kind_id(kind: MidiKind) -> &'static str {
         .map_or("cc", |(_, id, _)| id)
 }
 
+fn hid_section(composition: &AppComposition) -> HidSection {
+    let report = composition.hid_report();
+    HidSection {
+        hint: report.hint().map(str::to_owned),
+        errors: [report.errors, report.refused].concat(),
+        maps: report.maps,
+        devices: report.devices,
+    }
+}
+
+/// The live-affecting targets the map binds, each named once.
+fn live_targets(midi: &MidiService) -> Vec<String> {
+    let mut ids: Vec<String> = midi
+        .mapper()
+        .bindings()
+        .into_iter()
+        .map(|m| m.target)
+        .filter(|t| ParamId::is_live_id(t))
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids.iter().map(|id| param_label(id)).collect()
+}
+
 fn form_dto(draft: &BindingDraft) -> MappingForm {
     MappingForm {
         kind: kind_id(draft.kind).to_owned(),
@@ -495,6 +545,8 @@ fn form_dto(draft: &BindingDraft) -> MappingForm {
         step: draft.step.clone(),
         initial: draft.initial.clone(),
         invert: draft.invert,
+        pickup: draft.pickup,
+        shift: draft.shift,
         lsb: draft.lsb.clone(),
         error: draft.to_mapping().err().map(|e| e.to_string()),
     }
@@ -516,6 +568,8 @@ fn fill_draft(draft: &mut BindingDraft, form: MappingForm) {
     draft.step = form.step;
     draft.initial = form.initial;
     draft.invert = form.invert;
+    draft.pickup = form.pickup;
+    draft.shift = form.shift;
     draft.lsb = form.lsb;
 }
 
@@ -664,6 +718,13 @@ mod tests {
         Devices::new(Rc::new(store))
     }
 
+    fn learn(target: &str) -> LearnChange {
+        LearnChange {
+            target: target.into(),
+            ..LearnChange::default()
+        }
+    }
+
     fn form(target: &str) -> MappingForm {
         MappingForm {
             kind: "cc".into(),
@@ -708,7 +769,16 @@ mod tests {
                 "{id}"
             );
             // Services without a configuration, and a loop with no beat grid, may refuse.
-            let may_refuse = ["loop.quantized", "broadcast.", "video.", "discord.", "dvs."];
+            // Library ids are routed by the window's loop and shift by the mapper itself.
+            let may_refuse = [
+                "loop.quantized",
+                "broadcast.",
+                "video.",
+                "discord.",
+                "dvs.",
+                "library.",
+                "controller.",
+            ];
             if !may_refuse.iter().any(|part| id.contains(part)) {
                 for value in [request.min, request.max] {
                     assert!(router.set_parameter(&id, value), "{id} = {value}");
@@ -748,7 +818,7 @@ mod tests {
     fn learn_arms_a_target_and_cancel_clears_it() {
         let dir = TempDir::new().unwrap();
         let d = devices(&dir);
-        let view = d.change_midi(MidiChange::Learn("mixer.crossfader".into()));
+        let view = d.change_midi(MidiChange::Learn(learn("mixer.crossfader")));
         assert_eq!(view.page.learning.as_deref(), Some("mixer.crossfader"));
         assert!(view.notice.is_some_and(|n| !n.error));
         let view = d.change_midi(MidiChange::CancelLearn);
@@ -803,6 +873,8 @@ mod tests {
             invert: false,
             center: None,
             lsb_number: -1,
+            pickup: false,
+            shift: false,
         });
         let mut dto = form_dto(&draft);
         assert_eq!((dto.kind.as_str(), dto.mode.as_str()), ("note", "button"));
@@ -837,7 +909,7 @@ mod tests {
         assert!(error.contains("did not load"), "{error}");
         assert!(d.composition().borrow().midi_map_banner().is_some());
 
-        d.change_midi(MidiChange::Learn("deck.0.play".into()));
+        d.change_midi(MidiChange::Learn(learn("deck.0.play")));
         midi.mapper().handle_message(&[0x90, 36, 100]);
         let view = d.midi();
         assert!(view.notice.is_some_and(|n| !n.error), "learned and saved");
@@ -852,12 +924,54 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let d = devices(&dir);
         let midi = d.midi_service().unwrap();
-        d.change_midi(MidiChange::Learn("deck.0.play".into()));
+        d.change_midi(MidiChange::Learn(learn("deck.0.play")));
         midi.mapper().handle_message(&[0x90, 36, 100]);
         let view = d.change_midi(MidiChange::CancelLearn);
         assert!(view.notice.is_some_and(|n| n.text.contains("saved")));
         let saved = std::fs::read_to_string(dir.path().join("map.json")).unwrap();
         assert!(saved.contains("deck.0.play"), "{saved}");
+    }
+
+    #[test]
+    fn a_learn_on_the_midi_page_shows_on_the_mapping_page_without_looking_unsaved() {
+        let dir = TempDir::new().unwrap();
+        let d = devices(&dir);
+        assert!(d.mapping().page.rows.is_empty(), "the editor exists now");
+        d.change_midi(MidiChange::Learn(LearnChange {
+            target: "mixer.ch0.fader".into(),
+            control: "relative".into(),
+            pickup: true,
+        }));
+        d.midi_service()
+            .unwrap()
+            .mapper()
+            .handle_message(&[0xB0, 7, 65]);
+        d.midi();
+
+        let page = d.mapping().page;
+        assert_eq!(page.rows.len(), 1);
+        assert!(!page.dirty, "the learn was saved");
+        let form = d
+            .change_mapping(MappingChange::Select(Some(page.rows[0].index)))
+            .page
+            .form
+            .expect("a form");
+        assert_eq!(form.mode, "relative");
+        assert!(!form.pickup, "soft takeover is for knobs and faders");
+    }
+
+    #[test]
+    fn the_midi_page_names_what_a_loaded_map_can_start_or_stop() {
+        let dir = TempDir::new().unwrap();
+        let d = devices(&dir);
+        let file = dir.path().join("live.json");
+        let map = r#"{"version":2,"mappings":[
+            {"type":"note","number":1,"target":"record.toggle","mode":"button"},
+            {"type":"note","number":2,"target":"deck.0.play","mode":"button"}]}"#;
+        std::fs::write(&file, map).unwrap();
+        let view = d.change_midi(MidiChange::LoadMap(file.to_string_lossy().into_owned()));
+        assert_eq!(view.page.live_targets, ["Record Toggle"]);
+        assert_eq!(view.page.hid, HidSection::default());
     }
 
     #[test]

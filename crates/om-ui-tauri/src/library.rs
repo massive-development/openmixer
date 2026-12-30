@@ -289,6 +289,8 @@ pub struct LibraryView {
     pub status_is_error: bool,
     pub row_count: usize,
     pub selected: Vec<usize>,
+    /// Counts controller moves of the selection; the table scrolls to it when this changes.
+    pub browsed: u64,
     /// Column id and direction (`true` ascending) of the last header click.
     pub sort: Option<(i32, bool)>,
     /// Stems are available (a host is attached): the table shows its column and the toolbar its buttons.
@@ -354,6 +356,7 @@ fn view_inner(
         status_is_error,
         row_count,
         selected: panel.browser.selected_rows(),
+        browsed: panel.browsed,
         sort: panel.sort_indicator(),
         stems_available,
         stems_in_flight: panel.stems_in_flight(),

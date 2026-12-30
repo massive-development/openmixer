@@ -37,7 +37,16 @@ pub fn param_label(id: &str) -> String {
     if let Some(label) = indexed_label(&parsed) {
         return label;
     }
+    if let Some(deck) = normal.strip_prefix("library.load.") {
+        if let Ok(n) = deck.parse::<u32>() {
+            return format!("Load into Deck {}", n + 1);
+        }
+    }
     match normal.as_str() {
+        "library.browse" => return "Browse Library".to_owned(),
+        "library.browse.up" => return "Browse Up".to_owned(),
+        "library.browse.down" => return "Browse Down".to_owned(),
+        "controller.shift" => return "Shift".to_owned(),
         "mixer.cue.level" => return "Headphone Volume".to_owned(),
         "mixer.cue.mix" => return "Headphone Mix".to_owned(),
         "sync.keep.pause" => return "Keep Sync on Pause".to_owned(),

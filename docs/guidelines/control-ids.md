@@ -9,6 +9,13 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 
 - Demo flags (`--demo-map`, `--demo-library`, `--demo-automix`, `--demo-record`, `--demo-lighting`) are listed in `openmixer::flags::DEMO_FLAGS`; `--demo-scene=NAME` takes a value, so `flags::demo_run` matches it by prefix instead. A demo run never writes the user's files: `composition::prefs_save_target` sends settings saves to `<scratch>/preferences.json` when `flags::demo_run` is true, and the recording and map paths also live in the scratch folder. Any new `--demo-*` flag must be added to `DEMO_FLAGS`, and its state must stay in memory or in the scratch folder. Covered by `openmixer/tests/demo_prefs.rs`.
 
+## Controller ids
+
+- `deck.<d>.jog`: signed ticks, positive is forward. Playing, each tick bends the speed by 1% (25% at most), fading out in about a quarter of a second; paused, each tick seeks 10 ms. The tempo fader is not moved.
+- `library.browse` (signed rows), `library.browse.up`, `library.browse.down`, `library.load.<d>` (0.5 or more acts). The window applies them on its control loop, so they work while the library is open in the app and are refused headless. `library` is a reserved namespace.
+- `controller.shift`: held shift layer. The MIDI mapper consumes it; it never reaches the router. `controller` is a reserved namespace.
+- `ParamId::is_delta_id` marks ids that take ticks (a mapper sends the ticks of one turn, not a running total). `ParamId::is_edge_id` marks `record.*` and `broadcast.*`, which a mapper forwards on a rising edge only; the router itself stays level-triggered, so the window's buttons and OSC send plain presses.
+
 ## Deck main cue
 
 - `deck.<d>.cue` (value >= 0.5 presses Cue; < 0.5 is a no-op): stopped, it sets the deck's main cue at the playhead; playing, it jumps to the main cue (or the start when none is set) and pauses. A jump outside an active loop exits the loop. Loading or unloading a track clears it; seeking, play/pause and loop changes keep it.

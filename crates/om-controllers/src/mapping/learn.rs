@@ -35,6 +35,8 @@ pub struct LearnRequest {
     pub invert: bool,
     /// `None`: the control's own detent, if the range is its own.
     pub center: Option<f64>,
+    /// Soft takeover for a learned absolute control (MIDI).
+    pub pickup: bool,
 }
 
 impl Default for LearnRequest {
@@ -49,6 +51,7 @@ impl Default for LearnRequest {
             any_channel: false,
             invert: false,
             center: None,
+            pickup: false,
         }
     }
 }
@@ -115,6 +118,8 @@ impl LearnRequest {
                 ".loop.reloop",
                 ".cue",
                 ".reverse",
+                ".nudge.back",
+                ".nudge.forward",
             ],
         ) || id.contains(".hotcue")
             || id.contains(".loop.quantized.")
@@ -125,6 +130,17 @@ impl LearnRequest {
             defaults::apply(&mut r, &parsed);
         }
         r
+    }
+
+    /// Applies what the user picked for the control, over the target's own type. A target that
+    /// takes encoder ticks only reads as an encoder.
+    pub fn choose(mut self, control: Option<LearnType>, pickup: bool) -> Self {
+        let encoder = |c| matches!(c, LearnType::Relative | LearnType::RelativeTwosComplement);
+        if let Some(c) = control.filter(|&c| !ParamId::is_delta_id(&self.target) || encoder(c)) {
+            self.learn_type = c;
+        }
+        self.pickup = pickup;
+        self
     }
 
     /// The requested step, or `(max - min) / 127`.

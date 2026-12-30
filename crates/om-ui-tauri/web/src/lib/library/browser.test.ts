@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { LibraryBrowser, POLL_MS } from './browser.svelte';
-import { libraryView, type LibraryView } from './ipc';
+import { libraryView, onLibraryBrowsed, type LibraryView } from './ipc';
 
-vi.mock('./ipc', () => ({ libraryView: vi.fn() }));
+vi.mock('./ipc', () => ({ libraryView: vi.fn(), onLibraryBrowsed: vi.fn(() => Promise.resolve(() => {})) }));
 
 const view = { status: '3 tracks' } as LibraryView;
 const poll = vi.mocked(libraryView);
@@ -33,4 +33,25 @@ test('a failed action stays on screen past the polls until an action succeeds', 
   expect(browser.problem).toBeNull();
   await browser.run(() => Promise.resolve(view));
   expect(browser.failure).toBeNull();
+});
+
+test('asks at once when a controller moves the selection, after any reply on its way', async () => {
+  let browsed = (): void => {};
+  vi.mocked(onLibraryBrowsed).mockImplementation((cb) => {
+    browsed = cb;
+    return Promise.resolve(() => {});
+  });
+  let answer = (_: LibraryView): void => {};
+  poll.mockReset();
+  poll.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+  const browser = new LibraryBrowser();
+  const stop = browser.start();
+  browsed();
+  browsed();
+  expect(poll).toHaveBeenCalledTimes(1);
+  answer(view);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(browser.view).toBe(view);
+  expect(poll).toHaveBeenCalledTimes(2);
+  stop();
 });

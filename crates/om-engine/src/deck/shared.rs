@@ -54,6 +54,9 @@ pub(super) struct Pending {
     pub live_window: Option<Arc<StemWindow>>,
 }
 
+/// Time constant of the jog bend fading out once the wheel stops.
+const JOG_DECAY_SECONDS: f64 = 0.08;
+
 pub(super) struct Shared {
     pub playing: AtomicBool,
     pub loaded: AtomicBool,
@@ -70,6 +73,8 @@ pub(super) struct Shared {
     pub rate: AtomicF64,
     /// Temporary multiplier sync puts on top of `rate`; 1.0 when not following.
     pub rate_correction: AtomicF64,
+    /// Short speed bend from a jog wheel, decaying to 0; the audio thread decays it.
+    pub jog_bend: AtomicF64,
     /// Nudge buttons held down.
     pub nudge_back: AtomicBool,
     pub nudge_forward: AtomicBool,
@@ -145,10 +150,22 @@ impl Shared {
         self.fault.store(code, Release);
     }
 
-    /// What the audio side plays at: the tempo fader times the sync correction times a held nudge.
+    /// What the audio side plays at: the tempo fader times the sync correction, a held nudge and
+    /// the jog bend.
     pub(super) fn effective_rate(&self) -> f64 {
         let rate = self.rate.load() * self.rate_correction.load() * self.nudge_bend();
-        rate.clamp(0.0, super::MAX_RATE)
+        (rate * (1.0 + self.jog_bend.load())).clamp(0.0, super::MAX_RATE)
+    }
+
+    /// Fades the jog bend over `seconds` of audio. Lock-free, for the audio thread.
+    pub(super) fn decay_jog(&self, seconds: f64) {
+        let bend = self.jog_bend.load();
+        if bend == 0.0 {
+            return;
+        }
+        let left = bend * (-seconds / JOG_DECAY_SECONDS).exp();
+        self.jog_bend
+            .store(if left.abs() < 1e-4 { 0.0 } else { left });
     }
 
     // Both held cancel out.
@@ -175,6 +192,7 @@ impl Shared {
             fault: AtomicU8::new(0),
             rate: AtomicF64::new(1.0),
             rate_correction: AtomicF64::new(1.0),
+            jog_bend: AtomicF64::new(0.0),
             nudge_back: AtomicBool::new(false),
             nudge_forward: AtomicBool::new(false),
             device_sample_rate: AtomicF64::new(44_100.0),
