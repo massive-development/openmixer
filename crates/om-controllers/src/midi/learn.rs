@@ -49,6 +49,7 @@ impl MidiLearn {
                 max: request.max,
                 initial: request.initial,
                 invert: request.invert,
+                center: request.center,
                 step: request.step_or_default(),
                 ..Mapping::default()
             };

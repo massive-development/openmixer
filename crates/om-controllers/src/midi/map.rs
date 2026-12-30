@@ -9,6 +9,9 @@
 //!   { "type": "pitchbend", "target": "deck.0.rate", "min": 0.92, "max": 1.08 } ] }
 //! ```
 //!
+//! `center` (optional) is the value at the middle of travel, linear on each side of it. Without
+//! it, a filter, EQ, trim, master or cue level binding that spans the control's own range uses the
+//! control's detent; any other binding is linear.
 //! `type`: cc|note|pitchbend. `channel`: 1-16, omitted or 0 = any.
 //! `mode`: absolute (default), relative (offset 64), relative2c, button (default for notes), toggle,
 //! absolute14 (CC pair: `number` is the MSB, `lsb` the LSB controller, default number + 32).
@@ -17,7 +20,7 @@
 //! ([`OutputRule`]); each one is validated when the map is parsed.
 
 pub use crate::mapping::MapMode;
-use crate::mapping::Scale;
+use crate::mapping::{between, default_center, Scale};
 use crate::midi::error::MidiError;
 use crate::midi::event::MidiKind;
 use crate::midi::output_rule::OutputRule;
@@ -40,6 +43,9 @@ pub struct Mapping {
     pub step: f64,
     pub initial: f64,
     pub invert: bool,
+    /// The value at the middle of travel; `None` takes the control's detent (see
+    /// [`Mapping::scale`]).
+    pub center: Option<f64>,
     /// Absolute14 only: the LSB controller number, -1 otherwise.
     pub lsb_number: i32,
 }
@@ -57,6 +63,7 @@ impl Default for Mapping {
             step: 0.01,
             initial: 0.0,
             invert: false,
+            center: None,
             lsb_number: -1,
         }
     }
@@ -71,6 +78,9 @@ impl Mapping {
             max: self.max,
             step: self.step,
             invert: self.invert,
+            center: self
+                .center
+                .or_else(|| default_center(&self.target, self.min, self.max)),
         }
     }
 
@@ -84,6 +94,9 @@ impl Mapping {
         }
         if self.min == self.max {
             return Err(invalid("min and max must differ"));
+        }
+        if self.center.is_some_and(|c| !between(c, self.min, self.max)) {
+            return Err(invalid(CENTER_RULE));
         }
         if self.mode == MapMode::Absolute14
             && (self.kind != MidiKind::Cc
@@ -277,7 +290,18 @@ fn parse_range(o: &Object, m: &mut Mapping) -> RuleResult {
         m.min
     };
     m.invert = bool_of(o.get("invert"));
+    parse_center(o, m)?;
     parse_lsb(o, m)
+}
+
+const CENTER_RULE: &str = "center must lie between min and max";
+
+fn parse_center(o: &Object, m: &mut Mapping) -> RuleResult {
+    m.center = o.get("center").map(|v| number_of(Some(v)));
+    if m.center.is_some_and(|c| !between(c, m.min, m.max)) {
+        return rule(CENTER_RULE);
+    }
+    Ok(())
 }
 
 fn parse_lsb(o: &Object, m: &mut Mapping) -> RuleResult {

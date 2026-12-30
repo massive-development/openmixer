@@ -205,6 +205,7 @@ impl MappingEditorPage {
             initial: String::new(),
             invert: false,
             lsb: String::new(),
+            center: None,
         });
     }
 

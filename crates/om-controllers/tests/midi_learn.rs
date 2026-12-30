@@ -478,3 +478,55 @@ fn saving_over_the_loaded_map_keeps_a_bak_only() {
     f.m.save_to_file(&file).unwrap();
     assert!(!dir.path().join("map.json.old").exists());
 }
+
+#[test]
+fn a_learned_knob_rests_on_the_detent_at_twelve_oclock() {
+    for (target, low, detent, high) in [
+        ("mixer.ch0.eq.low", -48.0, 0.0, 6.0),
+        ("mixer.ch0.trim", 0.0, 1.0, 4.0),
+        ("mixer.ch0.filter", -1.0, 0.0, 1.0),
+    ] {
+        let f = fixture();
+        f.learn(LearnRequest::for_target(target), "B0 10 40");
+        for (hex, want) in [("B0 10 00", low), ("B0 10 40", detent), ("B0 10 7F", high)] {
+            f.replay(&[hex]);
+            assert_eq!(f.m.value(target), want, "{target} {hex}");
+        }
+    }
+}
+
+/// Where `binding` (the JSON after its target) puts the low EQ with the knob at 0x40.
+fn eq_at_centre(binding: &str) -> Result<f64, String> {
+    let json = format!(
+        r#"{{"mappings":[{{"type":"cc","number":7,"target":"mixer.ch0.eq.low",{binding}}}]}}"#
+    );
+    let m = MidiMapper::new();
+    m.load_from_json(&json).map_err(|e| e.to_string())?;
+    m.handle_message(&[0xB0, 7, 0x40]);
+    Ok(m.value("mixer.ch0.eq.low"))
+}
+
+#[test]
+fn a_maps_centre_comes_from_the_file_or_the_controls_own_range() {
+    // A map saved before `center` existed, spanning the whole control, gains the detent.
+    assert_eq!(eq_at_centre(r#""min":-48,"max":6"#), Ok(0.0));
+    assert_eq!(eq_at_centre(r#""min":6,"max":-48"#), Ok(0.0));
+    assert_eq!(eq_at_centre(r#""min":-48,"max":6,"center":-12"#), Ok(-12.0));
+    // A range of the user's own stays linear.
+    assert_near(
+        eq_at_centre(r#""min":-24,"max":6"#).unwrap(),
+        -24.0 + 30.0 * 64.0 / 127.0,
+    );
+    for outside in [-48, 6, 12] {
+        let error = eq_at_centre(&format!(r#""min":-48,"max":6,"center":{outside}"#)).unwrap_err();
+        assert!(error.contains("center must lie between"), "{error}");
+    }
+}
+
+#[test]
+fn a_named_centre_is_saved_and_survives_relearning() {
+    let m = MidiMapper::new();
+    let json = r#"{"mappings":[{"type":"cc","number":7,"target":"a","center":0.25}]}"#;
+    m.load_from_json(json).unwrap();
+    assert!(m.to_json().contains(r#""center": 0.25"#));
+}

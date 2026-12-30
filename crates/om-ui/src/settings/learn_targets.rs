@@ -197,7 +197,42 @@ fn service_ids() -> Vec<ParamId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::binding::MixerBinding;
+    use crate::meter::meter_params;
+    use crate::theme::ThemeTokens;
+    use crate::widgets::mixer::MixerPanel;
+    use om_controllers::midi::LearnRequest;
+    use om_core::ParameterRouter;
+    use om_engine::DjEngine;
     use std::collections::HashSet;
+    use std::sync::Arc;
+
+    /// A learned knob puts the same value at 12 o'clock as the knob on screen.
+    #[test]
+    fn learned_detents_match_the_on_screen_knobs() {
+        let engine = Arc::new(DjEngine::new(2).0);
+        let binding = MixerBinding::typed(engine, Arc::new(ParameterRouter::new()));
+        let panel = MixerPanel::new(binding, meter_params(&ThemeTokens::builtin_dark()));
+        let strip = &panel.strips[0];
+        let knobs = [
+            ("mixer.ch0.trim", &strip.trim),
+            ("mixer.ch0.filter", &strip.filter),
+            ("mixer.ch0.eq.low", &strip.eq[0]),
+            ("mixer.ch0.eq.mid", &strip.eq[1]),
+            ("mixer.ch0.eq.high", &strip.eq[2]),
+            ("mixer.master", &panel.master.fader),
+            ("mixer.cue.level", &panel.cue.level),
+        ];
+        for (id, knob) in knobs {
+            let learn = LearnRequest::for_target(id);
+            assert_eq!(
+                (learn.min, learn.max),
+                (knob.range.min, knob.range.max),
+                "{id}"
+            );
+            assert_eq!(Some(learn.initial), knob.detent, "{id}");
+        }
+    }
 
     #[test]
     fn every_learn_target_is_a_valid_router_id_listed_once() {

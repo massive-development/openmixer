@@ -239,7 +239,7 @@ fn generic_mixer_trace_replays_to_the_expected_commands() {
 fn generic_pads_trace_replays_to_the_expected_commands() {
     let got = commands_from("generic_8knob_8pad.json", "generic_pads_trace.json");
     let want = vec![
-        param("mixer.ch0.filter", 0.0),
+        param("mixer.ch0.filter", -1.0),
         param("mixer.ch0.filter", 1.0),
         param("mixer.crossfader", 0.0),
         param("sampler.pad0.trigger", 1.0),
@@ -248,4 +248,41 @@ fn generic_pads_trace_replays_to_the_expected_commands() {
         param("sampler.pad7.trigger", 0.0),
     ];
     assert_eq!(got, want);
+}
+
+/// What a knob should reach: fully left, 12 o'clock and fully right.
+fn travel_of(target: &str) -> Option<[f64; 3]> {
+    let name = target.rsplit('.').next().unwrap();
+    match name {
+        _ if target.contains(".eq.") => Some([-48.0, 0.0, 6.0]),
+        "filter" => Some([-1.0, 0.0, 1.0]),
+        "trim" => Some([0.0, 1.0, 4.0]),
+        "master" => Some([0.0, 1.0, 2.0]),
+        _ => None,
+    }
+}
+
+#[test]
+fn shipped_knobs_reach_both_ends_and_rest_on_the_detent() {
+    for path in map_files(&shipped_dir()) {
+        let map = MidiMap::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        let target = Arc::new(RecordingTarget::default());
+        let mapper = MidiMapper::new();
+        mapper.set_target(target.clone());
+        mapper.load_from_file(&path).unwrap();
+        let mut checked = 0;
+        for m in &map.mappings {
+            let Some([low, detent, high]) = travel_of(&m.target) else {
+                continue;
+            };
+            let status = 0xB0 | (m.channel.max(1) - 1) as u8;
+            // A 7-bit knob reads 63 or 64 at 12 o'clock.
+            for (byte, want) in [(0, low), (63, detent), (64, detent), (127, high)] {
+                mapper.handle_message(&[status, m.number as u8, byte]);
+                assert_eq!(mapper.value(&m.target), want, "{} at {byte}", m.target);
+            }
+            checked += 1;
+        }
+        assert!(checked > 0, "{}", path.display());
+    }
 }

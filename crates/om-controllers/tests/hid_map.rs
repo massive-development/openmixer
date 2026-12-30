@@ -200,3 +200,23 @@ fn learn_stays_armed_for_a_control_that_cannot_do_the_requested_type() {
     assert!(!mapper.is_learning());
     mapper.cancel_learn();
 }
+
+#[test]
+fn an_axis_rests_on_the_detent_of_the_control_it_drives() {
+    let json = MAP.replace(
+        r#""target": "mixer.crossfader""#,
+        r#""target": "mixer.ch0.trim", "max": 4"#,
+    );
+    let mapper = HidMapper::new(HidMap::parse(&json).unwrap()).unwrap();
+    let seen = Arc::new(Recorder::default());
+    mapper.set_target(seen.clone());
+    let mut decoder = mapper.decoder();
+    for fader in [0, 2047, 4095, 0] {
+        mapper.handle_report(&mut decoder, &report(0, fader, 0));
+    }
+    let trim = "mixer.ch0.trim";
+    assert_eq!(
+        seen.take(),
+        [set(trim, 1.0), set(trim, 4.0), set(trim, 0.0)]
+    );
+}

@@ -40,6 +40,9 @@ fn mapping_to_value(m: &Mapping) -> Value {
     if m.invert {
         o.insert("invert".into(), json!(true));
     }
+    if let Some(center) = m.center {
+        o.insert("center".into(), json!(center));
+    }
     if m.mode == MapMode::Absolute14 {
         o.insert("lsb".into(), json!(m.lsb_number));
     }

@@ -8,6 +8,7 @@
 //! Control-thread only. Learn captures happen on the MIDI thread; the editor settles them when
 //! the UI calls [`MapEditor::poll_learn`] or before the next edit.
 
+use crate::mapping::between;
 use crate::mapping::{LearnRequest, LearnType};
 use crate::midi::error::MidiError;
 use crate::midi::event::MidiKind;
@@ -63,6 +64,8 @@ pub struct BindingDraft {
     pub invert: bool,
     /// Absolute14 only: the LSB controller.
     pub lsb: String,
+    /// Kept from the binding; the form does not show it.
+    pub center: Option<f64>,
 }
 
 impl BindingDraft {
@@ -83,6 +86,7 @@ impl BindingDraft {
             } else {
                 String::new()
             },
+            center: m.center,
         }
     }
 
@@ -143,6 +147,8 @@ impl BindingDraft {
             step,
             initial,
             invert: self.invert,
+            // A centre the edited range no longer holds is dropped.
+            center: self.center.filter(|&c| between(c, min, max)),
             lsb_number,
         };
         mapping.validate()?;
@@ -437,6 +443,7 @@ impl MapEditor {
             initial: current.initial,
             any_channel: current.channel == 0,
             invert: current.invert,
+            center: current.center,
         };
         self.start_learn(request)
     }

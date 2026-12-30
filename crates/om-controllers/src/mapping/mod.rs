@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub use lamps::{Blink, Lamps, Light, OutputMode};
+pub(crate) use learn::default_center;
 pub use learn::{LearnRequest, LearnSlot, LearnType};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,16 +64,42 @@ pub struct Scale {
     pub max: f64,
     pub step: f64,
     pub invert: bool,
+    /// The value in the middle of travel, when it is not halfway from `min` to `max`.
+    pub center: Option<f64>,
+}
+
+/// Travel either side of the middle that reads as the centre: 7-bit controllers send 63 or 64
+/// there, never a true half.
+const CENTRE_HALF_WIDTH: f64 = 0.6 / 127.0;
+
+/// Whether `x` lies strictly inside the range, in either direction.
+pub(crate) fn between(x: f64, a: f64, b: f64) -> bool {
+    x > a.min(b) && x < a.max(b)
 }
 
 impl Scale {
+    /// The value at `norm` (0 to 1) of travel, linear on each side of a centre.
+    fn position(&self, norm: f64) -> f64 {
+        let Some(center) = self.center.filter(|&c| between(c, self.min, self.max)) else {
+            return self.min + norm * (self.max - self.min);
+        };
+        let (low, high) = (0.5 - CENTRE_HALF_WIDTH, 0.5 + CENTRE_HALF_WIDTH);
+        if norm < low {
+            self.min + (center - self.min) * (norm / low)
+        } else if norm > high {
+            center + (self.max - center) * ((norm - high) / (1.0 - high))
+        } else {
+            center
+        }
+    }
+
     /// The new value given `current`, or `None` when the input does not change the parameter
     /// (a toggle's release, for one). Not yet clamped.
     pub fn next(&self, input: Input, current: f64) -> Option<f64> {
         match input {
             Input::Position(norm) => {
                 let norm = if self.invert { 1.0 - norm } else { norm };
-                Some(self.min + norm * (self.max - self.min))
+                Some(self.position(norm))
             }
             Input::Turn(ticks) => {
                 let ticks = if self.invert { -ticks } else { ticks };
