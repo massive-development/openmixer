@@ -1006,9 +1006,37 @@ fn a_centred_crossfader_is_moved_to_the_outgoing_side_when_a_channel_is_reassign
     let xfader = sim.sent("mixer.crossfader");
     // The first value sent is the outgoing side's edge (one tick into the ramp), not the centre.
     assert!(xfader.first().is_some_and(|v| *v < 0.01), "{xfader:?}");
-    assert_eq!(sim.sent("mixer.ch0.xfader"), vec![1.0, 0.0]);
+    assert_eq!(sim.sent("mixer.ch0.xfader"), vec![1.0]);
     assert_eq!(sim.xfader(), 1.0);
     assert!(sim.snap.decks[1].playing);
+}
+
+/// The mixer as it starts: A left, B right, the crossfader centred. The fader goes to the outgoing
+/// side before the mix, so the new deck fades in from nothing and no level steps.
+#[test]
+fn from_a_centred_crossfader_the_new_deck_fades_in_from_silence() {
+    let mut sim = Sim::new(380.0, false);
+    set_assign(&mut sim, 0, XfaderAssign::Left);
+    set_assign(&mut sim, 1, XfaderAssign::Right);
+    sim.snap.mixer.crossfader = 0.5;
+    sim.run_until("armed", 600, |s| s.state() == AutomixState::Armed);
+    assert_eq!(sim.xfader(), 0.5, "not before it is time");
+    let mut last = level(&sim, 0);
+    while !sim.snap.decks[1].playing {
+        sim.tick();
+        assert!(
+            (level(&sim, 0) - last).abs() < 0.03,
+            "a step to {}",
+            level(&sim, 0)
+        );
+        last = level(&sim, 0);
+    }
+    assert!(level(&sim, 1) < 0.05, "{}", level(&sim, 1));
+    sim.run_until("idle after the transition", 4000, |s| {
+        s.states.contains(&AutomixState::Cleanup) && s.state() == AutomixState::Idle
+    });
+    assert_eq!(level(&sim, 1), 1.0);
+    assert!(sim.ctrl.snapshot().last_error.is_empty());
 }
 
 /// The tempo gate goes to the queue for explicit beat-matched styles only.
@@ -1449,7 +1477,7 @@ fn deck_zero_on_the_right_and_deck_one_on_the_left_mix_without_reassigning() {
 }
 
 #[test]
-fn thru_decks_are_routed_for_the_transition_and_put_back_on_finish() {
+fn thru_decks_are_routed_for_the_transition_and_keep_their_sides() {
     let mut sim = Sim::new(380.0, false);
     sim.run_until("idle after the transition", 4000, |s| {
         s.states.contains(&AutomixState::Cleanup) && s.state() == AutomixState::Idle
@@ -1459,15 +1487,13 @@ fn thru_decks_are_routed_for_the_transition_and_put_back_on_finish() {
         1.0,
         "outgoing on the left, incoming on the right"
     );
-    assert_eq!(sim.sent("mixer.ch0.xfader"), vec![1.0, 0.0]);
-    assert_eq!(sim.sent("mixer.ch1.xfader"), vec![2.0, 0.0]);
-    assert_eq!(assign_of(&sim, 0), XfaderAssign::Thru);
-    assert_eq!(assign_of(&sim, 1), XfaderAssign::Thru);
+    assert_eq!(sim.sent("mixer.ch0.xfader"), vec![1.0]);
+    assert_eq!(sim.sent("mixer.ch1.xfader"), vec![2.0]);
     assert!(sim.snap.decks[1].playing);
 }
 
 #[test]
-fn decks_on_the_same_side_reassign_the_incoming_deck_and_restore_it() {
+fn decks_on_the_same_side_reassign_the_incoming_deck_and_leave_it_there() {
     let mut sim = Sim::new(380.0, false);
     set_assign(&mut sim, 0, XfaderAssign::Left);
     set_assign(&mut sim, 1, XfaderAssign::Left);
@@ -1476,20 +1502,79 @@ fn decks_on_the_same_side_reassign_the_incoming_deck_and_restore_it() {
     });
     assert_eq!(sim.xfader(), 1.0);
     assert!(sim.sent("mixer.ch0.xfader").is_empty());
-    assert_eq!(sim.sent("mixer.ch1.xfader"), vec![2.0, 1.0]);
-    assert_eq!(assign_of(&sim, 1), XfaderAssign::Left);
+    assert_eq!(assign_of(&sim, 1), XfaderAssign::Right, "it stays heard");
+    assert_eq!(level(&sim, 1), 1.0);
+}
+
+/// How loud channel `ch` is: its fader times its side of the constant-power crossfader.
+fn level(sim: &Sim, ch: usize) -> f32 {
+    let c = &sim.snap.mixer.channels[ch];
+    let angle = sim.xfader() * std::f32::consts::FRAC_PI_2;
+    let side = match c.assign {
+        XfaderAssign::Thru => 1.0,
+        XfaderAssign::Left => angle.cos().max(0.0),
+        XfaderAssign::Right => angle.sin(),
+    };
+    c.fader * side
+}
+
+const SIDES: [XfaderAssign; 3] = [XfaderAssign::Thru, XfaderAssign::Left, XfaderAssign::Right];
+
+/// Every pair of assignments: once the transition is over the new deck is at full level, and the
+/// old one's channel stays shut, because its echo may still ring.
+#[test]
+fn the_new_deck_is_at_full_level_after_a_transition_from_any_assignment() {
+    for (out, inc) in SIDES.into_iter().flat_map(|a| SIDES.map(|b| (a, b))) {
+        let mut sim = Sim::new(380.0, false);
+        set_assign(&mut sim, 0, out);
+        set_assign(&mut sim, 1, inc);
+        // Where the outgoing deck is heard.
+        sim.snap.mixer.crossfader = if out == XfaderAssign::Right { 1.0 } else { 0.0 };
+        sim.run_until("idle after the transition", 4000, |s| {
+            s.states.contains(&AutomixState::Cleanup) && s.state() == AutomixState::Idle
+        });
+        assert!(level(&sim, 1) > 0.99, "{out:?}/{inc:?}: {}", level(&sim, 1));
+        assert!(level(&sim, 0) < 0.01, "{out:?}/{inc:?}: {}", level(&sim, 0));
+    }
+}
+
+/// Every pair of assignments: a cancel leaves both playing decks as loud as they were.
+#[test]
+fn a_cancel_does_not_change_the_level_of_either_deck() {
+    for (out, inc) in SIDES.into_iter().flat_map(|a| SIDES.map(|b| (a, b))) {
+        let mut sim = Sim::new(380.0, false);
+        set_assign(&mut sim, 0, out);
+        set_assign(&mut sim, 1, inc);
+        sim.snap.mixer.crossfader = if out == XfaderAssign::Right { 1.0 } else { 0.0 };
+        sim.run_until("transitioning", 3000, |s| {
+            s.state() == AutomixState::Transitioning
+        });
+        sim.run(30);
+        let before = [level(&sim, 0), level(&sim, 1)];
+        assert!(before[0] > 0.9 && before[1] < 0.5, "{before:?}");
+        sim.control
+            .set_param(&ParamId::Automix(AutomixParam::Cancel), 1.0);
+        assert_cancelled(&mut sim, "cancelled");
+        assert!(sim.snap.decks[0].playing && sim.snap.decks[1].playing);
+        for (ch, was) in before.into_iter().enumerate() {
+            let now = level(&sim, ch);
+            assert!(
+                (now - was).abs() < 0.03,
+                "{out:?}/{inc:?} ch{ch}: {was} -> {now}"
+            );
+        }
+    }
 }
 
 #[test]
-fn a_cancel_puts_the_reassigned_channel_back() {
+fn a_cancel_puts_the_assignment_back_where_both_sides_are_equally_loud() {
     let mut sim = Sim::new(380.0, false);
     set_assign(&mut sim, 0, XfaderAssign::Left);
     set_assign(&mut sim, 1, XfaderAssign::Left);
     sim.run_into_transition();
     assert_eq!(sim.sent("mixer.ch1.xfader"), vec![2.0]);
-    sim.snap.mixer.crossfader = 0.9;
+    sim.snap.mixer.crossfader = 0.5;
     assert_cancelled(&mut sim, "mixer.crossfader");
-    assert_eq!(sim.sent("mixer.ch1.xfader"), vec![2.0, 1.0]);
     assert_eq!(assign_of(&sim, 1), XfaderAssign::Left);
     assert_eq!(assign_of(&sim, 0), XfaderAssign::Left);
 }

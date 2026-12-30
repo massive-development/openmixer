@@ -29,6 +29,9 @@
 //!   and automix turns off;
 //! - `automix.cancel` is pressed or `automix.enable` goes off.
 //!
+//! The crossfader assignments a transition changed go back on a finish and on a cancel, but only
+//! when neither channel's level changes with it: otherwise the pair keeps its new sides.
+//!
 //! On a cancel the user's value stays (nothing is sent to the control that was moved, and the
 //! crossfader, faders, play and seek are never put back). EQ, filter and FX moves go back to their
 //! plan-time values when `restore_on_cancel` is on, and stem moves follow `stem_cancel`. The track
@@ -45,7 +48,7 @@ mod steps;
 #[cfg(test)]
 mod tests;
 
-use cancel::{involves, CancelReason};
+use cancel::{involves, quiet_restores, CancelReason};
 pub use host::{AutomixConfig, AutomixControl, AutomixHost, LoadPoll, NextTrack};
 
 use crate::plan::{PlanOptions, Route, Style, TransitionPlan};
@@ -308,7 +311,7 @@ impl AutomixController {
         match self.state {
             AutomixState::Idle => self.tick_idle(now, snap, sink, host),
             AutomixState::Loading => self.tick_loading(now, snap, sink, host),
-            AutomixState::Armed => self.tick_armed(now, snap, host),
+            AutomixState::Armed => self.tick_armed(now, snap, sink, host),
             AutomixState::Transitioning => self.tick_transition(now, snap, sink, host),
             AutomixState::Cleanup => {
                 self.cleanup_left = self.cleanup_left.saturating_sub(1);

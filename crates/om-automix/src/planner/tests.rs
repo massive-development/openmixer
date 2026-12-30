@@ -278,7 +278,8 @@ fn stem_start_gains_come_from_the_snapshot() {
     };
     assert!((get("stem.0.1.volume") - 0.7).abs() < 1e-6);
     assert!((get("stem.1.1.volume") - 0.9).abs() < 1e-6);
-    assert!((xfader_value(&p, p.start_beat) - 0.25).abs() < 1e-6);
+    // The fade starts on the outgoing side wherever the crossfader is: the controller moves it there.
+    assert_eq!(xfader_value(&p, p.start_beat), 0.0);
 
     let (out, inc) = pair();
     let p = DefaultPlanner

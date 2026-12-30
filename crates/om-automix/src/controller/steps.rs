@@ -105,7 +105,9 @@ impl AutomixController {
 
     /// Why the user must have taken over, if they did.
     pub(super) fn finish(&mut self, run: &Run, plan: &TransitionPlan, sink: &dyn CommandSink) {
-        for (id, value) in &plan.cleanup {
+        // The crossfader has landed on the incoming deck's side.
+        let routes = quiet_restores(plan, if run.route.out_left { 1.0 } else { 0.0 });
+        for (id, value) in plan.cleanup.iter().chain(routes) {
             if let Err(error) = send(sink, id, *value) {
                 self.last_error = format!("cleanup command failed: {error}");
             }

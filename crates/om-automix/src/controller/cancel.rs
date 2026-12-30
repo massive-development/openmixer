@@ -98,8 +98,9 @@ impl AutomixController {
         if self.cfg.restore_on_cancel {
             self.put_back(run, &plan.restore_on_cancel, &reason, snap, sink);
         }
-        // The crossfader routing is not a musical move: it goes back whatever `restore_on_cancel` says.
-        self.put_back(run, &plan.route_restore, &reason, snap, sink);
+        // The crossfader routing is not a musical move, so `restore_on_cancel` has no say in it.
+        let routes = quiet_restores(plan, snap.mixer.crossfader);
+        self.put_back(run, routes, &reason, snap, sink);
         self.last_error = reason.to_string();
         self.gates.clear();
         if reason == CancelReason::Underrun {
@@ -208,6 +209,39 @@ impl AutomixController {
                 self.drop_run(AutomixState::Idle);
             }
         }
+    }
+}
+
+/// The assignments to put back with the crossfader at `position`: all of them, or none when that
+/// would change the level of either channel. The new deck would jump to full level or fall silent,
+/// and so would the echo still ringing on the channel of the deck that stopped.
+pub(super) fn quiet_restores(plan: &TransitionPlan, position: f32) -> &[(ParamId, f64)] {
+    let given = plan.values_at(plan.end_beat());
+    let quiet = |(id, was): &(ParamId, f64)| {
+        let now = given
+            .iter()
+            .find(|(i, _)| i == id)
+            .map_or(*was, |(_, v)| *v);
+        (side_level(*was, position) - side_level(now, position)).abs() <= SAME_LEVEL
+    };
+    if plan.route_restore.iter().all(quiet) {
+        &plan.route_restore
+    } else {
+        &[]
+    }
+}
+
+/// Two levels this close sound the same.
+const SAME_LEVEL: f32 = 0.02;
+
+/// How loud the crossfader at `position` leaves a channel with assignment value `assign` (0 thru,
+/// 1 left, 2 right). The linear law will do for a comparison: both curves have two sides equally
+/// loud at the same positions.
+fn side_level(assign: f64, position: f32) -> f32 {
+    match assign.round() as u8 {
+        1 => 1.0 - position,
+        2 => position,
+        _ => 1.0,
     }
 }
 

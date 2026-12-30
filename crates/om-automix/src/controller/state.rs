@@ -553,6 +553,7 @@ impl AutomixController {
         &mut self,
         now: f64,
         snap: &EngineSnapshot,
+        sink: &dyn CommandSink,
         host: &mut dyn AutomixHost,
     ) {
         let force = std::mem::take(&mut self.force_start);
@@ -617,12 +618,42 @@ impl AutomixController {
                 }
             }
         }
+        self.slide_to_outgoing(&run, snap, out_beat, sink);
         run.last_beat = out_beat;
         let start = run.plan.as_ref().map(|p| p.start_beat);
         if start.is_some_and(|s| out_beat >= s) {
             self.begin(now, snap, host.underruns(), run);
         } else {
             self.run = Some(run);
+        }
+    }
+
+    /// Brings the crossfader to the outgoing deck's side over the lead before a mix, so the fade
+    /// starts there with no step in level. A reassigned pair moves with its assignments instead,
+    /// and a cut has nothing to fade.
+    fn slide_to_outgoing(
+        &self,
+        run: &Run,
+        snap: &EngineSnapshot,
+        out_beat: f64,
+        sink: &dyn CommandSink,
+    ) {
+        let Some(plan) = run.plan.as_ref() else {
+            return;
+        };
+        let left = plan.start_beat - out_beat;
+        let fades = plan.length_beats > 0.0 && run.route.reassign.is_empty();
+        if !fades || left <= 0.0 || left > self.cfg.lead_beats {
+            return;
+        }
+        let edge = if run.route.out_left { 0.0 } else { 1.0 };
+        let at = f64::from(snap.mixer.crossfader);
+        // The share of the way this tick takes is its share of the beats still to go.
+        let moved = (out_beat - run.last_beat).max(0.0);
+        let next = at + (edge - at) * moved / (moved + left);
+        if next != at {
+            // A full queue costs one step: the next tick aims for the same place.
+            let _ = send(sink, &ParamId::Mixer(MixerParam::Crossfader), next);
         }
     }
 
