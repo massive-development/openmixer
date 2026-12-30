@@ -16,7 +16,8 @@ use om_ui::preferences::AutomixPrefs;
 pub use outputs::{DmxChange, DmxLimits, DmxPage, OscChange, OscLimits, OscPage, OutputStatus};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
+use tauri::AppHandle;
 
 /// Frames and the output window's settings. The [`SettingsHost`] lives on the window's thread
 /// only, so anything an `async` command reads comes through here.
@@ -66,6 +67,21 @@ pub(crate) fn with_host<R>(f: impl FnOnce(&dyn SettingsHost) -> R) -> Result<R, 
         Some(host) => Ok(f(host)),
         None => Err("settings are not available here".to_owned()),
     })
+}
+
+/// [`with_host`] for a command that runs off the main thread, which alone owns the host.
+pub(crate) fn with_host_from<R: Send + 'static>(
+    app: &AppHandle,
+    f: impl FnOnce(&dyn SettingsHost) -> R + Send + 'static,
+) -> Result<R, String> {
+    let (reply, answer) = mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = reply.send(with_host(f));
+    })
+    .map_err(|e| e.to_string())?;
+    answer
+        .recv()
+        .map_err(|_| "the window is closing".to_owned())?
 }
 
 /// The audio page as the front end draws it: the choices the device offers and the current pick.
