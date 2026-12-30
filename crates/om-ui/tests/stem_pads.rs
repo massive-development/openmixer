@@ -270,37 +270,105 @@ fn separating_rig(dir: &Path) -> (Arc<DjEngine>, Arc<ParameterRouter>, Box<dyn s
     (engine, router, Box::new(audio))
 }
 
+/// Nothing waits in the engine's queue for any stem of deck 0.
+fn nothing_queued(pads: &StemBinding) -> bool {
+    (0..4).all(|stem| pads.queued_pad(stem) == Default::default())
+}
+
 #[test]
 fn pads_pressed_while_live_stems_separate_wait_for_them() {
     use om_core::LiveStemState;
-    use om_ui::stem_queue::{PendingStemChanges, StemChange};
+    use om_ui::stem_queue::StemChange;
     let dir = tempfile::tempdir().unwrap();
     let (engine, router, _audio) = separating_rig(dir.path());
     let pads = StemBinding::typed(Arc::clone(&engine), router, 0);
     assert_eq!(pads.live_state(), LiveStemState::Pending);
     assert!(pads.has_stems(), "the rows are live while separating");
+    let control = engine.deck(0).stem_control();
 
-    let mut queue = PendingStemChanges::default();
-    queue.observe(pads.live_state(), Some(1), &pads);
-    assert!(queue.route(pads.live_state(), StemChange::ToggleMute { stem: 1 }, &pads));
-    assert!(queue.route(
-        pads.live_state(),
-        StemChange::Volume { stem: 2, gain: 0.5 },
-        &pads
-    ));
+    assert!(pads.change(StemChange::ToggleMute { stem: 1 }));
+    assert!(pads.change(StemChange::Volume { stem: 2, gain: 0.5 }));
     assert!(
-        pads.stems().iter().all(|s| !s.muted && s.gain == 1.0),
+        !control.is_muted(1) && control.gain(2) == 1.0,
         "the fallback keeps its level"
     );
+    assert!(pads.stems()[1].muted, "the pads show the press");
+    assert_eq!(pads.queued_pad(1).mute, Some(true));
+    assert!(pads.queued_pad(2).volume);
 
-    // The deck reports separated stems: the queue reaches the engine.
-    queue.observe(LiveStemState::Ready, Some(1), &pads);
-    assert!(pads.stems()[1].muted);
-    assert_eq!(pads.stems()[2].gain, 0.5);
-    assert!(queue.is_empty());
+    // A second press cancels the first instead of queueing another.
+    assert!(pads.change(StemChange::ToggleMute { stem: 1 }));
+    assert_eq!(pads.queued_pad(1).mute, None);
+    assert!(!pads.stems()[1].muted);
 
     assert_eq!(
         StemBinding::typed(engine, Arc::new(ParameterRouter::new()), 7).live_state(),
         LiveStemState::Off
     );
+}
+
+#[test]
+fn a_solo_pressed_while_separating_waits_and_a_second_press_cancels_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, router, _audio) = separating_rig(dir.path());
+    let pads = StemBinding::typed(Arc::clone(&engine), router, 0);
+
+    assert!(pads.solo(2));
+    assert_eq!(pads.soloed(), Some(2));
+    assert!(pads.queued_pad(2).solo);
+    assert_eq!(pads.queued_pad(0).mute, Some(true));
+    assert!((0..4).all(|s| !engine.deck(0).stem_control().is_muted(s)));
+
+    assert!(pads.solo(2));
+    assert_eq!(pads.soloed(), None);
+    assert!(nothing_queued(&pads));
+}
+
+#[test]
+fn a_controller_write_waits_like_a_pad_press() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, router, _audio) = separating_rig(dir.path());
+    let pads = StemBinding::typed(Arc::clone(&engine), Arc::clone(&router), 0);
+
+    // MIDI, HID and Automix write by id, past the window's pads.
+    assert!(router.set_parameter("stem.0.0.mute", 1.0));
+    assert!(!engine.deck(0).stem_control().is_muted(0));
+    assert_eq!(pads.queued_pad(0).mute, Some(true));
+    let id = "stem.0.0.mute".parse().unwrap();
+    assert_eq!(
+        engine.read_state(&id),
+        Some(1.0),
+        "lamps and toggles follow"
+    );
+}
+
+#[test]
+fn another_track_drops_what_was_queued() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, router, _audio) = separating_rig(dir.path());
+    let pads = StemBinding::typed(Arc::clone(&engine), router, 0);
+    assert!(pads.set_mute(0, true));
+
+    engine
+        .deck(0)
+        .load(&dir.path().join("main.wav"))
+        .expect("another load");
+    engine.update_control(0.02);
+    assert!(nothing_queued(&pads));
+    assert!(!pads.stems()[0].muted);
+}
+
+#[test]
+fn retired_live_stems_drop_the_queue_and_play_the_plain_mix() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, router, _audio) = separating_rig(dir.path());
+    let pads = StemBinding::typed(Arc::clone(&engine), router, 0);
+    assert!(pads.set_mute(0, true));
+
+    engine.deck(0).retire_live_stems();
+    engine.update_control(0.02);
+    assert_eq!(pads.live_state(), om_core::LiveStemState::Off);
+    assert!(!pads.has_stems());
+    assert!(!engine.deck(0).stem_control().is_muted(0));
+    assert!(nothing_queued(&pads));
 }

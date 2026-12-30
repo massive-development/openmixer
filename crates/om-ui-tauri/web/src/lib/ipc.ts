@@ -546,11 +546,10 @@ export interface Stem {
 export interface QueuedStem {
   /** The mute it will get; null when none waits. */
   mute: boolean | null;
-  /** A solo press: true plays it alone, false ends its solo; null when none waits. */
-  solo: boolean | null;
+  /** True when a solo press waits and this stem will play alone. */
+  solo: boolean;
   volume: boolean;
   filter: boolean;
-  allOn: boolean;
 }
 
 /** Why live stems cannot run, as the shell names it. */

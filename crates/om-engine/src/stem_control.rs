@@ -5,7 +5,7 @@
 
 use crate::deck::{Deck, DeckError, StemWindow};
 use crate::sampler::{SampleRegistry, SamplerControl};
-use om_core::param_id::StemParam;
+use crate::stem_gate::StemGate;
 use om_core::sync::LockExt;
 use om_core::{Command, CommandError, CommandSink, ParamId, ParamTarget, StemSetRef, StemSnapshot};
 use om_dsp::{StemMixerControl, STEM_COUNT};
@@ -16,37 +16,25 @@ use std::sync::{Arc, Mutex};
 
 /// The `stem` namespace: every deck's stem mixer, routed by the deck index of a `stem.<d>.*` id.
 pub(crate) struct StemBank {
-    controls: Vec<Arc<StemMixerControl>>,
+    gate: Arc<StemGate>,
 }
 
 impl StemBank {
-    pub(crate) fn new(decks: &[Arc<Deck>]) -> Self {
-        Self {
-            controls: decks.iter().map(|d| d.stem_control()).collect(),
-        }
+    pub(crate) fn new(gate: Arc<StemGate>) -> Self {
+        Self { gate }
     }
 }
 
 impl ParamTarget for StemBank {
     /// `volume` is the linear gain itself (clamped to 0..1.5), `mute` is on from 0.5, `filter` is
-    /// the sweep position (-1..1). Values are stored even while the deck has no stems loaded.
+    /// the sweep position (-1..1). Values are stored even while the deck has no stems loaded, and
+    /// wait in the [`StemGate`] while its live stems separate.
     fn set_param(&self, id: &ParamId, value: f64) -> bool {
         let ParamId::Stem { deck, stem, p } = id else {
             return false;
         };
-        let stem = usize::from(*stem);
-        let Some(control) = self.controls.get(usize::from(*deck)) else {
-            return false;
-        };
-        if stem >= STEM_COUNT || !value.is_finite() {
-            return false;
-        }
-        match p {
-            StemParam::Volume => control.set_gain(stem, value as f32),
-            StemParam::Mute => control.set_muted(stem, value >= 0.5),
-            StemParam::Filter => control.set_filter(stem, value as f32),
-        }
-        true
+        self.gate
+            .set(usize::from(*deck), usize::from(*stem), *p, value)
     }
 }
 
