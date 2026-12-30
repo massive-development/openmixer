@@ -1158,6 +1158,10 @@ fn dj_engine_process_does_not_allocate_with_dvs_thru() {
     let mut pump = [[0.0_f32; BLOCK]; 4];
     for (on, expected) in [(false, 0.0), (true, 0.25), (false, 0.0), (true, 0.25)] {
         link.set_thru(on);
+        // Thru starts once its spare is queued; the tap takes nothing while off.
+        for _ in 0..4 {
+            tap.push(&input);
+        }
         for _ in 0..4 {
             let [a, b, c, d] = &mut pump;
             let mut outs: [&mut [f32]; 4] = [a, b, c, d];
