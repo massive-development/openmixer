@@ -5,6 +5,7 @@
 //! a changed destination or app exit disarms; only the operator arms again. This is not a safety
 //! system: see `docs/features/laser.md`.
 
+use crate::laser_level::{LaserLevel, Watch};
 use om_core::sync::LockExt;
 use om_laser::{Dac, Gate, LaserError, Limits, Protocol};
 use om_ui::preferences::LaserPrefs;
@@ -15,9 +16,6 @@ use std::time::Instant;
 
 pub type LaserConnect =
     Arc<dyn Fn(Protocol, &str) -> Result<Box<dyn Dac>, LaserError> + Send + Sync>;
-/// The master level, 0..=1, that the figures move with.
-pub type LaserLevel = Arc<dyn Fn() -> f32 + Send + Sync>;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LaserPhase {
     #[default]
@@ -120,11 +118,14 @@ impl LaserService {
         let thread = std::thread::Builder::new()
             .name("om-laser".into())
             .spawn(move || {
-                match connect(protocol, &host).and_then(|dac| stream(&shared, &level, dac, &flag)) {
+                let run = connect(protocol, &host)
+                    .map_err(|error| error.to_string())
+                    .and_then(|dac| stream(&shared, &level, dac, &flag));
+                match run {
                     Ok(()) => shared.set(LaserPhase::Disarmed, None),
                     Err(error) => {
                         tracing::warn!(%error, "laser disarmed");
-                        shared.set(LaserPhase::Fault, Some(error.to_string()));
+                        shared.set(LaserPhase::Fault, Some(error));
                     }
                 }
             })
@@ -165,6 +166,8 @@ impl LaserService {
     }
 }
 
+const STALLED: &str = "the audio engine stopped";
+
 const LOOSENED: &str = "Disarmed: a limit was loosened. Check the beam path and arm again.";
 
 /// Whether `next` lets the beam be brighter or reach further than `now`.
@@ -183,14 +186,18 @@ fn stream(
     level: &LaserLevel,
     mut dac: Box<dyn Dac>,
     quit: &AtomicBool,
-) -> Result<(), LaserError> {
+) -> Result<(), String> {
     let started = Instant::now();
+    let mut watch = Watch::new(level(), started);
     let mut gate = Gate::default();
     let mut points = Vec::with_capacity(om_laser::FRAME_POINTS);
     let result = loop {
         if quit.load(Ordering::Acquire) {
             break Ok(());
         }
+        let Some(peak) = watch.level(level(), Instant::now()) else {
+            break Err(STALLED.to_owned());
+        };
         let prefs = shared.prefs.lock_unpoisoned().clone();
         let limits = Limits {
             brightness: f32::from(prefs.brightness) / 100.0,
@@ -201,7 +208,7 @@ fn stream(
             prefs.pattern,
             prefs.color,
             started.elapsed().as_secs_f32(),
-            level(),
+            peak,
             limits.size,
             limits.min_height,
             &mut points,
@@ -209,7 +216,7 @@ fn stream(
         // The pattern's colour is full scale; the gate caps it at the brightness setting.
         gate.apply(&mut points, limits);
         if let Err(error) = dac.send(&points) {
-            break Err(error);
+            break Err(error.to_string());
         }
         shared.set(LaserPhase::Armed, None);
     };
@@ -220,13 +227,17 @@ fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::laser_level::Metered;
     use om_laser::Point;
+    use std::sync::atomic::AtomicU64;
     use std::time::Duration;
 
     #[derive(Default)]
     struct Seen {
         frames: usize,
         brightest: u8,
+        /// The brightest channel of the latest frame.
+        now: u8,
         closed: bool,
     }
 
@@ -239,6 +250,7 @@ mod tests {
             seen.frames += 1;
             let brightest = frame.iter().flat_map(|p| p.rgb).max().unwrap_or(0);
             seen.brightest = seen.brightest.max(brightest);
+            seen.now = brightest;
             if seen.frames > self.1 {
                 return Err(LaserError::Lost);
             }
@@ -250,12 +262,28 @@ mod tests {
         }
     }
 
+    /// A loud meter whose audio blocks advance until `stopped`.
+    fn meter(stopped: Arc<AtomicBool>) -> LaserLevel {
+        let blocks = AtomicU64::new(0);
+        Arc::new(move || {
+            let step = u64::from(!stopped.load(Ordering::Acquire));
+            Metered {
+                peak: 0.8,
+                blocks: blocks.fetch_add(step, Ordering::AcqRel),
+            }
+        })
+    }
+
     fn service(fail_after: usize) -> (Arc<LaserService>, Arc<Mutex<Seen>>) {
+        service_with(fail_after, meter(Arc::default()))
+    }
+
+    fn service_with(fail_after: usize, level: LaserLevel) -> (Arc<LaserService>, Arc<Mutex<Seen>>) {
         let prefs = LaserPrefs {
             host: "dac".into(),
             ..LaserPrefs::default()
         };
-        let service = LaserService::new(Arc::new(|| 0.8), &prefs);
+        let service = LaserService::new(level, &prefs);
         let seen = Arc::new(Mutex::new(Seen::default()));
         let shared = Arc::clone(&seen);
         service.set_connector(Arc::new(move |_, _| {
@@ -288,7 +316,7 @@ mod tests {
     fn disarm_and_a_new_destination_close_the_output() {
         let (service, seen) = service(usize::MAX);
         service.arm(true).unwrap();
-        wait(|| seen.lock_unpoisoned().frames > 3);
+        wait(|| seen.lock_unpoisoned().brightest > 0);
         service.set_prefs(&LaserPrefs {
             host: "other".into(),
             ..LaserPrefs::default()
@@ -309,6 +337,29 @@ mod tests {
         assert!(seen.lock_unpoisoned().closed);
         assert!(service.arm(true).is_err());
         assert_eq!(service.status().phase, LaserPhase::Disarmed);
+    }
+
+    #[test]
+    fn a_stopped_engine_darkens_the_beam_and_then_disarms() {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (service, seen) = service_with(usize::MAX, meter(Arc::clone(&stopped)));
+        service.arm(true).unwrap();
+        wait(|| seen.lock_unpoisoned().now > 0);
+        stopped.store(true, Ordering::Release);
+        wait(|| seen.lock_unpoisoned().now == 0);
+        assert_eq!(service.status().phase, LaserPhase::Armed, "dark, not yet off");
+        wait(|| service.status().phase == LaserPhase::Fault);
+        assert_eq!(service.status().error.as_deref(), Some(STALLED));
+        assert!(seen.lock_unpoisoned().closed);
+    }
+
+    #[test]
+    fn a_meter_that_never_moves_lights_nothing() {
+        let stopped = Arc::new(AtomicBool::new(true));
+        let (service, seen) = service_with(usize::MAX, meter(stopped));
+        service.arm(true).unwrap();
+        wait(|| seen.lock_unpoisoned().frames > 20);
+        assert_eq!(seen.lock_unpoisoned().brightest, 0);
     }
 
     fn limits(brightness: u8, size: u8, min_height: i8) -> LaserPrefs {

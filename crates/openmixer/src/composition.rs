@@ -22,6 +22,7 @@ use crate::dvs_service::DvsService;
 use crate::engine_state::EngineStateReader;
 use crate::error::AppError;
 use crate::hid_service::{self, HidService};
+use crate::laser_level::engine_level;
 use crate::laser_service::LaserService;
 use crate::lighting_service::LightingService;
 use crate::link_service::LinkService;
@@ -128,15 +129,6 @@ pub fn load_themes(user_dir: Option<&std::path::Path>) -> ThemeRegistry {
         }
     }
     themes
-}
-
-/// The level the room hears, for the laser figures: after the master gain, the sampler included.
-fn master_level(engine: &Arc<DjEngine>) -> crate::laser_service::LaserLevel {
-    let engine = Arc::clone(engine);
-    Arc::new(move || {
-        let mixer = engine.mixer();
-        mixer.master_peak_left().max(mixer.master_peak_right())
-    })
 }
 
 /// Audio sink for plugin reloads, which never touch output routing.
@@ -270,7 +262,7 @@ impl AppComposition {
             engine.num_decks(),
             &prefs.timecode,
         );
-        let laser = LaserService::new(master_level(&engine), &prefs.laser);
+        let laser = LaserService::new(engine_level(&engine), &prefs.laser);
         let dmx = DmxService::new(Arc::clone(&engine), &prefs.dmx);
         let osc = OscService::new(Arc::clone(&engine), deck_tracks.lookup(), &prefs.osc);
         let link = LinkService::new(Arc::clone(&engine), &prefs.link);
@@ -681,45 +673,4 @@ pub(crate) fn installed_separator(
 ) -> Result<Option<Arc<dyn StemSeparator>>, AppError> {
     eprintln!("openmixer: built without the onnx feature; stem separation is off");
     Ok(None)
-}
-
-#[cfg(test)]
-mod master_level_tests {
-    use super::*;
-    use om_engine::AudioCallback;
-
-    fn render(audio: &mut impl AudioCallback) {
-        let mut buffers = vec![vec![0.0_f32; 256]; 4];
-        let mut outputs: Vec<&mut [f32]> = buffers.iter_mut().map(Vec::as_mut_slice).collect();
-        audio.process(&[], &mut outputs);
-    }
-
-    #[test]
-    fn the_laser_follows_the_master_and_not_the_channel_meters() {
-        let dir = om_testing::fs::TempDir::new("om_laser_level");
-        let wav = dir.file("tone.wav");
-        let tone = om_testing::signals::stereo_sine(440.0, 0.8, 48_000.0, 48_000);
-        om_testing::wav::write_float_wav(&wav, 2, 48_000, &tone);
-        let (engine, mut audio) = DjEngine::new(2);
-        let engine = Arc::new(engine);
-        audio.prepare(48_000.0, 256);
-        let deck = engine.deck(0);
-        deck.load(&wav).unwrap();
-        deck.play();
-        engine.mixer().set_master_gain(0.0);
-        // The decoder fills the deck on its own thread.
-        let heard = om_testing::wait::wait_until(
-            std::time::Duration::from_secs(3),
-            om_testing::wait::DEFAULT_POLL,
-            || {
-                render(&mut audio);
-                engine.snapshot().mixer.channels[0].peak_left > 0.1
-            },
-        );
-        assert!(heard, "the channel never sounded");
-        assert_eq!(master_level(&engine)(), 0.0, "master down, laser dark");
-        engine.mixer().set_master_gain(1.0);
-        (0..8).for_each(|_| render(&mut audio));
-        assert!(master_level(&engine)() > 0.1);
-    }
 }

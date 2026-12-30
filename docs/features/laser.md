@@ -22,6 +22,7 @@ Protocols: both are implemented from their public descriptions (ADR 0001), the I
 | Too bright | Every colour channel is capped at "Power limit", default 10 %. A damaged preference reads as the default. |
 | Silence | Below 2 % master level the frame is dark. The level is the master output after its gain, sampler included, so pulling the master down darkens the laser. |
 | Stop | Disarm, closing the main window and app exit send a blank and stop: Ether Dream `stop`; IDN an empty frame, a channel close and a link close. Closing the main window disarms for good before anything else stops, and closes plugin windows so the app cannot stay open without a Disarm button. |
+| Audio stopped | Peak meters hold their last value when no audio is rendered. After 250 ms without a new audio block the frame is dark; after 2 s the laser disarms. |
 | Underrun | Ether Dream stops output itself; OpenMixer sees the underflow flag and disarms. IDN frames are sent with `once`, so nothing repeats when the stream stalls. |
 | Lost connection | Ether Dream: a missing reply within 500 ms disarms (the DAC also e-stops on link loss). IDN: the unit is pinged five times a second and 800 ms of silence disarms. |
 | Emergency stop on the DAC | Reported; never cleared by OpenMixer. |
@@ -33,4 +34,4 @@ There is no panic-stop control id yet: stop with the Disarm button, or better, t
 
 ## Code
 
-`om-laser` holds the protocols, figures and gate (20,000 points per second, 180-point frames). `openmixer/src/laser_service.rs` arms and streams on its own thread; the audio thread is not involved. Packet layouts, the gate, underrun, lost connection and close are tested against loopback stand-ins.
+`om-laser` holds the protocols, figures and gate (20,000 points per second, 180-point frames). `openmixer/src/laser_service.rs` arms and streams on its own thread. The audio thread only counts its rendered blocks (one relaxed atomic), which `laser_level.rs` watches. Packet layouts, the gate, underrun, lost connection and close are tested against loopback stand-ins.

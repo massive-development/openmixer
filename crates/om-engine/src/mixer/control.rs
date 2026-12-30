@@ -167,6 +167,11 @@ impl MixerControl {
         self.channel_peak_left(ch).max(self.channel_peak_right(ch))
     }
 
+    /// Audio blocks rendered so far; it stops rising when the audio device stops.
+    pub fn blocks_rendered(&self) -> u64 {
+        self.shared.blocks.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn master_peak_left(&self) -> f32 {
         self.shared.master_peak_left.get()
     }

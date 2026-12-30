@@ -118,7 +118,8 @@ mod tests {
         router.register_typed(Namespace::Record, record.clone());
         let broadcast = BroadcastService::new(engine.broadcast_handle(), &Default::default());
         router.register_typed(Namespace::Broadcast, broadcast.clone());
-        let laser = LaserService::new(Arc::new(|| 0.0), &Default::default());
+        let level = openmixer::laser_level::engine_level(&engine);
+        let laser = LaserService::new(level, &Default::default());
         TauriHeader::new(
             engine,
             router,
