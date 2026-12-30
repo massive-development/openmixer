@@ -3,6 +3,7 @@
 //! the DJ hears about one that stopped or cannot keep up.
 
 use crate::composition::AppComposition;
+use crate::plugins::builtin_catalog;
 use om_core::sync::LockExt;
 use om_plugins::{InsertAt, InsertPoint, StageStatus, FIRST_PLUGIN_SLOT};
 use std::sync::{Arc, Mutex};
@@ -95,6 +96,7 @@ impl AppComposition {
     /// slots that name none. A plugin that is not loaded keeps its preference for later. Cheap and
     /// safe to call after any change.
     pub fn sync_plugin_slots(&mut self) {
+        self.load_slotted_builtins();
         let point: Arc<dyn InsertPoint> = self.engine.mixer_handle();
         let mut watched = Vec::new();
         let mut changed = false;
@@ -142,6 +144,28 @@ impl AppComposition {
         self.plugin_health.watch(watched);
         if changed {
             self.persist_plugin_states();
+        }
+    }
+
+    /// Built-in plugins are not loaded at start-up; one that a slot names is loaded for it.
+    fn load_slotted_builtins(&mut self) {
+        if self.plugins.disabled() {
+            return;
+        }
+        let loaded = self.plugins.plugin_ids();
+        let mut added = false;
+        for builtin in builtin_catalog() {
+            let slots = &self.prefs.plugin_slots;
+            let wanted = slots.iter().any(|s| s.plugin == builtin.id);
+            if wanted && !loaded.contains(&builtin.id) {
+                match self.plugins.add_plugin(builtin.create()) {
+                    Ok(()) => added = true,
+                    Err(error) => tracing::warn!(%error, "built-in plugin not loaded"),
+                }
+            }
+        }
+        if added {
+            self.refresh_plugin_themes();
         }
     }
 
@@ -267,6 +291,37 @@ mod tests {
         app.set_slot_preference(Some(1), None);
         app.sync_plugin_slots();
         assert!(app.plugin_slot_status(Some(1)).is_none());
+    }
+
+    const GAIN: &str = "org.openmixer.example.gain";
+
+    #[test]
+    fn a_slotted_builtin_comes_back_after_a_reload_and_a_restart() {
+        let (dir, mut app) = composition();
+        app.set_slot_preference(None, Some(GAIN.into()));
+        app.sync_plugin_slots();
+        assert!(app.plugin_slot_status(None).is_some());
+        app.reload_plugins();
+        assert!(app.plugin_slot_status(None).is_some(), "after a reload");
+
+        let file = dir.path().join("prefs.json");
+        app.prefs.save(&file).expect("saved");
+        drop(app);
+        let mut next = AppComposition::new(&file, None);
+        next.sync_plugin_slots();
+        assert!(next.plugin_slot_status(None).is_some(), "after a restart");
+    }
+
+    #[test]
+    fn nothing_is_loaded_when_plugins_are_off() {
+        let (_dir, mut app) = composition();
+        app.disable_plugins();
+        app.set_slot_preference(None, Some(GAIN.into()));
+        app.sync_plugin_slots();
+        assert!(app.plugin_slot_status(None).is_none());
+        assert!(om_ui::settings::PluginHost::load_builtin(&mut app, GAIN).is_err());
+        assert!(om_ui::settings::PluginHost::builtins(&app).is_empty());
+        assert_eq!(app.prefs.plugin_slots.len(), 1, "kept for the next start");
     }
 
     #[test]
