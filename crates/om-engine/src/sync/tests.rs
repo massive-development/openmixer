@@ -989,6 +989,7 @@ fn realign_stays_in_an_active_loop_and_refuses_a_loop_race() {
             rate: leader.effective_rate(),
             playing: true,
             looping: false,
+            loop_frames: 0,
             length_frames: leader.length_frames(),
             reposition_pending: false,
         },
@@ -997,6 +998,7 @@ fn realign_stays_in_an_active_loop_and_refuses_a_loop_race() {
             rate: follower.effective_rate(),
             playing: true,
             looping: false,
+            loop_frames: 0,
             length_frames: follower.length_frames(),
             reposition_pending: false,
         },
@@ -1095,4 +1097,79 @@ fn a_load_between_plan_and_apply_is_not_overwritten() {
         "stale sync realignment does not overwrite the load reposition"
     );
     assert_eq!(follower.pending_target(), 0, "the load target is kept");
+}
+
+/// A grid at 120 BPM for the first ten seconds and 150 BPM from there.
+struct StepGrid;
+
+impl BeatGrid for StepGrid {
+    fn bpm(&self) -> f64 {
+        120.0
+    }
+    fn bpm_at(&self, frame: i64) -> f64 {
+        if frame < 441_000 {
+            120.0
+        } else {
+            150.0
+        }
+    }
+    fn beat_at_frame(&self, frame: i64) -> f64 {
+        let seconds = frame as f64 / RATE;
+        (seconds.min(10.0) * 120.0 + (seconds - 10.0).max(0.0) * 150.0) / 60.0
+    }
+    fn frame_at_beat(&self, beat: f64) -> i64 {
+        let seconds = if beat < 20.0 {
+            beat / 2.0
+        } else {
+            10.0 + (beat - 20.0) / 2.5
+        };
+        (seconds * RATE).round() as i64
+    }
+}
+
+#[test]
+fn a_follower_matches_the_tempo_at_the_leaders_playhead() {
+    let sync = pair(120.0, 150.0, 0);
+    sync.set_grid(0, Some(Arc::new(StepGrid)));
+    sync.set_enabled(1, true);
+    sync.set_mode(SyncMode::Tempo);
+    let mut sim = Sim::new();
+    let rate = |sim: &Sim| sync.step(&sim.decks)[1].expect("follows");
+    assert!((rate(&sim) - 120.0 / 150.0).abs() < 1e-9);
+    sim.decks[0].position = 500_000;
+    assert!((rate(&sim) - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_loop_shorter_than_half_a_beat_is_not_chased_for_phase() {
+    for looped in [0, 1] {
+        let sync = pair(120.0, 120.0, 5_000);
+        let mut sim = Sim::new();
+        let nudged = sync.step(&sim.decks)[1].expect("follows");
+        assert!((nudged - 1.0).abs() > 0.01, "{nudged}");
+        // A quarter beat at 120 BPM.
+        sim.decks[looped].looping = true;
+        sim.decks[looped].loop_frames = 5_512;
+        assert_eq!(sync.step(&sim.decks)[1], Some(1.0), "deck {looped}");
+        assert_eq!(sync.sync_state(&sim.decks, 1), SyncState::TempoMatched);
+        // Half a beat is held as before.
+        sim.decks[looped].loop_frames = 11_025;
+        assert_ne!(sync.step(&sim.decks)[1], Some(1.0), "deck {looped}");
+    }
+}
+
+#[test]
+fn a_leader_that_stops_leaves_the_follower_on_tempo_without_the_nudge() {
+    let (sync, decks) = watched_with(0, 5_000);
+    sync.set_enabled(1, true);
+    tick(&sync, &decks, 0.03);
+    assert!(
+        (decks[1].effective_rate() - 1.0).abs() > 0.01,
+        "a nudge is running"
+    );
+    decks[0].pause();
+    for seconds in [0.03, 1.5, 0.03] {
+        tick(&sync, &decks, seconds);
+        assert!((decks[1].effective_rate() - 1.0).abs() < 1e-9);
+    }
 }

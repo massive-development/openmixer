@@ -282,7 +282,13 @@ fn stem_bass_swap(
     let swap_at = start + length / 2.0 - swap_len / 2.0;
     let swap = bass_swap(gain(o), 0.0, o, i, swap_at, swap_len);
     let mut fades = vec![premute];
-    fades.extend_from_slice(swap.fades());
+    // The incoming bass comes back to the level the DJ had it at, not to unity.
+    fades.extend(swap.fades().iter().cloned().map(|mut fade| {
+        if fade.deck == i {
+            fade.to = gain(i);
+        }
+        fade
+    }));
     fades
 }
 

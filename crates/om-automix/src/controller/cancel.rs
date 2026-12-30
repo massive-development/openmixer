@@ -20,7 +20,7 @@ impl fmt::Display for CancelReason {
             Self::UserInput(id) => write!(f, "cancelled: {id} moved"),
             Self::Seek(d) => write!(f, "cancelled: deck {d} seeked"),
             Self::Unloaded(d) => write!(f, "cancelled: deck {d} stopped or reloaded"),
-            Self::Underrun => f.write_str("cancelled: audio underrun, automix is off"),
+            Self::Underrun => f.write_str("cancelled: repeated audio dropouts, automix is off"),
             Self::UserCancel => f.write_str("cancelled"),
             Self::Disabled => f.write_str("cancelled: automix turned off"),
             Self::SinkClosed => f.write_str("cancelled: engine closed"),
@@ -29,6 +29,7 @@ impl fmt::Display for CancelReason {
 }
 
 impl AutomixController {
+    /// Why the plan has to stop, or else the beats loop wraps took the outgoing deck back by.
     pub(super) fn detect_input(
         &self,
         run: &Run,
@@ -36,28 +37,30 @@ impl AutomixController {
         now: f64,
         beat: f64,
         ended: bool,
-    ) -> Option<CancelReason> {
+    ) -> Result<f64, CancelReason> {
         let out = snap.decks[usize::from(run.out)];
         let inc = snap.decks[usize::from(run.inc)];
         if !out.loaded || out.length_frames != run.out_len || (!out.playing && !ended) {
-            return Some(CancelReason::Unloaded(run.out));
+            return Err(CancelReason::Unloaded(run.out));
         }
         if !inc.loaded || inc.length_frames != run.inc_len {
-            return Some(CancelReason::Unloaded(run.inc));
+            return Err(CancelReason::Unloaded(run.inc));
         }
         let dt = (now - run.last_now).max(0.0);
         let slack = self.cfg.seek_slack_beats;
-        let moved = beat - run.last_beat;
         let expected = dt * run.out_info.bpm * out.effective_rate.abs() / 60.0;
+        let wrapped = wrapped_beats(&run.out_info, &out, run.last_beat, beat, expected, slack);
+        let moved = beat - run.last_beat + wrapped;
         if !ended && (moved < -0.5 || moved > expected * 1.5 + slack) {
-            return Some(CancelReason::Seek(run.out));
+            return Err(CancelReason::Seek(run.out));
         }
         if let (Some(prev), Some(info)) = (run.last_in_beat, &run.inc_info) {
             if let Some(now_beat) = beat_of(info, &inc).filter(|_| inc.playing) {
-                let moved = now_beat - prev;
                 let expected = dt * info.bpm * inc.effective_rate.abs() / 60.0;
+                let moved =
+                    now_beat - prev + wrapped_beats(info, &inc, prev, now_beat, expected, slack);
                 if moved < -0.5 || moved > expected * 1.5 + slack {
-                    return Some(CancelReason::Seek(run.inc));
+                    return Err(CancelReason::Seek(run.inc));
                 }
             }
         }
@@ -77,10 +80,10 @@ impl AutomixController {
             let lagging =
                 run.ticks.saturating_sub(w.set_at) <= 1 && (v - w.prev).abs() <= tolerance;
             if (v - w.cur).abs() > tolerance && !lagging {
-                return Some(CancelReason::UserInput(w.id.to_string()));
+                return Err(CancelReason::UserInput(w.id.to_string()));
             }
         }
-        None
+        Ok(wrapped)
     }
 
     /// The plan ran to its end: every control is at its final value. Apply the end moves.

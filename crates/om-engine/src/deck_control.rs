@@ -25,7 +25,8 @@ pub struct DeckControl {
     sync: Arc<Sync>,
     index: usize,
     quantize: AtomicBool,
-    slip: Mutex<SlipTracker>,
+    /// The slip tracker and the load count it belongs to.
+    slip: Mutex<(SlipTracker, u32)>,
 }
 
 impl DeckControl {
@@ -37,7 +38,7 @@ impl DeckControl {
             sync,
             index,
             quantize: AtomicBool::new(true),
-            slip: Mutex::new(SlipTracker::default()),
+            slip: Mutex::default(),
         }
     }
 
@@ -77,10 +78,10 @@ impl DeckControl {
         let resume = {
             let mut slip = self.slip_lock();
             if on {
-                slip.begin(self.deck.position_frames());
+                slip.0.begin(self.deck.position_frames());
                 None
             } else {
-                slip.end(self.deck.length_frames())
+                slip.0.end(self.deck.length_frames())
             }
         };
         if let Some(resume) = resume {
@@ -90,7 +91,7 @@ impl DeckControl {
     }
 
     pub fn is_slipping(&self) -> bool {
-        self.slip_lock().is_active()
+        self.slip_lock().0.is_active()
     }
 
     pub fn set_quantize(&self, on: bool) {
@@ -108,11 +109,17 @@ impl DeckControl {
             return;
         }
         let frames = elapsed_seconds * self.deck.effective_rate() * self.deck.file_sample_rate();
-        self.slip_lock().advance(frames);
+        self.slip_lock().0.advance(frames);
     }
 
-    fn slip_lock(&self) -> std::sync::MutexGuard<'_, SlipTracker> {
-        self.slip.lock_unpoisoned()
+    /// The slip state of the track that is loaded now: another track starts with slip off.
+    fn slip_lock(&self) -> std::sync::MutexGuard<'_, (SlipTracker, u32)> {
+        let mut slip = self.slip.lock_unpoisoned();
+        let loads = self.deck.load_count();
+        if slip.1 != loads {
+            *slip = (SlipTracker::default(), loads);
+        }
+        slip
     }
 
     fn set_leader(&self, on: bool) {

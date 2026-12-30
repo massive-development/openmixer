@@ -426,7 +426,7 @@
       </section>
     {/if}
   </main>
-  {#if settingsOpen}<SettingsOverlay initialPage={settingsPage} notice={unsaved} onclose={closeSettings} />{/if}
+  {#if settingsOpen}<SettingsOverlay initialPage={settingsPage} notice={unsaved} deckCount={DECKS.length} onclose={closeSettings} />{/if}
 {/if}
 
 <style>
