@@ -324,7 +324,7 @@ fn run_window(
             stage_demo_lighting(&mut composition);
         }
         if demo.automix {
-            composition.prefs.automix.enabled = true;
+            composition.automix.control().set_enabled(true);
         }
     }
     // Before the audio start, so the first preferences push opens the stored inputs.
@@ -547,7 +547,7 @@ fn header_host(
     router: &Arc<ParameterRouter>,
     output: &SharedOutput,
 ) -> TauriHeader {
-    apply_automix_prefs(&composition.automix, &composition.prefs.automix, None);
+    apply_automix_prefs(&composition.automix, &composition.prefs.automix);
     TauriHeader::new(
         Arc::clone(&composition.engine),
         Arc::clone(router),

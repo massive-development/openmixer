@@ -730,6 +730,7 @@ export interface QueueSource {
 
 /** The Automix settings page: the stored settings and the words for their choices. */
 export interface AutomixPage {
+  /** Automix runs now; not stored, every launch starts with it off. */
   enabled: boolean;
   style: number;
   styles: string[];

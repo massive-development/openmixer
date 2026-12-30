@@ -189,6 +189,7 @@ pub struct QueueSource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomixPage {
+    /// Automix runs now; not stored, every launch starts with it off.
     pub enabled: bool,
     /// `automix.style` code and the labels in code order.
     pub style: i32,

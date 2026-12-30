@@ -195,7 +195,7 @@ USB HID controllers have no settings page: you write a report map for your devic
 
 ### Automix
 
-Off by default; nothing is mixed automatically until you turn it on.
+Off at every start; nothing is mixed automatically until you turn it on. The style, length and queue you chose are kept.
 
 - **Automix on**, **Style** (Auto, Crossfade, Bass swap, Echo out, Cut, Stem bridge), **Transition length** (Auto, 8, 16 or 32 beats; stored default 16).
 - **Queue** source: **Whole library** (shuffled), **Current search** (the library search, live), or a playlist/folder in its order wrapping at the end.

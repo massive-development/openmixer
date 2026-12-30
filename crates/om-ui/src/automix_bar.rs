@@ -297,10 +297,7 @@ mod tests {
 
     #[test]
     fn bar_enables_start_and_cancel_by_state() {
-        let prefs = AutomixPrefs {
-            enabled: true,
-            ..Default::default()
-        };
+        let prefs = AutomixPrefs::default();
         let armed = AutomixBar::new(&snap(AutomixState::Armed), &prefs);
         assert!(armed.can_start && armed.can_cancel);
         assert_eq!(armed.progress, 1.0, "progress is clamped");
@@ -321,10 +318,7 @@ mod tests {
 
     #[test]
     fn start_now_is_offered_in_every_state_but_a_running_transition() {
-        let prefs = AutomixPrefs {
-            enabled: true,
-            ..Default::default()
-        };
+        let prefs = AutomixPrefs::default();
         for state in [
             AutomixState::Idle,
             AutomixState::Loading,
@@ -349,10 +343,7 @@ mod tests {
     /// bar shows what runs (Off) and why, not the preference.
     #[test]
     fn bar_shows_the_running_flag_not_the_preference() {
-        let prefs = AutomixPrefs {
-            enabled: true,
-            ..Default::default()
-        };
+        let prefs = AutomixPrefs::default();
         let mut snapshot = snap(AutomixState::Idle);
         snapshot.enabled = false;
         snapshot.last_error = "cancelled: audio underrun, automix is off".into();
@@ -364,10 +355,7 @@ mod tests {
 
     #[test]
     fn skip_is_enabled_while_armed_loading_or_transitioning() {
-        let prefs = AutomixPrefs {
-            enabled: true,
-            ..Default::default()
-        };
+        let prefs = AutomixPrefs::default();
         for (state, expected) in [
             (AutomixState::Idle, false),
             (AutomixState::Loading, true),
@@ -400,13 +388,7 @@ mod tests {
     fn bar(state: AutomixState, enabled: bool) -> AutomixBar {
         let mut snapshot = snap(state);
         snapshot.enabled = enabled;
-        AutomixBar::new(
-            &snapshot,
-            &AutomixPrefs {
-                enabled,
-                ..Default::default()
-            },
-        )
+        AutomixBar::new(&snapshot, &AutomixPrefs::default())
     }
 
     #[test]

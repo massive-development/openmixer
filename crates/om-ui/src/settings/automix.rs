@@ -52,8 +52,7 @@ pub trait AutomixControl {
     fn playlists(&self) -> SettingsResult<Vec<(i64, String)>> {
         Ok(Vec::new())
     }
-    /// Pushes the running flag. An Enable press calls it even when the stored preference already
-    /// has that value, because the controller may have turned itself off since.
+    /// Switches automix on or off. Not stored: every launch starts with it off.
     fn set_running(&mut self, _on: bool) -> SettingsResult<()> {
         Ok(())
     }
@@ -96,11 +95,10 @@ impl<'a> AutomixSettingsPage<'a> {
         self.control.playlists()
     }
 
-    /// The Enable preference is the launch default; the running flag follows the controller, and
-    /// an explicit press sets it directly.
+    /// Switches automix on or off for this session. Always `false`: no stored setting changed.
     pub fn set_enabled(&mut self, on: bool) -> SettingsResult<bool> {
         self.control.set_running(on)?;
-        self.edit(|a| set_if_changed(&mut a.enabled, on))
+        Ok(false)
     }
 
     /// `style` is an `automix.style` code, `0..=MAX_AUTOMIX_STYLE`.
@@ -191,19 +189,14 @@ mod tests {
         let mut fake = Fake::default();
         {
             let mut page = AutomixSettingsPage::new(&mut prefs, &mut fake);
-            assert!(page.set_enabled(true).unwrap());
-            assert!(
-                !page.set_enabled(true).unwrap(),
-                "same value is not a change"
-            );
             assert!(page.set_style(3).unwrap());
+            assert!(!page.set_style(3).unwrap(), "same value is not a change");
             assert!(page.set_length_beats(30).unwrap());
             assert!(page.set_smart(false).unwrap());
             assert!(page.set_autostart_at_end(false).unwrap());
         }
-        assert_eq!(fake.applies.len(), 5, "one apply per real change");
+        assert_eq!(fake.applies.len(), 4, "one apply per real change");
         let a = &prefs.automix;
-        assert!(a.enabled);
         assert_eq!(a.style, 3);
         assert_eq!(a.length_beats, 32);
         assert!(!a.smart);
@@ -278,21 +271,20 @@ mod tests {
             ..Default::default()
         };
         let mut page = AutomixSettingsPage::new(&mut prefs, &mut fake);
-        assert!(page.set_enabled(true).is_err());
-        assert!(page.settings().enabled);
+        assert!(page.set_style(3).is_err());
+        assert_eq!(page.settings().style, 3);
     }
 
-    /// An Enable press sets the running flag even when the stored preference already has that value:
-    /// after the controller turned itself off, the preference still says On.
+    /// The switch is for this session: it reaches the running automix and no stored setting.
     #[test]
-    fn an_enable_press_reaches_the_running_flag_even_when_the_preference_agrees() {
+    fn the_switch_reaches_the_running_automix_and_is_not_stored() {
         let mut prefs = Preferences::default();
-        prefs.automix.enabled = true;
         let mut fake = Fake::default();
         {
             let mut page = AutomixSettingsPage::new(&mut prefs, &mut fake);
-            assert!(!page.set_enabled(true).unwrap(), "stored value unchanged");
+            assert!(!page.set_enabled(true).unwrap(), "nothing to save");
         }
+        assert_eq!(prefs, Preferences::default());
         assert_eq!(fake.running, vec![true]);
         assert!(
             fake.applies.is_empty(),
