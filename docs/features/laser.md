@@ -14,13 +14,15 @@ Protocols: both are implemented from their public descriptions (ADR 0001), the I
 
 | Risk | Measure |
 | --- | --- |
-| Unintended output | Disarmed at every start; no armed or enabled state is stored. Arming needs a per-arm operator confirmation on the Laser page. No control id or MIDI mapping can arm. Nothing is connected while disarmed. Mock and demo runs refuse to connect. |
+| Unintended output | Disarmed at every start; no armed or enabled state is stored. Arming needs a per-arm operator confirmation on the Laser page. No control id or MIDI mapping can arm; the only `laser.*` id disarms. Nothing is connected while disarmed. Mock and demo runs refuse to connect. |
 | Wrong destination | Changing the protocol or address disarms. |
+| Limits loosened after the check | While armed, raising Power limit or Size, or lowering "Lowest beam", disarms; tightening applies on the next frame. |
 | Static or near-static beam | Every frame passes `om_laser::Gate`: a lit point resting for more than 8 samples (0.4 ms), also across frames, is blanked; a lit figure spanning under 5 % of the field, or visiting only a few spots, is blanked whole. |
 | Beam into the crowd | Points outside the size limit or below "Lowest beam" are blanked (not clamped onto the border). Default: upper half, half size. What that means in the room depends on mounting. |
 | Too bright | Every colour channel is capped at "Power limit", default 10 %. A damaged preference reads as the default. |
-| Silence | Below 2 % master level the frame is dark. |
-| Stop | Disarm and app exit send a blank and stop: Ether Dream `stop`; IDN an empty frame, a channel close and a link close. |
+| Silence | Below 2 % master level the frame is dark. The level is the master output after its gain, sampler included, so pulling the master down darkens the laser. |
+| Stop | Disarm, closing the main window and app exit send a blank and stop: Ether Dream `stop`; IDN an empty frame, a channel close and a link close. Closing the main window disarms for good before anything else stops, and closes plugin windows so the app cannot stay open without a Disarm button. |
+| Audio stopped | Peak meters hold their last value when no audio is rendered. After 250 ms without a new audio block the frame is dark; after 2 s the laser disarms. |
 | Underrun | Ether Dream stops output itself; OpenMixer sees the underflow flag and disarms. IDN frames are sent with `once`, so nothing repeats when the stream stalls. |
 | Lost connection | Ether Dream: a missing reply within 500 ms disarms (the DAC also e-stops on link loss). IDN: the unit is pinged five times a second and 800 ms of silence disarms. |
 | Emergency stop on the DAC | Reported; never cleared by OpenMixer. |
@@ -28,8 +30,10 @@ Protocols: both are implemented from their public descriptions (ADR 0001), the I
 
 If the computer or app hangs or is killed, only the device's own behaviour protects: underflow on Ether Dream, and on IDN the `once` flag and the unit's session timeout. A software process cannot replace a hardware interlock.
 
-There is no panic-stop control id yet: stop with the Disarm button, or better, the hardware stop.
+## Stopping
+
+While the laser is armed or connecting, the top bar shows **LASER ARMED** beside the wordmark; pressing it disarms. It stays clickable over the Settings overlay. The control id `laser.disarm` (0.5 or more) does the same from a mapped MIDI button, OSC or anything else that sends control ids. There is no control id that arms. Both depend on the app still running and responding: the stop to rely on is the hardware one.
 
 ## Code
 
-`om-laser` holds the protocols, figures and gate (20,000 points per second, 180-point frames). `openmixer/src/laser_service.rs` arms and streams on its own thread; the audio thread is not involved. Packet layouts, the gate, underrun, lost connection and close are tested against loopback stand-ins.
+`om-laser` holds the protocols, figures and gate (20,000 points per second, 180-point frames). `openmixer/src/laser_service.rs` arms and streams on its own thread. The audio thread only counts its rendered blocks (one relaxed atomic), which `laser_level.rs` watches. Packet layouts, the gate, underrun, lost connection and close are tested against loopback stand-ins.

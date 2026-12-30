@@ -9,6 +9,7 @@
   import { isRecordKey, takesTyping } from './lib/header/keys';
   import LatencyReadout from './lib/header/LatencyReadout.svelte';
   import LoudnessMeter from './lib/header/LoudnessMeter.svelte';
+  import LaserBadge from './lib/header/LaserBadge.svelte';
   import RecordButton from './lib/header/RecordButton.svelte';
   import BroadcastButton from './lib/header/BroadcastButton.svelte';
   import { DeckData } from './lib/decks.svelte';
@@ -255,6 +256,8 @@
   <main class="shell" class:library-hidden={!libraryShown} class:fx-open={fxOpen}>
     <header class="top-bar">
       <h1 class="wordmark">OPENMIXER</h1>
+      <!-- Beside the wordmark, where a narrow bar cannot push it out. -->
+      {#if header.state?.laserArmed}<LaserBadge {header} />{/if}
       <button
         type="button"
         class="drawer-toggle"

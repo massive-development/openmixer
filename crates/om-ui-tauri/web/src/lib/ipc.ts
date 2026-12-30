@@ -456,6 +456,8 @@ export interface HeaderState {
   broadcast: BroadcastBarState;
   audio: AudioBarState;
   loudness: LoudnessState;
+  /** Armed or connecting: the header shows the ARMED badge. */
+  laserArmed: boolean;
 }
 
 export type AutomixAction = 'start' | 'skip' | 'cancel';
@@ -474,6 +476,9 @@ export const automixPress = (action: AutomixAction): Promise<void> => invoke<voi
 
 /** Starts or stops the mix recording. */
 export const recordToggle = (): Promise<void> => invoke<void>('record_toggle');
+
+/** Stops the laser. Arming is only on the Laser page. */
+export const laserDisarm = (): Promise<void> => invoke<void>('laser_disarm');
 
 /** Goes on or off air. */
 export const broadcastToggle = (): Promise<void> => invoke<void>('broadcast_toggle');

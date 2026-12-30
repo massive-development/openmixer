@@ -36,6 +36,8 @@ notify-rust = { version = "4.19", default-features = false, features = ["z"] }
 
 [dev-dependencies]
 om-testing.workspace = true
+# The mock runtime, to drive the window-closing handler without a display.
+tauri = { version = "2", features = ["test"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
