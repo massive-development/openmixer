@@ -202,6 +202,52 @@ fn keylock_playback_does_not_allocate() {
     );
 }
 
+/// A seek resets and primes the stretcher again on the audio thread.
+#[test]
+fn keylocked_seek_does_not_allocate() {
+    let fixture = om_testing::fs::TempDir::new("om_engine");
+    let wav = fixture.file("seek.wav");
+    let samples = vec![0.25_f32; 2 * 100_000];
+    om_testing::wav::write_float_wav(&wav, 2, 44_100, &samples);
+    let (deck, mut audio) = Deck::new(1 << 16);
+    audio.prepare(RATE, BLOCK);
+    deck.load(&wav).expect("fixture loads");
+    assert!(crate::deck::tests::pump_until_buffered(
+        &deck,
+        &mut audio,
+        BLOCK * 4,
+        0
+    ));
+    deck.set_keylock(true);
+    deck.set_rate(1.1);
+    deck.play();
+    let (mut l, mut r) = ([0.0_f32; BLOCK], [0.0_f32; BLOCK]);
+    let mut render = || assert_no_alloc(|| audio.render_stereo(&mut l, &mut r));
+    let buffered = || {
+        wait_until(std::time::Duration::from_secs(10), DEFAULT_POLL, || {
+            deck.buffered_frames() >= BLOCK * 2
+        })
+    };
+    for _ in 0..40 {
+        assert!(buffered(), "decoder stalled");
+        render();
+    }
+    deck.seek(50_000);
+    assert!(wait_until(
+        std::time::Duration::from_secs(10),
+        DEFAULT_POLL,
+        || {
+            render();
+            deck.handshake_settled()
+        }
+    ));
+    for _ in 0..40 {
+        assert!(buffered(), "decoder stalled");
+        render();
+    }
+    assert!(deck.position_frames() > 50_000);
+}
+
 #[test]
 fn dj_engine_process_does_not_allocate_with_two_decks_loop_fx_and_keylock() {
     use crate::callback::AudioCallback;

@@ -139,7 +139,7 @@ The Library button shows the band under the decks: a sidebar (All tracks, Histor
 - Toolbar: **Copy** (copies selected tracks as text), **Analyse**, **Split stems** and **Cancel stems** when a stems host is attached, **New**, **Rename**, **New folder**, **Delete playlist**, **Remove from playlist**.
 - With the library focused and no text field active: Up/Down select, Enter loads, `p` prepares stems, `/` focuses search, Ctrl/Cmd+C copies. Escape clears the search only while the search box has focus.
 - The status line shows analysis progress, the selected track's BPM/key/duration, and whether it is analysed, queued, analysing or failed.
-- Supported audio file types offered by the Load dialog: MP3, WAV, FLAC, AIFF/AIF, M4A, AAC, OGG and Opus. The built-in metadata reader covers WAV, AIFF/AIF, FLAC, OGG/OGA, MP3, M4A/M4B/MP4 and AAC; Opus is not decoded by the current engine build, so an Opus file will not ingest unless a future decoder/ffmpeg build supports it.
+- Supported audio file types, the same in the Load dialog and the library: MP3, WAV, AIFF/AIF, FLAC, OGG/OGA (Vorbis), AAC and M4A/M4B/MP4 (AAC or Apple Lossless). AAC must be the low-complexity profile with one or two channels, so HE-AAC files may not load. Opus is not decoded, so the Load dialog does not offer it and the library does not add it.
 
 ### Sampler
 
