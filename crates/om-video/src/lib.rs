@@ -19,5 +19,7 @@ pub use engine::{ClipConfig, DeckInput, DeckSlot, DeckStatus, FadeSide, VideoEng
 pub use error::VideoError;
 pub use frame::{VideoFrame, MAX_HEIGHT, MAX_WIDTH};
 pub use mixer::VideoMixer;
-pub use source::{ClipLength, ClipMetadata, FfmpegSource, PngSource, VideoSource, MAX_FPS};
+pub use source::{
+    BackgroundSource, ClipLength, ClipMetadata, FfmpegSource, PngSource, VideoSource, MAX_FPS,
+};
 pub use sync::clip_frame_index;
