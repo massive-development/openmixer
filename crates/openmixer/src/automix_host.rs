@@ -351,10 +351,12 @@ impl<L: AutomixLibrary + 'static> AutomixHost for AppAutomixHost<L> {
             .unwrap_or_default()
     }
 
-    fn underruns(&self) -> u64 {
-        (0..self.engine.num_decks())
-            .map(|deck| u64::from(self.engine.deck(deck).underrun_count()))
-            .sum()
+    fn underruns(&self, deck: u8) -> u64 {
+        let deck = usize::from(deck);
+        if deck >= self.engine.num_decks() {
+            return 0;
+        }
+        u64::from(self.engine.deck(deck).underrun_count())
     }
 }
 
