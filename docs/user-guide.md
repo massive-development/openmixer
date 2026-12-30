@@ -96,6 +96,7 @@ The window is the default build; `--ui=tauri` is accepted and ignored. The binar
 | `--hid-list` | List every HID interface, then exit. |
 | `--hid-capture=VID:PID[:INTERFACE]` | Record a device's report descriptor and input reports until Ctrl-C (`--hid-capture-out=PATH` writes them to a file). |
 | `--smoke` | Window smoke check: exits 0 after the front end has painted and received a snapshot; with a demo library it also checks the deck A play round trip. Needs a built `web/dist`. |
+| `--no-plugins` | Loads no plugin this run (C-ABI, CLAP or built-in); the Plugins page says so and the stored slots are kept. |
 | `--headless` | With `--smoke`, runs the start-up check with no window (also the default when built with `--no-default-features`); `--headless --smoke --mock-stems` also checks mock live stems. |
 | `--version` | Prints `openmixer <version>` and exits. |
 | `--ui-fps-cap=N` | Cap waveform-lane drawing at 0–1000 fps (0 uncapped, default 60). |

@@ -377,6 +377,7 @@ gh attestation verify OpenMixer_0.1.0_amd64.deb --repo massive-development/openm
 | Flag | Values | Notes and errors |
 |---|---|---|
 | `--video-output` | | Opens the [video output window](video.md#output-window) at start. |
+| `--no-plugins` | | Loads no plugin this run (C-ABI, CLAP or built-in) and says so on the Plugins page; stored slots and saved plugin state are kept for the next start. |
 | `--ui=tauri` | | Accepted and ignored (the window is the default). |
 | `--settings[=TAB]` | `audio`, `appearance`, `library`, `sync`, `automix`, `recording`, `broadcast`, `dvs`, `video`, `connector`, `discord`, `lighting`, `dmx`, `osc`, `link`, `midi`, `mapping`, `plugins`, `stems`, `about` | Opens the settings overlay on that page (the first without a value; case is ignored). An unknown tab is refused with the list of tabs. |
 | `--ui-bench=SECONDS` | 1 to 600 | Records the lanes' drawn frames for that long after a 3 s warm-up from the first snapshot, writes the report and exits 0. The file is `OPENMIXER_BENCH_OUT` when set and not empty, else `ui-bench.json` in the scratch folder. Refused with `--smoke`, or out of range ("--ui-bench needs a whole number from 1 to 600"). |

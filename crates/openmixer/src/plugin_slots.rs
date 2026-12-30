@@ -373,6 +373,25 @@ mod tests {
     }
 
     #[test]
+    fn a_marker_left_by_a_crashed_load_skips_that_file_and_the_banner_counts_it() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let file = dir.path().join("crashy.clap");
+        std::fs::write(&file, "x").expect("write");
+        let (guard, _) = om_plugins::LoadGuard::open(dir.path());
+        guard.begin(&file).expect("marker");
+        drop(guard);
+        let mut app = AppComposition::new(&dir.path().join("prefs.json"), None);
+        let (_router, pairs) = om_audio::OutputRouter::new();
+        app.apply_preferences(&pairs, None, None);
+        assert_eq!(app.plugins.skipped_files(), vec![file.clone()]);
+        assert!(app
+            .plugin_banner()
+            .is_some_and(|b| b.contains("1 plugin problem")));
+        app.plugins.retry_skipped(&file).expect("forgiven");
+        assert!(app.plugins.skipped_files().is_empty());
+    }
+
+    #[test]
     fn labels_name_the_decks_and_the_master() {
         let slots: Vec<String> = slot_channels(2).map(slot_label).collect();
         assert_eq!(slots, ["Deck A", "Deck B", "Master"]);

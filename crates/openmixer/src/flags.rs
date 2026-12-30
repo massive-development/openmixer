@@ -294,6 +294,12 @@ mod tests {
     }
 
     #[test]
+    fn no_plugins_flag_is_recognised() {
+        assert!(no_plugins(&args(&["--mock-device", "--no-plugins"])));
+        assert!(!no_plugins(&args(&["--mock-device"])));
+    }
+
+    #[test]
     fn mock_stems_flag_is_recognised() {
         assert!(mock_stems(&args(&["--mock-device", "--mock-stems"])));
         assert!(!mock_stems(&args(&["--mock-device"])));
