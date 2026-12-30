@@ -6,7 +6,7 @@ use crate::midi::backend::{
 };
 use crate::midi::error::MidiError;
 use om_core::sync::LockExt;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
@@ -15,6 +15,9 @@ struct Devices {
     outputs: Vec<MidiPortInfo>,
     callbacks: HashMap<String, Arc<Mutex<MidiCallback>>>,
     sent: HashMap<String, Vec<Vec<u8>>>,
+    /// Inputs that refuse to open, as a device still appearing does.
+    busy: HashSet<String>,
+    replugs: u32,
 }
 
 /// Clones share one device set, so a test keeps a handle after giving a copy to a router.
@@ -28,6 +31,7 @@ fn port(id: &str) -> MidiPortInfo {
     MidiPortInfo {
         id: id.to_owned(),
         name: id.to_owned(),
+        address: String::new(),
     }
 }
 
@@ -57,6 +61,31 @@ impl MockBackend {
         d.inputs.retain(|p| p.id != name);
         d.outputs.retain(|p| p.id != name);
         d.callbacks.remove(name);
+    }
+
+    /// The device drops and returns: its ports keep their names at a new address, and an open
+    /// input stops receiving.
+    pub fn replug(&self, name: &str) {
+        let mut d = self.lock();
+        d.replugs += 1;
+        let address = d.replugs.to_string();
+        let Devices {
+            inputs, outputs, ..
+        } = &mut *d;
+        for port in inputs.iter_mut().chain(outputs).filter(|p| p.id == name) {
+            port.address.clone_from(&address);
+        }
+        d.callbacks.remove(name);
+    }
+
+    /// While `busy`, opening the input `name` fails.
+    pub fn set_busy(&self, name: &str, busy: bool) {
+        let mut d = self.lock();
+        if busy {
+            d.busy.insert(name.to_owned());
+        } else {
+            d.busy.remove(name);
+        }
     }
 
     /// Delivers `bytes` to the open input `id`, as the device would. False when it is not open.
@@ -137,6 +166,9 @@ impl MidiBackend for MockBackend {
         let mut d = self.lock();
         if !d.inputs.iter().any(|p| p.id == id) {
             return Err(MidiError::Device(format!("no input named {id}")));
+        }
+        if d.busy.contains(id) {
+            return Err(MidiError::Device(format!("input {id} is busy")));
         }
         if d.callbacks.contains_key(id) {
             return Err(MidiError::Device(format!("input {id} is already open")));

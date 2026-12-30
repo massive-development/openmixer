@@ -7,11 +7,13 @@
 use crate::midi::error::MidiError;
 
 /// One MIDI port as the host names it. `id` is stable across restarts (it is what a preference
-/// stores); `name` is what the user sees.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// stores); `name` is what the user sees. `address` names this connection of the device, so a
+/// replug between two polls shows as a change; empty where the host gives none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MidiPortInfo {
     pub id: String,
     pub name: String,
+    pub address: String,
 }
 
 /// Receives the raw bytes of each complete message from an input, on the backend's thread.

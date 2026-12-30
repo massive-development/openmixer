@@ -222,6 +222,7 @@ mod tests {
         MidiPortInfo {
             id: id.to_owned(),
             name: name.to_owned(),
+            ..MidiPortInfo::default()
         }
     }
 

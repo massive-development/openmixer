@@ -72,7 +72,10 @@ impl Selection {
 #[derive(Default)]
 struct Open {
     selection: Selection,
-    connections: Vec<(String, Box<dyn MidiInputConnection>)>,
+    /// The port each connection was opened on.
+    connections: Vec<(MidiPortInfo, Box<dyn MidiInputConnection>)>,
+    /// A selected input did not open, so the next refresh tries again.
+    retry: bool,
 }
 
 /// What [`MidiInputRouter::enable`] did: how many inputs opened, and why the others did not.
@@ -145,18 +148,21 @@ impl MidiInputRouter {
         for port in inputs.iter().filter(|p| selection.selects(p)) {
             match self.open_one(backend, port) {
                 Ok(connection) => {
-                    open.connections.push((port.id.clone(), connection));
+                    open.connections.push((port.clone(), connection));
                     report.opened += 1;
                 }
                 Err(error) => report.failed.push(format!("{}: {error}", port.name)),
             }
         }
+        open.retry = !report.failed.is_empty();
         Ok(report)
     }
 
     /// Closes every input. The selection is kept, so [`MidiInputRouter::refresh`] stays quiet.
     pub fn disable_all(&self) {
-        lock(&self.open).connections.clear();
+        let mut open = lock(&self.open);
+        open.connections.clear();
+        open.retry = false;
     }
 
     /// Ids of the inputs that are open now.
@@ -164,33 +170,50 @@ impl MidiInputRouter {
         lock(&self.open)
             .connections
             .iter()
-            .map(|(id, _)| id.clone())
+            .map(|(port, _)| port.id.clone())
             .collect()
     }
 
-    /// Hot-plug: when the backend's port list changed, closes inputs whose device is gone and opens
-    /// selected inputs that appeared. Returns true when anything changed.
+    /// Hot-plug: when the backend's port list changed, closes inputs whose device is gone or was
+    /// replugged and opens selected inputs that appeared. An input that did not open is tried
+    /// again on every call. Returns true when anything changed.
     pub fn refresh(&self, backend: &mut dyn MidiBackend) -> Result<bool, MidiError> {
-        if !backend.refresh()? {
+        let listed_anew = backend.refresh()?;
+        let mut open = lock(&self.open);
+        if !listed_anew && !open.retry {
             return Ok(false);
         }
         let inputs = backend.inputs()?;
-        let mut open = lock(&self.open);
-        let selection = open.selection.clone();
         let before = open.connections.len();
-        open.connections
-            .retain(|(id, _)| inputs.iter().any(|p| p.id == *id));
-        let mut changed = open.connections.len() != before;
+        open.connections.retain(|(port, _)| inputs.contains(port));
+        let closed = open.connections.len() != before;
+        let opened = self.open_missing(backend, &mut open, &inputs);
+        Ok(closed || opened)
+    }
+
+    /// Opens every selected input that is not open. True when one opened.
+    fn open_missing(
+        &self,
+        backend: &mut dyn MidiBackend,
+        open: &mut Open,
+        inputs: &[MidiPortInfo],
+    ) -> bool {
+        let selection = open.selection.clone();
+        let (mut opened, mut failed) = (false, false);
         for port in inputs.iter().filter(|p| selection.selects(p)) {
-            if open.connections.iter().any(|(id, _)| *id == port.id) {
+            if open.connections.iter().any(|(p, _)| p.id == port.id) {
                 continue;
             }
-            if let Ok(connection) = self.open_one(backend, port) {
-                open.connections.push((port.id.clone(), connection));
-                changed = true;
+            match self.open_one(backend, port) {
+                Ok(connection) => {
+                    open.connections.push((port.clone(), connection));
+                    opened = true;
+                }
+                Err(_) => failed = true,
             }
         }
-        Ok(changed)
+        open.retry = failed;
+        opened
     }
 
     fn open_one(
