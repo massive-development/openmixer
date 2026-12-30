@@ -68,6 +68,8 @@ pub trait HeaderHost: Send + Sync {
     fn loudness(&self) -> LoudnessReading;
     /// Starts the integrated loudness, the range and the true peak again.
     fn reset_loudness(&self);
+    /// The main window is going: stops the laser for good. Quick, and safe to call again.
+    fn shut_down_laser(&self);
 }
 
 /// The Automix strip as the front end draws it.

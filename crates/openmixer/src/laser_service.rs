@@ -51,6 +51,7 @@ pub struct LaserService {
     level: LaserLevel,
     connect: Mutex<LaserConnect>,
     worker: Mutex<Option<(Arc<AtomicBool>, JoinHandle<()>)>>,
+    closed: AtomicBool,
 }
 
 impl LaserService {
@@ -62,6 +63,7 @@ impl LaserService {
             level,
             connect: Mutex::new(Arc::new(om_laser::connect)),
             worker: Mutex::default(),
+            closed: AtomicBool::new(false),
         })
     }
 
@@ -97,6 +99,10 @@ impl LaserService {
             return Err("Enter the laser DAC's address first.".into());
         }
         let mut worker = self.worker.lock_unpoisoned();
+        // Read under the worker lock, so an arm racing the quit is refused or stopped by it.
+        if self.closed.load(Ordering::Acquire) {
+            return Err("The app is closing.".into());
+        }
         if worker.as_ref().is_some_and(|(_, t)| !t.is_finished()) {
             return Ok(());
         }
@@ -135,6 +141,12 @@ impl LaserService {
                     .set(LaserPhase::Fault, Some("the laser thread failed".into()));
             }
         }
+    }
+
+    /// Disarms for good: the window is going, so nothing may arm again.
+    pub fn shutdown(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.disarm();
     }
 
     pub fn status(&self) -> LaserStatus {
@@ -267,6 +279,18 @@ mod tests {
         let seen = seen.lock_unpoisoned();
         assert!(seen.closed);
         assert!(seen.brightest > 0 && seen.brightest <= 25);
+    }
+
+    #[test]
+    fn shutting_down_closes_the_output_and_refuses_to_arm_again() {
+        let (service, seen) = service(usize::MAX);
+        service.arm(true).unwrap();
+        wait(|| seen.lock_unpoisoned().frames > 3);
+        service.shutdown();
+        assert_eq!(service.status().phase, LaserPhase::Disarmed);
+        assert!(seen.lock_unpoisoned().closed);
+        assert!(service.arm(true).is_err());
+        assert_eq!(service.status().phase, LaserPhase::Disarmed);
     }
 
     #[test]

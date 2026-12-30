@@ -446,20 +446,22 @@ fn run_window(
         Some(settings),
         options,
     );
+    // Lights first: the services after them may wait seconds. The window already disarmed the
+    // laser; this covers a run that ended without its close event.
+    laser.shutdown();
+    dmx.shutdown();
     let played = round_trip.then(|| deck_a_playing(&engine));
     drop(replay);
+    // While the output still runs, so the strip is released before the audio stops.
+    lighting.shutdown();
+    timecode.shutdown();
+    osc.shutdown();
+    link.shutdown();
     // Finishes the files of a recording still running, so a quit never leaves one broken.
     record_service.stop();
     // The bot first: it reads from the connector.
     discord.shutdown();
     connector.shutdown();
-    // While the output still runs, so the strip is released before the audio stops.
-    lighting.shutdown();
-    timecode.shutdown();
-    laser.disarm();
-    dmx.shutdown();
-    osc.shutdown();
-    link.shutdown();
     output.lock().shutdown();
     if result.is_ok() && window.frames.bench_seconds.is_some() {
         println!("openmixer tauri bench written to {}", window.out.display());
@@ -554,6 +556,7 @@ fn header_host(
         Arc::clone(&composition.automix),
         Arc::clone(&composition.record),
         Arc::clone(&composition.broadcast),
+        Arc::clone(&composition.laser),
         output.clone(),
     )
 }

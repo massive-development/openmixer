@@ -7,6 +7,7 @@
 
 mod artwork;
 mod bench;
+mod closing;
 mod commands;
 mod control_loop;
 mod controls;
@@ -240,6 +241,7 @@ pub fn run(
         Some(parts) => (Some(parts.host), parts.tick),
         None => (None, None),
     };
+    let closing_host = host.clone();
     let app = build_app(Arc::clone(&engine), router, state, host, media_worker)?;
     app.manage(video_feed);
     if options.video_output {
@@ -267,7 +269,13 @@ pub fn run(
         drive_state,
         DesktopHooks { media, notifier },
     )?;
-    let code = app.run_return(|_, _| {});
+    let code = app.run_return(move |app, event| {
+        closing::on_run_event(app, &event, || {
+            if let Some(host) = &closing_host {
+                host.shut_down_laser();
+            }
+        });
+    });
     settings::uninstall();
     shared.shut_down(control);
     bench_outcome(bench.as_deref())?;

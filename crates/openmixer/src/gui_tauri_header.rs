@@ -13,6 +13,7 @@ use om_ui_tauri::{AutomixAction, HeaderHost};
 use openmixer::audio_settings::SharedOutput;
 use openmixer::automix_service::AutomixShared;
 use openmixer::broadcast_service::BroadcastService;
+use openmixer::laser_service::LaserService;
 use openmixer::record_service::RecordService;
 use std::sync::Arc;
 
@@ -22,6 +23,7 @@ pub struct TauriHeader {
     automix: Arc<AutomixShared>,
     record: Arc<RecordService>,
     broadcast: Arc<BroadcastService>,
+    laser: Arc<LaserService>,
     output: SharedOutput,
 }
 
@@ -33,6 +35,7 @@ impl TauriHeader {
         automix: Arc<AutomixShared>,
         record: Arc<RecordService>,
         broadcast: Arc<BroadcastService>,
+        laser: Arc<LaserService>,
         output: SharedOutput,
     ) -> Self {
         if let Err(error) = engine.loudness().enable() {
@@ -44,6 +47,7 @@ impl TauriHeader {
             automix,
             record,
             broadcast,
+            laser,
             output,
         }
     }
@@ -89,6 +93,10 @@ impl HeaderHost for TauriHeader {
         self.engine.loudness().reading()
     }
 
+    fn shut_down_laser(&self) {
+        self.laser.shutdown();
+    }
+
     fn reset_loudness(&self) {
         self.engine.loudness().reset();
     }
@@ -110,7 +118,16 @@ mod tests {
         router.register_typed(Namespace::Record, record.clone());
         let broadcast = BroadcastService::new(engine.broadcast_handle(), &Default::default());
         router.register_typed(Namespace::Broadcast, broadcast.clone());
-        TauriHeader::new(engine, router, automix, record, broadcast, mock_output())
+        let laser = LaserService::new(Arc::new(|| 0.0), &Default::default());
+        TauriHeader::new(
+            engine,
+            router,
+            automix,
+            record,
+            broadcast,
+            laser,
+            mock_output(),
+        )
     }
 
     #[test]
