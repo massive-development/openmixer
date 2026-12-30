@@ -61,15 +61,15 @@ impl FxRouting {
     }
 
     /// Feeds each rack the tempo of its deck (grid bpm x rate) and the grid around its playhead.
-    /// Master follows the sync leader, else the first deck that has a grid. Racks without a grid
-    /// keep their last tempo and run freely. A deck with a grid overwrites a manually set `bpm` on
+    /// Master follows the sync leader while it plays, else the first playing deck that has a grid.
+    /// Racks with no deck to follow keep their last tempo and run freely. A deck with a grid overwrites a manually set `bpm` on
     /// every call. Control thread, about 30 Hz.
     pub fn follow_decks(&self, decks: &[Option<&Deck>], sync: &Sync) {
         let count = decks.len();
         for (d, rack) in self.channel_racks.iter().enumerate().take(count) {
             follow_deck(rack, Some(d), decks, sync);
         }
-        let source = master_source_deck(sync, count);
+        let source = master_source_deck(sync, decks);
         follow_deck(&self.master_rack, source, decks, sync);
     }
 
@@ -135,14 +135,19 @@ fn follow_deck(rack: &FxRackControl, index: Option<usize>, decks: &[Option<&Deck
     rack.follow_beats(Some(&piece));
 }
 
-/// Deck whose grid drives master: the sync leader when it has a grid, else the first deck with one.
-fn master_source_deck(sync: &Sync, num_decks: usize) -> Option<usize> {
-    if let Some(leader) = sync.leader() {
-        if leader < num_decks && sync.grid(leader).is_some() {
-            return Some(leader);
-        }
-    }
-    (0..num_decks).find(|&d| sync.grid(d).is_some())
+/// Deck whose grid drives master: the sync leader, else the first deck. Either must play and have a
+/// grid: a stopped deck's beat is not the one the room hears.
+fn master_source_deck(sync: &Sync, decks: &[Option<&Deck>]) -> Option<usize> {
+    let heard = |d: &usize| {
+        let playing = decks
+            .get(*d)
+            .copied()
+            .flatten()
+            .is_some_and(Deck::is_playing);
+        playing && sync.grid(*d).is_some()
+    };
+    let leader = sync.leader().filter(heard);
+    leader.or_else(|| (0..decks.len()).find(heard))
 }
 
 #[cfg(test)]
@@ -164,6 +169,8 @@ mod tests {
         let (deck0, _a0) = Deck::new(1 << 12);
         let (deck1, _a1) = Deck::new(1 << 12);
         deck0.set_rate(1.1);
+        deck0.play();
+        deck1.play();
         let decks = [Some(&deck0), Some(&deck1)];
 
         routing.follow_decks(&decks, &sync);
@@ -172,7 +179,7 @@ mod tests {
         assert!((tempo(routing.channel_rack(1).unwrap()) - 100.0).abs() < 1e-9);
         assert!(
             (tempo(routing.master_rack()) - 132.0).abs() < 1e-9,
-            "master follows first deck with a grid"
+            "master follows the first playing deck with a grid"
         );
 
         sync.set_leader(Some(1));
@@ -181,6 +188,38 @@ mod tests {
             (tempo(routing.master_rack()) - 100.0).abs() < 1e-9,
             "master follows the sync leader"
         );
+    }
+
+    /// Deck A stays cued with a grid while deck B plays: the room hears B, so master follows B.
+    #[test]
+    fn master_follows_the_deck_that_plays_not_a_stopped_one() {
+        let (_mixer, ctl) = Mixer::new(2);
+        let routing = FxRouting::new(&ctl);
+        let sync = Sync::new(2);
+        sync.set_grid(0, Some(Arc::new(FixedTempoGrid::new(124.0, RATE, 0))));
+        sync.set_grid(1, Some(Arc::new(FixedTempoGrid::new(140.0, RATE, 0))));
+        let (deck0, _a0) = Deck::new(1 << 12);
+        let (deck1, _a1) = Deck::new(1 << 12);
+        let decks = [Some(&deck0), Some(&deck1)];
+        let master = || {
+            routing.follow_decks(&decks, &sync);
+            routing.master_rack().unit(0).unwrap().tempo()
+        };
+
+        deck1.play();
+        assert_eq!(master(), 140.0, "deck A is only cued");
+        sync.set_leader(Some(0));
+        assert_eq!(master(), 140.0, "a stopped leader is not heard either");
+        deck0.play();
+        assert_eq!(master(), 124.0, "the leader plays");
+        deck0.pause();
+        assert_eq!(master(), 140.0);
+
+        // Deck B plays a track without a grid: nothing to follow, so the last tempo stays.
+        sync.set_grid(1, None);
+        assert_eq!(master(), 140.0, "not deck A's 124");
+        deck1.pause();
+        assert_eq!(master(), 140.0, "nothing plays");
     }
 
     #[test]

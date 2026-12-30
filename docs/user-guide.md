@@ -147,7 +147,7 @@ The top-bar **Sampler** button opens a drawer with a 4×2 pad grid. Keys `1`–`
 
 ### FX strip
 
-The top-bar **FX** button opens racks for **Channel A**, **Master** and **Channel B** (more channels scroll sideways). Each rack offers the built-in effects: echo, reverb, flanger, phaser, crush, gate, roll and tapestop, with a lamp per unit and a count on the FX button for running units. Selecting a unit shows its On/Off switch, wet/dry mix and parameter knobs; the unit's tempo line is shown beside them. **--demo-scene=fx** starts with channel A's echo running.
+The top-bar **FX** button opens racks for **Channel A**, **Master** and **Channel B** (more channels scroll sideways). Each rack offers the built-in effects: echo, reverb, flanger, phaser, crush, gate, roll and tapestop, with a lamp per unit and a count on the FX button for running units. Selecting a unit shows its On/Off switch, wet/dry mix and parameter knobs; the unit's tempo line is shown beside them. The master rack keeps time with the deck that plays (the sync leader when it plays), never with a stopped one. **--demo-scene=fx** starts with channel A's echo running.
 
 ### Automix and recording in the top bar
 
