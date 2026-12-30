@@ -223,3 +223,21 @@ fn changed_bytes_are_tracked_per_report_id_only_when_the_device_numbers_its_repo
         "{numbered}"
     );
 }
+
+#[test]
+fn unplugging_releases_a_held_button() {
+    let mock = MockHidBackend::new();
+    let mapper = Arc::new(HidMapper::new(map()).unwrap());
+    let mut hub = HidHub::new(
+        Box::new(mock.clone()),
+        vec![mapper.clone()],
+        Arc::new(Engine::default()),
+    );
+    mock.plug(device("pad", 1));
+    hub.refresh().unwrap();
+    mock.send_input("pad", &[1, 0b10, 0, 0, 0, 0]);
+    eventually(|| mapper.value("deck.0.cue") == 1.0);
+    mock.unplug("pad");
+    hub.refresh().unwrap();
+    assert_eq!(mapper.value("deck.0.cue"), 0.0);
+}

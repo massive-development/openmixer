@@ -2,7 +2,8 @@
 //! and recorded output bytes. It never touches the host's MIDI system.
 
 use crate::midi::backend::{
-    MidiBackend, MidiCallback, MidiInputConnection, MidiOutputPort, MidiPortInfo, PortSnapshot,
+    number_duplicates, MidiBackend, MidiCallback, MidiInputConnection, MidiOutputPort,
+    MidiPortInfo, PortSnapshot,
 };
 use crate::midi::error::MidiError;
 use om_core::sync::LockExt;
@@ -17,7 +18,7 @@ struct Devices {
     sent: HashMap<String, Vec<Vec<u8>>>,
     /// Inputs that refuse to open, as a device still appearing does.
     busy: HashSet<String>,
-    replugs: u32,
+    addresses: u32,
 }
 
 /// Clones share one device set, so a test keeps a handle after giving a copy to a router.
@@ -27,11 +28,22 @@ pub struct MockBackend {
     snapshot: Arc<Mutex<PortSnapshot>>,
 }
 
-fn port(id: &str) -> MidiPortInfo {
-    MidiPortInfo {
-        id: id.to_owned(),
-        name: id.to_owned(),
-        address: String::new(),
+/// The ports as a host lists them: duplicates carry an ordinal.
+fn numbered(ports: &[MidiPortInfo]) -> Vec<MidiPortInfo> {
+    let mut ports = ports.to_vec();
+    number_duplicates(&mut ports);
+    ports
+}
+
+impl Devices {
+    /// A port named `id` at an address of its own, as a host gives each connection.
+    fn port(&mut self, id: &str) -> MidiPortInfo {
+        self.addresses += 1;
+        MidiPortInfo {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            address: self.addresses.to_string(),
+        }
     }
 }
 
@@ -43,32 +55,45 @@ impl MockBackend {
     /// Adds an input and an output with the same name, as a controller usually shows up.
     pub fn add_device(&self, name: &str) {
         let mut d = self.lock();
-        d.inputs.push(port(name));
-        d.outputs.push(port(name));
+        let port = d.port(name);
+        d.inputs.push(port.clone());
+        d.outputs.push(port);
     }
 
     pub fn add_input(&self, name: &str) {
-        self.lock().inputs.push(port(name));
+        let mut d = self.lock();
+        let port = d.port(name);
+        d.inputs.push(port);
     }
 
     pub fn add_output(&self, name: &str) {
-        self.lock().outputs.push(port(name));
+        let mut d = self.lock();
+        let port = d.port(name);
+        d.outputs.push(port);
     }
 
-    /// Removes the device's ports, as an unplug does. An open input stops receiving.
+    /// Removes the ports listed as `name`, as an unplug does. An open input stops receiving.
     pub fn remove_device(&self, name: &str) {
         let mut d = self.lock();
-        d.inputs.retain(|p| p.id != name);
-        d.outputs.retain(|p| p.id != name);
-        d.callbacks.remove(name);
+        let Devices {
+            inputs,
+            outputs,
+            callbacks,
+            ..
+        } = &mut *d;
+        for list in [inputs, outputs] {
+            let mut keep = numbered(list).into_iter().map(|p| p.id != name);
+            list.retain(|_| keep.next().unwrap_or(true));
+        }
+        callbacks.remove(name);
     }
 
     /// The device drops and returns: its ports keep their names at a new address, and an open
     /// input stops receiving.
     pub fn replug(&self, name: &str) {
         let mut d = self.lock();
-        d.replugs += 1;
-        let address = d.replugs.to_string();
+        d.addresses += 1;
+        let address = d.addresses.to_string();
         let Devices {
             inputs, outputs, ..
         } = &mut *d;
@@ -151,11 +176,11 @@ impl MidiBackend for MockBackend {
     }
 
     fn inputs(&mut self) -> Result<Vec<MidiPortInfo>, MidiError> {
-        Ok(self.lock().inputs.clone())
+        Ok(numbered(&self.lock().inputs))
     }
 
     fn outputs(&mut self) -> Result<Vec<MidiPortInfo>, MidiError> {
-        Ok(self.lock().outputs.clone())
+        Ok(numbered(&self.lock().outputs))
     }
 
     fn open_input(
@@ -164,7 +189,7 @@ impl MidiBackend for MockBackend {
         callback: MidiCallback,
     ) -> Result<Box<dyn MidiInputConnection>, MidiError> {
         let mut d = self.lock();
-        if !d.inputs.iter().any(|p| p.id == id) {
+        if !numbered(&d.inputs).iter().any(|p| p.id == id) {
             return Err(MidiError::Device(format!("no input named {id}")));
         }
         if d.busy.contains(id) {
@@ -182,7 +207,7 @@ impl MidiBackend for MockBackend {
     }
 
     fn open_output(&mut self, id: &str) -> Result<Box<dyn MidiOutputPort>, MidiError> {
-        if !self.lock().outputs.iter().any(|p| p.id == id) {
+        if !numbered(&self.lock().outputs).iter().any(|p| p.id == id) {
             return Err(MidiError::Device(format!("no output named {id}")));
         }
         Ok(Box::new(MockOutput {
@@ -194,7 +219,7 @@ impl MidiBackend for MockBackend {
     fn refresh(&mut self) -> Result<bool, MidiError> {
         let (inputs, outputs) = {
             let d = self.lock();
-            (d.inputs.clone(), d.outputs.clone())
+            (numbered(&d.inputs), numbered(&d.outputs))
         };
         let mut snapshot = self.snapshot.lock_unpoisoned();
         Ok(snapshot.update(inputs, outputs))

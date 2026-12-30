@@ -274,3 +274,81 @@ fn feedback_echo_on_a_paired_input_is_ignored_only_inside_the_window() {
         "a press after the window is routed"
     );
 }
+
+#[test]
+fn two_identical_controllers_each_open_once() {
+    let (mapper, target) = mapper();
+    let router = MidiInputRouter::new(mapper);
+    let mut backend = MockBackend::new();
+    backend.add_device("Pad");
+    backend.add_device("Pad");
+
+    let report = router.enable(&mut backend, true, &[]).unwrap();
+    assert_eq!((report.opened, report.failed.len()), (2, 0));
+    assert_eq!(router.open_ids(), ["Pad", "Pad #2"]);
+    assert!(backend.inject("Pad #2", &[0xB0, 7, 127]), "the second is heard");
+    assert!((target.last("mixer.ch0.fader") - 1.0).abs() < 1e-9);
+
+    // Unplugging the first renames the second to the plain id.
+    router.refresh(&mut backend).unwrap();
+    backend.remove_device("Pad");
+    assert!(router.refresh(&mut backend).unwrap());
+    assert_eq!(router.open_ids(), ["Pad"]);
+    assert!(backend.inject("Pad", &[0xB0, 7, 0]));
+}
+
+#[test]
+fn the_second_of_two_identical_controllers_can_be_selected_alone() {
+    let (mapper, _) = mapper();
+    let router = MidiInputRouter::new(mapper);
+    let mut backend = MockBackend::new();
+    backend.add_device("Pad");
+    backend.add_device("Pad");
+    router
+        .enable(&mut backend, false, &["Pad #2".into()])
+        .unwrap();
+    assert_eq!(router.open_ids(), ["Pad #2"]);
+}
+
+const HELD_MAP: &str = r#"{"version":2,"mappings":[
+  {"type":"note","number":1,"target":"deck.0.cue","mode":"button"},
+  {"type":"cc","number":2,"target":"deck.1.cue","mode":"button"},
+  {"type":"note","number":3,"target":"deck.0.play","mode":"toggle"},
+  {"type":"cc","number":4,"target":"mixer.ch0.fader"}]}"#;
+
+#[test]
+fn unplugging_releases_held_buttons_and_nothing_else() {
+    let (mapper, target) = mapper();
+    mapper.load_from_json(HELD_MAP).unwrap();
+    let router = MidiInputRouter::new(mapper);
+    let mut backend = MockBackend::new();
+    backend.add_device("Pad");
+    router.enable(&mut backend, true, &[]).unwrap();
+    router.refresh(&mut backend).unwrap();
+    for message in [[0x90, 1, 100], [0xB0, 2, 127], [0x90, 3, 100], [0xB0, 4, 90]] {
+        assert!(backend.inject("Pad", &message));
+    }
+    let fader = target.last("mixer.ch0.fader");
+
+    backend.remove_device("Pad");
+    router.refresh(&mut backend).unwrap();
+    assert_eq!(target.last("deck.0.cue"), 0.0);
+    assert_eq!(target.last("deck.1.cue"), 0.0);
+    assert_eq!(target.last("deck.0.play"), 1.0, "a toggle stays");
+    assert_eq!(target.last("mixer.ch0.fader"), fader, "a fader stays");
+}
+
+#[test]
+fn a_button_released_before_the_unplug_is_not_released_again() {
+    let (mapper, target) = mapper();
+    mapper.load_from_json(HELD_MAP).unwrap();
+    let router = MidiInputRouter::new(mapper);
+    let mut backend = MockBackend::new();
+    backend.add_device("Pad");
+    router.enable(&mut backend, true, &[]).unwrap();
+    backend.inject("Pad", &[0x90, 1, 100]);
+    backend.inject("Pad", &[0x80, 1, 0]);
+    let sent = target.count("deck.0.cue");
+    router.disable_all();
+    assert_eq!(target.count("deck.0.cue"), sent);
+}

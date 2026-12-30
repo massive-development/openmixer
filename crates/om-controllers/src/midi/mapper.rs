@@ -158,6 +158,10 @@ impl MidiMapper {
         if self.learn.is_armed() && self.capture_learned(e) {
             return 0;
         }
+        self.dispatch(e, |_| true)
+    }
+
+    fn dispatch(&self, e: &MidiEvent, wanted: impl Fn(&Mapping) -> bool) -> usize {
         let mut guard = lock(&self.state);
         let State {
             map,
@@ -179,12 +183,33 @@ impl MidiMapper {
                 continue;
             };
             for &i in listeners {
-                if apply(&map.mappings[i], e, halves14, &mut outlet) {
+                if wanted(&map.mappings[i]) && apply(&map.mappings[i], e, halves14, &mut outlet) {
                     fired += 1;
                 }
             }
         }
         fired
+    }
+
+    /// Whether `e` presses a control that a button binding holds until release.
+    pub fn is_momentary(&self, e: &MidiEvent) -> bool {
+        let s = lock(&self.state);
+        [e.channel, 0].iter().any(|&channel| {
+            s.index
+                .get(&(e.kind, channel, e.number))
+                .is_some_and(|l| l.iter().any(|&i| s.map.mappings[i].mode == MapMode::Button))
+        })
+    }
+
+    /// Releases the button bindings of the control `e` pressed, for a device that went away while
+    /// it was held. Other modes are left alone, so no fader or toggle moves.
+    pub fn release(&self, e: &MidiEvent) {
+        let released = MidiEvent {
+            value: 0,
+            note_on: false,
+            ..*e
+        };
+        self.dispatch(&released, |m| m.mode == MapMode::Button);
     }
 
     /// Last value produced for a target, or 0 when it has never been set.

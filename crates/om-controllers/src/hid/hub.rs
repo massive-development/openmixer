@@ -150,7 +150,7 @@ fn run(
             }
             Err(error) => {
                 tracing::warn!("HID read: {error}");
-                return;
+                break;
             }
         }
         if lit.is_none_or(|at| at.elapsed() >= LIGHT_PERIOD) {
@@ -164,4 +164,5 @@ fn run(
             });
         }
     }
+    mapper.release_held(&decoder);
 }

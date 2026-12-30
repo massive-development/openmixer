@@ -109,6 +109,14 @@ impl HidMapper {
             .sum()
     }
 
+    /// Releases every button the decoder last saw held, for a device that is going away.
+    pub fn release_held(&self, decoder: &Decoder) {
+        let mut state = lock(&self.state);
+        for change in decoder.held(&state.map) {
+            apply(&mut state, change);
+        }
+    }
+
     /// A learned control replaces whatever the target or the control was bound to.
     fn capture(&self, state: &mut State, change: Change) {
         let Some(control) = state.controls.get(change.control) else {
