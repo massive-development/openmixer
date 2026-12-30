@@ -3,6 +3,19 @@ use super::*;
 impl AutomixController {
     // ----- Transitioning -----
 
+    /// Counts the dropouts of the two decks being mixed; rises closer together than
+    /// `dropout_gap_s` are one dropout. True once there are too many to carry on.
+    fn dropped_out_repeatedly(&self, run: &mut Run, now: f64, host: &mut dyn AutomixHost) -> bool {
+        let total = host.underruns(run.out) + host.underruns(run.inc);
+        let rose = total > run.underruns;
+        run.underruns = total;
+        if rose && now - run.last_dropout >= self.cfg.dropout_gap_s {
+            run.dropouts += 1;
+            run.last_dropout = now;
+        }
+        run.dropouts >= self.cfg.max_dropouts
+    }
+
     pub(super) fn tick_transition(
         &mut self,
         now: f64,
@@ -28,17 +41,25 @@ impl AutomixController {
             self.cancel_transition(&mut run, &plan, reason, snap, sink);
             return;
         };
-        if host.underruns() > run.underruns {
+        if self.dropped_out_repeatedly(&mut run, now, host) {
             self.cancel_transition(&mut run, &plan, CancelReason::Underrun, snap, sink);
             self.control.set_enabled(false);
             return;
         }
         let ended = !out_snap.playing && actual >= run.out_info.length_beats - 0.5;
-        if let Some(reason) = self.detect_input(&run, snap, now, actual, ended) {
-            self.cancel_transition(&mut run, &plan, reason, snap, sink);
-            return;
+        match self.detect_input(&run, snap, now, actual, ended) {
+            Ok(wrapped) => run.looped += wrapped,
+            Err(reason) => {
+                self.cancel_transition(&mut run, &plan, reason, snap, sink);
+                return;
+            }
         }
-        let beat = if skip { plan.end_beat() } else { actual };
+        // The plan counts the beats played, so a looped outgoing deck does not hold it back.
+        let beat = if skip {
+            plan.end_beat()
+        } else {
+            actual + run.looped
+        };
 
         // Drive: the plan's value at this beat for every control, sent when it changed.
         for (id, value) in plan.values_at(beat) {
@@ -75,7 +96,7 @@ impl AutomixController {
                 Err(error) => self.last_error = format!("stem command failed: {error}"),
             }
         }
-        run.last_beat = beat;
+        run.last_beat = if skip { beat } else { actual };
         run.last_now = now;
         if let Some(inc) = snap.decks.get(usize::from(run.inc)) {
             if let Some(info) = &run.inc_info {

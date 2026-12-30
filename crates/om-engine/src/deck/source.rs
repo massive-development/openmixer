@@ -5,10 +5,12 @@
 use std::fs::File;
 use std::path::Path;
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{Decoder, DecoderOptions};
+use symphonia::core::codecs::{
+    Decoder, DecoderOptions, CODEC_TYPE_MP1, CODEC_TYPE_MP2, CODEC_TYPE_MP3,
+};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSourceStream, ReadOnlySource};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 use symphonia::core::units::{Time, TimeBase};
@@ -77,6 +79,15 @@ impl SourceReader {
     pub fn damaged(&self) -> bool {
         match self {
             Self::Stream(r) => r.damaged(),
+            #[cfg(feature = "ffmpeg")]
+            Self::Memory(_) => false,
+        }
+    }
+
+    /// True once after reading stopped for another reason than the end of the file.
+    pub fn take_read_error(&mut self) -> bool {
+        match self {
+            Self::Stream(r) => std::mem::take(&mut r.read_error),
             #[cfg(feature = "ffmpeg")]
             Self::Memory(_) => false,
         }
@@ -164,6 +175,38 @@ fn first_packet_channels(
     0
 }
 
+/// Running out of file is how a stream ends; any other I/O error is a failure to read it.
+fn is_end_of_file(error: &SymError) -> bool {
+    matches!(error, SymError::IoError(e) if e.kind() == std::io::ErrorKind::UnexpectedEof)
+}
+
+fn probe(stream: MediaSourceStream, hint: &Hint) -> Result<Box<dyn FormatReader>, SourceError> {
+    symphonia::default::get_probe()
+        .format(
+            hint,
+            stream,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .map(|probed| probed.format)
+        .map_err(|e| SourceError::Unsupported(e.to_string()))
+}
+
+/// Whether an MPEG audio file states its length in a Xing or VBRI header. Without one symphonia
+/// guesses it from the first frames' bitrate; it only does so for a seekable stream, so a probe
+/// that cannot seek tells the two apart.
+fn states_its_length(path: &Path, hint: &Hint) -> bool {
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let source = MediaSourceStream::new(Box::new(ReadOnlySource::new(file)), Default::default());
+    probe(source, hint).is_ok_and(|format| {
+        format
+            .default_track()
+            .is_some_and(|t| t.codec_params.n_frames.is_some())
+    })
+}
+
 /// Symphonia-backed reader.
 pub struct StreamReader {
     format: Box<dyn FormatReader>,
@@ -182,6 +225,8 @@ pub struct StreamReader {
     /// Sticky: a packet failed to read or decode, or the channel layout changed. Reads past such a
     /// point are silence, so a caller that needs every frame must check this.
     damaged: bool,
+    /// Reading stopped for another reason than the end of the file; taken by the deck.
+    read_error: bool,
 }
 
 impl StreamReader {
@@ -191,20 +236,23 @@ impl StreamReader {
             path: path.display().to_string(),
             source,
         })?;
-        let stream = MediaSourceStream::new(Box::new(file), Default::default());
         let mut hint = Hint::new();
         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
             hint.with_extension(ext);
         }
-        let probed = symphonia::default::get_probe()
-            .format(
-                &hint,
-                stream,
-                &FormatOptions::default(),
-                &MetadataOptions::default(),
-            )
-            .map_err(|e| SourceError::Unsupported(e.to_string()))?;
-        let mut format = probed.format;
+        let stream = MediaSourceStream::new(Box::new(file), Default::default());
+        let mut reader = Self::new(probe(stream, &hint)?)?;
+        let mpeg = [CODEC_TYPE_MP1, CODEC_TYPE_MP2, CODEC_TYPE_MP3];
+        let codec = reader.decoder.codec_params().codec;
+        if mpeg.contains(&codec) && !states_its_length(path, &hint) {
+            reader.info.length_frames = reader.count_packet_frames();
+            reader.rewind();
+        }
+        Ok(reader)
+    }
+
+    /// Takes over a probed container: picks its audio track and finds out how long it is.
+    fn new(mut format: Box<dyn FormatReader>) -> Result<Self, SourceError> {
         let track = format
             .tracks()
             .iter()
@@ -243,12 +291,15 @@ impl StreamReader {
             cursor: 0,
             exhausted: false,
             damaged: false,
+            read_error: false,
         };
         reader.info.length_frames = match params.n_frames {
             Some(n) => i64::try_from(n).unwrap_or(i64::MAX),
             None => reader.count_frames(),
         };
         reader.rewind();
+        // A fault met while counting is met again, and reported, when playback gets there.
+        reader.read_error = false;
         Ok(reader)
     }
 
@@ -329,7 +380,10 @@ impl StreamReader {
                     None => seeked.actual_ts as i64,
                 };
             }
-            Err(_) => {
+            Err(error) => {
+                if matches!(error, SymError::IoError(_)) && !is_end_of_file(&error) {
+                    self.fail(&error);
+                }
                 self.exhausted = true;
                 self.pos = frame;
                 return;
@@ -354,16 +408,11 @@ impl StreamReader {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(p) => p,
-                Err(SymError::IoError(_)) => {
+                Err(e) if is_end_of_file(&e) => {
                     self.exhausted = true;
                     return false;
                 }
-                Err(e) => {
-                    tracing::warn!(error = %e, "deck source: packet read failed");
-                    self.damaged = true;
-                    self.exhausted = true;
-                    return false;
-                }
+                Err(e) => return self.fail(&e),
             };
             if packet.track_id() != self.track_id {
                 continue;
@@ -398,18 +447,36 @@ impl StreamReader {
                     tracing::debug!(error = msg, "deck source: skipped undecodable packet");
                     self.damaged = true;
                 }
-                Err(_) => {
-                    self.damaged = true;
-                    self.exhausted = true;
-                    return false;
-                }
+                Err(e) => return self.fail(&e),
             }
         }
+    }
+
+    /// Ends the stream on an error that is not its end. Returns false for `next_packet`.
+    fn fail(&mut self, error: &SymError) -> bool {
+        tracing::warn!(%error, "deck source: reading failed");
+        self.damaged = true;
+        self.read_error = true;
+        self.exhausted = true;
+        false
     }
 
     /// Resets the reader to frame 0 and clears any buffered packet.
     fn rewind(&mut self) {
         self.seek_to(0);
+    }
+
+    /// Counts frames from the packet headers alone, without decoding. Each packet of MPEG audio
+    /// states its own duration, so this is exact where a bitrate estimate is not.
+    fn count_packet_frames(&mut self) -> i64 {
+        self.rewind();
+        let mut total = 0_u64;
+        while let Ok(packet) = self.format.next_packet() {
+            if packet.track_id() == self.track_id {
+                total += packet.dur();
+            }
+        }
+        i64::try_from(total).unwrap_or(i64::MAX)
     }
 
     /// Counts frames by decoding the whole stream. Used only when the container has no frame count.
@@ -421,5 +488,89 @@ impl StreamReader {
             self.cursor = self.buffered_frames;
         }
         total
+    }
+}
+
+#[cfg(test)]
+pub(super) mod test_source {
+    use super::*;
+    use std::io::{Cursor, Read, Seek, SeekFrom};
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    use std::sync::Arc;
+    use symphonia::core::io::MediaSource;
+
+    /// A file in memory whose reads past `good` bytes fail once `broken` is set.
+    pub struct Failing {
+        pub data: Cursor<Vec<u8>>,
+        pub good: u64,
+        pub broken: Arc<AtomicBool>,
+    }
+
+    impl Read for Failing {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.broken.load(Relaxed) && self.data.position() >= self.good {
+                return Err(std::io::Error::other("the drive went away"));
+            }
+            self.data.read(buf)
+        }
+    }
+
+    impl Seek for Failing {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.data.seek(pos)
+        }
+    }
+
+    impl MediaSource for Failing {
+        fn is_seekable(&self) -> bool {
+            true
+        }
+
+        fn byte_len(&self) -> Option<u64> {
+            Some(self.data.get_ref().len() as u64)
+        }
+    }
+
+    /// A reader over the WAV bytes `data` that fails past `good` bytes once `broken` is set.
+    pub fn failing_reader(data: Vec<u8>, good: u64, broken: Arc<AtomicBool>) -> SourceReader {
+        let source = Failing {
+            data: Cursor::new(data),
+            good,
+            broken,
+        };
+        let stream = MediaSourceStream::new(Box::new(source), Default::default());
+        let format = probe(stream, &Hint::new()).expect("probes");
+        SourceReader::Stream(Box::new(StreamReader::new(format).expect("opens")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_source::failing_reader;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    use std::sync::Arc;
+
+    fn wav() -> Vec<u8> {
+        let fixture = om_testing::fs::TempDir::new("om_engine");
+        let path = fixture.file("a.wav");
+        om_testing::wav::write_float_wav(&path, 2, 44_100, &vec![0.5; 400_000]);
+        std::fs::read(path).expect("fixture reads")
+    }
+
+    #[test]
+    fn a_read_error_is_told_apart_from_the_end_of_the_file() {
+        let data = wav();
+        let broken = Arc::new(AtomicBool::new(false));
+        let mut reader = failing_reader(data.clone(), 800_000, Arc::clone(&broken));
+        let mut dst = vec![[0.0; 2]; 250_000];
+        assert_eq!(reader.read_stereo(0, &mut dst), 200_000);
+        assert!(!reader.take_read_error(), "the end is not an error");
+
+        broken.store(true, Relaxed);
+        let read = reader.read_stereo(0, &mut dst);
+        assert!(read > 0 && read < 200_000, "{read}");
+        assert!(reader.take_read_error());
+        assert!(reader.damaged());
+        assert!(!reader.take_read_error(), "reported once");
     }
 }

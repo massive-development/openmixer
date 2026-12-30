@@ -121,7 +121,7 @@ fn the_host_describes_a_loaded_track_from_the_cache() {
     );
     assert!(!info.has_stems);
     assert!(host.deck_info(1).is_none(), "an empty deck has no info");
-    assert_eq!(host.underruns(), 0);
+    assert_eq!(host.underruns(0), 0);
 }
 
 #[test]

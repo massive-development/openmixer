@@ -10,6 +10,7 @@
 use crate::lock;
 use om_analysis::{StructureResult, VocalActivityResult, WaveformData};
 use om_core::param_id::HOTCUES_PER_DECK;
+use om_core::DeckFault;
 use om_engine::grid::PhraseGrid;
 use om_engine::DjEngine;
 use om_library::{Library, LibraryError};
@@ -289,6 +290,7 @@ struct Seen {
     waveform_progress: WaveformProgress,
     hotcues: Cues,
     main_cue: Option<i64>,
+    fault: Option<DeckFault>,
     hotcue_meta: Arc<Vec<HotcueMeta>>,
     cue_suggestions: Arc<Vec<i64>>,
     structure: Option<Arc<StructureResult>>,
@@ -314,6 +316,7 @@ impl PartialEq for Seen {
             && self.waveform_progress == other.waveform_progress
             && self.hotcues == other.hotcues
             && self.main_cue == other.main_cue
+            && self.fault == other.fault
             && self.hotcue_meta == other.hotcue_meta
             && self.cue_suggestions == other.cue_suggestions
             && same_structure
@@ -484,6 +487,7 @@ fn seen(state: &DeckState, engine: &DjEngine, deck: usize) -> Seen {
         waveform_progress: shown.map(|d| d.waveform_progress).unwrap_or_default(),
         hotcues: snapshot.map(|s| s.hotcues).unwrap_or_default(),
         main_cue: snapshot.and_then(|s| s.main_cue),
+        fault: snapshot.and_then(|s| s.fault),
         hotcue_meta: shown.map(|d| d.hotcue_meta.clone()).unwrap_or_default(),
         cue_suggestions: shown.map(|d| d.cue_suggestions.clone()).unwrap_or_default(),
         structure: shown.and_then(|d| d.structure.clone()),

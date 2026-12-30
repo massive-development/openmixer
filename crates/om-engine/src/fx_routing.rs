@@ -129,7 +129,8 @@ fn follow_deck(rack: &FxRackControl, index: Option<usize>, decks: &[Option<&Deck
     let Some((d, grid, deck)) = followed else {
         return rack.follow_beats(None);
     };
-    rack.set_tempo_from_grid(grid.as_ref(), deck.effective_rate());
+    let bpm = grid.bpm_at(deck.position_frames());
+    rack.set_tempo_from_grid_bpm(bpm, deck.effective_rate());
     let loop_start = deck.is_looping().then(|| deck.loop_state().start);
     let piece = GridPiece::around(d, grid.as_ref(), deck.position_frames(), loop_start);
     rack.follow_beats(Some(&piece));
@@ -153,7 +154,7 @@ fn master_source_deck(sync: &Sync, decks: &[Option<&Deck>]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grid::FixedTempoGrid;
+    use crate::grid::{BeatGrid, FixedTempoGrid};
     use crate::mixer::Mixer;
     use std::sync::Arc;
 
@@ -220,6 +221,56 @@ mod tests {
         assert_eq!(master(), 140.0, "not deck A's 124");
         deck1.pause();
         assert_eq!(master(), 140.0, "nothing plays");
+    }
+
+    /// 120 BPM for the first ten seconds, 150 from there.
+    struct StepGrid;
+
+    impl BeatGrid for StepGrid {
+        fn bpm(&self) -> f64 {
+            120.0
+        }
+        fn bpm_at(&self, frame: i64) -> f64 {
+            if frame < 441_000 {
+                120.0
+            } else {
+                150.0
+            }
+        }
+        fn beat_at_frame(&self, frame: i64) -> f64 {
+            frame as f64 / RATE * 2.0
+        }
+        fn frame_at_beat(&self, beat: f64) -> i64 {
+            (beat / 2.0 * RATE) as i64
+        }
+    }
+
+    #[test]
+    fn effects_take_the_tempo_at_the_playhead() {
+        let dir = om_testing::fs::TempDir::new("om_engine");
+        let wav = dir.file("long.wav");
+        om_testing::wav::write_float_wav(&wav, 2, 44_100, &vec![0.0; 2 * 600_000]);
+        let (_mixer, ctl) = Mixer::new(2);
+        let routing = FxRouting::new(&ctl);
+        let sync = Sync::new(2);
+        sync.set_grid(0, Some(Arc::new(StepGrid)));
+        let (deck, mut audio) = Deck::new(1 << 12);
+        crate::callback::AudioCallback::prepare(&mut audio, RATE, 256);
+        deck.load(&wav).expect("loads");
+        deck.play();
+        let tempo = || {
+            routing.follow_decks(&[Some(&deck), None], &sync);
+            routing.channel_rack(0).unwrap().unit(0).unwrap().tempo()
+        };
+        assert_eq!(tempo(), 120.0);
+        // The playhead moves once the audio side takes the seek.
+        deck.pause();
+        deck.seek(500_000);
+        assert!(crate::deck::tests::pump_until_buffered(
+            &deck, &mut audio, 256, 500_000
+        ));
+        deck.play();
+        assert_eq!(tempo(), 150.0);
     }
 
     #[test]

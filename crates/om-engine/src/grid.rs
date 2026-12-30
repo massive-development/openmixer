@@ -5,6 +5,11 @@
 pub trait BeatGrid: Send + Sync {
     fn bpm(&self) -> f64;
 
+    /// The tempo of the stretch that holds `frame`.
+    fn bpm_at(&self, _frame: i64) -> f64 {
+        self.bpm()
+    }
+
     fn beats_per_bar(&self) -> i32 {
         4
     }
