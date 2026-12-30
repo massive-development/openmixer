@@ -1,10 +1,17 @@
 # Alpha gate session (about 45 minutes, Linux, real sound card)
 
-This is the short, ordered version of the alpha gate in issue #128. Run it on a native Linux install with a real sound card and headphones or monitors, on the installed package or `cargo run --release -p openmixer`. Tick a box only after you saw or heard it. Write what you saw next to any failure and open an issue per failure. The longer checklist for optional features is [hardware-checklist.md](hardware-checklist.md).
+This is the short, ordered version of the alpha gate in issue #128. Run it on a native Linux install with a real sound card and headphones or monitors, from a source build (no package is published yet). Tick a box only after you saw or heard it. Write what you saw next to any failure and open an issue per failure. The longer checklist for optional features is [hardware-checklist.md](hardware-checklist.md).
 
-The Tauri window is the only window (the GPUI window was removed). It has the decks, mixer, FX strip and meters, Load by dialog or drop, the library browser with cover art and DJ-library import, offline and live stems, sampler, Automix bar and Record button, loudness meter and latency readout, media keys/now-playing, system notifications, and the settings pages (Audio, Appearance, Library, Sync, Automix, Recording, Broadcast, Turntables, Video, Connector, Discord, Lighting, Timecode, Laser, DMX, OSC, MIDI, Mapping, Plugins, Stems). The loudness meter is in the top bar but has not yet been compared with another meter.
+The Tauri window is the only window (the GPUI window was removed). It has the decks, mixer, FX strip and meters, Load by dialog or drop, the library browser with cover art and DJ-library import, offline and live stems, sampler, Automix bar and Record button, loudness meter and latency readout, media keys/now-playing, system notifications, and the settings pages (Audio, Appearance, Library, Sync, Automix, Recording, Broadcast, Turntables, Video, Connector, Discord, Lighting, Timecode, Laser, DMX, OSC, Link, MIDI, Mapping, Plugins, Stems). The loudness meter is in the top bar but has not yet been compared with another meter.
 
-Use scratch data so your own files stay untouched:
+Install the build libraries ([README](../../README.md#building)), then build the front end and start the window. The front end is embedded in the program at compile time, so without the first line the window opens blank ([troubleshooting](../troubleshooting.md)).
+
+```bash
+(cd crates/om-ui-tauri/web && npm ci && npm run build)
+cargo run --release -p openmixer
+```
+
+Use scratch data for your preferences and library:
 
 ```bash
 export OPENMIXER_PREFS=/tmp/om-check/prefs.json
@@ -12,12 +19,19 @@ export OPENMIXER_LIBRARY_DB=/tmp/om-check/library.db
 mkdir -p /tmp/om-check
 ```
 
+The stem cache and model folder sit beside the library file, so they move with it. These are **not** redirected, so the session may read or write your own (`<config>` is `~/.config` by default):
+
+- the sampler bank, `<config>/OpenMixer/samples`
+- the controller maps, `<config>/OpenMixer/controller_map.json` and `midi-user-map.json`
+- the plugin folder, `<config>/OpenMixer/plugins`
+- recordings, `<music or home folder>/OpenMixer Recordings`, unless you pick another folder in Settings, Recording
+
 Have two or three real tracks of different tempo and key ready (WAV, FLAC or MP3).
 
 ## 1. Before you listen (5 min)
 
-- [ ] `openmixer --version` prints the version you expect.
-- [ ] `openmixer --headless --smoke` exits 0.
+- [ ] `cargo run --release -p openmixer -- --version` prints the version you expect.
+- [ ] `cargo run --release -p openmixer -- --headless --smoke` exits 0.
 - [ ] The window opens with no "mock device" banner. If the banner shows, note the message: the output did not open (#135).
 - [ ] The window opens at 1600 x 960 and fits a 1080p display without clipping.
 
