@@ -135,13 +135,13 @@ impl AutomixHost for Underruns {
     fn deck_title(&mut self, deck: u8) -> String {
         self.inner.deck_title(deck)
     }
-    fn underruns(&self) -> u64 {
-        self.inner.underruns() + self.extra.load(Ordering::SeqCst)
+    fn underruns(&self, deck: u8) -> u64 {
+        self.inner.underruns(deck) + self.extra.load(Ordering::SeqCst)
     }
 }
 
 #[test]
-fn an_underrun_during_a_transition_turns_automix_off_with_a_reason() {
+fn repeated_underruns_during_a_transition_turn_automix_off_with_a_reason() {
     let mut rig = Rig::new(2, 64.0);
     rig.load(0, 0);
     let extra = Arc::new(AtomicU64::new(0));
@@ -153,15 +153,21 @@ fn an_underrun_during_a_transition_turns_automix_off_with_a_reason() {
     rig.set("deck.0.play", 1.0);
     rig.set("automix.enable", 1.0);
     until_transitioning(&mut rig);
-    extra.store(3, Ordering::SeqCst);
-    rig.tick();
+    // Three dropouts, more than a second apart.
+    for dropout in 1..=3 {
+        assert!(rig.automix.snapshot().enabled, "before dropout {dropout}");
+        extra.store(dropout, Ordering::SeqCst);
+        for _ in 0..40 {
+            rig.tick();
+        }
+    }
     let snap = rig.automix.snapshot();
     assert!(
         !snap.enabled,
         "automix stayed on after an underrun: {snap:?}"
     );
     assert!(
-        snap.last_error.contains("underrun"),
+        snap.last_error.contains("dropouts"),
         "no visible reason: {snap:?}"
     );
 }

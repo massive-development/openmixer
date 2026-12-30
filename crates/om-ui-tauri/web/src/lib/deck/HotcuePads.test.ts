@@ -90,6 +90,7 @@ const info = {
   vocalRegions: [],
   zoom: { levels: [{ seconds: 8, label: '8 s' }], defaultStep: 0, source: 'seconds' },
   waveformProgress: { state: 'complete', coverage: 1, version: 1, attempt: 1, revision: 1 },
+  fault: null,
   generation: 1,
   peaksGeneration: 1,
   titleText: 'Test',

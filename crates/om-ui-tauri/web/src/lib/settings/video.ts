@@ -58,6 +58,16 @@ export function deckLetter(index: number): string {
   return String.fromCharCode('A'.charCodeAt(0) + index);
 }
 
+/** How many deck rows the Video page shows: only the decks the window has. */
+export function shownDecks(windowDecks: number, availableDecks: number): number {
+  return Math.max(0, Math.min(windowDecks, availableDecks));
+}
+
+/** The decks a page names, e.g. "A" or "A to B". */
+export function deckRange(count: number): string {
+  return count <= 1 ? 'A' : `A to ${deckLetter(count - 1)}`;
+}
+
 /** What the output window is doing, in one line. */
 export function outputWindowText(status: VideoOutputStatus): string {
   if (!status.open) {

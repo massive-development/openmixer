@@ -3,6 +3,7 @@
 
 use crate::decks::{DeckView, Decks, HotcueMeta};
 use om_analysis::{arrange, StructureResult, VocalActivityResult};
+use om_core::DeckFault;
 use om_core::ParameterTarget;
 use om_engine::grid::{BeatGrid, PhraseGrid};
 use om_engine::DjEngine;
@@ -170,6 +171,15 @@ pub struct DeckInfo {
     pub peaks_generation: u64,
     /// Whether the waveform is complete, filling in, pending, failed or absent.
     pub waveform_progress: WaveformProgressDto,
+    /// Why the deck cannot go on with its track, in words for the header; `None` when it can.
+    pub fault: Option<&'static str>,
+}
+
+fn fault_text(fault: DeckFault) -> &'static str {
+    match fault {
+        DeckFault::Decoder => "Deck stopped: the decoder crashed. Load a track.",
+        DeckFault::Read => "Stopped: the file could not be read further.",
+    }
 }
 
 /// A hot cue's stored presentation; camelCase on the wire.
@@ -238,6 +248,7 @@ pub(crate) fn deck_info(
     Ok(DeckInfo {
         title_text: words.0,
         key_text: words.1,
+        fault: snapshot.and_then(|s| s.fault).map(fault_text),
         ..info_of(
             view,
             grid.as_deref(),
@@ -349,6 +360,7 @@ fn info_of(
         generation: view.generation,
         peaks_generation: view.peaks_generation,
         waveform_progress: view.waveform_progress.into(),
+        fault: None,
     }
 }
 
@@ -597,6 +609,7 @@ mod tests {
             "peaksGeneration",
             "trackId",
             "waveformProgress",
+            "fault",
         ] {
             assert!(json.contains(name), "{name} missing from {json}");
         }

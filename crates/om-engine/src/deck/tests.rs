@@ -1,8 +1,9 @@
 //! Deck tests, and the engine-level track loading cases. Fixtures are
 //! generated in-test: 32-bit float WAVs whose samples are exact, so the tight tolerances apply.
 
-use super::{Deck, DeckAudio};
+use super::{source, Deck, DeckAudio, DeckError};
 use crate::callback::AudioCallback;
+use om_core::DeckFault;
 use om_testing::wait::{wait_until, DEFAULT_POLL};
 use std::time::Duration;
 
@@ -66,6 +67,7 @@ fn deck_with_ramp(fixture: &TempDir) -> (Deck, DeckAudio, PathBuf) {
     write_ramp(&wav, 2);
     let (deck, mut audio) = Deck::new(1 << 16);
     audio.prepare(RATE, 256);
+    audio.disable_fades();
     deck.load(&wav).expect("ramp loads");
     (deck, audio, wav)
 }
@@ -120,6 +122,7 @@ fn playback_at_rate_one_reproduces_the_source_and_finishes() {
     write_ramp(&wav, 2);
     let (deck, mut audio) = Deck::new(1 << 12); // small ring forces many wraparounds
     audio.prepare(RATE, 256);
+    audio.disable_fades();
     deck.load(&wav).unwrap();
     assert!(
         pump_until_buffered(&deck, &mut audio, 512, 0),
@@ -163,6 +166,7 @@ fn underrun_is_counted_and_outputs_silence_when_decoder_is_starved() {
     write_ramp(&wav, 2);
     let (deck, mut audio) = Deck::new(1 << 12);
     audio.prepare(RATE, 256);
+    audio.disable_fades();
     deck.load(&wav).unwrap();
     assert!(
         pump_until_buffered(&deck, &mut audio, 2048, 0),
@@ -239,6 +243,7 @@ fn mono_files_play_on_both_channels() {
     write_ramp(&mono, 1);
     let (deck, mut audio) = Deck::new(1 << 16);
     audio.prepare(RATE, 256);
+    audio.disable_fades();
     deck.load(&mono).unwrap();
     assert!(
         pump_until_buffered(&deck, &mut audio, 512, 0),
@@ -378,6 +383,7 @@ fn a_decoder_fault_silences_the_deck_and_is_reported() {
         }
     });
     audio.prepare(RATE, 256);
+    audio.disable_fades();
     deck.load(&wav).expect("ramp loads");
     assert!(pump_until_buffered(&deck, &mut audio, 512, 0));
     deck.play();
@@ -399,4 +405,103 @@ fn a_decoder_fault_silences_the_deck_and_is_reported() {
             "faulted deck is silent"
         );
     }
+    assert_eq!(deck.fault(), Some(DeckFault::Decoder));
+    assert!(matches!(
+        deck.load_stems(fixture.path()),
+        Err(DeckError::NotLoaded)
+    ));
+
+    // The next track clears the fault and the decoder serves it.
+    armed.store(false, Ordering::SeqCst);
+    deck.load(&wav).expect("loads again");
+    assert_eq!(deck.fault(), None);
+    assert!(pump_until_buffered(&deck, &mut audio, 512, 0));
+    deck.play();
+    audio.render_stereo(&mut l, &mut r);
+    audio.render_stereo(&mut l, &mut r);
+    assert!(l.iter().any(|&v| v != 0.0), "plays again");
+}
+
+/// A loaded, buffered deck on a constant-level track.
+fn level_deck(fixture: &TempDir) -> (Deck, DeckAudio) {
+    let wav = fixture.file("level.wav");
+    write_float_wav(&wav, 2, RATE as u32, &vec![0.5; 2 * FRAMES as usize]);
+    let (deck, mut audio) = Deck::new(1 << 16);
+    audio.prepare(RATE, 256);
+    deck.load(&wav).expect("loads");
+    assert!(pump_until_buffered(&deck, &mut audio, 4096, 0));
+    (deck, audio)
+}
+
+#[test]
+fn pause_and_play_fade_over_a_few_milliseconds() {
+    let fixture = TempDir::new("om_engine");
+    let (deck, mut audio) = level_deck(&fixture);
+    let mut l = [0.0_f32; 512];
+    let mut r = [0.0_f32; 512];
+    // 3 ms at 44.1 kHz.
+    let fade = 133;
+    let steps = |x: &[f32], from: f32| {
+        x.iter()
+            .fold((from, 0.0_f32), |(prev, worst), &s| {
+                (s, worst.max((s - prev).abs()))
+            })
+            .1
+    };
+
+    deck.play();
+    audio.render_stereo(&mut l, &mut r);
+    assert!(l[0] > 0.0 && l[0] < 0.01, "starts from silence: {}", l[0]);
+    assert!(steps(&l, 0.0) < 0.01, "no step on start");
+    assert!((l[fade] - 0.5).abs() < 1e-6 && (r[511] - 0.5).abs() < 1e-6);
+
+    let at_pause = deck.position_frames();
+    deck.pause();
+    audio.render_stereo(&mut l, &mut r);
+    assert!(l[0] > 0.49 && steps(&l, 0.5) < 0.01, "no step on pause");
+    assert!(l[fade..].iter().all(|&s| s == 0.0), "silent after the fade");
+    assert_eq!(
+        deck.position_frames(),
+        at_pause,
+        "stays where it was paused"
+    );
+
+    audio.render_stereo(&mut l, &mut r);
+    assert!(l.iter().all(|&s| s == 0.0));
+}
+
+#[test]
+fn a_read_error_stops_the_deck_with_a_fault_until_the_next_load() {
+    let fixture = TempDir::new("om_engine");
+    let wav = fixture.file("long.wav");
+    write_float_wav(&wav, 2, RATE as u32, &vec![0.5; 400_000]);
+    let data = std::fs::read(&wav).expect("fixture reads");
+    let broken = Arc::new(AtomicBool::new(false));
+    // Readable up to roughly frame 50 000 once broken.
+    let reader = source::test_source::failing_reader(data, 400_000, Arc::clone(&broken));
+    let (deck, mut audio) = Deck::new(1 << 12);
+    audio.prepare(RATE, 256);
+    deck.load(&wav).expect("loads");
+    broken.store(true, Ordering::SeqCst);
+    deck.hand_over(Some(Some(reader)), None, 0);
+    deck.play();
+
+    let mut l = [0.0_f32; 256];
+    let mut r = [0.0_f32; 256];
+    let stopped = wait_until(Duration::from_secs(10), DEFAULT_POLL, || {
+        audio.render_stereo(&mut l, &mut r);
+        !deck.is_playing()
+    });
+    assert!(stopped, "stops at the end of the readable audio");
+    assert_eq!(deck.fault(), Some(DeckFault::Read));
+    assert!(!deck.has_finished(), "the track did not run out");
+    assert!(
+        (30_000..60_000).contains(&deck.position_frames()),
+        "{}",
+        deck.position_frames()
+    );
+
+    deck.load(&wav).expect("loads again");
+    assert_eq!(deck.fault(), None);
+    assert!(pump_until_buffered(&deck, &mut audio, 512, 0));
 }

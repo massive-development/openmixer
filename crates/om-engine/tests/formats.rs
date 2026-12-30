@@ -88,3 +88,49 @@ fn flac_mp3_and_ogg_decode() {
         assert!(decode(&path, 2).1 > 0, "{name}");
     }
 }
+
+/// MPEG frames of 1152 samples at 44.1 kHz: `loud` at 128 kbps, then `quiet` at 32 kbps.
+fn two_bitrate_mp3(loud: usize, quiet: usize) -> Vec<u8> {
+    let frame = |bitrate: u8, len: usize| {
+        let mut frame = vec![0_u8; len];
+        frame[..4].copy_from_slice(&[0xFF, 0xFB, bitrate, 0x00]);
+        frame
+    };
+    [
+        frame(0x90, 417).repeat(loud),
+        frame(0x10, 104).repeat(quiet),
+    ]
+    .concat()
+}
+
+/// Without a Xing or VBRI header a bitrate estimate from the first frames would be four times
+/// short here; the frame headers give the exact length.
+#[test]
+fn an_mp3_without_a_header_has_its_frames_counted() {
+    let dir = TempDir::new("om-formats");
+    let path = dir.path().join("vbr.mp3");
+    std::fs::write(&path, two_bitrate_mp3(20, 300)).expect("write");
+    let reader = SourceReader::open(&path).expect("open");
+    assert_eq!(reader.info().length_frames, 320 * 1152);
+    let ([left, _], read) = decode(&path, 2);
+    assert_eq!(read, 320 * 1152);
+    assert_eq!(left, 0.0);
+}
+
+/// An Info header's frame count is trusted: nothing is scanned.
+#[test]
+fn an_mp3_with_a_header_takes_its_stated_length() {
+    let dir = TempDir::new("om-formats");
+    let path = dir.path().join("info.mp3");
+    let mut header = vec![0_u8; 417];
+    header[..4].copy_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
+    // After the 32 bytes of side information: the tag, its flags and a frame count of 1000.
+    header[36..40].copy_from_slice(b"Info");
+    header[43] = 1;
+    header[44..48].copy_from_slice(&1000_u32.to_be_bytes());
+    let mut data = header;
+    data.extend(two_bitrate_mp3(20, 0));
+    std::fs::write(&path, data).expect("write");
+    let reader = SourceReader::open(&path).expect("open");
+    assert_eq!(reader.info().length_frames, 1000 * 1152);
+}

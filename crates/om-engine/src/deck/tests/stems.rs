@@ -66,6 +66,7 @@ fn fixture() -> TempDir {
 fn new_deck(dir: &TempDir) -> (Deck, DeckAudio) {
     let (deck, mut audio) = Deck::new(1 << 16);
     audio.prepare(RATE, BLOCK);
+    audio.disable_fades();
     deck.load(&dir.file("main.wav")).expect("main loads");
     assert!(pump_until_buffered(&deck, &mut audio, BLOCK * 4, 0));
     (deck, audio)
@@ -187,6 +188,7 @@ fn muting_drums_equals_a_mix_without_drums() {
     );
     let (reference, mut ref_audio) = Deck::new(1 << 16);
     ref_audio.prepare(RATE, BLOCK);
+    ref_audio.disable_fades();
     reference.load(&dir.file("nodrums.wav")).unwrap();
     settle(&reference, &mut ref_audio, 0);
     reference.play();
@@ -364,6 +366,7 @@ fn underrun_in_stem_mode_behaves_like_plain_mode() {
     let dir = fixture();
     let (deck, mut audio) = Deck::new(1 << 12);
     audio.prepare(RATE, BLOCK);
+    audio.disable_fades();
     deck.load(&dir.file("main.wav")).unwrap();
     deck.load_stems(dir.path()).unwrap();
     assert!(pump_until_buffered(&deck, &mut audio, 2048, 0));

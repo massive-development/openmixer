@@ -164,6 +164,18 @@ impl Biquad {
         self.z2 = [0.0; 2];
     }
 
+    /// Drops decayed or non-finite memory, for callers of [`Self::process_sample`].
+    pub(crate) fn flush(&mut self) {
+        for state in self.z1.iter_mut().chain(&mut self.z2) {
+            *state = flushed(*state);
+        }
+    }
+
+    /// True once the filter memory no longer carries anything audible.
+    pub(crate) fn is_quiet(&self) -> bool {
+        self.z1.iter().chain(&self.z2).all(|s| s.abs() < 1.0e-6)
+    }
+
     /// Filters `samples` in place for `channel` (0 = left, 1 = right).
     pub fn process(&mut self, channel: usize, samples: &mut [f32]) {
         let k = self.k;

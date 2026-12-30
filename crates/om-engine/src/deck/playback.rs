@@ -8,6 +8,7 @@ use super::loop_state::LoopSnapshot;
 use super::prefetch::PrefetchSlot;
 use super::shared::Shared;
 use keylock::KeylockState;
+use om_core::DeckFault;
 use om_dsp::{StemMixer, StemMixerControl, STEM_FRAME_FLOATS};
 use reverse::Reverse;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
@@ -64,6 +65,10 @@ pub(super) struct Playback {
     unity_bypass: bool,
     /// Floats per ring frame, adopted from the decoder's ack: 2 in plain mode, 8 in stem mode.
     stride: usize,
+    /// The pause and start fade: 0 while stopped, 1 while playing.
+    gain: f32,
+    /// Off only in tests that compare the very first samples of a run.
+    fades: bool,
     /// Folds eight-float stem frames into stereo at pull time, ahead of the interpolator and the
     /// key-lock stretcher, so a stem deck still has one of each.
     mixer: StemMixer,
@@ -74,6 +79,8 @@ impl Playback {
     pub(super) fn new(ring: rtrb::Consumer<f32>, stems: Arc<StemMixerControl>) -> Self {
         Self {
             stride: 2,
+            gain: 0.0,
+            fades: true,
             mixer: StemMixer::new(stems),
             ring,
             primed: false,
@@ -101,12 +108,36 @@ impl Playback {
         }
     }
 
-    /// Renders one block. Both slices have the same length. Silence unless playing and loaded.
+    /// Renders one block. Both slices have the same length. Silence unless playing and loaded,
+    /// except for the few milliseconds a pause takes to fade out.
     pub(super) fn render(&mut self, sh: &Shared, left: &mut [f32], right: &mut [f32]) {
         self.heard = None;
         let step =
             sh.effective_rate() * (sh.file_sample_rate.load() / sh.device_sample_rate.load());
-        self.render_block(sh, left, right, step);
+        let playing = sh.playing.load(Relaxed);
+        if !self.is_running(sh, playing) {
+            clear_tail(left, right, 0);
+        } else {
+            let gain_step = fade_step(sh.device_sample_rate.load());
+            // A pause renders no more than its fade, so it resumes all but where it stopped.
+            let n = if playing {
+                left.len()
+            } else {
+                left.len().min((self.gain / gain_step).ceil() as usize)
+            };
+            let paused_at = sh.position_frames.load(Relaxed);
+            clear_tail(left, right, n);
+            self.render_block(sh, &mut left[..n], &mut right[..n], step);
+            self.fade(&mut left[..n], &mut right[..n], playing, gain_step);
+            if !playing {
+                sh.position_frames.store(paused_at, Relaxed);
+                self.heard = None;
+            }
+            if !sh.playing.load(Relaxed) && sh.finished.load(Relaxed) {
+                // The track ran out: there is nothing left to fade.
+                self.gain = 0.0;
+            }
+        }
         // No source clock in reverse: beat-synced effects free-run.
         if self.reversing() {
             self.heard = None;
@@ -115,15 +146,37 @@ impl Playback {
             .publish(self.heard.map(|frame| Heard { frame, step }));
     }
 
-    fn render_block(&mut self, sh: &Shared, left: &mut [f32], right: &mut [f32], step: f64) {
-        let running = !sh.errored.load(Relaxed)
-            && self.service_handshake(sh)
-            && sh.playing.load(Relaxed)
-            && sh.loaded.load(Relaxed);
-        if !running {
-            clear_tail(left, right, 0);
+    /// Takes in control changes and says whether this block has audio to render.
+    fn is_running(&mut self, sh: &Shared, playing: bool) -> bool {
+        if sh.fault() == Some(DeckFault::Decoder) || !sh.loaded.load(Relaxed) {
+            self.gain = 0.0;
+            return false;
+        }
+        self.service_handshake(sh) && (playing || self.gain > 0.0)
+    }
+
+    /// Ramps the block towards full when playing, towards silence when not. A start ramps from
+    /// the first sample that is not silent, so waiting for the decoder does not use it up.
+    fn fade(&mut self, left: &mut [f32], right: &mut [f32], playing: bool, step: f32) {
+        if !self.fades {
+            self.gain = f32::from(u8::from(playing));
             return;
         }
+        if playing && self.gain >= 1.0 {
+            return;
+        }
+        let towards = if playing { step } else { -step };
+        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            if self.gain == 0.0 && *l == 0.0 && *r == 0.0 {
+                continue;
+            }
+            self.gain = (self.gain + towards).clamp(0.0, 1.0);
+            *l *= self.gain;
+            *r *= self.gain;
+        }
+    }
+
+    fn render_block(&mut self, sh: &Shared, left: &mut [f32], right: &mut [f32], step: f64) {
         if let Some(snap) = sh.loop_state.load() {
             self.loop_snap = snap;
         }
@@ -163,6 +216,11 @@ impl Playback {
     }
 
     /// Test hook: lets the rubato path take exact unity too.
+    #[cfg(test)]
+    pub(super) fn disable_fades(&mut self) {
+        self.fades = false;
+    }
+
     #[cfg(test)]
     pub(super) fn force_varispeed_at_unity(&mut self, force: bool) {
         self.unity_bypass = !force;
@@ -206,6 +264,10 @@ impl Playback {
         self.phase = 0.0;
         self.path = Path::Cold;
         self.keylock.on_playhead_reset();
+        // A jump or load while stopped must not fade out from the new place.
+        if !sh.playing.load(Relaxed) {
+            self.gain = 0.0;
+        }
         self.release_slot(sh);
         if self.stride > 2 {
             // Stem mode: start from the control state, at the file's rate, with quiet filters.
@@ -227,7 +289,10 @@ impl Playback {
             && self.ring.slots() < self.stride
         {
             sh.playing.store(false, Relaxed);
-            sh.finished.store(true, Relaxed);
+            // A deck stopped by a failed read has not finished its track.
+            if sh.fault() != Some(DeckFault::Read) {
+                sh.finished.store(true, Relaxed);
+            }
             return true;
         }
         false
@@ -421,6 +486,14 @@ impl Playback {
         self.heard = Some(self.prev_idx as f64 + self.phase - ratio);
         sh.position_frames.store(self.prev_idx, Relaxed);
     }
+}
+
+/// Length of the fade on pause and start.
+const FADE_SECONDS: f64 = 0.003;
+
+/// Gain change per device frame of that fade.
+fn fade_step(sample_rate: f64) -> f32 {
+    (1.0 / (FADE_SECONDS * sample_rate)).min(1.0) as f32
 }
 
 /// Zeroes `left` and `right` from index `from` onwards.
