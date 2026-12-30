@@ -4,7 +4,7 @@
 use super::{LearnRequest, LearnType};
 use om_core::param_id::{
     AutomixParam, BroadcastParam, ChannelParam, ConnectorParam, DeckParam, DiscordParam, DvsParam,
-    FxParam, MixerParam, RecordParam, StemParam, SyncParam, VideoParam, MAX_DECKS,
+    FxParam, LaserParam, MixerParam, RecordParam, StemParam, SyncParam, VideoParam, MAX_DECKS,
 };
 use om_core::{AutomixStyle, ParamId};
 use om_engine::fx::{builtin_params, MAX_BPM, MIN_BPM};
@@ -34,7 +34,8 @@ pub(super) fn apply(r: &mut LearnRequest, id: &ParamId) {
         | ParamId::Broadcast(
             BroadcastParam::Start | BroadcastParam::Stop | BroadcastParam::Toggle,
         )
-        | ParamId::Video(VideoParam::Reload) => button(r),
+        | ParamId::Video(VideoParam::Reload)
+        | ParamId::Laser(LaserParam::Disarm) => button(r),
         // Absolute, relative, internal, thru.
         ParamId::Dvs(DvsParam::Mode) => set_range(r, 0.0, 3.0, 0.0),
         ParamId::Dvs(DvsParam::Enable)

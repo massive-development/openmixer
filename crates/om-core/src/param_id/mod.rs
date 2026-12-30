@@ -21,6 +21,7 @@
 //! video.enable | reload              enable: >= 0.5 on, below off; reload: >= 0.5 reopens the clips
 //! connector.enable                   >= 0.5 on, below off
 //! discord.enable                     >= 0.5 on, below off
+//! laser.disarm                       >= 0.5 disarms the laser; no id arms it
 //! lighting.enable                    >= 0.5 on, below off
 //! lighting.brightness                0..1 (strip brightness, pixel mode)
 //! lighting.pattern                   0 spectrum, 1 VU meter, 2 pulse
@@ -84,6 +85,7 @@ pub enum ParamId {
     Video(VideoParam),
     Connector(ConnectorParam),
     Discord(DiscordParam),
+    Laser(LaserParam),
     Lighting(LightingParam),
     /// An id outside the engine namespaces, routed to a registered prefix with `rest` as its id.
     Ext {
@@ -110,10 +112,11 @@ pub enum Namespace {
     Connector,
     Discord,
     Lighting,
+    Laser,
 }
 
 impl Namespace {
-    pub const ALL: [Namespace; 14] = [
+    pub const ALL: [Namespace; 15] = [
         Namespace::Deck,
         Namespace::Mixer,
         Namespace::Fx,
@@ -128,6 +131,7 @@ impl Namespace {
         Namespace::Connector,
         Namespace::Discord,
         Namespace::Lighting,
+        Namespace::Laser,
     ];
 
     /// The root segment of this namespace's ids.
@@ -147,6 +151,7 @@ impl Namespace {
             Self::Connector => "connector",
             Self::Discord => "discord",
             Self::Lighting => "lighting",
+            Self::Laser => "laser",
         }
     }
 
@@ -309,6 +314,13 @@ pub enum DiscordParam {
     Enable,
 }
 
+/// Disarming only: arming is a confirmed act on the Laser page, never a control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaserParam {
+    /// A value of 0.5 or more disarms the laser; anything less does nothing.
+    Disarm,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LightingParam {
     /// A value of 0.5 or more starts the lighting output; below stops it.
@@ -354,6 +366,7 @@ impl ParamId {
             Self::Connector(_) => Some(Namespace::Connector),
             Self::Discord(_) => Some(Namespace::Discord),
             Self::Lighting(_) => Some(Namespace::Lighting),
+            Self::Laser(_) => Some(Namespace::Laser),
             Self::Ext { .. } => None,
         }
     }
@@ -380,6 +393,7 @@ impl fmt::Display for ParamId {
             Self::Video(p) => write!(f, "video.{p}"),
             Self::Connector(p) => write!(f, "connector.{p}"),
             Self::Discord(p) => write!(f, "discord.{p}"),
+            Self::Laser(p) => write!(f, "laser.{p}"),
             Self::Lighting(p) => write!(f, "lighting.{p}"),
             Self::Ext { prefix, rest } => write!(f, "{prefix}.{rest}"),
         }
@@ -535,6 +549,14 @@ impl fmt::Display for ConnectorParam {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Enable => "enable",
+        })
+    }
+}
+
+impl fmt::Display for LaserParam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Disarm => "disarm",
         })
     }
 }

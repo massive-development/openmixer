@@ -6,7 +6,9 @@
 //! system: see `docs/features/laser.md`.
 
 use crate::laser_level::{LaserLevel, Watch};
+use om_core::param_id::LaserParam;
 use om_core::sync::LockExt;
+use om_core::{ParamId, ParamTarget};
 use om_laser::{Dac, Gate, LaserError, Limits, Protocol};
 use om_ui::preferences::LaserPrefs;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -137,6 +139,13 @@ impl LaserService {
         Ok(())
     }
 
+    /// Tells the output to stop without waiting for it, for control paths that must not block.
+    pub fn request_disarm(&self) {
+        if let Some((quit, _)) = self.worker.lock_unpoisoned().as_ref() {
+            quit.store(true, Ordering::Release);
+        }
+    }
+
     /// Blanks, stops and disconnects; returns once that is done. True when an output was
     /// running until now.
     pub fn disarm(&self) -> bool {
@@ -163,6 +172,19 @@ impl LaserService {
 
     pub fn status(&self) -> LaserStatus {
         self.shared.status.lock_unpoisoned().clone()
+    }
+}
+
+/// The `laser.*` target. It can stop the laser and nothing else.
+impl ParamTarget for LaserService {
+    fn set_param(&self, id: &ParamId, value: f64) -> bool {
+        let ParamId::Laser(LaserParam::Disarm) = id else {
+            return false;
+        };
+        if value >= 0.5 {
+            self.request_disarm();
+        }
+        true
     }
 }
 
@@ -347,7 +369,11 @@ mod tests {
         wait(|| seen.lock_unpoisoned().now > 0);
         stopped.store(true, Ordering::Release);
         wait(|| seen.lock_unpoisoned().now == 0);
-        assert_eq!(service.status().phase, LaserPhase::Armed, "dark, not yet off");
+        assert_eq!(
+            service.status().phase,
+            LaserPhase::Armed,
+            "dark, not yet off"
+        );
         wait(|| service.status().phase == LaserPhase::Fault);
         assert_eq!(service.status().error.as_deref(), Some(STALLED));
         assert!(seen.lock_unpoisoned().closed);
@@ -360,6 +386,30 @@ mod tests {
         service.arm(true).unwrap();
         wait(|| seen.lock_unpoisoned().frames > 20);
         assert_eq!(seen.lock_unpoisoned().brightest, 0);
+    }
+
+    #[test]
+    fn the_control_id_disarms_and_no_value_or_id_arms() {
+        use om_core::{Namespace, ParameterRouter, ParameterTarget};
+        let (service, seen) = service(usize::MAX);
+        let router = ParameterRouter::new();
+        router.register_typed(Namespace::Laser, service.clone());
+        for value in [1.0, 0.0] {
+            let _ = router.set_parameter("laser.disarm", value);
+            let _ = router.set_parameter("laser.arm", value);
+        }
+        assert_eq!(service.status().phase, LaserPhase::Disarmed);
+        assert_eq!(seen.lock_unpoisoned().frames, 0);
+        service.arm(true).unwrap();
+        wait(|| seen.lock_unpoisoned().frames > 3);
+        let _ = router.set_parameter("laser.disarm", 0.0);
+        let _ = router.set_parameter("laser.disarm", f64::NAN);
+        let frames = seen.lock_unpoisoned().frames;
+        wait(|| seen.lock_unpoisoned().frames > frames + 2);
+        assert_eq!(service.status().phase, LaserPhase::Armed);
+        let _ = router.set_parameter("laser.disarm", 1.0);
+        wait(|| service.status().phase == LaserPhase::Disarmed);
+        assert!(seen.lock_unpoisoned().closed);
     }
 
     fn limits(brightness: u8, size: u8, min_height: i8) -> LaserPrefs {

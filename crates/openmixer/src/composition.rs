@@ -263,6 +263,7 @@ impl AppComposition {
             &prefs.timecode,
         );
         let laser = LaserService::new(engine_level(&engine), &prefs.laser);
+        router.register_typed(Namespace::Laser, laser.clone());
         let dmx = DmxService::new(Arc::clone(&engine), &prefs.dmx);
         let osc = OscService::new(Arc::clone(&engine), deck_tracks.lookup(), &prefs.osc);
         let link = LinkService::new(Arc::clone(&engine), &prefs.link);

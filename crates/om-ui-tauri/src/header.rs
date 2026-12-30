@@ -68,6 +68,10 @@ pub trait HeaderHost: Send + Sync {
     fn loudness(&self) -> LoudnessReading;
     /// Starts the integrated loudness, the range and the true peak again.
     fn reset_loudness(&self);
+    /// True while the laser is armed or connecting.
+    fn laser_armed(&self) -> bool;
+    /// The header's ARMED badge: `laser.disarm`.
+    fn disarm_laser(&self);
     /// The main window is going: stops the laser for good. Quick, and safe to call again.
     fn shut_down_laser(&self);
 }
@@ -181,6 +185,8 @@ pub struct HeaderState {
     pub broadcast: BroadcastBarDto,
     pub audio: AudioBarDto,
     pub loudness: LoudnessDto,
+    /// The laser is armed or connecting: the header shows its badge.
+    pub laser_armed: bool,
 }
 
 /// The length a press of the chip steps to: the next larger choice, wrapping to the first.
@@ -295,6 +301,7 @@ pub fn state(host: &dyn HeaderHost, prefs: &AutomixPrefs) -> HeaderState {
         broadcast: broadcast_dto(&broadcast, &broadcast_error),
         audio: audio_dto(&host.audio()),
         loudness: loudness_dto(&host.loudness()),
+        laser_armed: host.laser_armed(),
     }
 }
 
@@ -513,6 +520,13 @@ pub fn record_toggle(slot: State<'_, HeaderSlot>) -> Result<(), String> {
 #[tauri::command]
 pub fn broadcast_toggle(slot: State<'_, HeaderSlot>) -> Result<(), String> {
     slot.host()?.toggle_broadcast();
+    Ok(())
+}
+
+/// The ARMED badge. There is no command that arms from the header.
+#[tauri::command]
+pub fn laser_disarm(slot: State<'_, HeaderSlot>) -> Result<(), String> {
+    slot.host()?.disarm_laser();
     Ok(())
 }
 
@@ -758,10 +772,12 @@ mod tests {
             broadcast: broadcast_dto(&BroadcastSnapshot::default(), ""),
             audio: audio_dto(&AudioStats::default()),
             loudness: loudness_dto(&LoudnessReading::SILENT),
+            laser_armed: true,
         })
         .unwrap();
         for key in [
             "\"alert\"",
+            "\"laserArmed\"",
             "\"shortTermFill\"",
             "\"truePeak\"",
             "\"lengthBeats\"",
