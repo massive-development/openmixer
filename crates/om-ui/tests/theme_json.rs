@@ -516,6 +516,33 @@ fn text_3_holds_4_95_to_1_on_every_dark_surface_including_hover() {
 }
 
 #[test]
+fn warnings_read_as_text_on_every_surface_and_stand_out_from_it() {
+    use om_ui::style::contrast_ratio;
+    for (name, _) in BUILT_INS {
+        let t = built_in(name);
+        for (surface, ground) in [
+            ("ground", t.ground),
+            ("well", t.well),
+            ("panel", t.surface),
+            ("control", t.surface_raised),
+            ("hover", t.surface_hover),
+            ("popup", t.popup),
+        ] {
+            let r = contrast_ratio(t.warning, ground);
+            assert!(r >= 4.5, "{name}: warning on {surface} {r:.2} < 4.5");
+        }
+        // The low-disk badge sets its text on a warning fill.
+        let badge = contrast_ratio(t.on_accent, t.warning);
+        assert!(badge >= 4.5, "{name}: text on a warning {badge:.2} < 4.5");
+        assert_ne!(
+            t.warning, t.text_primary,
+            "{name}: warning is the text colour"
+        );
+        assert_ne!(t.warning, t.danger, "{name}: warning is signal red");
+    }
+}
+
+#[test]
 fn the_graphic_edge_holds_three_to_one_on_panel_and_control() {
     use om_ui::style::contrast_ratio;
     for (name, _) in BUILT_INS {
