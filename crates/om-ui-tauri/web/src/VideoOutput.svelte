@@ -91,7 +91,7 @@
   .matte {
     position: fixed;
     inset: 0;
-    background: var(--om-well);
+    background: var(--om-video-matte);
   }
 
   .still {

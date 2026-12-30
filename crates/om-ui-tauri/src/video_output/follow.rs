@@ -49,6 +49,8 @@ pub struct Follower {
     home: String,
     /// `home` is not connected, so the window is parked on the primary display.
     waiting: bool,
+    /// Displays that have stayed connected since the window was parked; anything else is new.
+    beside: Vec<String>,
     placed: Option<Placement>,
 }
 
@@ -72,7 +74,7 @@ impl Follower {
             None => {
                 let fallback = primary(displays)?;
                 wanted.clone_into(&mut self.home);
-                Some(self.park(fallback))
+                Some(self.park(fallback, displays))
             }
         }
     }
@@ -82,13 +84,24 @@ impl Follower {
         if self.home.is_empty() {
             return None;
         }
+        self.beside
+            .retain(|id| displays.iter().any(|d| d.id == *id));
         let back = find(displays, &self.home);
         // Automatic moves to a projector plugged in after the output opened on the only screen.
         let upgrade = (self.wanted.is_empty() && !self.waiting)
             .then(|| automatic(displays))
             .flatten()
             .filter(|d| !d.primary && back.is_some_and(|b| b.primary));
-        match (back, upgrade) {
+        // A different projector in place of the unplugged one is taken too, but never a screen
+        // that was already there: that may well be the DJ's second monitor.
+        let replacement = (self.wanted.is_empty() && self.waiting && back.is_none())
+            .then(|| {
+                displays
+                    .iter()
+                    .find(|d| !d.primary && !self.beside.contains(&d.id))
+            })
+            .flatten();
+        match (back, upgrade.or(replacement)) {
             (_, Some(better)) => Some(self.settle(better, self.fullscreen, false)),
             (Some(display), None) => {
                 let moved =
@@ -96,7 +109,7 @@ impl Follower {
                 moved.then(|| self.settle(display, self.fullscreen, false))
             }
             (None, None) if self.waiting => None,
-            (None, None) => primary(displays).map(|fallback| self.park(fallback)),
+            (None, None) => primary(displays).map(|fallback| self.park(fallback, displays)),
         }
     }
 
@@ -123,7 +136,8 @@ impl Follower {
         placement
     }
 
-    fn park(&mut self, fallback: &Display) -> Placement {
+    fn park(&mut self, fallback: &Display, displays: &[Display]) -> Placement {
+        self.beside = displays.iter().map(|d| d.id.clone()).collect();
         self.settle(fallback, false, true)
     }
 }
@@ -243,6 +257,43 @@ mod tests {
             follower.displays_changed(&[laptop()]),
             Some(at(laptop(), false))
         );
+    }
+
+    #[test]
+    fn automatic_takes_a_different_projector_that_replaces_the_unplugged_one() {
+        let mut follower = Follower::default();
+        follower.choose("", true, &[laptop(), projector()]);
+        follower.displays_changed(&[laptop()]);
+        let other = Display::new("DP-2", 1920, 0, 1920, 1080, false);
+        assert_eq!(
+            follower.displays_changed(&[laptop(), other.clone()]),
+            Some(at(other, true))
+        );
+        assert!(!follower.waiting());
+    }
+
+    #[test]
+    fn automatic_never_jumps_to_a_screen_that_was_already_there() {
+        let second = Display::new("DP-1", -1920, 0, 1920, 1080, false);
+        let mut follower = Follower::default();
+        follower.choose("", true, &[laptop(), projector(), second.clone()]);
+        let left = [laptop(), second.clone()];
+        assert_eq!(follower.displays_changed(&left), Some(at(laptop(), false)));
+        assert_eq!(follower.displays_changed(&left), None);
+        assert!(follower.waiting());
+        // Unplugged and plugged in again, it counts as new.
+        follower.displays_changed(&[laptop()]);
+        assert_eq!(follower.displays_changed(&left), Some(at(second, true)));
+    }
+
+    #[test]
+    fn a_chosen_display_is_not_replaced_by_another() {
+        let mut follower = Follower::default();
+        follower.choose(&projector().id, true, &[laptop(), projector()]);
+        follower.displays_changed(&[laptop()]);
+        let other = Display::new("DP-2", 1920, 0, 1920, 1080, false);
+        assert_eq!(follower.displays_changed(&[laptop(), other]), None);
+        assert!(follower.waiting());
     }
 
     #[test]

@@ -6,6 +6,7 @@ struct Fake {
     displays: RefCell<Vec<Display>>,
     log: RefCell<Vec<String>>,
     fail_create: bool,
+    wayland: bool,
 }
 
 impl Fake {
@@ -14,6 +15,7 @@ impl Fake {
             displays: RefCell::new(vec![laptop(), projector()]),
             log: RefCell::default(),
             fail_create: false,
+            wayland: false,
         }
     }
 
@@ -45,6 +47,10 @@ impl Screen for Fake {
 
     fn destroy(&self) {
         self.log.borrow_mut().push("destroy".into());
+    }
+
+    fn places_windows_itself(&self) -> bool {
+        self.wayland
     }
 }
 
@@ -112,6 +118,17 @@ fn settings_changes_do_nothing_while_closed_and_a_failed_create_stays_closed() {
     screen.fail_create = true;
     assert_eq!(output.open(&screen, "", true), Err("no window".to_owned()));
     assert!(!output.status(&screen).open);
+}
+
+#[test]
+fn the_status_says_when_the_desktop_places_windows() {
+    let (output, mut screen) = (VideoOutput::default(), Fake::new());
+    assert!(!output.status(&screen).fixed_position);
+    assert!(!output.is_open());
+    screen.wayland = true;
+    output.open(&screen, "", false).unwrap();
+    assert!(output.status(&screen).fixed_position);
+    assert!(output.is_open());
 }
 
 #[test]

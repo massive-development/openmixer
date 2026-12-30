@@ -99,6 +99,23 @@ Needs a build with `--features clap` and at least one real CLAP plugin (also try
 - [ ] A library created before this change still opens.
 - [ ] Play some tracks, open Library → History: the plays appear newest first with deck and time; **Load** loads one (a double-click loads once), a deleted/missing file reports a status error, **Older** and **Newer** reach plays past the first 100 and back to the newest (a rapid double-click moves one page only), leaving and returning to History starts at the newest page, and the history survives a restart.
 
+## 7. Video and projector (#458)
+
+Needs a second display or projector, `ffmpeg`, and two or three short video clips (include one anamorphic clip and one JPEG). None of this has been tried on real hardware. Note whether the desktop is X11 or Wayland and repeat the window items on both if you can.
+
+- [ ] Assign clips with **File…**, **Folder…** and by dropping a file on a deck's row; the drop does not load anything onto an audio deck.
+- [ ] Open the output fullscreen on the projector, with **Automatic** and with the display picked by name. It covers the projector, never the DJ's screen.
+- [ ] **Wayland:** the fullscreen output lands on the chosen display (try each one). Windowed, the page says the desktop places it.
+- [ ] The surround is black with the daylight theme, and there is no white flash when the window opens.
+- [ ] Unplug the projector: the output drops to a window on the laptop. Plug it back: it returns fullscreen. With **Automatic**, plug a different display instead: it moves there.
+- [ ] **Display sleep:** set the screen to blank after 1 minute. With the output open, and separately with only a deck playing, the screens stay on for 5 minutes without touching the keyboard or mouse; with both stopped they blank again. On Linux check `systemd-inhibit --list`, on Windows `powercfg /requests`, on macOS `pmset -g assertions`.
+- [ ] **Loops:** run a 1, 4 and 16 beat loop on a video clip at 640×360 and at your output size. After the first pass the picture loops without freezing, and the other decks' pictures never stutter.
+- [ ] **Reverse and scratching:** hold reverse for 10 s and scratch back and forth; note any hitches and how long they last.
+- [ ] Hot cue far into a long clip: the old picture holds briefly, then the new one shows; the other decks keep moving.
+- [ ] A looping clip on a deck loaded well past the clip's end shows at once.
+- [ ] The anamorphic clip has the right shape; a JPEG stays on screen with **Loop clips** off.
+- [ ] Four decks with video for 10 minutes: no audio dropouts; note CPU and memory use.
+
 ## Reporting
 
 For each failed item, note: the build commit, the OS and desktop (X11 or Wayland), the hardware, and what you saw. The areas most likely to need fixes are the X11 plugin embedding, the visual parity of the UI rewrite, the live-stem and stem-separation listening checks, and the varispeed path by ear.

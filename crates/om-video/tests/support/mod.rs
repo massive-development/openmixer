@@ -31,13 +31,15 @@ pub fn fake_ffmpeg(dir: &Path, body: &str) -> std::path::PathBuf {
 
 /// Validates the arguments, then streams from the requested start. The clip file holds its frame
 /// count; frame `i` is opaque grey of level `i + 1`. Each run appends its start frame to `runs.log`.
+/// Asked about the file (`-i` with no output), it reports `<clip>.probe` if there is one.
 #[cfg(unix)]
 pub fn streaming_body(dir: &Path) -> String {
     format!(
-        r#"ss=0; input=; fps=; vf=; whitelist=; nostdin=; last=
+        r#"ss=0; input=; fps=; vf=; whitelist=; nostdin=; last=; probe=
 while [ $# -gt 0 ]; do
   case "$1" in
     -nostdin) nostdin=1 ;;
+    -hide_banner) probe=1 ;;
     -protocol_whitelist) whitelist=$2; shift ;;
     -ss) ss=$2; shift ;;
     -i) input=$2; shift ;;
@@ -47,9 +49,12 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+if [ "$probe" = 1 ]; then cat "${{input#file:}}.probe" >&2 2>/dev/null; exit 1; fi
 [ "$nostdin" = 1 ] && [ "$whitelist" = file ] && [ "$last" = - ] || {{ echo "unsafe arguments" >&2; exit 2; }}
 case "$input" in file:*) clip=${{input#file:}} ;; *) echo "input is not file:" >&2; exit 2 ;; esac
 [ -f "$clip" ] || {{ echo "no such clip" >&2; exit 2; }}
+square="scale=iw*sar:ih,setsar=1,"
+case "$vf" in "$square"*) vf=${{vf#"$square"}} ;; *) echo "no square pixels in $vf" >&2; exit 2 ;; esac
 size=${{vf#scale=}}; w=${{size%%:*}}; rest=${{size#*:}}; h=${{rest%%:*}}
 [ "$vf" = "scale=$w:$h:force_original_aspect_ratio=decrease,pad=$w:$h:(ow-iw)/2:(oh-ih)/2" ] || {{ echo "bad filter $vf" >&2; exit 2; }}
 i=$(awk "BEGIN {{ printf \"%d\", $ss * $fps + 0.5 }}")

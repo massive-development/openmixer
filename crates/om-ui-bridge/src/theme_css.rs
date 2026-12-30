@@ -4,6 +4,8 @@
 use om_ui::theme::{Colour, Density, DensityMetrics, ThemeTokens};
 use om_ui::waveform::{ensure_contrast, LINE_CONTRAST};
 
+const VIDEO_MATTE: &str = "#000000";
+
 /// One `:root { ... }` block: every colour, numeric and font-family token as `--om-<field>`, and
 /// the metric set for `density` as `--om-density-<field>`, sorted by name.
 pub fn theme_css(tokens: &ThemeTokens, density: Density) -> String {
@@ -11,6 +13,8 @@ pub fn theme_css(tokens: &ThemeTokens, density: Density) -> String {
     vars.extend(number_vars(tokens));
     vars.extend(font_vars(tokens));
     vars.extend(density_vars(tokens.metrics(density)));
+    // Not a theme token: a projector's surround is black in every theme.
+    vars.push(("video-matte".to_owned(), VIDEO_MATTE.to_owned()));
     vars.sort_unstable();
     let body: String = vars
         .iter()
@@ -322,6 +326,16 @@ mod tests {
         assert!(roomy.contains("--om-density-knob-size: 34px;"));
         assert!(compact.contains("--om-density-space-4: 8px;"));
         assert!(compact.contains("--om-density-knob-size: 26px;"));
+    }
+
+    #[test]
+    fn the_projector_matte_is_black_whatever_the_theme() {
+        let mut light = dark();
+        light.well = light.text_primary;
+        for tokens in [dark(), light] {
+            let css = theme_css(&tokens, Density::Compact);
+            assert!(css.contains("--om-video-matte: #000000;"), "{css}");
+        }
     }
 
     #[test]
