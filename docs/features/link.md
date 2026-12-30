@@ -18,6 +18,9 @@ the DJ's beat, and another app can still change the session's tempo until OpenMi
   timecode's offsets or fixed deck. It needs a beat grid.
 - **Tempo:** the grid's tempo at the playhead times the speed the deck plays at.
 - **Bar:** the grid's downbeat is beat 1 of the Link bar, with the grid's beats per bar.
+- **Changing speed:** the session is only touched once the tempo has stayed within 1 % for
+  200 ms. A deck that brakes to a stop, spins up or is scratched leaves the session at the last
+  tempo it held.
 - **Nothing usable plays** (paused, no grid, reverse, or outside 20 to 999 BPM): the session keeps
   its last tempo and runs on.
 - **Loops that are not whole bars:** only the tempo follows, because each repeat would restart the
@@ -30,7 +33,8 @@ plugin delay are all allowed for. **Timing offset** (-500 to 500 ms) moves it la
 hand, for lights or screens with a delay of their own.
 
 Every change goes to every peer, so small errors are averaged and corrected only above 4 ms. A
-seek or hand-over (an error above 50 ms) is followed at once. There are at most 20 changes a second.
+seek, or a hand-over between decks at the same tempo (an error above 50 ms), is followed at once;
+a new tempo after 200 ms. There are at most 20 changes a second.
 
 ## Threads
 

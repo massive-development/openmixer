@@ -50,6 +50,7 @@ pub fn laser_page(app: &AppComposition) -> LaserPage {
         color: format!("#{r:02x}{g:02x}{b:02x}"),
         brightness: prefs.brightness,
         size: prefs.size,
+        min_visible_size: (om_laser::MIN_VISIBLE_SIZE * 100.0).round() as u8,
         min_height: prefs.min_height,
         status: laser_status_dto(app.laser.status()),
     }

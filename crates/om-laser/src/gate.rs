@@ -1,8 +1,8 @@
 //! The one place a frame is allowed or refused. Whatever drew it, the sender passes it through
 //! [`Gate::apply`], which caps brightness, blanks everything outside the allowed zone and blanks a
-//! beam that would rest or stay within a small spot.
+//! beam that would rest, stay within a small spot or spend much of a frame around one place.
 
-use crate::Point;
+use crate::{Point, FRAME_POINTS};
 
 /// A lit figure must span at least this much (5 % of the field) in one direction.
 pub const MIN_EXTENT: i32 = 3_277;
@@ -14,6 +14,11 @@ const MAX_DWELL: usize = 8;
 const MIN_CELLS: usize = 8;
 /// 1024 units per cell.
 const CELL_SHIFT: i32 = 10;
+/// Side of the square (three cells) whose share of a frame is limited, so a jittering beam
+/// cannot pass as a figure.
+const NEIGHBOURHOOD: i32 = 3 << CELL_SHIFT;
+/// Lit samples allowed in any such square in one frame: a quarter of it.
+const MAX_CROWD: usize = FRAME_POINTS / 4;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Limits {
@@ -61,6 +66,7 @@ impl Gate {
             point.rgb = point.rgb.map(|c| c.min(cap));
             self.limit_dwell(point);
         }
+        limit_crowding(frame);
         // The first sample of a frame only positions the scanners.
         if let Some(first) = frame.first_mut() {
             *first = first.blanked();
@@ -81,6 +87,24 @@ impl Gate {
             *point = point.blanked();
         }
     }
+}
+
+/// Blanks every lit sample that already has [`MAX_CROWD`] earlier lit ones within
+/// [`NEIGHBOURHOOD`], so no square of that side holds more.
+fn limit_crowding(frame: &mut [Point]) {
+    for i in 0..frame.len() {
+        let (earlier, rest) = frame.split_at_mut(i);
+        let point = &mut rest[0];
+        if point.lit() && earlier.iter().filter(|p| near(p, point)).count() >= MAX_CROWD {
+            *point = point.blanked();
+        }
+    }
+}
+
+fn near(other: &Point, point: &Point) -> bool {
+    other.lit()
+        && (i32::from(other.x) - i32::from(point.x)).abs() <= NEIGHBOURHOOD
+        && (i32::from(other.y) - i32::from(point.y)).abs() <= NEIGHBOURHOOD
 }
 
 /// NaN reads as zero.
@@ -162,6 +186,50 @@ mod tests {
         next.extend(line(5_000));
         gate.apply(&mut next, OPEN);
         assert!(next[..4].iter().all(|p| !p.lit()));
+    }
+
+    /// Most lit samples in any square of the neighbourhood's side.
+    fn crowding(frame: &[Point]) -> usize {
+        let lit: Vec<_> = frame.iter().filter(|p| p.lit()).collect();
+        let within =
+            |low: i16, v: i16| (0..=NEIGHBOURHOOD).contains(&(i32::from(v) - i32::from(low)));
+        lit.iter()
+            .flat_map(|left| lit.iter().map(move |bottom| (left.x, bottom.y)))
+            .map(|(x, y)| {
+                lit.iter()
+                    .filter(|p| within(x, p.x) && within(y, p.y))
+                    .count()
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_jittering_beam_gets_no_more_than_a_quarter_of_the_frame() {
+        // Never still, and the line beside it satisfies the extent and cell rules.
+        let mut frame = line(10_000);
+        frame.truncate(30);
+        frame.extend((0..150).map(|i| point((i % 2) * 400 - 200, (i / 2 % 2) * 400 - 200)));
+        Gate::default().apply(&mut frame, OPEN);
+        let spot = frame[30..].iter().filter(|p| p.lit()).count();
+        assert_eq!(spot, MAX_CROWD);
+        assert_eq!(crowding(&frame), MAX_CROWD);
+    }
+
+    #[test]
+    fn no_neighbourhood_is_crowded_whatever_is_drawn() {
+        let mut seed = 1_u32;
+        let mut random = |span: i32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 8) as i32 % span - span / 2
+        };
+        for spread in [1_500, 4_000, 9_000, 40_000] {
+            let mut frame: Vec<_> = (0..FRAME_POINTS)
+                .map(|_| point(random(spread), random(spread)))
+                .collect();
+            Gate::default().apply(&mut frame, OPEN);
+            assert!(crowding(&frame) <= MAX_CROWD, "{spread}");
+        }
     }
 
     #[test]

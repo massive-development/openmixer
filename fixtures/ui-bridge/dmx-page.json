@@ -8,6 +8,7 @@
   "brightness": 255,
   "sensitivity": 100,
   "autoGain": true,
+  "maxFlashes": 3,
   "deckColors": ["#e3a24f", "#86a9cb", "#9cb585", "#c9705c"],
   "fixtures": [{ "universe": 1, "address": 1, "count": 1, "profile": "rgb", "follow": "level" }],
   "limits": {
@@ -18,7 +19,9 @@
     "maxFps": 44,
     "maxPriority": 200,
     "minSensitivity": 25,
-    "maxSensitivity": 200
+    "maxSensitivity": 200,
+    "minFlashes": 1,
+    "maxFlashes": 10
   },
   "status": { "running": false, "packets": 0, "error": null }
 }

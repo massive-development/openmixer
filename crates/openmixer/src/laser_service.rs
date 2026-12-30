@@ -35,22 +35,82 @@ pub struct LaserStatus {
 }
 
 #[derive(Default)]
+struct State {
+    status: LaserStatus,
+    /// Only the stream of this generation may write the status.
+    generation: u64,
+    /// Whether this generation's device is open, so it may have lit something.
+    connected: bool,
+}
+
+#[derive(Default)]
 struct Shared {
     prefs: Mutex<LaserPrefs>,
-    status: Mutex<LaserStatus>,
+    state: Mutex<State>,
 }
 
 impl Shared {
     fn set(&self, phase: LaserPhase, error: Option<String>) {
-        *self.status.lock_unpoisoned() = LaserStatus { phase, error };
+        self.state.lock_unpoisoned().status = LaserStatus { phase, error };
     }
+
+    /// Writes for the stream of `generation`; a stream that was given up on is ignored.
+    fn report(&self, generation: u64, phase: LaserPhase, error: Option<String>) {
+        let mut state = self.state.lock_unpoisoned();
+        if state.generation == generation {
+            state.status = LaserStatus { phase, error };
+        }
+    }
+
+    fn begin(&self) -> u64 {
+        let mut state = self.state.lock_unpoisoned();
+        state.generation += 1;
+        state.connected = false;
+        state.status = LaserStatus {
+            phase: LaserPhase::Connecting,
+            error: None,
+        };
+        state.generation
+    }
+
+    /// False when the stream was given up on while it connected.
+    fn connected(&self, generation: u64) -> bool {
+        let mut state = self.state.lock_unpoisoned();
+        let current = state.generation == generation;
+        state.connected |= current;
+        current
+    }
+
+    /// Gives up on a stream that is still connecting: disarmed at once, nothing to wait for.
+    /// False when its device is already open, or it has failed.
+    fn abandon(&self) -> bool {
+        let mut state = self.state.lock_unpoisoned();
+        if state.connected || state.status.phase == LaserPhase::Fault {
+            return false;
+        }
+        state.generation += 1;
+        state.status = LaserStatus::default();
+        true
+    }
+}
+
+struct Stream {
+    quit: Arc<AtomicBool>,
+    thread: JoinHandle<()>,
+}
+
+#[derive(Default)]
+struct Worker {
+    stream: Option<Stream>,
+    /// A given-up connection attempt that has not returned yet.
+    retired: Option<JoinHandle<()>>,
 }
 
 pub struct LaserService {
     shared: Arc<Shared>,
     level: LaserLevel,
     connect: Mutex<LaserConnect>,
-    worker: Mutex<Option<(Arc<AtomicBool>, JoinHandle<()>)>>,
+    worker: Mutex<Worker>,
     closed: AtomicBool,
 }
 
@@ -109,25 +169,48 @@ impl LaserService {
         if self.closed.load(Ordering::Acquire) {
             return Err("The app is closing.".into());
         }
-        if worker.as_ref().is_some_and(|(_, t)| !t.is_finished()) {
+        if worker
+            .stream
+            .as_ref()
+            .is_some_and(|s| !s.thread.is_finished() && !s.quit.load(Ordering::Acquire))
+        {
             return Ok(());
         }
+        // One connection to the device at a time: the new stream waits for the old one.
+        let previous = worker
+            .retired
+            .take()
+            .or_else(|| worker.stream.take().map(|s| s.thread));
         let quit = Arc::new(AtomicBool::new(false));
         let (shared, flag) = (Arc::clone(&self.shared), Arc::clone(&quit));
         let level = Arc::clone(&self.level);
         let connect = Arc::clone(&self.connect.lock_unpoisoned());
-        self.shared.set(LaserPhase::Connecting, None);
+        let generation = self.shared.begin();
         let thread = std::thread::Builder::new()
             .name("om-laser".into())
             .spawn(move || {
+                if let Some(previous) = previous {
+                    // Its failure was already given up on.
+                    let _ = previous.join();
+                }
+                if flag.load(Ordering::Acquire) {
+                    return;
+                }
                 let run = connect(protocol, &host)
                     .map_err(|error| error.to_string())
-                    .and_then(|dac| stream(&shared, &level, dac, &flag));
+                    .and_then(|mut dac| {
+                        if shared.connected(generation) {
+                            stream(&shared, generation, &level, dac, &flag)
+                        } else {
+                            dac.close();
+                            Ok(())
+                        }
+                    });
                 match run {
-                    Ok(()) => shared.set(LaserPhase::Disarmed, None),
+                    Ok(()) => shared.report(generation, LaserPhase::Disarmed, None),
                     Err(error) => {
                         tracing::warn!(%error, "laser disarmed");
-                        shared.set(LaserPhase::Fault, Some(error));
+                        shared.report(generation, LaserPhase::Fault, Some(error));
                     }
                 }
             })
@@ -135,27 +218,33 @@ impl LaserService {
                 self.shared.set(LaserPhase::Disarmed, None);
                 error.to_string()
             })?;
-        *worker = Some((quit, thread));
+        worker.stream = Some(Stream { quit, thread });
         Ok(())
     }
 
     /// Tells the output to stop without waiting for it, for control paths that must not block.
     pub fn request_disarm(&self) {
-        if let Some((quit, _)) = self.worker.lock_unpoisoned().as_ref() {
-            quit.store(true, Ordering::Release);
+        if let Some(stream) = self.worker.lock_unpoisoned().stream.as_ref() {
+            stream.quit.store(true, Ordering::Release);
+            if !stream.thread.is_finished() {
+                self.shared.abandon();
+            }
         }
     }
 
-    /// Blanks, stops and disconnects; returns once that is done. True when an output was
-    /// running until now.
+    /// Disarms: an open device is blanked, stopped and disconnected before this returns. A
+    /// connection still being made is not waited for (it closes unlit when it returns). True when
+    /// an output was running or connecting until now.
     pub fn disarm(&self) -> bool {
         let mut worker = self.worker.lock_unpoisoned();
-        let Some((quit, thread)) = worker.take() else {
+        let Some(Stream { quit, thread }) = worker.stream.take() else {
             return false;
         };
         let running = !thread.is_finished();
         quit.store(true, Ordering::Release);
-        if thread.join().is_err() {
+        if running && self.shared.abandon() {
+            worker.retired = Some(thread);
+        } else if thread.join().is_err() {
             // The device connection closed itself while the thread unwound.
             self.shared
                 .set(LaserPhase::Fault, Some("the laser thread failed".into()));
@@ -164,14 +253,19 @@ impl LaserService {
         running
     }
 
-    /// Disarms for good: the window is going, so nothing may arm again.
+    /// Disarms for good: the window is going, so nothing may arm again. Waits for a connection
+    /// attempt too, so no thread outlives the app.
     pub fn shutdown(&self) {
         self.closed.store(true, Ordering::Release);
         self.disarm();
+        let retired = self.worker.lock_unpoisoned().retired.take();
+        if retired.is_some_and(|thread| thread.join().is_err()) {
+            tracing::warn!("the laser thread failed");
+        }
     }
 
     pub fn status(&self) -> LaserStatus {
-        self.shared.status.lock_unpoisoned().clone()
+        self.shared.state.lock_unpoisoned().status.clone()
     }
 }
 
@@ -199,12 +293,13 @@ fn loosens(now: &LaserPrefs, next: &LaserPrefs) -> bool {
 
 impl Drop for LaserService {
     fn drop(&mut self) {
-        self.disarm();
+        self.shutdown();
     }
 }
 
 fn stream(
     shared: &Shared,
+    generation: u64,
     level: &LaserLevel,
     mut dac: Box<dyn Dac>,
     quit: &AtomicBool,
@@ -214,13 +309,15 @@ fn stream(
     let mut gate = Gate::default();
     let mut points = Vec::with_capacity(om_laser::FRAME_POINTS);
     let result = loop {
+        // Read before the flag: a disarm that precedes new settings is then always seen, so no
+        // frame is drawn with them.
+        let prefs = shared.prefs.lock_unpoisoned().clone();
         if quit.load(Ordering::Acquire) {
             break Ok(());
         }
         let Some(peak) = watch.level(level(), Instant::now()) else {
             break Err(STALLED.to_owned());
         };
-        let prefs = shared.prefs.lock_unpoisoned().clone();
         let limits = Limits {
             brightness: f32::from(prefs.brightness) / 100.0,
             size: f32::from(prefs.size) / 100.0,
@@ -240,7 +337,7 @@ fn stream(
         if let Err(error) = dac.send(&points) {
             break Err(error.to_string());
         }
-        shared.set(LaserPhase::Armed, None);
+        shared.report(generation, LaserPhase::Armed, None);
     };
     dac.close();
     result
@@ -252,6 +349,7 @@ mod tests {
     use crate::laser_level::Metered;
     use om_laser::Point;
     use std::sync::atomic::AtomicU64;
+    use std::sync::mpsc::{channel, Sender};
     use std::time::Duration;
 
     #[derive(Default)]
@@ -453,6 +551,88 @@ mod tests {
         let (service, _) = service(usize::MAX);
         service.set_prefs(&limits(100, 100, -100));
         assert_eq!(service.status(), LaserStatus::default());
+    }
+
+    /// A service whose connection attempt lasts until the returned sender is used.
+    fn connecting() -> (
+        Arc<LaserService>,
+        Arc<Mutex<Seen>>,
+        Sender<()>,
+        Arc<AtomicU64>,
+    ) {
+        let (service, seen) = service(usize::MAX);
+        let (release, wait_for_release) = channel();
+        let wait_for_release = Mutex::new(wait_for_release);
+        let attempts = Arc::new(AtomicU64::new(0));
+        let (shared, started) = (Arc::clone(&seen), Arc::clone(&attempts));
+        service.set_connector(Arc::new(move |_, _| {
+            if started.fetch_add(1, Ordering::AcqRel) == 0 {
+                // Bounded, so a regression fails instead of hanging.
+                let _ = wait_for_release
+                    .lock_unpoisoned()
+                    .recv_timeout(Duration::from_secs(5));
+            }
+            Ok(Box::new(Fake(Arc::clone(&shared), usize::MAX)) as Box<dyn Dac>)
+        }));
+        (service, seen, release, attempts)
+    }
+
+    #[test]
+    fn disarming_while_connecting_does_not_wait_and_never_streams() {
+        let (service, seen, release, attempts) = connecting();
+        service.arm(true).unwrap();
+        wait(|| attempts.load(Ordering::Acquire) == 1);
+        let asked = Instant::now();
+        assert!(service.disarm());
+        assert!(asked.elapsed() < Duration::from_secs(1));
+        assert_eq!(service.status(), LaserStatus::default());
+        release.send(()).unwrap();
+        wait(|| seen.lock_unpoisoned().closed);
+        assert_eq!(seen.lock_unpoisoned().frames, 0);
+        assert_eq!(service.status(), LaserStatus::default());
+    }
+
+    #[test]
+    fn the_control_id_shows_disarmed_at_once_while_connecting() {
+        let (service, seen, release, attempts) = connecting();
+        service.arm(true).unwrap();
+        wait(|| attempts.load(Ordering::Acquire) == 1);
+        service.request_disarm();
+        assert_eq!(service.status(), LaserStatus::default());
+        release.send(()).unwrap();
+        wait(|| seen.lock_unpoisoned().closed);
+        assert_eq!(seen.lock_unpoisoned().frames, 0);
+    }
+
+    #[test]
+    fn arming_again_waits_for_the_given_up_connection() {
+        let (service, seen, release, attempts) = connecting();
+        service.arm(true).unwrap();
+        wait(|| attempts.load(Ordering::Acquire) == 1);
+        service.disarm();
+        service.arm(true).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(attempts.load(Ordering::Acquire), 1);
+        assert_eq!(service.status().phase, LaserPhase::Connecting);
+        release.send(()).unwrap();
+        wait(|| service.status().phase == LaserPhase::Armed);
+        assert_eq!(attempts.load(Ordering::Acquire), 2);
+        assert!(seen.lock_unpoisoned().closed, "the first one");
+    }
+
+    #[test]
+    fn shutting_down_waits_for_a_connection_attempt() {
+        let (service, seen, release, attempts) = connecting();
+        service.arm(true).unwrap();
+        wait(|| attempts.load(Ordering::Acquire) == 1);
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            release.send(()).unwrap();
+        });
+        service.shutdown();
+        assert!(seen.lock_unpoisoned().closed);
+        assert_eq!(seen.lock_unpoisoned().frames, 0);
+        releaser.join().unwrap();
     }
 
     #[test]

@@ -1,8 +1,9 @@
 //! When to move a Link session, and by how much. Pure, so it is tested without a network.
 //!
 //! Every change is sent to every peer, and the deck clock is read with a few milliseconds of
-//! jitter. So small errors are averaged and only a lasting one is corrected, while a seek or a
-//! hand-over is followed at once.
+//! jitter. So small errors are averaged and only a lasting one is corrected, while a seek is
+//! followed at once. A new tempo is followed only once it has held, so a deck that slows to a
+//! stop or is scratched does not drag the session with it.
 
 /// The tempo range Link itself supports.
 pub const MIN_BPM: f64 = 20.0;
@@ -18,6 +19,11 @@ const JUMP_SECONDS: f64 = 0.05;
 const AVERAGE_SECONDS: f64 = 0.15;
 /// At most 20 changes a second.
 const MIN_GAP_MICROS: i64 = 50_000;
+/// A tempo is followed once it has stayed within [`STEADY_SHARE`] of itself this long.
+const STEADY_MICROS: i64 = 200_000;
+const STEADY_SHARE: f64 = 0.01;
+/// Longer than this between readings and what was steady is no longer known to be.
+const READING_GAP_MICROS: i64 = 100_000;
 
 /// What the leading deck plays.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -60,12 +66,21 @@ pub struct Steer {
     /// Averaged error in seconds, and when it was last fed.
     average: Option<(f64, i64)>,
     changed_at: Option<i64>,
+    steady: Option<Steady>,
+}
+
+/// The tempo the deck has held, since when, and when it was last read.
+#[derive(Debug, Clone, Copy)]
+struct Steady {
+    bpm: f64,
+    since: i64,
+    read: i64,
 }
 
 impl Steer {
     /// `now` is in microseconds and must not go backwards.
     pub fn step(&mut self, now: i64, session: Session, want: &Beat) -> Option<Steering> {
-        if !want.usable() {
+        if !want.usable() || !self.held(now, want.bpm) {
             self.average = None;
             return None;
         }
@@ -96,6 +111,24 @@ impl Steer {
             bpm: want.bpm,
             beat: shift.map(|beats| session.beat + beats),
         })
+    }
+
+    /// Whether `bpm` has been held long enough to be a tempo, not a spin-up, brake or scratch.
+    fn held(&mut self, now: i64, bpm: f64) -> bool {
+        let kept = self.steady.filter(|s| {
+            now.saturating_sub(s.read) <= READING_GAP_MICROS
+                && (bpm - s.bpm).abs() <= s.bpm * STEADY_SHARE
+        });
+        let steady = match kept {
+            Some(s) => Steady { read: now, ..s },
+            None => Steady {
+                bpm,
+                since: now,
+                read: now,
+            },
+        };
+        self.steady = Some(steady);
+        now.saturating_sub(steady.since) >= STEADY_MICROS
     }
 
     fn feed(&mut self, now: i64, seconds: f64) -> f64 {
@@ -191,6 +224,47 @@ mod tests {
     }
 
     #[test]
+    fn a_deck_slowing_to_a_stop_leaves_the_tempo() {
+        let mut bench = Bench::new(120.0);
+        let mut beat = bench.play(128.0, 0.0, 1.0, 0.0);
+        // A one second brake, then a three second one.
+        for seconds in [1.0, 3.0] {
+            let ticks = (seconds * 1e6 / TICK as f64) as usize;
+            for i in 0..ticks {
+                let bpm = 128.0 * (1.0 - i as f64 / ticks as f64);
+                bench.tick(&at(bpm, beat));
+                beat += bpm / 60.0 * TICK as f64 / 1e6;
+            }
+            assert!(bench.session.bpm > 126.0, "{}", bench.session.bpm);
+            beat = bench.play(128.0, beat, 1.0, 0.0);
+        }
+    }
+
+    #[test]
+    fn a_new_tempo_is_followed_once_it_has_held() {
+        let mut bench = Bench::new(120.0);
+        let beat = bench.play(128.0, 0.0, 0.19, 0.0);
+        assert_eq!(bench.changes, 0);
+        let beat = bench.play(128.0, beat, 0.05, 0.0);
+        assert_eq!(bench.session.bpm, 128.0);
+        // A fader move of a few percent, then held.
+        let beat = bench.play(132.0, beat, 0.1, 0.0);
+        assert_eq!(bench.session.bpm, 128.0);
+        bench.play(132.0, beat, 0.15, 0.0);
+        assert_eq!(bench.session.bpm, 132.0);
+    }
+
+    #[test]
+    fn a_scratch_is_never_followed() {
+        let mut bench = Bench::new(120.0);
+        for i in 0..500 {
+            let bpm = 128.0 + 100.0 * (f64::from(i) * 0.1).sin();
+            bench.tick(&at(bpm.max(30.0), f64::from(i) * 0.01));
+        }
+        assert_eq!((bench.changes, bench.session.bpm), (0, 120.0));
+    }
+
+    #[test]
     fn a_seek_moves_the_bar_at_once_and_a_whole_bar_does_not() {
         let mut bench = Bench::new(120.0);
         let beat = bench.play(120.0, 0.0, 1.0, 0.0);
@@ -224,10 +298,11 @@ mod tests {
     #[test]
     fn changes_are_limited_to_twenty_a_second() {
         let mut bench = Bench::new(120.0);
+        // A seek on every reading.
         for i in 0..200 {
-            bench.tick(&at(120.0 + f64::from(i), f64::from(i) * 1.7));
+            bench.tick(&at(120.0, f64::from(i) * 1.7));
         }
-        assert!(bench.changes <= 20, "{}", bench.changes);
+        assert!((10..=20).contains(&bench.changes), "{}", bench.changes);
     }
 
     #[test]
@@ -237,10 +312,10 @@ mod tests {
             hold_phase: true,
             ..at(126.0, 2.0)
         };
-        let s = bench.steer.step(0, bench.session, &held).unwrap();
-        assert_eq!((s.bpm, s.beat), (126.0, None));
-        bench.session.bpm = 126.0;
-        assert_eq!(bench.steer.step(1_000_000, bench.session, &held), None);
+        for _ in 0..50 {
+            bench.tick(&held);
+        }
+        assert_eq!((bench.changes, bench.session.bpm), (1, 126.0));
     }
 
     #[test]
