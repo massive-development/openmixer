@@ -5,6 +5,7 @@
 //! Leading zeros parse but print canonically (`hotcue01` is `hotcue1`).
 //! ```text
 //! deck.<d>.play | cue | rate | keylock | reverse | nudge.back | nudge.forward | jog | seek | loop.exit | loop.reloop | sync | sync.master | slip | quantize
+//! deck.<d>.grid.x2 | grid.half | grid.downbeat | grid.nudge.back | grid.nudge.forward | grid.meter
 //! deck.<d>.hotcue<k>[.clear]          k < 8
 //! deck.<d>.loop.quantized.<beats>     beats: digits with at most one dot, > 0 (e.g. 4, 0.5)
 //! mixer.ch<c>.trim | fader | filter | pfl | xfader | eq.low | eq.mid | eq.high     c < 4
@@ -213,6 +214,14 @@ pub enum DeckParam {
     SyncMaster,
     Slip,
     Quantize,
+    /// Beat-grid corrections for the loaded track: double or halve the tempo, set the nearest
+    /// beat to the playhead as a downbeat, nudge the grid by 1/16 beat, or set the meter.
+    GridDouble,
+    GridHalf,
+    GridDownbeatHere,
+    GridNudgeBack,
+    GridNudgeForward,
+    GridBeatsPerBar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -478,6 +487,12 @@ impl fmt::Display for DeckParam {
             Self::SyncMaster => f.write_str("sync.master"),
             Self::Slip => f.write_str("slip"),
             Self::Quantize => f.write_str("quantize"),
+            Self::GridDouble => f.write_str("grid.x2"),
+            Self::GridHalf => f.write_str("grid.half"),
+            Self::GridDownbeatHere => f.write_str("grid.downbeat"),
+            Self::GridNudgeBack => f.write_str("grid.nudge.back"),
+            Self::GridNudgeForward => f.write_str("grid.nudge.forward"),
+            Self::GridBeatsPerBar => f.write_str("grid.meter"),
         }
     }
 }

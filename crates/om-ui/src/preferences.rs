@@ -27,9 +27,11 @@ use thiserror::Error;
 
 mod laser;
 mod link;
+mod plugin_slots;
 mod timecode;
 pub use laser::LaserPrefs;
 pub use link::{LinkPrefs, MAX_LINK_OFFSET_MS};
+pub use plugin_slots::PluginSlot;
 pub use timecode::{
     TimecodePrefs, MAX_LTC_CHANNEL, MAX_TIMECODE_LEAD, MAX_TIMECODE_OFFSET_SECONDS,
 };
@@ -50,8 +52,9 @@ pub use timecode::{
 /// 13 adds `timecode` (MTC and LTC) and `laser`. 14 adds `link` (Ableton Link output).
 /// `dvs.inputPair` came without a bump: a file without it reads inputs 1 and 2.
 /// `maxFlashes` in `lighting` and `dmx` came without a bump: a file without it reads as the
-/// default.
-pub const PREFERENCES_VERSION: i64 = 14;
+/// default. 15 adds `library.autoGain` (auto-gain trim on track load, off by default). 16 adds
+/// `plugins.slots` (the plugin in each mixer slot).
+pub const PREFERENCES_VERSION: i64 = 16;
 
 /// Longest clip offset, in seconds of deck position.
 pub const MAX_VIDEO_OFFSET_SECONDS: f64 = 86_400.0;
@@ -589,6 +592,8 @@ impl Default for MidiPrefs {
 pub struct LibraryPrefs {
     pub scan_on_start: bool,
     pub scan_interval_minutes: i32,
+    /// Apply an automatic loudness gain trim when a track loads (true-peak limited). Off by default.
+    pub auto_gain: bool,
 }
 
 impl Default for LibraryPrefs {
@@ -596,6 +601,7 @@ impl Default for LibraryPrefs {
         Self {
             scan_on_start: true,
             scan_interval_minutes: 5,
+            auto_gain: false,
         }
     }
 }
@@ -646,6 +652,8 @@ pub struct Preferences {
     pub plugin_folder: String,
     /// Consent for CLAP plugins; the folder above stays a plain string for compatibility.
     pub plugins: PluginPrefs,
+    /// The plugins in the mixer's slots.
+    pub plugin_slots: Vec<PluginSlot>,
     pub stems: StemsPrefs,
     pub automix: AutomixPrefs,
     pub record: RecordPrefs,
@@ -674,6 +682,7 @@ impl Default for Preferences {
             library: LibraryPrefs::default(),
             plugin_folder: String::new(),
             plugins: PluginPrefs::default(),
+            plugin_slots: Vec::new(),
             stems: StemsPrefs::default(),
             automix: AutomixPrefs::default(),
             record: RecordPrefs::default(),
@@ -792,6 +801,7 @@ impl Preferences {
             "scanIntervalMinutes".into(),
             self.library.scan_interval_minutes.into(),
         );
+        library.insert("autoGain".into(), self.library.auto_gain.into());
 
         let mut plugins = Map::new();
         plugins.insert("folder".into(), self.plugin_folder.clone().into());
@@ -800,6 +810,7 @@ impl Preferences {
             "clapWarningAccepted".into(),
             self.plugins.clap_warning_accepted.into(),
         );
+        plugins.insert("slots".into(), plugin_slots::write(&self.plugin_slots));
 
         let mut root = Map::new();
         root.insert("version".into(), PREFERENCES_VERSION.into());
@@ -900,6 +911,7 @@ impl Preferences {
             plugins.get("clapWarningAccepted"),
             p.plugins.clap_warning_accepted,
         );
+        p.plugin_slots = plugin_slots::read(plugins.get("slots"));
         read_stems(section(root, "stems"), &mut p.stems);
         read_automix(section(root, "automix"), &mut p.automix);
         read_record(section(root, "record"), &mut p.record);
@@ -963,6 +975,13 @@ impl Preferences {
         fs::rename(&tmp, path)?;
         Ok(())
     }
+}
+
+/// Locks the file's folder for this run, so a second copy of the app cannot overwrite the
+/// preferences this one holds. `Ok(None)` when another copy already holds it; the lock lasts until
+/// the returned value is dropped or the process ends.
+pub fn lock_instance(prefs_file: &Path) -> std::io::Result<Option<om_library::FileLock>> {
+    om_library::FileLock::beside(prefs_file)
 }
 
 /// Saves share one temp file, and some come from helper threads.
@@ -1410,6 +1429,7 @@ fn read_library(s: &Map<String, Value>, l: &mut LibraryPrefs) {
         MAX_INTERVAL_MINUTES,
         l.scan_interval_minutes.into(),
     ) as i32;
+    l.auto_gain = bool_or(s.get("autoGain"), l.auto_gain);
 }
 
 #[cfg(test)]
@@ -1434,8 +1454,14 @@ mod tests {
             library: LibraryPrefs {
                 scan_on_start: false,
                 scan_interval_minutes: 15,
+                auto_gain: true,
             },
             plugin_folder: "/opt/openmixer/plugins".into(),
+            plugin_slots: vec![PluginSlot {
+                channel: Some(1),
+                plugin: "om.gain".into(),
+                bypass: true,
+            }],
             plugins: PluginPrefs {
                 clap_scan: ClapScan::Allowed,
                 clap_warning_accepted: true,
@@ -2120,7 +2146,7 @@ mod tests {
             "[]",
             "{}",
             r#"{"version":0}"#,
-            r#"{"version":15}"#,
+            r#"{"version":17}"#,
             r#"{"version":"1"}"#,
         ] {
             assert!(Preferences::from_json(bad).is_err(), "{bad}");
@@ -2190,6 +2216,16 @@ mod tests {
             !newer.allows_replacing_file(),
             "a newer schema is not ours to overwrite"
         );
+    }
+
+    #[test]
+    fn only_one_copy_can_lock_the_settings_folder() {
+        let dir = tempfile::tempdir().expect("dir");
+        let prefs = dir.path().join("OpenMixer").join("preferences.json");
+        let first = lock_instance(&prefs).expect("lock").expect("free");
+        assert!(lock_instance(&prefs).expect("lock").is_none());
+        drop(first);
+        assert!(lock_instance(&prefs).expect("lock").is_some());
     }
 
     #[test]

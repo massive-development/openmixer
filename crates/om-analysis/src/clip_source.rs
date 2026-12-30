@@ -10,10 +10,26 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
 /// Size unit of the hashing buffer.
 const READ_BLOCK: usize = 1 << 16;
 /// Longest clip analysed. Longer files are analysed from their first four hours.
 const MAX_LOAD_SECONDS: f64 = 4.0 * 3600.0;
+/// A clip at least this long is decoded one job at a time, so two long tracks never hold two
+/// decoded copies in memory together.
+pub(crate) const LONG_CLIP_SECONDS: f64 = 30.0 * 60.0;
+static LONG_CLIP_GATE: OnceLock<Mutex<()>> = OnceLock::new();
+
+/// Serialises very long decodes across jobs. `duration_seconds` is the source's decoded length;
+/// `None` and short clips are not gated. The returned guard is held for the whole job.
+pub(crate) fn serialize_long_clip(
+    duration_seconds: Option<f64>,
+) -> Option<MutexGuard<'static, ()>> {
+    duration_seconds.filter(|s| s.is_finite() && *s >= LONG_CLIP_SECONDS)?;
+    let gate = LONG_CLIP_GATE.get_or_init(|| Mutex::new(()));
+    Some(gate.lock().unwrap_or_else(PoisonError::into_inner))
+}
 /// Memory reserved up front. The buffer grows past this as the audio is decoded, so a bogus
 /// length in a container header cannot make the reservation itself huge. All growth goes through
 /// `try_reserve`, so an unusable allocation fails the decode instead of aborting.
@@ -32,6 +48,10 @@ pub trait ClipSource: Send {
     /// stale result remains. The identity is recorded in the analyser payload so a newer stem can
     /// invalidate an old result and a failed stem does not retry forever.
     fn vocal_stem_id(&mut self) -> Option<String> {
+        None
+    }
+    /// Decoded length in seconds, when known cheaply (used to serialise very long decodes).
+    fn duration_seconds(&mut self) -> Option<f64> {
         None
     }
     /// Decodes the separated vocal stem aligned to the mix, if the source has one. `None` leaves
@@ -171,6 +191,13 @@ impl ClipSource for FileClipSource {
         stem_file_readable(&stem.path).then(|| stem.id.clone())
     }
 
+    fn duration_seconds(&mut self) -> Option<f64> {
+        let reader = SourceReader::open(&self.path).ok()?;
+        let info = reader.info();
+        (info.sample_rate > 0.0 && info.length_frames > 0)
+            .then(|| info.length_frames as f64 / info.sample_rate)
+    }
+
     fn load_vocal_stem(&mut self, context: &dyn AnalysisContext) -> Option<AudioClip> {
         let path = &self.vocal_stem.as_ref()?.path;
         decode_file(path, context)
@@ -236,6 +263,11 @@ impl ClipSource for MemoryClipSource {
 
     fn vocal_stem_id(&mut self) -> Option<String> {
         self.vocal_stem.as_ref().map(|(_, id)| id.clone())
+    }
+
+    fn duration_seconds(&mut self) -> Option<f64> {
+        (self.clip.sample_rate > 0.0)
+            .then(|| self.clip.samples.len() as f64 / self.clip.sample_rate)
     }
 
     fn load_vocal_stem(&mut self, _context: &dyn AnalysisContext) -> Option<AudioClip> {

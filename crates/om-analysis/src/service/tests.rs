@@ -687,3 +687,43 @@ fn vocal_activity_refreshes_for_a_new_stem_and_converges_after_a_bad_stem() {
     let four = VocalActivityResult::from_json(&fourth.results()["vocal-activity"]).expect("four");
     assert_eq!(four.source, VocalActivitySource::FullMix);
 }
+
+struct OrderAnalyzer {
+    name: &'static str,
+    order: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl Analyzer for OrderAnalyzer {
+    fn id(&self) -> &str {
+        self.name
+    }
+
+    fn version(&self) -> i32 {
+        1
+    }
+
+    fn analyze(&self, _clip: &AudioClip, _context: &dyn AnalysisContext) -> Option<String> {
+        self.order.lock().expect("order").push(self.name.to_owned());
+        Some("{}".to_owned())
+    }
+}
+
+#[test]
+fn watched_jobs_run_waveform_before_tempo_and_key() {
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let registry = AnalyzerRegistry::new();
+    for name in ["bpm", "key", "waveform"] {
+        registry
+            .add(Arc::new(OrderAnalyzer {
+                name,
+                order: Arc::clone(&order),
+            }))
+            .expect("register");
+    }
+    let service = AnalysisService::new(Arc::new(registry), None, 1);
+    let job = service.submit_watched(clip_source(0.1), ids(&["bpm", "key", "waveform"]), None);
+    wait_until(WAIT, DEFAULT_POLL, || job.status() == JobStatus::Done);
+    let order = order.lock().expect("order");
+    assert_eq!(order.first().map(String::as_str), Some("waveform"));
+    assert_eq!(order.len(), 3);
+}

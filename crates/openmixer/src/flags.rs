@@ -2,7 +2,7 @@
 //! `--demo-*`.
 
 /// The tabs `--settings=TAB` accepts, in the Tauri settings overlay's nav order (page ids).
-const TABS: [&str; 21] = [
+const TABS: [&str; 22] = [
     "audio",
     "appearance",
     "library",
@@ -24,6 +24,7 @@ const TABS: [&str; 21] = [
     "mapping",
     "plugins",
     "stems",
+    "about",
 ];
 
 /// `--settings` opens the overlay on the first tab, `--settings=midi` on the named one (case is
@@ -43,6 +44,11 @@ pub fn settings_tab(args: &[String]) -> Result<Option<&'static str>, String> {
         }
     }
     Ok(None)
+}
+
+/// `--no-plugins`: load no plugin this run, for when one takes the app down.
+pub fn no_plugins(args: &[String]) -> bool {
+    has(args, "--no-plugins")
 }
 
 /// `--video-output`: open the video output window at start.
@@ -188,6 +194,10 @@ mod tests {
             Ok(Some("appearance"))
         );
         assert_eq!(
+            settings_tab(&args(&["--settings=about"])),
+            Ok(Some("about"))
+        );
+        assert_eq!(
             settings_tab(&args(&["--settings=stems"])),
             Ok(Some("stems"))
         );
@@ -281,6 +291,12 @@ mod tests {
             demo_track(Some("/music/a.flac".into())),
             Some(std::path::PathBuf::from("/music/a.flac"))
         );
+    }
+
+    #[test]
+    fn no_plugins_flag_is_recognised() {
+        assert!(no_plugins(&args(&["--mock-device", "--no-plugins"])));
+        assert!(!no_plugins(&args(&["--mock-device"])));
     }
 
     #[test]

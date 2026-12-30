@@ -18,6 +18,7 @@ pub enum SidebarKind {
     WatchGroup,
     WatchFolder,
     PrepQueue,
+    Missing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +62,7 @@ impl SidebarNode {
             SidebarKind::WatchFolder => {
                 format!("folder:\"{}\"", self.path.replace('"', "\"\""))
             }
+            SidebarKind::Missing => "missing:yes".to_owned(),
             _ => String::new(),
         }
     }
@@ -182,6 +184,7 @@ pub fn build_sidebar(lib: &dyn LibraryTree) -> Sidebar {
     top.push(watch);
 
     top.push(SidebarNode::named(SidebarKind::PrepQueue, "Prep queue"));
+    top.push(SidebarNode::named(SidebarKind::Missing, "Missing files"));
     Sidebar { nodes: top, error }
 }
 
@@ -246,7 +249,8 @@ mod tests {
                 "History",
                 "Playlists",
                 "Watch folders",
-                "Prep queue"
+                "Prep queue",
+                "Missing files"
             ]
         );
         let sets = &top[2].children[1];
@@ -362,6 +366,21 @@ mod tests {
         assert!(top[0].scope_query().is_empty());
         assert!(top[1].scope_query().is_empty(), "history has no query");
         assert!(top[4].scope_query().is_empty(), "prep queue has no query");
+        assert_eq!(top[5].scope_query(), "missing:yes");
+    }
+
+    #[test]
+    fn the_missing_node_lists_tracks_a_scan_flagged() {
+        let tree = Tree {
+            playlists: Vec::new(),
+            watch: Vec::new(),
+            broken_parent: None,
+            broken_watch: false,
+        };
+        let top = build_sidebar(&tree).nodes;
+        assert_eq!(top[5].kind, SidebarKind::Missing);
+        assert!(top[5].is_selectable());
+        assert_eq!(top[5].label, "Missing files");
     }
 
     #[test]

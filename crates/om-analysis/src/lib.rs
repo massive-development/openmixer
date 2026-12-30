@@ -19,6 +19,7 @@ mod grid_follow;
 mod job;
 mod job_runner;
 mod key;
+mod loudness;
 mod musical_key;
 mod onset;
 mod partial_waveform;
@@ -51,7 +52,9 @@ pub use arrangement::{arrange, Arrangement};
 pub use beat_grid::{
     make_engine_grid, AnalysedBeatGrid, BeatGridModel, TempoMarker, MAX_GRID_BPM, MIN_GRID_BPM,
 };
-pub use bpm::{BpmAnalyzer, BpmEstimator, BpmOptions, BpmResult, LEGACY_BPM_VERSION};
+pub use bpm::{
+    BpmAnalyzer, BpmEstimator, BpmOptions, BpmResult, LEGACY_BPM_VERSION, LOW_CONFIDENCE,
+};
 pub use change_points::ChangePoint;
 pub use chromagram::{compute_chroma, Chroma, ChromaOptions};
 pub use clip::AudioClip;
@@ -64,6 +67,10 @@ pub use grid_follow::{follow_frame, follow_loop};
 pub use job::{AnalysisJob, JobStatus};
 pub use job_runner::run_analysis_job;
 pub use key::{KeyAnalyzer, KeyEstimator, KeyResult};
+pub use loudness::{
+    auto_gain_db, auto_gain_linear, LoudnessAnalyzer, LoudnessResult, AUTO_GAIN_MAX_DB,
+    AUTO_GAIN_TARGET_LUFS, AUTO_GAIN_TRUE_PEAK_LIMIT_DBTP,
+};
 pub use musical_key::{is_harmonically_compatible, MusicalKey};
 pub use onset::{
     compute_band_onsets, compute_linear_band_flux, FrequencyBand, OnsetEnvelope, OnsetOptions,

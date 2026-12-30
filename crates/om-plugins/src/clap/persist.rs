@@ -5,10 +5,9 @@
 use super::param_bus::ParamSet;
 use super::worker::Ctx;
 use crate::{PluginError, MAX_STATE_BYTES};
-use clack_extensions::params::PluginParams;
 use clack_extensions::state::PluginState;
-use clack_host::prelude::ClapId;
 use std::io::{self, Write};
+use std::sync::Arc;
 
 /// A `Write` into a vector that refuses to grow past [`MAX_STATE_BYTES`].
 struct Capped(Vec<u8>);
@@ -51,7 +50,7 @@ pub(super) fn load(
     ctx: &mut Ctx,
     plugin: &str,
     bytes: &[u8],
-    params: &ParamSet,
+    params: &Arc<ParamSet>,
 ) -> Result<(), PluginError> {
     if bytes.len() > MAX_STATE_BYTES {
         return Err(error(plugin, "plugin state is too large"));
@@ -63,13 +62,7 @@ pub(super) fn load(
     let mut reader = bytes;
     ext.load(&handle, &mut reader)
         .map_err(|e| error(plugin, e))?;
-    if let Some(param_ext) = handle.get_extension::<PluginParams>() {
-        for (index, p) in params.params.iter().enumerate() {
-            let value = ClapId::from_raw(p.id).and_then(|id| param_ext.get_value(&handle, id));
-            if let Some(value) = value {
-                params.store_from_plugin(index, value);
-            }
-        }
-    }
+    ctx.params = Some(Arc::clone(params));
+    ctx.read_back(&[]);
     Ok(())
 }

@@ -135,6 +135,12 @@ export interface DeckInfo {
   key: string | null;
   /** Source frame of the grid's beat 0, a downbeat. */
   firstBeatFrame: number | null;
+  /** Beats per bar of the grid (default 4). */
+  beatsPerBar: number;
+  /** 0..1 confidence of the analysed grid, or null for a stored/manual grid. */
+  gridConfidence: number | null;
+  /** True when the analysed grid is below the low-confidence threshold. */
+  gridLowConfidence: boolean;
   sampleRate: number;
   numSamples: number;
   /** False for a colourless silhouette (all height in the low byte). */
@@ -279,6 +285,17 @@ export interface RunConfig {
   /** Settings overlay page to open at start (`--settings[=TAB]`), or null to keep it closed. */
   settingsTab: string | null;
 }
+
+
+/** The About page's data: app version, source URL and generated third-party notices. */
+export interface AboutInfo {
+  version: string;
+  sourceUrl: string;
+  license: string;
+  notices: string;
+}
+
+export const aboutInfo = (): Promise<AboutInfo> => invoke<AboutInfo>('about_info');
 
 /** The shell's run options. */
 export const runConfig = (): Promise<RunConfig> => invoke<RunConfig>('run_config');

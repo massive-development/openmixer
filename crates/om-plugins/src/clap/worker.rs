@@ -8,7 +8,9 @@
 //! the order by construction (the stage returns its processor first).
 
 use super::host::{self, Host, HostAudio, HostMain, HostShared, Signals};
+use super::param_bus::ParamSet;
 use crate::PluginError;
+use clack_extensions::params::PluginParams;
 use clack_host::entry::PluginEntry;
 use clack_host::prelude::*;
 use std::ffi::CString;
@@ -28,6 +30,8 @@ pub(super) struct Ctx {
     pub signals: Arc<Signals>,
     /// The open plugin window, if any (see `gui.rs`).
     pub gui: Option<super::gui::ActiveGui>,
+    /// The host-side values to re-read when the plugin asks for a rescan.
+    pub params: Option<Arc<ParamSet>>,
 }
 
 type Job = Box<dyn FnOnce(&mut Ctx) + Send>;
@@ -100,6 +104,7 @@ impl Worker {
                                 instance,
                                 signals: thread_signals,
                                 gui: None,
+                                params: None,
                             },
                             &rx,
                         );
@@ -202,9 +207,41 @@ impl Ctx {
             // The audio thread reads the new value and re-aligns the channels (ADR 0007).
             super::probe::read_latency(self);
         }
+        if self.signals.params_rescan.swap(false, Ordering::AcqRel) {
+            self.read_back(&[]);
+        }
+        let logs = self.signals.audio_logs.swap(0, Ordering::Relaxed);
+        if logs > 0 {
+            let plugin = self.instance.access_shared_handler(|s| s.plugin.clone());
+            tracing::warn!(
+                plugin,
+                "the plugin logged {logs} message(s) from the audio thread"
+            );
+        }
         self.run_due_timers();
         super::fds::poll_ready(self);
         super::gui::service(self);
+    }
+
+    /// Copies the instance's own values into the host's snapshot, except the ids in `keep`
+    /// (changes of ours still queued for it).
+    pub(super) fn read_back(&mut self, keep: &[u32]) {
+        let Some(params) = self.params.clone() else {
+            return;
+        };
+        let handle = self.instance.plugin_handle();
+        let Some(ext) = handle.get_extension::<PluginParams>() else {
+            return;
+        };
+        for (index, p) in params.params.iter().enumerate() {
+            if keep.contains(&p.id) {
+                continue;
+            }
+            let value = ClapId::from_raw(p.id).and_then(|id| ext.get_value(&handle, id));
+            if let Some(value) = value {
+                params.store_from_plugin(index, value);
+            }
+        }
     }
 
     fn run_due_timers(&mut self) {
@@ -243,7 +280,9 @@ impl Ctx {
     /// Deactivates the instance with the processor handed back by the audio side.
     pub(super) fn deactivate(&mut self, processor: PluginAudioProcessor<Host>) {
         let stopped = match processor {
-            PluginAudioProcessor::Started(started) => started.stop_processing(),
+            PluginAudioProcessor::Started(started) => {
+                host::as_audio_thread(|| started.stop_processing())
+            }
             PluginAudioProcessor::Stopped(stopped) => stopped,
         };
         self.instance.deactivate(stopped);

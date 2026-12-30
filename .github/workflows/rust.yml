@@ -65,6 +65,15 @@ jobs:
       - name: cargo clippy (headless binary)
         run: cargo clippy -p openmixer --no-default-features --all-targets -- -D warnings
 
+      - name: cargo clippy (with CLAP hosting)
+        run: cargo clippy -p openmixer --features clap --all-targets -- -D warnings
+
+      - name: cargo test (plugin hosting, with and without CLAP)
+        run: |
+          cargo test -p om-plugins
+          cargo test -p openmixer --features clap --lib --bins
+          cargo test -p openmixer --no-default-features --lib --bins
+
   # The web front end (ADR 0009): builds and checks it. The `gui-tauri` window tests under Xvfb
   # are in pre-release.yml.
   web:
@@ -118,7 +127,7 @@ jobs:
   legal-guards:
     name: legal guards (no ASIO SDK)
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
 
@@ -135,3 +144,38 @@ jobs:
             echo "ERROR: ASIO SDK file name found in the tracked tree"
             exit 1
           fi
+
+      - name: Read toolchain from rust-toolchain.toml
+        id: tc
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.tc.outputs.channel }}
+
+      - name: Install Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Install web dependencies for the notices check
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund --prefix crates/om-ui-tauri/web
+
+      - name: Install cargo-about 0.9.3
+        shell: bash
+        run: |
+          curl -fsSL https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-x86_64-unknown-linux-musl.tar.gz -o "$RUNNER_TEMP/cargo-about.tgz"
+          echo "3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4  $RUNNER_TEMP/cargo-about.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/cargo-about"
+          tar -xzf "$RUNNER_TEMP/cargo-about.tgz" -C "$RUNNER_TEMP/cargo-about" --strip-components=1
+          echo "$RUNNER_TEMP/cargo-about" >> "$GITHUB_PATH"
+
+      - name: Fetch crates for the notices check
+        run: cargo fetch --locked
+
+      - name: Third-party notices are current
+        run: tools/package/generate-notices.sh --check

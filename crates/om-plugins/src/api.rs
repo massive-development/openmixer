@@ -62,6 +62,8 @@ pub enum PluginError {
     UnsupportedApi(u32),
     #[error("plugin id empty or already loaded: {0}")]
     DuplicateId(String),
+    #[error("{0} was skipped: it did not finish loading last time")]
+    Skipped(String),
     #[error("unknown stage {0}")]
     UnknownStage(String),
     #[error("cannot insert {0} at that channel or slot")]
@@ -150,6 +152,11 @@ pub trait Plugin: Send {
     /// thread. A plugin that refuses the bytes keeps running with its defaults.
     fn restore_state(&self, _state: &[u8]) -> Result<(), PluginError> {
         Ok(())
+    }
+
+    /// State the plugin refused to restore, which the store keeps so it is not lost.
+    fn rejected_state(&self) -> Option<Vec<u8>> {
+        None
     }
 
     /// The latency the plugin reports, for display. `None` when it reports none (not a CLAP plugin,

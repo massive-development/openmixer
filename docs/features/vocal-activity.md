@@ -240,3 +240,8 @@ The 250 Hz..3.5 kHz voice band is a general acoustics choice, not taken from ano
   refreshes bumping a deck's generation without refetching peaks.
 - `crates/om-ui-tauri/web/src/lib/waveform/vocalRegions.test.ts`: overlay band clipping, confidence
   and fallback opacity, overview percentages, cell reuse and cached style writes.
+
+
+## Prep queue interactions
+
+A vocal-only refresh (`PrepQueue::enqueue_analyzers`) is skipped when the track's row is already queued for a full run or has never successfully run, so the full analysis keeps every analyser. A full `enqueue` clears any pending focused refresh for that track. Watched tracks (the ones a deck is showing) get one extra in-flight slot and the analysis service creates one extra worker, so loading a deck does not wait behind background jobs. Focused tests: `crates/om-library/tests/library_prep_queue.rs`, `crates/om-ui/tests/vocal_activity.rs`.

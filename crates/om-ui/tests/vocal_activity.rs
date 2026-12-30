@@ -644,7 +644,15 @@ fn a_finished_stem_job_refreshes_stale_vocal_activity_without_a_load() {
         let Ok(Some(track)) = h.services.library().tracks().find_by_id(id) else {
             return false;
         };
-        h.services
+        let done = h
+            .services
+            .prep_queue()
+            .list()
+            .ok()
+            .and_then(|entries| entries.into_iter().find(|e| e.track_id == id))
+            .is_some_and(|e| e.status == PrepStatus::Done);
+        done && h
+            .services
             .vocal_activity_for(&track)
             .is_some_and(|r| r.source == VocalActivitySource::SeparatedVocals)
     });

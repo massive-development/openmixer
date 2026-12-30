@@ -1,10 +1,14 @@
 //! Where CLAP plugins are looked for. Scanning runs plugin initialisers, so the standard system
 //! folders are scanned only after the user accepted the first-run prompt (ADR 0007, decision 6).
 
+use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// File extension of a CLAP plugin.
 pub const CLAP_EXTENSION: &str = "clap";
+/// How far below a scanned folder files are looked for (vendor and product folders).
+pub const MAX_DEPTH: usize = 4;
 
 /// The folders to scan. `user_folder` is the plugin folder setting and is always scanned; the
 /// standard CLAP folders only when `scan_standard_paths` is true.
@@ -15,13 +19,20 @@ pub struct ClapSearch {
 }
 
 impl ClapSearch {
-    /// The standard CLAP folders for this platform given the user's home (`~/.clap`, `/usr/lib/clap`).
+    /// The standard CLAP folders for this platform given the user's home (`~/.clap`,
+    /// `/usr/lib/clap`), then those in `CLAP_PATH`.
     pub fn standard_paths(home: Option<&Path>) -> Vec<PathBuf> {
+        Self::standard_paths_with(home, std::env::var_os("CLAP_PATH").as_deref())
+    }
+
+    fn standard_paths_with(home: Option<&Path>, clap_path: Option<&OsStr>) -> Vec<PathBuf> {
         let mut paths = Vec::new();
         if cfg!(target_os = "linux") {
             paths.extend(home.map(|h| h.join(".clap")));
             paths.push(PathBuf::from("/usr/lib/clap"));
         }
+        let extra = clap_path.into_iter().flat_map(std::env::split_paths);
+        paths.extend(extra.filter(|p| !p.as_os_str().is_empty()));
         paths
     }
 
@@ -34,28 +45,48 @@ impl ClapSearch {
         folders
     }
 
-    /// The `.clap` files directly in the folders (no recursion, no symlinks), sorted per folder.
+    /// The `.clap` files under the folders, sorted per folder. A file reached twice (a link, a
+    /// folder listed twice) is listed once, at the first place it was found.
     pub fn candidates(&self, home: Option<&Path>) -> Vec<PathBuf> {
+        let mut seen = HashSet::new();
         self.folders(home)
             .iter()
             .flat_map(|dir| clap_files(dir))
+            .filter(|file| {
+                seen.insert(std::fs::canonicalize(file).unwrap_or_else(|_| file.clone()))
+            })
             .collect()
     }
 }
 
-/// The `.clap` files in `dir` (not recursive, no symlinks). A folder that does not exist has none.
+/// The `.clap` files in `dir` and up to [`MAX_DEPTH`] folders below it. Links to files are
+/// followed; links to folders are not, so a loop cannot trap the scan. A folder that does not exist
+/// has none.
 pub fn clap_files(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut found: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == CLAP_EXTENSION))
-        .collect();
+    let mut found = Vec::new();
+    collect(dir, MAX_DEPTH, &mut found);
     found.sort();
     found
+}
+
+fn collect(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if kind.is_dir() {
+            if depth > 0 {
+                collect(&path, depth - 1, found);
+            }
+        } else if path.extension().is_some_and(|e| e == CLAP_EXTENSION) && path.is_file() {
+            // `is_file` follows a link and is false for one that points nowhere or at a folder.
+            found.push(path);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -82,6 +113,36 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn subfolders_and_file_links_are_searched_once_to_a_depth() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let deep = root.join("a/b/c/d");
+        std::fs::create_dir_all(deep.join("e")).expect("dirs");
+        std::fs::write(deep.join("four.clap"), b"x").expect("write");
+        std::fs::write(deep.join("e/five.clap"), b"x").expect("write");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(deep.join("four.clap"), root.join("link.clap")).expect("link");
+            symlink(root, root.join("a/loop")).expect("folder link");
+            symlink(root.join("gone"), root.join("dangling.clap")).expect("link");
+        }
+        let search = ClapSearch {
+            user_folder: Some(root.to_owned()),
+            scan_standard_paths: false,
+        };
+        let found = search.candidates(None);
+        assert_eq!(found.len(), 1, "one real file within reach: {found:?}");
+    }
+
+    #[test]
+    fn clap_path_adds_folders_to_the_standard_ones() {
+        let paths = std::env::join_paths(["/opt/clap", "/srv/clap"]).expect("join");
+        let found = ClapSearch::standard_paths_with(None, Some(&paths));
+        assert!(found.ends_with(&[PathBuf::from("/opt/clap"), PathBuf::from("/srv/clap")]));
     }
 
     #[test]

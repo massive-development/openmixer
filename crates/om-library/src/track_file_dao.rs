@@ -82,6 +82,25 @@ impl<'a> TrackFileDao<'a> {
         )
     }
 
+    /// Whether the track's file is flagged missing (a track never scanned is not).
+    pub fn is_missing(&self, track_id: i64) -> Result<bool> {
+        let missing: i64 = self.db.connection().query_row(
+            "SELECT COALESCE((SELECT missing FROM track_files WHERE track_id = ?1), 0);",
+            params![track_id],
+            |row| row.get(0),
+        )?;
+        Ok(missing != 0)
+    }
+
+    /// The tracks a scan found gone, by id.
+    pub fn missing_ids(&self) -> Result<Vec<i64>> {
+        self.db.query_rows(
+            "SELECT track_id FROM track_files WHERE missing=1 ORDER BY track_id;",
+            [],
+            |row| row.get(0),
+        )
+    }
+
     pub fn missing_count(&self) -> Result<i64> {
         Ok(self.db.connection().query_row(
             "SELECT COUNT(*) FROM track_files WHERE missing=1;",

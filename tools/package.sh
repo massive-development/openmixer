@@ -8,6 +8,10 @@
 #   tools/package.sh --target aarch64-apple-darwin
 #   tools/package.sh --docker          # Linux packages in a container (tools/package/Dockerfile)
 #
+# Stem separation (the `onnx` feature + pinned ONNX Runtime CPU library beside the app):
+# 1.0 installers include it (a final version with no `-` in Cargo.toml); alpha pre-releases
+# leave it out. Override with --stems or --no-stems (or OPENMIXER_STEMS=1/0).
+#
 # Signing, each step only when its keys are set (docs/features/tauri-trial.md, "Signing"):
 #   OPENMIXER_GPG_KEY (+ OPENMIXER_GPG_PASSPHRASE)  GPG-signs SHA256SUMS-<os>.txt, and on Linux
 #                                                   embeds a signature in the AppImage
@@ -22,6 +26,7 @@ WEB="$ROOT/crates/om-ui-tauri/web"
 BUNDLES=""
 TARGET=""
 DOCKER=0
+STEMS_CONFIG=""
 
 usage() {
     sed -n '2,/^set -e/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//'
@@ -34,6 +39,8 @@ parse_args() {
             --bundles) BUNDLES="${2:?--bundles needs a list}"; shift 2 ;;
             --target) TARGET="${2:?--target needs a triple}"; shift 2 ;;
             --docker) DOCKER=1; shift ;;
+            --stems) OPENMIXER_STEMS=1; shift ;;
+            --no-stems) OPENMIXER_STEMS=0; shift ;;
             -h|--help) usage 0 ;;
             *) echo "package.sh: unknown argument $1" >&2; usage 1 ;;
         esac
@@ -49,9 +56,50 @@ host_os() {
     esac
 }
 
+# Stem separation is on for final releases, off for alpha/beta/rc pre-releases, unless overridden.
+stems_enabled() {
+    case "${OPENMIXER_STEMS:-}" in
+        1|true|yes) return 0 ;;
+        0|false|no) return 1 ;;
+    esac
+    case "$(app_version)" in *-*) return 1 ;; *) return 0 ;; esac
+}
+
 # Real-time audio priority over D-Bus exists only on Linux (see om-audio).
 features() {
-    if [ "$1" = linux ]; then echo "gui-tauri,realtime-dbus"; else echo "gui-tauri"; fi
+    local list="gui-tauri"
+    if [ "$1" = linux ]; then list="gui-tauri,realtime-dbus"; fi
+    if stems_enabled; then list="$list,onnx"; fi
+    echo "$list"
+}
+
+host_triple() {
+    if [ -n "$TARGET" ]; then echo "$TARGET"; return; fi
+    rustc -vV | sed -n 's/^host: //p'
+}
+
+# Downloads and verifies the pinned ONNX Runtime CPU library (tools/package/fetch-ort.mjs) and
+# prepares the Tauri config fragment that bundles it with Microsoft's licence files. On Windows
+# a local signer can be run first with OPENMIXER_WINDOWS_SIGN_COMMAND (the DLL path is appended);
+# macOS code signing of the library happens with the app (bundle.macOS.frameworks).
+stage_stems() {
+    local os="$1" triple stage
+    triple="$(host_triple)"
+    stage="$ROOT/target/onnxruntime/$triple"
+    local manifest="${OPENMIXER_STEMS_MANIFEST:-$ROOT/resources/models/htdemucs.manifest.json}"
+    local extra=()
+    [ -f "$manifest" ] && extra+=(--manifest "$manifest")
+    node "$ROOT/tools/package/fetch-ort.mjs" --root "$ROOT" --triple "$triple" --stage "$stage" "${extra[@]}"
+    if [ "$os" = windows ]; then
+        local dll="$stage/onnxruntime.dll"
+        if [ -n "${OPENMIXER_WINDOWS_SIGN_COMMAND:-}" ]; then
+            read -r -a signer <<<"$OPENMIXER_WINDOWS_SIGN_COMMAND"
+            "${signer[@]}" "$dll"
+        else
+            echo "package.sh: onnxruntime.dll stays unsigned here; CI signs Windows binaries with SignPath (docs/releasing.md)"
+        fi
+    fi
+    STEMS_CONFIG="$stage/tauri-config.json"
 }
 
 # The front end is embedded at compile time, so it is built first.
@@ -152,6 +200,7 @@ run_bundler() {
     local os="$1" types="$2"
     shift 2
     local args=(bundle --ci --config tauri.bundle.json --bundles "$types" "$@")
+    [ -n "$STEMS_CONFIG" ] && args+=(--config "$STEMS_CONFIG")
     if [ "$os" = windows ]; then
         args+=(--config "{\"bundle\":{\"windows\":{\"wix\":{\"version\":\"$(msi_version "$(app_version)")\"}}}}")
     fi
@@ -191,6 +240,7 @@ run_docker() {
         -e CARGO_TARGET_DIR=/src/target/docker \
         ${CARGO_BUILD_JOBS:+-e CARGO_BUILD_JOBS="$CARGO_BUILD_JOBS"} \
         -e HOST_IDS="$(id -u):$(id -g)" \
+        -e OPENMIXER_STEMS \
         "$image" bash -c 'unset OPENMIXER_GPG_KEY; tools/package.sh ${0:+--bundles "$0"}; status=$?;
             chown -R "$HOST_IDS" target/docker target/packages crates/om-ui-tauri/web/dist; exit $status' \
         "$BUNDLES"
@@ -208,6 +258,7 @@ main() {
     build_web
     build_binary "$os"
     smoke_binary "$os"
+    if stems_enabled; then stage_stems "$os"; fi
     appimage_signing "$os"
     bundle "$os"
     collect "$os"

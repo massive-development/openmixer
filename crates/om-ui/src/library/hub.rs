@@ -7,6 +7,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -199,6 +200,8 @@ pub struct RowView {
     pub error: Option<&'static str>,
     /// Imported track colour as opaque ARGB (0xFF...); 0 = none.
     pub colour_argb: u32,
+    /// Its file is gone: the row can be located at a new path or removed.
+    pub missing: bool,
     /// Drag payload for the row (the library track id).
     pub drag: String,
 }
@@ -737,6 +740,38 @@ impl LibraryPanel {
         self.browser.remove_selected_from_playlist(&mut h.services)
     }
 
+    /// Points a missing track at the file chosen for it; reports why when it cannot.
+    pub fn locate_track(&mut self, track_id: i64, path: PathBuf) -> bool {
+        let mut h = self.hub.borrow_mut();
+        match h.services.locate_track(track_id, &path) {
+            Ok(()) => {
+                self.browser.refresh(&h.services);
+                true
+            }
+            Err(error) => {
+                self.browser
+                    .set_status(format!("Couldn't locate the track: {error}"), true);
+                false
+            }
+        }
+    }
+
+    /// Removes a missing track from the library; the file itself is never touched.
+    pub fn remove_track(&mut self, track_id: i64) -> bool {
+        let mut h = self.hub.borrow_mut();
+        match h.services.remove_track(track_id) {
+            Ok(()) => {
+                self.browser.refresh(&h.services);
+                true
+            }
+            Err(error) => {
+                self.browser
+                    .set_status(format!("Couldn't remove the track: {error}"), true);
+                false
+            }
+        }
+    }
+
     /// A drop on a sidebar playlist: adds the dragged track, or the whole selection when the
     /// dragged track is part of it. `None` when the drag was not a library track.
     pub fn drop_on_playlist(&mut self, playlist_id: i64, description: &str) -> Option<usize> {
@@ -805,6 +840,14 @@ impl LibraryPanel {
     pub fn row(&mut self, row: usize) -> Option<RowView> {
         let track: TrackRecord = self.browser.model.row_at(row as isize)?.clone();
         let stems = self.stems_label(track.id);
+        let missing = self
+            .hub
+            .borrow()
+            .services
+            .library()
+            .track_files()
+            .is_missing(track.id)
+            .unwrap_or(false);
         let cells = columns()
             .iter()
             .map(|c| {
@@ -826,6 +869,7 @@ impl LibraryPanel {
                 .find(|&deck| self.loaded_track_id(deck) == Some(track.id)),
             error: self.unplayable.borrow().get(&track.id).copied(),
             colour_argb: track.colour_argb,
+            missing,
             drag: describe_track_drag(track.id),
         })
     }

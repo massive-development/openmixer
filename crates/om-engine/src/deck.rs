@@ -972,7 +972,13 @@ impl Deck {
             | DeckParam::Sync
             | DeckParam::SyncMaster
             | DeckParam::Slip
-            | DeckParam::Quantize => return false,
+            | DeckParam::Quantize
+            | DeckParam::GridDouble
+            | DeckParam::GridHalf
+            | DeckParam::GridDownbeatHere
+            | DeckParam::GridNudgeBack
+            | DeckParam::GridNudgeForward
+            | DeckParam::GridBeatsPerBar => return false,
         }
         true
     }

@@ -12,7 +12,12 @@ use rusqlite::{params, Params, Row};
 pub const SELECT_COLUMNS: &str =
     "id, path, content_hash, title, artist, album, genre, year, duration_sec, \
      bpm, musical_key, camelot, rating, play_count, date_added_ms, last_played_ms, comment, \
-     colour_argb, beat_grid";
+     colour_argb, beat_grid, loudness_lufs, true_peak_dbtp";
+
+/// `tracks.imported_fields` bit: the BPM came from another program's library.
+pub const IMPORTED_BPM: i64 = 1;
+/// `tracks.imported_fields` bit: the key came from another program's library.
+pub const IMPORTED_KEY: i64 = 2;
 
 /// A lightweight fingerprint of the library's visible history data: the trigger-maintained
 /// revision (tracks and play_history only) plus the schema version for schema edits. Neither
@@ -32,6 +37,8 @@ pub fn read_row(row: &Row<'_>) -> rusqlite::Result<TrackRecord> {
 fn read_track(row: &Row<'_>, base: usize) -> rusqlite::Result<TrackRecord> {
     let colour = row.get::<_, i64>(base + 17)?;
     let grid: Option<String> = row.get(base + 18)?;
+    let loudness_lufs: Option<f64> = row.get(base + 19)?;
+    let true_peak_dbtp: Option<f64> = row.get(base + 20)?;
     Ok(TrackRecord {
         id: row.get(base)?,
         path: row.get(base + 1)?,
@@ -52,6 +59,8 @@ fn read_track(row: &Row<'_>, base: usize) -> rusqlite::Result<TrackRecord> {
         comment: row.get(base + 16)?,
         colour_argb: colour as u32,
         beat_grid: grid.as_deref().and_then(parse_grid),
+        loudness_lufs,
+        true_peak_dbtp,
     })
 }
 
@@ -128,7 +137,8 @@ impl<'a> TrackDao<'a> {
         let bpm = self.stored_grid_bpm(t.id)?.or(t.bpm);
         self.run_checked(
             "UPDATE tracks SET content_hash=?2, title=?3, artist=?4, album=?5, genre=?6, year=?7, \
-             duration_sec=?8, bpm=?9, musical_key=?10, camelot=?11, comment=?12 WHERE id=?1;",
+             duration_sec=?8, bpm=?9, musical_key=?10, camelot=?11, comment=?12, \
+             loudness_lufs=?13, true_peak_dbtp=?14 WHERE id=?1;",
             params![
                 t.id,
                 t.content_hash,
@@ -142,6 +152,8 @@ impl<'a> TrackDao<'a> {
                 t.key,
                 t.camelot,
                 t.comment,
+                t.loudness_lufs,
+                t.true_peak_dbtp,
             ],
         )
     }
@@ -184,9 +196,10 @@ impl<'a> TrackDao<'a> {
         )
     }
 
-    /// Writes only the values that are set, leaving the rest of the row alone. `COALESCE` keeps an
-    /// unset column's value in one atomic statement. A stored beat grid always writes its BPM
-    /// (even when the caller passes none), repairing a missing or inconsistent BPM column.
+    /// Writes analysis results in one atomic statement, leaving the rest of the row alone. A
+    /// stored key is never replaced, only an empty one is filled, and an imported BPM stays. A
+    /// stored beat grid always writes its BPM (even when the caller passes none), repairing a
+    /// missing or inconsistent BPM column.
     pub fn update_analysis(
         &self,
         id: i64,
@@ -201,12 +214,67 @@ impl<'a> TrackDao<'a> {
             }
             None => (None, None),
         };
-        let bpm = self.stored_grid_bpm(id)?.or(bpm);
+        let grid = self.stored_grid_bpm(id)?;
         self.run_checked(
-            "UPDATE tracks SET bpm=COALESCE(?2, bpm), musical_key=COALESCE(?3, musical_key), \
-             camelot=COALESCE(?4, camelot) WHERE id=?1;",
-            params![id, bpm, name, camelot],
+            "UPDATE tracks SET \
+             bpm=COALESCE(?2, CASE WHEN imported_fields & ?6 THEN bpm END, ?3, bpm), \
+             musical_key=CASE WHEN musical_key='' AND camelot='' \
+               THEN COALESCE(?4, musical_key) ELSE musical_key END, \
+             camelot=CASE WHEN musical_key='' AND camelot='' \
+               THEN COALESCE(?5, camelot) ELSE camelot END \
+             WHERE id=?1;",
+            params![id, grid, bpm, name, camelot, IMPORTED_BPM],
         )
+    }
+
+    /// Writes analysed loudness and true peak, leaving existing values alone where a new one is
+    /// absent.
+    pub fn update_loudness(
+        &self,
+        id: i64,
+        loudness_lufs: Option<f64>,
+        true_peak_dbtp: Option<f64>,
+    ) -> Result<()> {
+        self.run_checked(
+            "UPDATE tracks SET loudness_lufs=COALESCE(?2, loudness_lufs), \
+             true_peak_dbtp=COALESCE(?3, true_peak_dbtp) WHERE id=?1;",
+            params![id, loudness_lufs, true_peak_dbtp],
+        )
+    }
+
+    /// Which values came from another program: a mask of [`IMPORTED_BPM`] and [`IMPORTED_KEY`].
+    pub fn imported_fields(&self, id: i64) -> Result<i64> {
+        Ok(self
+            .db
+            .query_optional(
+                "SELECT imported_fields FROM tracks WHERE id = ?1;",
+                params![id],
+                |row| row.get(0),
+            )?
+            .unwrap_or(0))
+    }
+
+    /// Adds `fields` to the values analysis must not replace.
+    pub fn mark_imported(&self, id: i64, fields: i64) -> Result<()> {
+        self.run_checked(
+            "UPDATE tracks SET imported_fields = imported_fields | ?2 WHERE id=?1;",
+            params![id, fields],
+        )
+    }
+
+    /// Stores the content hash of a row that has none; a row that has one keeps it.
+    pub fn fill_content_hash(&self, id: i64, hash: &str) -> Result<()> {
+        self.db.connection().execute(
+            "UPDATE tracks SET content_hash=?2 WHERE id=?1 AND content_hash='';",
+            params![id, hash],
+        )?;
+        Ok(())
+    }
+
+    /// Points the row at a new file, keeping everything attached to it. Fails when another row
+    /// has `path`.
+    pub fn set_path(&self, id: i64, path: &str) -> Result<()> {
+        self.run_checked("UPDATE tracks SET path=?2 WHERE id=?1;", params![id, path])
     }
 
     pub fn set_rating(&self, id: i64, rating: i32) -> Result<()> {
@@ -291,7 +359,8 @@ impl<'a> TrackDao<'a> {
             "SELECT p.id, p.track_id, p.played_ms, p.deck, \
              t.id, t.path, t.content_hash, t.title, t.artist, t.album, t.genre, t.year, \
              t.duration_sec, t.bpm, t.musical_key, t.camelot, t.rating, t.play_count, \
-             t.date_added_ms, t.last_played_ms, t.comment, t.colour_argb, t.beat_grid \
+             t.date_added_ms, t.last_played_ms, t.comment, t.colour_argb, t.beat_grid, \
+             t.loudness_lufs, t.true_peak_dbtp \
              FROM play_history p JOIN tracks t ON t.id = p.track_id \
              ORDER BY p.played_ms DESC, p.id DESC LIMIT ?1 OFFSET ?2;",
             params![
