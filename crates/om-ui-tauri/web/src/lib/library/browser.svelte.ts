@@ -1,4 +1,4 @@
-import { libraryView, type LibraryView, type RowWindow } from './ipc';
+import { libraryView, onLibraryBrowsed, type LibraryView, type RowWindow } from './ipc';
 import { ReplyGuard } from './search';
 
 /** How often the browser asks again while it is open: analysis finishes and scans land on their own. */
@@ -19,6 +19,8 @@ export class LibraryBrowser {
   /** Why the last action failed, kept past the polls until an action succeeds. */
   failure: string | null = $state(null);
   private pending = 0;
+  /** A controller moved while a request was unanswered: ask once more when it is. */
+  private again = false;
   private window: RowWindow = FIRST_WINDOW;
   private guard = new ReplyGuard();
 
@@ -63,7 +65,18 @@ export class LibraryBrowser {
     const timer = setInterval(() => {
       if (this.pending === 0) void this.refresh();
     }, POLL_MS);
-    return () => clearInterval(timer);
+    // Without the event (no shell, as in tests) the poll still follows.
+    const browsed = onLibraryBrowsed(() => this.hurry()).catch(() => null);
+    return () => {
+      clearInterval(timer);
+      void browsed.then((stop) => stop?.());
+    };
+  }
+
+  /** Asks as soon as nothing is in flight, without dropping the answer on its way. */
+  private hurry(): void {
+    if (this.pending === 0) void this.refresh();
+    else this.again = true;
   }
 
   private async send<T>(call: (window: RowWindow) => Promise<[T, LibraryView]>, action: boolean): Promise<T | null> {
@@ -81,6 +94,10 @@ export class LibraryBrowser {
       return null;
     } finally {
       this.pending -= 1;
+      if (this.again && this.pending === 0) {
+        this.again = false;
+        void this.refresh();
+      }
     }
   }
 

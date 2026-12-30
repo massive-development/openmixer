@@ -224,6 +224,7 @@ const tableView = (overrides: Partial<LibraryView> = {}): LibraryView => ({
   statusIsError: false,
   rowCount: 1,
   selected: [],
+  browsed: 0,
   sort: null,
   stemsAvailable: false,
   stemsInFlight: 0,

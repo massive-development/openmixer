@@ -9,7 +9,7 @@ use crate::hid::error::HidError;
 use crate::hid::map::{default_mode, mode_fits, Control, ControlKind, HidBinding, HidMap};
 use crate::lock;
 use crate::mapping::{Input, LearnRequest, LearnSlot, LearnType, MapMode, Outlet};
-use om_core::{ParameterTarget, StateReader};
+use om_core::{ParamId, ParameterTarget, StateReader};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -103,7 +103,7 @@ impl HidMapper {
                     self.capture(&mut state, change);
                     0
                 } else {
-                    apply(&mut state, change)
+                    apply(&mut state, change, false)
                 }
             })
             .sum()
@@ -113,7 +113,7 @@ impl HidMapper {
     pub fn release_held(&self, decoder: &Decoder) {
         let mut state = lock(&self.state);
         for change in decoder.held(&state.map) {
-            apply(&mut state, change);
+            apply(&mut state, change, true);
         }
     }
 
@@ -170,7 +170,9 @@ fn bind_request(request: &LearnRequest, control: &Control) -> Option<HidBinding>
 }
 
 /// Every binding on the changed control.
-fn apply(state: &mut State, change: Change) -> usize {
+/// `unplugged`: an inverted button rests at its maximum, which must not start or stop anything
+/// live when the device goes away.
+fn apply(state: &mut State, change: Change, unplugged: bool) -> usize {
     let State {
         map,
         controls,
@@ -191,6 +193,7 @@ fn apply(state: &mut State, change: Change) -> usize {
     map.mappings
         .iter()
         .filter(|m| m.control == control.name)
+        .filter(|m| !(unplugged && m.invert && ParamId::is_edge_id(&m.target)))
         .filter(|m| outlet.apply(&m.target, &m.scale(control.kind), input))
         .count()
 }

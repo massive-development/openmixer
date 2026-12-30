@@ -608,6 +608,7 @@ fn a_controller_browses_the_table_and_loads_the_selected_track() {
     send("library.browse", 1.0);
     remote.apply(&mut panel);
     assert_eq!(panel.browser.selected_row(), Some(0));
+    assert_eq!(panel.browsed, 1, "the window is told to scroll");
     send("library.browse.down", 1.0);
     send("library.browse.down", 0.0);
     send("library.browse", 40.0);

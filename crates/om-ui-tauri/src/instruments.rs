@@ -374,6 +374,8 @@ pub(crate) enum InstrumentEvent {
     Sampler(SamplerDto),
     Stems(StemsDto),
     Fx(FxRackDto),
+    /// A controller moved the library selection; the window asks for the view at once.
+    Browsed,
 }
 
 impl Reported {

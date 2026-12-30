@@ -2,7 +2,7 @@
 
 mod support;
 
-use om_controllers::midi::{LearnRequest, LearnType, MidiMapper};
+use om_controllers::midi::{LearnRequest, LearnType, MidiEvent, MidiMapper};
 use om_core::StateReader;
 use std::sync::{Arc, Mutex};
 use support::RecordingTarget;
@@ -147,4 +147,18 @@ fn nudge_is_learned_as_a_held_button() {
             "{id}"
         );
     }
+}
+
+#[test]
+fn unplugging_never_fires_an_inverted_record_button() {
+    let (mapper, target, _) = mapper();
+    mapper
+        .load_from_json(
+            r#"{"version":2,"mappings":[{"type":"note","channel":1,"number":40,
+                "target":"record.toggle","mode":"button","invert":true}]}"#,
+        )
+        .unwrap();
+    mapper.handle_message(&[0x90, 40, 127]);
+    mapper.release(&MidiEvent::from_bytes(&[0x90, 40, 127]).unwrap());
+    assert_eq!(target.count("record.toggle"), 0);
 }

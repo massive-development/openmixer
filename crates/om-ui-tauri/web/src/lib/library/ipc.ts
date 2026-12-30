@@ -1,3 +1,4 @@
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 
 /** Which sidebar line this is; headings (`playlists`, `folders`, `watches`) are not selectable. */
@@ -143,6 +144,8 @@ export interface LibraryView {
   statusIsError: boolean;
   rowCount: number;
   selected: number[];
+  /** Counts controller moves of the selection. */
+  browsed: number;
   /** Column id and direction (true ascending) of the last header click. */
   sort: [number, boolean] | null;
   stemsAvailable: boolean;
@@ -207,3 +210,8 @@ export const libraryDropPlaylist = (playlistId: number, folder: number | null, w
 export const libraryDropOnRow = (source: number, target: number, window: RowWindow): View =>
   invoke('library_drop_on_row', { source, target, window });
 export const libraryCopy = (): Promise<string> => invoke('library_copy');
+
+/** A controller moved the selection. */
+export function onLibraryBrowsed(cb: () => void): Promise<UnlistenFn> {
+  return listen('library-browsed', () => cb());
+}

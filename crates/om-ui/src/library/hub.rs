@@ -318,6 +318,8 @@ pub struct LibraryPanel {
     pub name_entry: Option<NameEntry>,
     /// Set when a stems action needs the model first: the window opens the Library settings page.
     licence_request: bool,
+    /// Counts selection moves made by a controller, so the window can scroll to them.
+    pub browsed: u64,
     /// Column and direction of the last header click (`true` = ascending).
     sort: Option<(i32, bool)>,
     shown_reference: String,
@@ -385,6 +387,7 @@ impl LibraryPanel {
             browser,
             name_entry: None,
             licence_request: false,
+            browsed: 0,
             sort: None,
             shown_reference: String::new(),
             unplayable,

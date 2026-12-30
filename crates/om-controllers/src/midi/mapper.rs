@@ -14,7 +14,7 @@ use crate::midi::learn::MidiLearn;
 use crate::midi::map::{MapMode, Mapping, MidiMap};
 use crate::midi::map_files::{LoadFailure, MapFiles};
 use crate::midi::output_rule::OutputRule;
-use om_core::{ParameterTarget, StateReader};
+use om_core::{ParamId, ParameterTarget, StateReader};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::Path;
@@ -262,7 +262,10 @@ impl MidiMapper {
             note_on: false,
             ..*e
         };
-        self.dispatch(&released, is_momentary_binding);
+        // An inverted button rests at its maximum, which must not start or stop anything live.
+        self.dispatch(&released, |m| {
+            is_momentary_binding(m) && !(m.invert && ParamId::is_edge_id(&m.target))
+        });
     }
 
     /// Last value produced for a target, or 0 when it has never been set.

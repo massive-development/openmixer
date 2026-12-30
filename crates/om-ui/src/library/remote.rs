@@ -20,15 +20,19 @@ pub struct LibraryRemote {
 
 impl LibraryRemote {
     /// Applies what arrived since the last call: the moves first, so a load takes the new row.
+    /// While History is shown the table is hidden, so requests are dropped.
     pub fn apply(&self, panel: &mut LibraryPanel) {
         let steps = self
             .steps
             .swap(0, Ordering::AcqRel)
             .clamp(-MAX_STEPS, MAX_STEPS);
-        if steps != 0 {
-            panel.move_selection(steps);
-        }
         let loads = self.loads.swap(0, Ordering::AcqRel);
+        if panel.is_history() {
+            return;
+        }
+        if steps != 0 && panel.move_selection(steps) {
+            panel.browsed += 1;
+        }
         for deck in (0..MAX_DECKS).filter(|d| loads & (1 << d) != 0) {
             if usize::from(deck) < panel.browser.num_decks() {
                 panel.load_selected(usize::from(deck));

@@ -101,6 +101,7 @@ impl ControlLoop {
         let mut pacer = Pacer::new(CONTROL_HZ);
         let mut watcher = FinishedWatcher::default();
         let mut ticks: u64 = 0;
+        let mut browsed = 0;
         while !self.stop.load(Ordering::Acquire) {
             let now = started.elapsed().as_secs_f64();
             let (failures, changes) = self.step(panel.as_mut(), ticker.as_mut(), now);
@@ -114,6 +115,10 @@ impl ControlLoop {
                 .for_each(&artwork_changed);
             let events = self.instruments.tick(panel.as_mut(), &mut reported);
             events.into_iter().for_each(&instrument);
+            if let Some(panel) = panel.as_ref().filter(|p| p.browsed != browsed) {
+                browsed = panel.browsed;
+                instrument(InstrumentEvent::Browsed);
+            }
             self.step_media(panel.as_ref());
             if ticks.is_multiple_of(STATE_EVERY) {
                 self.write_drive_state();
