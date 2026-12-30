@@ -99,6 +99,12 @@ impl<'a> LightingSettingsPage<'a> {
         self.edit(|l| set_if_changed(&mut l.sensitivity, percent))
     }
 
+    pub fn set_max_flashes(&mut self, flashes: u32) -> SettingsResult<bool> {
+        let range = om_lighting::MIN_FLASHES..=om_lighting::MAX_FLASHES;
+        let flashes = within(flashes, range, "maximum flashes")?;
+        self.edit(|l| set_if_changed(&mut l.max_flashes, flashes))
+    }
+
     pub fn set_auto_gain(&mut self, on: bool) -> SettingsResult<bool> {
         self.edit(|l| set_if_changed(&mut l.auto_gain, on))
     }
@@ -255,6 +261,7 @@ mod tests {
             assert!(page.set_gamma(bad).is_err(), "{bad}");
         }
         assert!(page.set_sensitivity(24).is_err() && page.set_sensitivity(201).is_err());
+        assert!(page.set_max_flashes(0).is_err() && page.set_max_flashes(11).is_err());
         assert!(page.set_band_level(16, 1).is_err());
         assert!(page.set_band_level(0, 256).is_err());
         assert!(page.set_band_color(16, "#000000").is_err());

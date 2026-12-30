@@ -23,6 +23,8 @@ pub struct DmxLimits {
     pub max_priority: u8,
     pub min_sensitivity: u8,
     pub max_sensitivity: u8,
+    pub min_flashes: u8,
+    pub max_flashes: u8,
 }
 
 /// The DMX page.
@@ -37,6 +39,7 @@ pub struct DmxPage {
     pub fps: u8,
     pub brightness: u8,
     pub sensitivity: u8,
+    pub max_flashes: u8,
     pub auto_gain: bool,
     /// `#rrggbb`, decks A to D.
     pub deck_colors: Vec<String>,
@@ -71,6 +74,9 @@ pub enum DmxChange {
         value: u32,
     },
     Sensitivity {
+        value: u32,
+    },
+    MaxFlashes {
         value: u32,
     },
     AutoGain {
@@ -153,7 +159,7 @@ mod tests {
         for field in ["enable", "multicast", "autoGain"] {
             dmx(&format!(r#"{{"field":"{field}","value":true}}"#));
         }
-        for field in ["priority", "fps", "brightness", "sensitivity"] {
+        for field in ["priority", "fps", "brightness", "sensitivity", "maxFlashes"] {
             dmx(&format!(r#"{{"field":"{field}","value":1}}"#));
         }
         let osc = |json: &str| serde_json::from_str::<OscChange>(json).unwrap();

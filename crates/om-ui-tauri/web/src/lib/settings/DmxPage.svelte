@@ -73,7 +73,7 @@
   });
 </script>
 
-{#snippet slider(field: 'fps' | 'brightness' | 'sensitivity', label: string, value: number, min: number, max: number, unit: string)}
+{#snippet slider(field: 'fps' | 'brightness' | 'sensitivity' | 'maxFlashes', label: string, value: number, min: number, max: number, unit: string)}
   <label class="o-field">
     <span class="s-title">{label}: {value}{unit}</span>
     <input type="range" {min} {max} {value} onchange={(e) => send({ field, value: Number(e.currentTarget.value) })} />
@@ -127,6 +127,12 @@
         <span>Automatic gain</span>
       </label>
     </div>
+
+    <h3 class="o-title">Flashing</h3>
+    <div class="o-wide">
+      {@render slider('maxFlashes', 'Maximum flashes per second', page.maxFlashes, limits.minFlashes, limits.maxFlashes, '')}
+    </div>
+    <p class="s-note">Flashing light can trigger seizures in people with photosensitive epilepsy; 3 is the usual guideline. This limits what OpenMixer sends, not a fixture's own strobe or programs.</p>
 
     <h3 class="o-title">Deck colours</h3>
     <div class="o-fields">

@@ -202,6 +202,12 @@ impl TimecodeTap {
             // A stopped deck keeps its exact position, so a desk can locate to it.
             clock.seconds -= self.delay as f64 / self.sample_rate * clock.speed;
         }
+        // A desk cannot locate before zero, so a negative value holds there, stopped: frames
+        // that repeat while claiming to run are not readable.
+        if clock.seconds < 0.0 {
+            clock.seconds = 0.0;
+            clock.running = false;
+        }
         self.link.publish(clock);
         if clock.running && self.link.ltc.load(RELAXED) {
             self.render(clock, n);
@@ -220,8 +226,7 @@ impl TimecodeTap {
         TimecodeClock {
             block: 0,
             lead,
-            // A desk cannot locate before zero, so a negative offset holds there.
-            seconds: (deck.seconds + offset).max(0.0),
+            seconds: deck.seconds + offset,
             speed: deck.speed,
             // Timecode does not run backwards.
             running: deck.playing && deck.speed > 0.0,
@@ -313,6 +318,27 @@ mod tests {
         deck.playing = false;
         tap.process(&[(deck, 1.0)], BLOCK);
         assert_eq!(link.clock().seconds, 10.0);
+    }
+
+    #[test]
+    fn a_negative_offset_waits_at_zero_then_runs_readably() {
+        let (link, mut tap) = tap();
+        link.set_offset(0, -1.0);
+        let mut decoder = LtcDecoder::new(RATE);
+        // Track positions 0.5 s to 1.0 s: still before zero.
+        assert_eq!(run(&mut tap, &mut decoder, 0.5, 50), []);
+        let held = link.clock();
+        assert_eq!((held.seconds, held.running), (0.0, false));
+        let frames = run(&mut tap, &mut decoder, 1.0, 100);
+        assert!(link.clock().running);
+        assert!(frames.len() >= 23, "{}", frames.len());
+        assert!(
+            frames[0].to_string().starts_with("00:00:00:0"),
+            "{}",
+            frames[0]
+        );
+        let numbers: Vec<u64> = frames.iter().map(|t| t.to_frame(FrameRate::F25)).collect();
+        assert!(numbers.windows(2).all(|w| w[1] == w[0] + 1), "{numbers:?}");
     }
 
     #[test]
