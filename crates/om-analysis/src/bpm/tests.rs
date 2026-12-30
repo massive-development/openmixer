@@ -304,6 +304,7 @@ fn analysed_grid_drives_sync_and_quantize_through_the_engine() {
         rate: 1.0,
         playing: true,
         looping: false,
+        loop_frames: 0,
         length_frames: 0,
         reposition_pending: false,
         external_clock: false,

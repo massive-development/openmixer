@@ -1,5 +1,5 @@
-//! Sampler: 8 pads of 4 voices each, mixed into the master bus before the master inserts (where a
-//! limiter sits).
+//! Sampler: 8 pads of 4 voices each, mixed into the master bus before the master inserts and the
+//! master limiter.
 //!
 //! Threads. A [`Sample`] is decoded and resampled on a control thread ([`Sample::load`]), never on
 //! the audio thread. [`SamplerControl`] (control side, `Send + Sync`) hands samples and
@@ -12,8 +12,8 @@
 //!
 //! Mix point: [`crate::Mixer`] adds the sampler into the master bus after the channels are summed
 //! and before the master gain, the master inserts and the meters. So the master fader scales the
-//! sampler, a master insert (limiter) sees it, and the headphone cue mix hears it. The mixer itself
-//! has no limiter or clamp; the device layer clamps at the very end.
+//! sampler, a master insert sees it, and the headphone cue mix hears it. The mixer's limiter comes
+//! after the inserts and holds the sum at [`crate::MASTER_CEILING`].
 
 mod audio;
 mod control;

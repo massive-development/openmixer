@@ -1,6 +1,8 @@
-//! Three-band DJ EQ: low shelf 250 Hz, mid peak 1 kHz, high shelf 4 kHz; -48 dB acts as a kill.
+//! Three-band DJ EQ: low shelf 250 Hz, mid peak 1 kHz, high shelf 4 kHz. The lowest setting
+//! (-48 dB) is a kill: the band is also filtered out with crossfaded crossover filters.
 
 use crate::biquad::{design_high_shelf, design_low_shelf, design_peaking, Biquad};
+use crate::kill::{BandKill, Keep};
 
 const LOW_HZ: f32 = 250.0;
 const MID_HZ: f32 = 1000.0;
@@ -8,6 +10,11 @@ const HIGH_HZ: f32 = 4000.0;
 // Literal kept verbatim so coefficients stay bit-identical.
 #[allow(clippy::approx_constant)]
 const MID_Q: f32 = 0.7071;
+/// A setting this close to the bottom of the range is a kill (the window reads it as "KILL").
+const KILL_MARGIN_DB: f32 = 0.5;
+/// A changed gain moves this far per [`GLIDE_FRAMES`], so a kill switch does not click.
+const GLIDE_DB: f32 = 3.0;
+const GLIDE_FRAMES: usize = 32;
 /// Sentinel that never equals a real gain, so the first `prepare` designs every band.
 const FORCE_REFRESH: f32 = 1000.0;
 
@@ -16,6 +23,7 @@ pub struct ThreeBandEq {
     gains: [f32; 3],
     applied: [f32; 3],
     bands: [Biquad; 3],
+    kills: [BandKill; 3],
     sample_rate: f32,
 }
 
@@ -28,6 +36,11 @@ impl ThreeBandEq {
             gains: [0.0; 3],
             applied: [0.0; 3],
             bands: [Biquad::new(); 3],
+            kills: [
+                BandKill::new(Keep::Above(LOW_HZ)),
+                BandKill::new(Keep::Outside(LOW_HZ, HIGH_HZ)),
+                BandKill::new(Keep::Below(HIGH_HZ)),
+            ],
             sample_rate: 44_100.0,
         }
     }
@@ -48,15 +61,33 @@ impl ThreeBandEq {
         for band in &mut self.bands {
             band.reset();
         }
+        for kill in &mut self.kills {
+            kill.prepare(self.sample_rate);
+        }
         self.refresh_coefficients();
     }
 
     /// Filters a stereo block in place. `left` and `right` must have the same length.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         assert_eq!(left.len(), right.len(), "stereo buffers must match");
-        self.refresh_coefficients();
-        for (band, gain) in self.bands.iter_mut().zip(self.gains) {
-            if gain == 0.0 {
+        let chunk = if self.applied == self.gains {
+            left.len().max(1)
+        } else {
+            GLIDE_FRAMES
+        };
+        for (l, r) in left.chunks_mut(chunk).zip(right.chunks_mut(chunk)) {
+            self.refresh_coefficients();
+            self.filter_bands(l, r);
+        }
+        for (kill, gain) in self.kills.iter_mut().zip(self.gains) {
+            kill.set_engaged(gain <= Self::MIN_DB + KILL_MARGIN_DB);
+            kill.process(left, right);
+        }
+    }
+
+    fn filter_bands(&mut self, left: &mut [f32], right: &mut [f32]) {
+        for (band, gain) in self.bands.iter_mut().zip(self.applied) {
+            if gain == 0.0 && band.is_quiet() {
                 // A flat band is the identity; clearing its history keeps stale samples from
                 // leaking out when it is next moved.
                 band.reset();
@@ -67,19 +98,26 @@ impl ThreeBandEq {
         }
     }
 
+    /// Moves every band one step towards its setting and redesigns the ones that moved.
     fn refresh_coefficients(&mut self) {
-        let now = self.gains;
         let sr = self.sample_rate;
-        if now[0] != self.applied[0] {
-            self.bands[0].set_coeffs(design_low_shelf(sr, LOW_HZ, now[0]));
+        for band in 0..3 {
+            let (from, to) = (self.applied[band], self.gains[band]);
+            if from == to {
+                continue;
+            }
+            let db = if from == FORCE_REFRESH || (to - from).abs() <= GLIDE_DB {
+                to
+            } else {
+                from + GLIDE_DB.copysign(to - from)
+            };
+            self.bands[band].set_coeffs(match band {
+                0 => design_low_shelf(sr, LOW_HZ, db),
+                1 => design_peaking(sr, MID_HZ, db, MID_Q),
+                _ => design_high_shelf(sr, HIGH_HZ, db),
+            });
+            self.applied[band] = db;
         }
-        if now[1] != self.applied[1] {
-            self.bands[1].set_coeffs(design_peaking(sr, MID_HZ, now[1], MID_Q));
-        }
-        if now[2] != self.applied[2] {
-            self.bands[2].set_coeffs(design_high_shelf(sr, HIGH_HZ, now[2]));
-        }
-        self.applied = now;
     }
 }
 
@@ -137,6 +175,56 @@ mod tests {
         assert!((gain_db(60.0, |e| e.set_gain_db(0, 6.0)) - 6.0).abs() < 1.0);
         assert!((gain_db(1000.0, |e| e.set_gain_db(1, 6.0)) - 6.0).abs() < 0.3);
         assert!((gain_db(12_000.0, |e| e.set_gain_db(2, 6.0)) - 6.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn the_lowest_setting_removes_the_band() {
+        let killed = |band: usize, hz: f64| gain_db(hz, |e| e.set_gain_db(band, -48.0));
+        for (band, hz, limit) in [
+            (0, 40.0, -80.0),
+            (0, 100.0, -70.0),
+            (1, 1000.0, -80.0),
+            (1, 500.0, -40.0),
+            (1, 2000.0, -40.0),
+            (2, 12_000.0, -80.0),
+            (2, 8000.0, -60.0),
+        ] {
+            let g = killed(band, hz);
+            assert!(g < limit, "band {band} at {hz} Hz is at {g} dB");
+        }
+        // The peak itself already reaches a little into the other bands.
+        assert!(killed(1, 60.0).abs() < 5.0);
+        assert!(killed(1, 14_000.0).abs() < 5.0);
+    }
+
+    #[test]
+    fn a_kill_switch_neither_clicks_on_nor_off() {
+        for hz in [60.0, 1000.0] {
+            let mut eq = ThreeBandEq::new();
+            eq.prepare(SAMPLE_RATE);
+            let input = sine_amp(hz, 0.5, SAMPLE_RATE, FRAMES);
+            let mut left = input.clone();
+            let mut right = input.clone();
+            let band = usize::from(hz > 250.0);
+            let blocks = left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK));
+            for (i, (l, r)) in blocks.enumerate() {
+                eq.set_gain_db(band, if (8..20).contains(&i) { -48.0 } else { 0.0 });
+                eq.process(l, r);
+            }
+            let step = |x: &[f32]| {
+                x.windows(2)
+                    .map(|w| (w[1] - w[0]).abs())
+                    .fold(0.0, f32::max)
+            };
+            assert!(
+                step(&left) < 2.0 * step(&input),
+                "{hz} Hz: {} against {}",
+                step(&left),
+                step(&input)
+            );
+            assert_eq!(left[..BLOCK * 8], input[..BLOCK * 8], "flat is bit exact");
+            assert_eq!(left[BLOCK * 28..], input[BLOCK * 28..], "and flat again");
+        }
     }
 
     #[test]

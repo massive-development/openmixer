@@ -59,6 +59,20 @@ impl StemSource {
         }
     }
 
+    pub(super) fn take_read_error(&mut self) -> bool {
+        match self {
+            // Every reader is asked, so none keeps a stale report.
+            Self::Files(files) => {
+                let mut any = false;
+                for reader in &mut files.readers {
+                    any |= reader.take_read_error();
+                }
+                any
+            }
+            Self::Live(live) => live.take_read_error(),
+        }
+    }
+
     pub(super) fn live(&self) -> Option<&LiveStemReader> {
         match self {
             Self::Files(_) => None,

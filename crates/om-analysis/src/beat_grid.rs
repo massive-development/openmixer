@@ -326,6 +326,10 @@ impl BeatGrid for AnalysedBeatGrid {
         self.model.bpm()
     }
 
+    fn bpm_at(&self, frame: i64) -> f64 {
+        self.model.bpm_at_frame(frame as f64)
+    }
+
     fn beats_per_bar(&self) -> i32 {
         self.model.beats_per_bar()
     }

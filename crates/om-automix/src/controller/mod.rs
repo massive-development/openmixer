@@ -16,6 +16,7 @@
 //! - **Transitioning**: each tick the plan's values at the outgoing deck's current beat are sent as
 //!   `Command::Param` (only values that changed). Because values are a pure function of the beat,
 //!   a stalled tick just jumps to the right value and the last tick lands every control exactly.
+//!   A loop does not stretch a transition: the plan counts the beats played, loops included.
 //! - **Cleanup**: the outgoing deck stops, the incoming one takes the sync lead, outgoing EQ/FX
 //!   moves go back. Then idle again; the stopped deck is "stale" and is loaded over next time.
 //!
@@ -23,10 +24,10 @@
 //! - a watched control no longer has the value automix last set (crossfader, either channel fader,
 //!   EQ/filter/sync/play ids the plan drives), compared with `eps`, or the binding layer reports
 //!   input on an involved id with [`AutomixController::notify_user_input`];
-//! - either deck is paused, unloaded, loaded over or seeked (playhead movement the clock does not
-//!   explain);
-//! - the host reports an underrun ([`AutomixHost::underruns`] rose): the transition is cancelled
-//!   and automix turns off;
+//! - either deck is paused, unloaded, loaded over or seeked (playhead movement that neither the
+//!   clock nor an active loop explains);
+//! - one of the two decks drops out repeatedly ([`AutomixHost::underruns`] rose
+//!   [`AutomixConfig::max_dropouts`] times): the transition is cancelled and automix turns off;
 //! - `automix.cancel` is pressed or `automix.enable` goes off.
 //!
 //! The crossfader assignments a transition changed go back on a finish and on a cancel, but only
@@ -98,6 +99,11 @@ struct Run {
     last_now: f64,
     load_started: f64,
     underruns: u64,
+    /// Separate dropouts of the two decks during this transition, and when the last one began.
+    dropouts: u32,
+    last_dropout: f64,
+    /// Beats the outgoing deck has replayed in loops during this transition.
+    looped: f64,
     /// Last value sent to each id that has no watch (FX, which the snapshot does not carry).
     unwatched: Vec<(ParamId, f64)>,
     /// The engine when the run began, to tell a control that moved from one that repeats itself.
@@ -417,6 +423,31 @@ fn beat_of(info: &DeckInfo, deck: &DeckSnapshot) -> Option<f64> {
     let grid = info.grid.as_ref()?;
     deck.loaded
         .then(|| grid.beat_at_frame(deck.position_frames))
+}
+
+/// The beats loop wraps took `deck` back by since the last tick: 0 unless an active loop around
+/// the playhead explains them. `expected` is what the clock played in that time.
+fn wrapped_beats(
+    info: &DeckInfo,
+    deck: &DeckSnapshot,
+    last: f64,
+    now: f64,
+    expected: f64,
+    slack: f64,
+) -> f64 {
+    let Some(grid) = info.grid.as_ref().filter(|_| deck.looping) else {
+        return 0.0;
+    };
+    let start = grid.beat_at_frame(deck.loop_start);
+    let end = grid.beat_at_frame(deck.loop_end);
+    let length = end - start;
+    // The loop may have been set a moment before its start was reached.
+    let inside = (start - slack..=end + slack).contains(&now)
+        && (start - expected - slack..=end + slack).contains(&last);
+    if length <= 0.0 || !inside {
+        return 0.0;
+    }
+    ((expected - (now - last)) / length).round().max(0.0) * length
 }
 
 /// The one deck that plays, when exactly one does. Two playing decks mean the user is mixing.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLIP_ROW, clipRow, deckLetter, deckText, outputWindowText, frameBlob, outputText, singleFlight, typedNumber } from './video';
+import { CLIP_ROW, clipRow, deckLetter, deckRange, deckText, outputWindowText, frameBlob, outputText, shownDecks, singleFlight, typedNumber } from './video';
 
 describe('video page helpers', () => {
   it('words every deck state', () => {
@@ -32,6 +32,15 @@ describe('video page helpers', () => {
 
   it('letters the decks', () => {
     expect([0, 1, 2, 3].map(deckLetter)).toEqual(['A', 'B', 'C', 'D']);
+  });
+
+  it('shows only the decks the window has', () => {
+    expect(shownDecks(2, 4)).toBe(2);
+    expect(shownDecks(4, 4)).toBe(4);
+    expect(shownDecks(2, 1)).toBe(1);
+    expect(shownDecks(0, 4)).toBe(0);
+    expect(deckRange(2)).toBe('A to B');
+    expect(deckRange(4)).toBe('A to D');
   });
 
   it('says off, starting or what is rendered', () => {

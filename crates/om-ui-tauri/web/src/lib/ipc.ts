@@ -159,6 +159,8 @@ export interface DeckInfo {
   peaksGeneration: number;
   /** Whether the waveform is complete, filling in, pending, failed or absent. */
   waveformProgress: WaveformProgress;
+  /** Why the deck cannot go on with its track, in the shell's words, or null. */
+  fault: string | null;
   /** The title as GPUI's deck header prints it: the track's, or its words for an empty deck. */
   titleText: string;
   /** The key as GPUI's deck header prints it, or `--`. */

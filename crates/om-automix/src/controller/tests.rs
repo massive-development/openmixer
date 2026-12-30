@@ -39,7 +39,7 @@ struct FakeHost {
     ready: Vec<u8>,
     fail: Option<String>,
     never_ready: bool,
-    underruns: u64,
+    underruns: [u64; 2],
     /// The tempo gate each pick was asked with.
     gates: Vec<Option<f64>>,
     /// How many times the controller asked for a deck's info.
@@ -93,8 +93,8 @@ impl AutomixHost for FakeHost {
         "cued by hand".to_owned()
     }
 
-    fn underruns(&self) -> u64 {
-        self.underruns
+    fn underruns(&self, deck: u8) -> u64 {
+        self.underruns.get(usize::from(deck)).copied().unwrap_or(0)
     }
 }
 
@@ -191,6 +191,10 @@ impl Sim {
         for d in &mut self.snap.decks {
             if d.playing && d.loaded {
                 d.position_frames += (self.dt * RATE * d.effective_rate) as i64;
+                let length = d.loop_end - d.loop_start;
+                while d.looping && length > 0 && d.position_frames >= d.loop_end {
+                    d.position_frames -= length;
+                }
             }
         }
         if let Some((deck, after)) = self.host.pending {
@@ -780,13 +784,67 @@ fn automix_skip_with_nothing_to_skip_says_so() {
 }
 
 #[test]
-fn an_underrun_cancels_and_turns_automix_off() {
+fn repeated_dropouts_cancel_and_turn_automix_off() {
     let mut sim = Sim::new(380.0, false);
     sim.run_into_transition();
-    sim.host.underruns += 1;
-    assert_cancelled(&mut sim, "underrun");
+    // One dropout, however many blocks it spans, and a second one are ridden out.
+    for _ in 0..2 {
+        for _ in 0..5 {
+            sim.host.underruns[0] += 1;
+            sim.tick();
+        }
+        sim.run(60);
+    }
+    assert_eq!(sim.state(), AutomixState::Transitioning);
+    assert!(sim.control.is_enabled());
+    sim.host.underruns[1] += 1;
+    assert_cancelled(&mut sim, "dropouts");
     assert!(!sim.control.is_enabled());
     assert!(!sim.ctrl.snapshot().enabled);
+}
+
+/// Loops `deck` over `beats` beats around where it is now.
+fn loop_here(sim: &mut Sim, deck: usize, beats: f64) {
+    let d = &mut sim.snap.decks[deck];
+    let at = d.position_frames;
+    d.looping = true;
+    d.loop_start = at - beat(beats / 2.0);
+    d.loop_end = d.loop_start + beat(beats);
+}
+
+#[test]
+fn a_loop_on_either_deck_does_not_cancel_and_the_transition_ends_on_time() {
+    let ticks_to_finish = |looped: Option<(usize, f64)>| {
+        let mut sim = Sim::new(380.0, false);
+        sim.run_into_transition();
+        if let Some((deck, beats)) = looped {
+            loop_here(&mut sim, deck, beats);
+        }
+        let start = sim.n;
+        sim.run_until("done", 6000, |s| s.state() != AutomixState::Transitioning);
+        assert_eq!(sim.ctrl.snapshot().last_error, "", "{looped:?}");
+        assert!(
+            !sim.snap.decks[0].playing,
+            "{looped:?}: finished, not cancelled"
+        );
+        assert!(sim.snap.decks[1].playing);
+        sim.n - start
+    };
+    let plain = ticks_to_finish(None);
+    for looped in [(0, 4.0), (0, 0.25), (1, 4.0), (1, 1.0)] {
+        let ticks = ticks_to_finish(Some(looped));
+        assert!(ticks.abs_diff(plain) <= 3, "{looped:?}: {ticks} vs {plain}");
+    }
+}
+
+#[test]
+fn a_backward_seek_out_of_a_loop_still_cancels() {
+    let mut sim = Sim::new(380.0, false);
+    sim.run_into_transition();
+    loop_here(&mut sim, 0, 4.0);
+    sim.tick();
+    sim.snap.decks[0].position_frames -= beat(16.0);
+    assert_cancelled(&mut sim, "seeked");
 }
 
 #[test]
@@ -1247,6 +1305,29 @@ fn stems_on_both_decks_swap_the_bass_with_stems() {
     // No EQ moves with stems.
     assert!(sim.sent(&eq_low(0).to_string()).is_empty());
     assert_eq!(sim.xfader(), 1.0);
+}
+
+#[test]
+fn the_stem_swap_brings_the_incoming_bass_to_the_level_the_dj_had() {
+    let mut sim = Sim::with(
+        AutomixConfig::default(),
+        380.0,
+        true,
+        info(1, BPM, "9A", true),
+    );
+    sim.control.set_style(AutomixStyle::Auto);
+    // Held back from "ready" until the level is set, so the plan reads it.
+    sim.host.never_ready = true;
+    sim.run_until("loaded", 3000, |s| s.snap.stems[1][1].available);
+    sim.snap.stems[1][1].gain = 0.4;
+    sim.host.ready.push(1);
+    sim.run_until("cleanup", 6000, |s| {
+        s.states.contains(&AutomixState::Cleanup)
+    });
+    let sent = sim.sent("stem.1.1.volume");
+    assert!(sent.contains(&0.0), "silent before the swap: {sent:?}");
+    // The engine's gain is `f32`.
+    assert!((sent.last().unwrap() - 0.4).abs() < 1e-6, "{sent:?}");
 }
 
 #[test]

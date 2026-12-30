@@ -100,6 +100,9 @@ impl AutomixController {
             last_now: now,
             load_started: now,
             underruns: 0,
+            dropouts: 0,
+            last_dropout: f64::NEG_INFINITY,
+            looped: 0.0,
             unwatched: Vec::new(),
             before: Box::new(snap.clone()),
             sent: Vec::new(),
@@ -651,7 +654,8 @@ impl AutomixController {
         run.last_beat = out_beat;
         let start = run.plan.as_ref().map(|p| p.start_beat);
         if start.is_some_and(|s| out_beat >= s) {
-            self.begin(now, snap, host.underruns(), run);
+            let underruns = host.underruns(run.out) + host.underruns(run.inc);
+            self.begin(now, snap, underruns, run);
         } else {
             self.run = Some(run);
         }
@@ -690,6 +694,9 @@ impl AutomixController {
     }
 
     pub(super) fn begin(&mut self, now: f64, snap: &EngineSnapshot, underruns: u64, mut run: Run) {
+        run.dropouts = 0;
+        run.last_dropout = f64::NEG_INFINITY;
+        run.looped = 0.0;
         let Some(plan) = run.plan.as_ref() else {
             return;
         };

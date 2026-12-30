@@ -260,6 +260,7 @@ fn sync_aligns_two_decks_on_fixed_grids() {
         rate: w.engine.deck(d).effective_rate(),
         playing: true,
         looping: w.engine.deck(d).is_looping(),
+        loop_frames: w.engine.deck(d).loop_frames(),
         length_frames: w.engine.deck(d).length_frames(),
         reposition_pending: false,
         external_clock: false,

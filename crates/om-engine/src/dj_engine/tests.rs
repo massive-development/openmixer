@@ -587,3 +587,27 @@ fn update_control_reclaims_samples_the_audio_thread_let_go_of() {
     engine.update_control(1.0 / 30.0);
     assert_eq!(Arc::strong_count(&first), 1, "freed by the control tick");
 }
+
+#[test]
+fn loading_another_track_turns_slip_off_instead_of_jumping() {
+    let dir = om_testing::fs::TempDir::new("om_engine");
+    let wav = dir.file("a.wav");
+    om_testing::wav::write_float_wav(&wav, 2, 44_100, &vec![0.1; 400_000]);
+    let (engine, _audio) = DjEngine::new(2);
+    let (deck, control) = (engine.deck(0), engine.deck_control(0));
+    deck.load(&wav).expect("loads");
+    deck.seek(150_000);
+    control.set_slip(true);
+    deck.load(&wav).expect("loads again");
+    assert!(!control.is_slipping());
+    control.set_slip(false);
+    assert_eq!(
+        deck.position_frames(),
+        0,
+        "no jump to the old track's place"
+    );
+
+    control.set_slip(true);
+    deck.unload();
+    assert!(!control.is_slipping());
+}

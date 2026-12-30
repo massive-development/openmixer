@@ -7,6 +7,7 @@
 
 use crate::mixer::pdc::{self, CompDelay};
 use om_core::DvsSnapshot;
+use om_dsp::PeakLimiter;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ use std::sync::Arc;
 pub const THRU_RING_SAMPLES: usize = 96_000 * 2;
 /// Peak the master is held to while thru adds to it: -1 dBFS.
 pub const THRU_CEILING: f32 = 0.891_250_9;
-/// How fast the limiter lets go.
+/// How fast the thru limiter lets go.
 const RELEASE_SECONDS: f64 = 0.1;
 /// Queued frames beyond one block before the oldest are skipped, so latency stays bounded.
 const MAX_BACKLOG_FRAMES: usize = 4_096;
@@ -130,50 +131,6 @@ impl DvsThruTap {
     }
 }
 
-/// Stereo-linked peak limiter: the gain drops at once when a frame would pass the ceiling, and
-/// recovers over [`RELEASE_SECONDS`]. No lookahead, so no added latency.
-struct Limiter {
-    gain: f32,
-    release: f32,
-}
-
-impl Limiter {
-    fn new(sample_rate: f64) -> Self {
-        let release = if sample_rate > 0.0 {
-            1.0 - (-1.0 / (RELEASE_SECONDS * sample_rate)).exp()
-        } else {
-            1.0
-        };
-        Self {
-            gain: 1.0,
-            release: release as f32,
-        }
-    }
-
-    /// Holds the block under the ceiling while `limiting`; otherwise only releases, leaving the
-    /// block untouched once the gain is back to one.
-    fn process(&mut self, left: &mut [f32], right: &mut [f32], limiting: bool) {
-        if !limiting && self.gain >= 1.0 {
-            return;
-        }
-        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-            self.gain += (1.0 - self.gain) * self.release;
-            // Close enough to snap; smaller steps than this round away in `f32`.
-            if self.gain > 0.999 {
-                self.gain = 1.0;
-            }
-            if limiting {
-                let peak = l.abs().max(r.abs());
-                if peak * self.gain > THRU_CEILING {
-                    self.gain = THRU_CEILING / peak;
-                }
-            }
-            *l *= self.gain;
-            *r *= self.gain;
-        }
-    }
-}
-
 /// Output audio-thread half: a small linear resampler over the ring.
 pub(crate) struct DvsThruAudio {
     rx: rtrb::Consumer<f32>,
@@ -186,7 +143,7 @@ pub(crate) struct DvsThruAudio {
     primed: bool,
     /// Average frames queued at the start of a block, for drift correction.
     fill: f64,
-    limiter: Limiter,
+    limiter: PeakLimiter,
     /// Frames of delayed thru still to reach master after thru goes off.
     tail: usize,
     /// The block's resampled input, delayed with the decks before it joins master.
@@ -211,7 +168,7 @@ pub(crate) fn create() -> (DvsThruTap, DvsThruAudio, Arc<DvsLink>) {
         phase: 2.0,
         primed: false,
         fill: 0.0,
-        limiter: Limiter::new(0.0),
+        limiter: PeakLimiter::new(0.0, THRU_CEILING, RELEASE_SECONDS),
         tail: 0,
         bus: [Vec::new(), Vec::new()],
         delay: CompDelay::default(),
@@ -225,7 +182,7 @@ impl DvsThruAudio {
         // Channel and master compensation add up, each to its own bound.
         self.delay.prepare(2 * pdc::max_frames(sample_rate));
         self.output_rate = sample_rate;
-        self.limiter = Limiter::new(sample_rate);
+        self.limiter = PeakLimiter::new(sample_rate, THRU_CEILING, RELEASE_SECONDS);
         self.link.output_rate.store(sample_rate as u32, Relaxed);
     }
 

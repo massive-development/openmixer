@@ -430,6 +430,7 @@ impl DjEngine {
                 rate: deck.effective_rate(),
                 playing: deck.is_playing() && !deck.is_reverse(),
                 looping: deck.is_looping(),
+                loop_frames: deck.loop_frames(),
                 length_frames: deck.length_frames(),
                 reposition_pending: deck.reposition_pending(),
                 external_clock: deck.is_externally_clocked(),
@@ -467,6 +468,7 @@ impl DjEngine {
             hotcues: std::array::from_fn(|cue| deck.hotcue(cue)),
             main_cue: deck.main_cue(),
             stems_live: deck.live_stems().state,
+            fault: deck.fault(),
         }
     }
 

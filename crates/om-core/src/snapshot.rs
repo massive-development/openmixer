@@ -91,6 +91,17 @@ pub struct DeckSnapshot {
     pub main_cue: Option<i64>,
     /// Live stem separation on this deck. `Off` while the deck plays a plain file or file stems.
     pub stems_live: LiveStemState,
+    /// Why the deck cannot go on with its track, until another one is loaded.
+    pub fault: Option<DeckFault>,
+}
+
+/// Why a deck cannot go on playing its track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DeckFault {
+    /// The deck's decoder crashed. The deck is silent.
+    Decoder,
+    /// The file could not be read further, so playback stops where the good audio ends.
+    Read,
 }
 
 /// A deck's sync status, from idle to following the leader's phase.
