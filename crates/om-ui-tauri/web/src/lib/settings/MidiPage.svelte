@@ -23,7 +23,11 @@
   }
 
   onMount(() => pager.start(POLL_MS));
-  onDestroy(() => pager.stop());
+  // Leaving the page stops a waiting learn, so a control touched later is not rebound.
+  onDestroy(() => {
+    pager.stop();
+    if (learning !== null) void midiChange({ field: 'cancelLearn' });
+  });
   // The first target is the one a Learn press takes until another is picked.
   $effect(() => {
     if (!target && page && page.targets.length > 0) target = page.targets[0].id;

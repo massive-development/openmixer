@@ -59,7 +59,11 @@
   }
 
   onMount(() => pager.start(POLL_MS));
-  onDestroy(() => pager.stop());
+  // Leaving the page stops a waiting learn, so a control touched later is not rebound.
+  onDestroy(() => {
+    pager.stop();
+    if (page?.learning) void mappingChange({ field: 'cancelLearn' });
+  });
   $effect(() => {
     if (!learnTarget && page && page.targets.length > 0) learnTarget = page.targets[0].id;
   });

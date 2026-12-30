@@ -165,11 +165,7 @@ impl Devices {
             }
             MidiChange::UseBuiltinMap(file) => Some(self.use_builtin(midi, &file)),
             MidiChange::Learn(target) => Some(self.arm(midi, &target)),
-            MidiChange::CancelLearn => {
-                midi.cancel_learn();
-                *self.learning.borrow_mut() = None;
-                Some(Notice::info("Learn cancelled"))
-            }
+            MidiChange::CancelLearn => Some(self.cancel_learn(midi)),
         }
     }
 
@@ -216,6 +212,19 @@ impl Devices {
             }
             Err(error) => Notice::error(format!("Map not loaded: {error}")),
         }
+    }
+
+    /// Stops a waiting learn. A control that bound since the last poll is saved, not dropped.
+    fn cancel_learn(&self, midi: &MidiService) -> Notice {
+        midi.cancel_learn();
+        let armed = self.learning.borrow().as_ref().map(|(_, g)| *g);
+        if armed.is_some_and(|g| midi.map_generation() != g) {
+            if let Some(notice) = self.poll_learn(midi) {
+                return notice;
+            }
+        }
+        *self.learning.borrow_mut() = None;
+        Notice::info("Learn cancelled")
     }
 
     fn arm(&self, midi: &MidiService, target: &str) -> Notice {
@@ -836,6 +845,19 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{ broken");
         let error = view.page.map_error.expect("still says where the file went");
         assert!(error.contains("kept as"), "{error}");
+    }
+
+    #[test]
+    fn cancelling_after_a_control_moved_still_saves_the_binding() {
+        let dir = TempDir::new().unwrap();
+        let d = devices(&dir);
+        let midi = d.midi_service().unwrap();
+        d.change_midi(MidiChange::Learn("deck.0.play".into()));
+        midi.mapper().handle_message(&[0x90, 36, 100]);
+        let view = d.change_midi(MidiChange::CancelLearn);
+        assert!(view.notice.is_some_and(|n| n.text.contains("saved")));
+        let saved = std::fs::read_to_string(dir.path().join("map.json")).unwrap();
+        assert!(saved.contains("deck.0.play"), "{saved}");
     }
 
     #[test]

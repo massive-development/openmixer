@@ -201,7 +201,7 @@ fn addresses(m: &Mapping) -> Vec<i32> {
     out
 }
 
-fn channels_overlap(a: i32, b: i32) -> bool {
+pub(crate) fn channels_overlap(a: i32, b: i32) -> bool {
     a == 0 || b == 0 || a == b
 }
 
@@ -463,6 +463,8 @@ impl MapEditor {
 
     pub fn cancel_learn(&mut self) {
         self.mapper.cancel_learn();
+        // A control that had already bound keeps its undo step.
+        self.settle_learn();
         self.pending_learn = None;
     }
 

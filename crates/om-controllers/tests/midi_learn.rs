@@ -530,3 +530,43 @@ fn a_named_centre_is_saved_and_survives_relearning() {
     m.load_from_json(json).unwrap();
     assert!(m.to_json().contains(r#""center": 0.25"#));
 }
+
+#[test]
+fn learn_replaces_a_binding_whose_channel_overlaps() {
+    for (bound, hex) in [(0, "B0 07 40"), (1, "B0 07 40"), (2, "B1 07 40")] {
+        let f = fixture();
+        f.m.load_from_json(&format!(
+            r#"{{"mappings":[{{"type":"cc","channel":{bound},"number":7,"target":"a"}}]}}"#
+        ))
+        .unwrap();
+        f.learn(LearnRequest::new("b"), hex);
+        let targets: Vec<_> = f.m.bindings().into_iter().map(|b| b.target).collect();
+        assert_eq!(targets, ["b"], "channel {bound}");
+    }
+}
+
+#[test]
+fn learn_reads_as_finished_only_once_the_binding_is_live() {
+    let slot = om_controllers::midi::MidiLearn::default();
+    slot.arm(LearnRequest::new("a"));
+    let e = om_controllers::midi::MidiEvent::from_bytes(&parse_hex("B0 07 40").unwrap()).unwrap();
+    let mut armed_while_binding = false;
+    slot.capture(&e, |_| armed_while_binding = slot.is_armed());
+    assert!(armed_while_binding && !slot.is_armed());
+}
+
+#[test]
+fn a_mistyped_number_is_refused_instead_of_becoming_zero() {
+    for bad in [
+        r#""number":"1O""#,
+        r#""number":true"#,
+        r#""min":"low""#,
+        r#""channel":[1]"#,
+    ] {
+        let json = format!(r#"{{"mappings":[{{"type":"cc","target":"a",{bad}}}]}}"#);
+        let error = MidiMap::parse(&json).unwrap_err().to_string();
+        assert!(error.contains("must be a number"), "{bad}: {error}");
+    }
+    let quoted = r#"{"mappings":[{"type":"cc","number":"7","target":"a"}]}"#;
+    assert_eq!(MidiMap::parse(quoted).unwrap().mappings[0].number, 7);
+}

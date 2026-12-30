@@ -7,7 +7,7 @@
 
 use crate::lock;
 use crate::mapping::{Input, LearnRequest, Outlet};
-use crate::midi::editor::write_atomic;
+use crate::midi::editor::{channels_overlap, write_atomic};
 use crate::midi::error::MidiError;
 use crate::midi::event::{MidiEvent, MidiKind};
 use crate::midi::learn::MidiLearn;
@@ -334,15 +334,17 @@ impl MidiMapper {
 
     /// MIDI thread: a learned control replaces whatever the target or the control was bound to.
     fn capture_learned(&self, e: &MidiEvent) -> bool {
-        let Some(learned) = self.learn.capture(e) else {
-            return false;
-        };
-        let callback = {
+        let mut callback = None;
+        let captured = self.learn.capture(e, |learned| {
             let mut s = lock(&self.state);
             bind(&mut s, learned.clone());
-            s.on_learned.clone()
+            callback = s.on_learned.clone();
+            drop(s);
+            self.bump();
+        });
+        let Some(learned) = captured else {
+            return false;
         };
-        self.bump();
         if let Some(callback) = callback {
             callback(&learned);
         }
@@ -371,7 +373,7 @@ fn bind(s: &mut State, learned: Mapping) {
     s.map.mappings.retain(|m| {
         !(m.target == learned.target
             || (m.kind == learned.kind
-                && m.channel == learned.channel
+                && channels_overlap(m.channel, learned.channel)
                 && m.number == learned.number))
     });
     s.values.insert(learned.target.clone(), learned.initial);

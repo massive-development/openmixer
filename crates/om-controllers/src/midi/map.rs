@@ -16,7 +16,7 @@
 //! `mode`: absolute (default), relative (offset 64), relative2c, button (default for notes), toggle,
 //! absolute14 (CC pair: `number` is the MSB, `lsb` the LSB controller, default number + 32).
 //! The root `version` is 2 (current); a file without it is version 1 and loads unchanged. A version
-//! newer than [`MAP_VERSION`] is rejected. The `outputs` array holds the feedback rules
+//! newer than [`MAP_VERSION`] is rejected, and so is a number field that does not parse. The `outputs` array holds the feedback rules
 //! ([`OutputRule`]); each one is validated when the map is parsed.
 
 pub use crate::mapping::MapMode;
@@ -232,14 +232,14 @@ fn parse_address(o: &Object, m: &mut Mapping) -> RuleResult {
     if m.target.is_empty() {
         return rule("missing target");
     }
-    m.channel = number_of(o.get("channel")) as i32;
+    m.channel = field(o, "channel")?.unwrap_or(0.0) as i32;
     if !(0..=16).contains(&m.channel) {
         return rule("channel must be 1-16");
     }
     m.number = if m.kind == MidiKind::PitchBend {
         0
     } else {
-        number_of(o.get("number")) as i32
+        field(o, "number")?.unwrap_or(0.0) as i32
     };
     if !(0..=127).contains(&m.number) {
         return rule("number must be 0-127");
@@ -270,25 +270,13 @@ fn parse_mode(o: &Object, m: &mut Mapping) -> RuleResult {
 }
 
 fn parse_range(o: &Object, m: &mut Mapping) -> RuleResult {
-    if o.contains_key("min") {
-        m.min = number_of(o.get("min"));
-    }
-    if o.contains_key("max") {
-        m.max = number_of(o.get("max"));
-    }
+    m.min = field(o, "min")?.unwrap_or(m.min);
+    m.max = field(o, "max")?.unwrap_or(m.max);
     if m.min == m.max {
         return rule("min and max must differ");
     }
-    m.step = if o.contains_key("step") {
-        number_of(o.get("step"))
-    } else {
-        (m.max - m.min) / 127.0
-    };
-    m.initial = if o.contains_key("initial") {
-        number_of(o.get("initial"))
-    } else {
-        m.min
-    };
+    m.step = field(o, "step")?.unwrap_or((m.max - m.min) / 127.0);
+    m.initial = field(o, "initial")?.unwrap_or(m.min);
     m.invert = bool_of(o.get("invert"));
     parse_center(o, m)?;
     parse_lsb(o, m)
@@ -297,7 +285,7 @@ fn parse_range(o: &Object, m: &mut Mapping) -> RuleResult {
 const CENTER_RULE: &str = "center must lie between min and max";
 
 fn parse_center(o: &Object, m: &mut Mapping) -> RuleResult {
-    m.center = o.get("center").map(|v| number_of(Some(v)));
+    m.center = field(o, "center")?;
     if m.center.is_some_and(|c| !between(c, m.min, m.max)) {
         return rule(CENTER_RULE);
     }
@@ -311,15 +299,25 @@ fn parse_lsb(o: &Object, m: &mut Mapping) -> RuleResult {
     if m.kind != MidiKind::Cc {
         return rule("absolute14 needs type cc");
     }
-    m.lsb_number = if o.contains_key("lsb") {
-        number_of(o.get("lsb")) as i32
-    } else {
-        m.number + 32
-    };
+    m.lsb_number = field(o, "lsb")?.map_or(m.number + 32, |lsb| lsb as i32);
     if !(0..=127).contains(&m.lsb_number) || m.lsb_number == m.number {
         return rule("lsb must be 0-127 and differ from number");
     }
     Ok(())
+}
+
+/// A mapping's number, `None` when absent. A typo must not turn into 0.
+fn field(o: &Object, key: &str) -> RuleResult<Option<f64>> {
+    let number = match o.get(key) {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::String(s)) => s.trim().parse().ok().filter(|v: &f64| v.is_finite()),
+        Some(_) => None,
+    };
+    match number {
+        Some(number) => Ok(Some(number)),
+        None => rule(format!("{key} must be a number")),
+    }
 }
 
 /// Numeric view of a JSON value: numbers as they are,
