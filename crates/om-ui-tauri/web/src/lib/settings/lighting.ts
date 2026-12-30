@@ -194,7 +194,7 @@ export function controlKey(change: LightingChange): string {
 }
 
 /** Where a refusal is shown: next to the control that caused it. */
-export type Place = 'switch' | 'host' | 'mode' | 'pattern' | 'setup' | 'spectrum' | 'audio' | 'pixels' | 'network';
+export type Place = 'switch' | 'host' | 'mode' | 'pattern' | 'setup' | 'spectrum' | 'flashing' | 'audio' | 'pixels' | 'network';
 
 export const PLACES: Readonly<Record<LightingChange['field'], Place>> = {
   enable: 'switch',
@@ -212,6 +212,7 @@ export const PLACES: Readonly<Record<LightingChange['field'], Place>> = {
   gamma: 'pixels',
   sensitivity: 'audio',
   autoGain: 'audio',
+  maxFlashes: 'flashing',
   syncMulticast: 'network',
   mirror: 'pixels',
   reverse: 'pixels',

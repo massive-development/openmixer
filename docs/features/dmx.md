@@ -35,6 +35,17 @@ unpatched channels at 0. The default patch is one RGB fixture at universe 1, add
   colours), mixed by how much each deck is on air: playing × channel fader × crossfader
   side (constant-power curve). No deck on air gives white.
 
+### Flashing
+
+**Flashing light can trigger seizures in people with photosensitive epilepsy.**
+**Maximum flashes per second** (1 to 10, default 3, the guideline of WCAG 2.3.1) limits how
+many flashes may start in any one second, counted over all patched fixtures: fixtures that
+brighten together are one flash, and one that is too many stays dim. A beat faster than the
+limit therefore flashes on only some beats. Brightening by less than a tenth of full is not
+counted, and neither is a change of colour at the same brightness. It limits what OpenMixer
+sends, not a fixture's own strobe or built-in programs, and it is not a guarantee that a show
+is safe. [WLED lighting](lighting.md) has its own setting.
+
 ### Protocols
 
 Both are written from the public descriptions (Art-Net 4; ANSI E1.31-2018); no third-party

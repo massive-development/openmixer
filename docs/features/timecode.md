@@ -25,7 +25,7 @@ By default the deck being heard: playing, with fader times crossfader above 5 %.
 | Reverse or scratch backwards | Stops; timecode never runs backwards |
 | Hand-over | Jumps to the new lead's position |
 
-The value is the track position plus the track's **offset**, stored per library track (up to 24 hours either way, edited for the track loaded on a deck). Results below zero are held at zero. Files without a library id have no offset.
+The value is the track position plus the track's **offset**, stored per library track (up to 24 hours either way, edited for the track loaded on a deck). While the result is below zero (a negative offset near the start of a track), the clock is published as zero and stopped: no LTC is sent and MTC rests at zero until the value passes zero. Files without a library id have no offset.
 
 ## Timing
 

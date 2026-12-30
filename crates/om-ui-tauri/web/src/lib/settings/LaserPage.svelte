@@ -108,6 +108,7 @@
         <input type="range" min="-100" max="100" value={page.minHeight} onchange={(e) => void change({ field: 'minHeight', value: Number(e.currentTarget.value) })} />
       </label>
     {/key}
+    <p class="s-note">Below {page.minVisibleSize}% Size some figures are too small to pass the safety check and stay dark.</p>
     <p class="s-note">Lowest beam 0% lights only the upper half of the field. Where that lands in the room depends on how the projector is mounted: check it.</p>
     <p class="s-note">While armed, raising Power limit or Size, or lowering Lowest beam, disarms. Tightening them applies at once.</p>
     {#if error}<p class="s-error" role="alert">{error}</p>{/if}

@@ -673,6 +673,7 @@ pub struct LightingPage {
     pub gamma: f32,
     /// Percent.
     pub sensitivity: u8,
+    pub max_flashes: u8,
     pub auto_gain: bool,
     pub sync_multicast: bool,
     pub mirror: bool,
@@ -697,6 +698,8 @@ pub struct LightingLimits {
     pub max_gamma: f32,
     pub min_sensitivity: u8,
     pub max_sensitivity: u8,
+    pub min_flashes: u8,
+    pub max_flashes: u8,
     pub band_count: usize,
 }
 
@@ -797,6 +800,7 @@ pub enum LightingChange {
     Fps { value: u32 },
     Gamma { value: f32 },
     Sensitivity { value: u32 },
+    MaxFlashes { value: u32 },
     AutoGain { value: bool },
     SyncMulticast { value: bool },
     Mirror { value: bool },
@@ -990,6 +994,7 @@ mod tests {
             ("fps", "40", C::Fps { value: 40 }),
             ("gamma", "2", C::Gamma { value: 2.0 }),
             ("sensitivity", "100", C::Sensitivity { value: 100 }),
+            ("maxFlashes", "3", C::MaxFlashes { value: 3 }),
             ("autoGain", "false", C::AutoGain { value: false }),
             ("syncMulticast", "true", C::SyncMulticast { value: true }),
             ("mirror", "true", C::Mirror { value: true }),
