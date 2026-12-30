@@ -1023,7 +1023,7 @@ export type VideoChange =
   | { field: 'width' | 'height' | 'fps'; value: number }
   | { field: 'reload' };
 
-export type VideoDeckState = 'empty' | 'idle' | 'waiting' | 'showing' | 'ended' | 'failed';
+export type VideoDeckState = 'empty' | 'idle' | 'loading' | 'waiting' | 'showing' | 'ended' | 'failed';
 
 export interface VideoDeckStatus {
   path: string;
@@ -1051,7 +1051,7 @@ export interface VideoStatus {
 export interface VideoFrame {
   width: number;
   height: number;
-  /** Rises with every rendered frame. */
+  /** The picture's number: it changes when the picture does. */
   frame: number;
   pngBase64: string;
 }
@@ -1080,6 +1080,8 @@ export interface VideoOutputStatus {
   fullscreen: boolean;
   /** The chosen display is not connected, so the window waits on the primary one. */
   waiting: boolean;
+  /** The desktop places windows itself (Wayland): only fullscreen can name a display. */
+  fixedPosition: boolean;
 }
 
 export const videoOutputState = (): Promise<VideoOutputStatus> => invoke<VideoOutputStatus>('video_output_state');
