@@ -34,7 +34,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct AutomixShared {
     control: Arc<AutomixControl>,
     snapshot: Mutex<AutomixSnapshot>,
-    notices: Mutex<Vec<ParamId>>,
+    /// Controls the user set since the last step, with their latest value.
+    notices: Mutex<Vec<(ParamId, f64)>>,
     config: Mutex<AutomixConfig>,
     /// A config the Automix page changed; the runner gives it to the controller on its next step.
     pending_config: Mutex<Option<AutomixConfig>>,
@@ -94,17 +95,19 @@ impl AutomixShared {
         *lock(&self.pending_config) = Some(config);
     }
 
-    /// Reports user input on `id`. If it touches the decks being mixed, the running plan is
-    /// cancelled on the next tick. Automix's own ids are ignored.
-    pub fn notify_user_input(&self, id: &ParamId) {
+    /// Reports that the user set `id` to `value`. If that moves a control of the decks being mixed,
+    /// the running plan is cancelled on the next tick. Automix's own ids are ignored.
+    pub fn notify_user_input(&self, id: &ParamId, value: f64) {
         if matches!(id, ParamId::Automix(_)) || !self.control.is_enabled() {
             return;
         }
         // Only the controls that matter are worth a notice: the controller checks each against the
         // pair it mixes. Repeats collapse, and a burst that outruns the step is capped.
         let mut notices = lock(&self.notices);
-        if notices.len() < NOTICE_CAP && !notices.contains(id) {
-            notices.push(id.clone());
+        if let Some(noted) = notices.iter_mut().find(|(noted, _)| noted == id) {
+            noted.1 = value;
+        } else if notices.len() < NOTICE_CAP {
+            notices.push((id.clone(), value));
         }
     }
 }
@@ -147,8 +150,8 @@ impl AutomixRunner {
         self.controller.state()
     }
 
-    /// One step at `now` seconds on any monotonic clock. Does nothing without a host, does nothing
-    /// while automix is off and idle, and runs at most once per [`AUTOMIX_PERIOD`] (so the window's
+    /// One step at `now` seconds on any monotonic clock. Does nothing without a host, only
+    /// watches the decks while automix is off and idle, and runs at most once per [`AUTOMIX_PERIOD`] (so the window's
     /// frame rate does not shorten the controller's tick-based grace periods).
     pub fn step(&mut self, engine: &DjEngine, now: f64) {
         if self
@@ -172,14 +175,19 @@ impl AutomixRunner {
             }
         }
         if busy {
-            let notices: Vec<ParamId> = std::mem::take(&mut *lock(&self.shared.notices));
-            for id in &notices {
-                self.controller.notify_user_input(id);
+            let notices = std::mem::take(&mut *lock(&self.shared.notices));
+            for (id, value) in &notices {
+                self.controller.notify_user_input(id, *value);
             }
             if let Some(host) = self.host.as_deref_mut() {
                 let snap = engine.snapshot();
                 self.controller.tick(now, &snap, self.sink.as_ref(), host);
             }
+        }
+        if !busy {
+            let decks = 0..engine.num_decks();
+            let decks: Vec<_> = decks.filter_map(|d| engine.deck_snapshot(d)).collect();
+            self.controller.observe(now, &decks);
         }
         let mut latest = self.controller.snapshot();
         // The controller only reads the queue while it runs: the preview is shown when off too.
@@ -211,10 +219,14 @@ mod tests {
     fn repeated_input_on_one_control_is_noted_once() {
         let shared = AutomixShared::new();
         shared.control().set_enabled(true);
-        for _ in 0..100 {
-            shared.notify_user_input(&deck_id(0));
+        for i in 0..100 {
+            shared.notify_user_input(&deck_id(0), f64::from(i));
         }
-        assert_eq!(lock(&shared.notices).len(), 1);
+        assert_eq!(
+            *lock(&shared.notices),
+            [(deck_id(0), 99.0)],
+            "the latest value"
+        );
     }
 
     #[test]
@@ -222,7 +234,7 @@ mod tests {
         let shared = AutomixShared::new();
         shared.control().set_enabled(true);
         for deck in 0..200u8 {
-            shared.notify_user_input(&deck_id(deck));
+            shared.notify_user_input(&deck_id(deck), 1.0);
         }
         assert_eq!(lock(&shared.notices).len(), NOTICE_CAP);
     }

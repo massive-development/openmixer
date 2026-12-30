@@ -11,7 +11,7 @@ For build, test and architecture details see [docs/guidelines/build.md](guidelin
 Install Rust with [rustup](https://rustup.rs/) (the toolchain is pinned in `rust-toolchain.toml`) and Node 22.12 or newer (22.12+, 24, or 26+; 23 and 25 are refused by the front-end tools). On Ubuntu or Debian install the build libraries:
 
 ```bash
-sudo apt-get install pkg-config libasound2-dev libclang-dev libdbus-1-dev libwebkit2gtk-4.1-dev
+sudo apt-get install build-essential cmake pkg-config libasound2-dev libclang-dev libdbus-1-dev libwebkit2gtk-4.1-dev
 ```
 
 Build the Svelte front end first: it is embedded in the executable at compile time, so a cargo build without it opens a blank window. Then run the window:
@@ -129,17 +129,17 @@ The window has two decks (A and B), a mixer, waveform lanes, an optional sampler
 
 ### Mixer
 
-Each channel strip has **GAIN** (trim), **HIGH**, **MID**, **LOW** EQ, **FILTER**, a channel fader and a stereo level meter. The centre has master gain and meter plus the A/B crossfader. Each strip ends in a **Cue** (headphones) button, and the master column has **Phones** `MIX` (cued channels to master) and `VOL` knobs. Choose the headphone cue output pair on the Audio settings page to hear them.
+Each channel strip has **GAIN** (trim), **HIGH**, **MID**, **LOW** EQ, **FILTER**, a channel fader and a stereo level meter. The centre has master gain and meter plus the A/B crossfader. Under the fader, **Left / Thru / Right** choose which side of the crossfader brings the channel in; Thru means the crossfader does not fade it. Deck A starts on the left and deck B on the right. Each strip ends in a **Cue** (headphones) button, and the master column has **Phones** `MIX` (cued channels to master) and `VOL` knobs. Choose the headphone cue output pair on the Audio settings page to hear them.
 
 ### Library browser
 
-The Library button shows the band under the decks: a sidebar (All tracks, Playlists, Watch folders, Prep queue), search box, toolbar, status/analysis line and track table. The table is virtualised and drag targets are pointer-based.
+The Library button shows the band under the decks: a sidebar (All tracks, History, Playlists, Watch folders, Prep queue), search box, toolbar, status/analysis line and track table. The table is virtualised and drag targets are pointer-based.
 
 - Double-click or Enter loads the selected row into the suggested deck; dragging a row onto a deck loads it there; dragging tracks onto a playlist or row adds/reorders them; dragging a playlist onto a folder moves it.
 - Toolbar: **Copy** (copies selected tracks as text), **Analyse**, **Split stems** and **Cancel stems** when a stems host is attached, **New**, **Rename**, **New folder**, **Delete playlist**, **Remove from playlist**.
-- With the library focused and no text field active: Up/Down select, Enter loads, `p` prepares stems, `/` focuses search, Escape clears search, Ctrl/Cmd+C copies.
+- With the library focused and no text field active: Up/Down select, Enter loads, `p` prepares stems, `/` focuses search, Ctrl/Cmd+C copies. Escape clears the search only while the search box has focus.
 - The status line shows analysis progress, the selected track's BPM/key/duration, and whether it is analysed, queued, analysing or failed.
-- Supported audio file types offered by the Load dialog: MP3, WAV, FLAC, AIFF/AIF, M4A, AAC, OGG and Opus. The built-in metadata reader covers WAV, AIFF/AIF, FLAC, OGG/OGA, MP3, M4A/M4B/MP4 and AAC; Opus is not decoded by the current engine build, so an Opus file will not ingest unless a future decoder/ffmpeg build supports it.
+- Supported audio file types, the same in the Load dialog and the library: MP3, WAV, AIFF/AIF, FLAC, OGG/OGA (Vorbis), AAC and M4A/M4B/MP4 (AAC or Apple Lossless). AAC must be the low-complexity profile with one or two channels, so HE-AAC files may not load. Opus is not decoded, so the Load dialog does not offer it and the library does not add it.
 
 ### Sampler
 
@@ -147,7 +147,7 @@ The top-bar **Sampler** button opens a drawer with a 4×2 pad grid. Keys `1`–`
 
 ### FX strip
 
-The top-bar **FX** button opens racks for **Channel A**, **Master** and **Channel B** (more channels scroll sideways). Each rack offers the built-in effects: echo, reverb, flanger, phaser, crush, gate, roll and tapestop, with a lamp per unit and a count on the FX button for running units. Selecting a unit shows its On/Off switch, wet/dry mix and parameter knobs; the unit's tempo line is shown beside them. **--demo-scene=fx** starts with channel A's echo running.
+The top-bar **FX** button opens racks for **Channel A**, **Master** and **Channel B** (more channels scroll sideways). Each rack offers the built-in effects: echo, reverb, flanger, phaser, crush, gate, roll and tapestop, with a lamp per unit and a count on the FX button for running units. Selecting a unit shows its On/Off switch, wet/dry mix and parameter knobs; the unit's tempo line is shown beside them. The master rack keeps time with the deck that plays (the sync leader when it plays), never with a stopped one. **--demo-scene=fx** starts with channel A's echo running.
 
 ### Automix and recording in the top bar
 
@@ -198,7 +198,7 @@ USB HID controllers have no settings page: you write a report map for your devic
 
 ### Automix
 
-Off by default; nothing is mixed automatically until you turn it on.
+Off at every start; nothing is mixed automatically until you turn it on. The style, length and queue you chose are kept.
 
 - **Automix on**, **Style** (Auto, Crossfade, Bass swap, Echo out, Cut, Stem bridge), **Transition length** (Auto, 8, 16 or 32 beats; stored default 16).
 - **Queue** source: **Whole library** (shuffled), **Current search** (the library search, live), or a playlist/folder in its order wrapping at the end.
@@ -279,7 +279,7 @@ The waveform palette names (`low-band`, `colour`, `three-band`, `mono`, `colour-
 
 ## Known limits and where to check hardware
 
-- **Pre-release and unverified on hardware.** The code is tested headlessly on Linux on a host with no display, GPU, MIDI device or real audio session. Audio quality, latency under load, MIDI controllers, record/play behaviour, loudness meter accuracy beyond partial EBU conformance vectors, desktops notifications and media keys all need a real machine check. The checklist is [docs/testing/hardware-checklist.md](testing/hardware-checklist.md); known gaps are tracked in [issue #283](https://github.com/massive-development/openmixer/issues/283).
+- **Pre-release and unverified on hardware.** The code is tested headlessly on Linux on a host with no display, GPU, MIDI device or real audio session. Audio quality, latency under load, MIDI controllers, record/play behaviour, loudness meter accuracy beyond partial EBU conformance vectors, desktops notifications and media keys all need a real machine check. The checklist is [docs/testing/hardware-checklist.md](testing/hardware-checklist.md); known gaps are tracked in the [open issues](https://github.com/massive-development/openmixer/issues).
 - **Platforms.** Linux is the main development and test platform. The release binary has passed a first-start smoke check in CI; the installed Windows and macOS packages have not been run or checked by hand. The packaging workflow runs that smoke on tag and dispatch runs only. WSL needs `WAYLAND_DISPLAY=`.
 - **Packaging.** No stable release is published yet; packaged artifacts are unsigned unless keys/secrets are configured, macOS is not notarised without credentials, and the app inside the Windows installer is not signed even when the installer is. See [docs/packaging.md](packaging.md).
 - **Unheard features.** Stems and live stems, Automix, recording, sampler playback and varispeed/key-lock have not been judged by ear. Media keys may show next/previous/seek buttons the app ignores. System notifications require a desktop notification service. Plugin own-window support is unverified on a display.

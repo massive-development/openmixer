@@ -94,7 +94,7 @@ impl MetadataReaderRegistry {
 pub struct LoftyMetadataReader;
 
 /// `opus` is left out: symphonia-core names the Opus codec type, but none of the decoders om-engine
-/// enables (aac, flac, mp3, pcm, vorbis) reads it, so such a file would be ingested but could never
+/// enables (aac, alac, flac, mp3, pcm, vorbis) reads it, so such a file would be ingested but could never
 /// be loaded or analysed.
 const LOFTY_EXTENSIONS: &[&str] = &[
     "wav", "aif", "aiff", "flac", "ogg", "oga", "mp3", "m4a", "m4b", "mp4", "aac",

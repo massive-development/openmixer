@@ -144,6 +144,8 @@ impl Default for AutomixConfig {
 #[derive(Debug, Default)]
 pub struct AutomixControl {
     enabled: AtomicBool,
+    /// Went from off to on since the controller last looked.
+    switched_on: AtomicBool,
     style: AtomicU8,
     start: AtomicBool,
     cancel: AtomicBool,
@@ -160,7 +162,9 @@ impl AutomixControl {
     }
 
     pub fn set_enabled(&self, on: bool) {
-        self.enabled.store(on, Ordering::Relaxed);
+        if !self.enabled.swap(on, Ordering::Relaxed) && on {
+            self.switched_on.store(true, Ordering::Release);
+        }
     }
 
     pub fn style(&self) -> AutomixStyle {
@@ -173,6 +177,11 @@ impl AutomixControl {
 
     pub(crate) fn request_skip(&self) {
         self.skip.store(true, Ordering::Release);
+    }
+
+    /// Takes the news that automix was switched on.
+    pub(crate) fn take_switched_on(&self) -> bool {
+        self.switched_on.swap(false, Ordering::AcqRel)
     }
 
     /// Takes a pending `automix.start` press.

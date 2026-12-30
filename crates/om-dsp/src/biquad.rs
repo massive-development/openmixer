@@ -120,6 +120,18 @@ pub fn design_high_pass(sample_rate: f32, hz: f32, q: f32) -> BiquadCoeffs {
     )
 }
 
+/// Filter memory smaller than this (-400 dB) is dropped before it can become subnormal.
+const TINY: f32 = 1.0e-20;
+
+/// Zero for decayed or non-finite memory: subnormals are slow, and a NaN would stay for good.
+fn flushed(state: f32) -> f32 {
+    if state.is_finite() && state.abs() > TINY {
+        state
+    } else {
+        0.0
+    }
+}
+
 /// Stereo biquad section with per-channel state.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Biquad {
@@ -163,8 +175,8 @@ impl Biquad {
             s2 = k.b2 * input - k.a2 * out;
             *x = out;
         }
-        self.z1[channel] = s1;
-        self.z2[channel] = s2;
+        self.z1[channel] = flushed(s1);
+        self.z2[channel] = flushed(s2);
     }
 
     /// Per-sample form for feedback loops (e.g. FX delay lines).
@@ -200,5 +212,41 @@ mod tests {
         filter.reset();
         filter.process(0, &mut second);
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn decayed_memory_is_flushed_before_it_turns_subnormal() {
+        let mut filter = Biquad::new();
+        filter.set_coeffs(design_low_pass(
+            48_000.0,
+            40.0,
+            std::f32::consts::FRAC_1_SQRT_2,
+        ));
+        let mut block = [1.0_f32; 64];
+        filter.process(0, &mut block);
+        // 40 Hz decays about 3 dB per 64 samples, so this passes the subnormal range.
+        for _ in 0..1_000 {
+            block = [0.0; 64];
+            filter.process(0, &mut block);
+            assert!(block.iter().all(|v| !v.is_subnormal()));
+        }
+        assert_eq!((filter.z1[0], filter.z2[0]), (0.0, 0.0));
+    }
+
+    #[test]
+    fn non_finite_input_does_not_stay_in_the_memory() {
+        let mut filter = Biquad::new();
+        filter.set_coeffs(design_low_pass(
+            48_000.0,
+            1_000.0,
+            std::f32::consts::FRAC_1_SQRT_2,
+        ));
+        for bad in [f32::NAN, f32::INFINITY, f32::MAX] {
+            filter.process(0, &mut [bad, bad]);
+            filter.process(0, &mut [0.0; 64]);
+            let mut next = [0.5_f32; 64];
+            filter.process(0, &mut next);
+            assert!(next.iter().all(|v| v.is_finite()), "after {bad}");
+        }
     }
 }

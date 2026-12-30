@@ -182,8 +182,8 @@ impl Rig {
         });
         router.register_typed(om_core::param_id::Namespace::Automix, automix.control());
         let observed = Arc::clone(&automix);
-        router.set_input_observer(Some(Arc::new(move |id: &om_core::ParamId| {
-            observed.notify_user_input(id);
+        router.set_input_observer(Some(Arc::new(move |id: &om_core::ParamId, value: f64| {
+            observed.notify_user_input(id, value);
         })));
         let mut dev = MockAudioDevice::new(f64::from(RATE), BLOCK, 0, 2);
         dev.start(Box::new(audio)).expect("start");

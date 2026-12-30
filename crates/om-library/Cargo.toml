@@ -24,5 +24,6 @@ tracing.workspace = true
 quick-xml = "0.41"
 
 [dev-dependencies]
+om-engine.workspace = true
 om-testing.workspace = true
 proptest = "1"

@@ -70,13 +70,13 @@ pub(crate) fn build_moves(
     ];
     let mut restore: Vec<(ParamId, f64)> = Vec::new();
     let mut stem_plan = None;
-    // Crossfader assignments the route changes take effect at the start and go back at the end.
+    // Crossfader assignments the route changes take effect at the start. The controller puts them
+    // back, because only it knows whether that would be heard.
     let mut route_restore: Vec<(ParamId, f64)> = Vec::new();
     for &(deck, was, to) in &opts.route.reassign {
         steps.push(Step::set(start, assign_id(deck), was, to));
         route_restore.push((assign_id(deck), was));
     }
-    cleanup.extend(route_restore.iter().cloned());
 
     // The incoming deck follows the outgoing deck's beat and starts on the bar.
     steps.push(Step::set(
@@ -93,28 +93,22 @@ pub(crate) fn build_moves(
     } else {
         (1.0, 0.0)
     };
-    // A reassigned channel is at its full level only at its side's edge, so with the crossfader
-    // anywhere else (a centred one, say) its level would dip the moment the assignment changes. The
-    // ramp therefore starts from the outgoing side's edge whenever the routing changes.
-    let xf_now = get(&xfader_id(), side_out).clamp(0.0, 1.0);
-    let xf_from = if opts.route.reassign.is_empty() {
-        xf_now
-    } else {
-        side_out
-    };
+    // The ramp always starts from the outgoing side's edge. A reassigned channel is at its full
+    // level only there. A pair already on opposite sides is brought there while armed (see
+    // `slide_to_outgoing`): from a centred crossfader the new deck would start at -3 dB, not fade in.
     let mid = start + length / 2.0;
     let tuning = &opts.policy.tuning;
     let (echo_at, echo_len) = (
         start + length * tuning.echo_ramp_start,
         length * tuning.echo_ramp_length,
     );
-    let ramp = |at, len| Step::new(at, len, xfader_id(), xf_from, side_in, Curve::Linear);
+    let ramp = |at, len| Step::new(at, len, xfader_id(), side_out, side_in, Curve::Linear);
     let mut fades: Vec<StemFade> = Vec::new();
 
     for spec in recipe.moves {
         match spec {
             MoveSpec::CrossfaderCut => {
-                steps.push(Step::set(start, xfader_id(), xf_from, side_in));
+                steps.push(Step::set(start, xfader_id(), side_out, side_in));
                 steps.push(Step::set(start, deck_id(o, DeckParam::Play), 1.0, 0.0));
             }
             MoveSpec::CrossfaderRamp => steps.push(ramp(start, length)),

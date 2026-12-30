@@ -170,6 +170,8 @@ fn a_bad_or_truncated_file_mid_play_does_not_stop_the_engine() {
 
     let (engine, audio) = DjEngine::new(2);
     let mut dev = MockAudioDevice::new(RATE, 256, 0, 4);
+    // Deck 0's side only: deck 1 plays the same sine and could cancel it out.
+    engine.mixer().set_crossfader(0.0);
     engine.deck(0).load(&good).expect("load");
     dev.start(Box::new(audio)).expect("start");
     engine.deck(0).play();

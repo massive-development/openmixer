@@ -25,10 +25,10 @@ pub struct ParameterRouter {
     observer: Mutex<Option<InputObserver>>,
 }
 
-/// Called with the id of every change a user makes: control surfaces, the MIDI mapper and string
+/// Called with the id and value of every change a user makes: control surfaces, the MIDI mapper and string
 /// targets. Automix's own writes go through [`AutomixSink`] and are not observed, so the observer
 /// can tell user input from automix's steps. Runs on the caller's thread, before the target.
-pub type InputObserver = Arc<dyn Fn(&ParamId) + Send + Sync>;
+pub type InputObserver = Arc<dyn Fn(&ParamId, f64) + Send + Sync>;
 
 /// The sink automix writes through. It routes exactly like the router's own [`CommandSink`] but
 /// does not notify the input observer, so automix never cancels itself.
@@ -92,7 +92,7 @@ impl ParameterRouter {
     /// Routes an already-parsed id from a user. The observer hears about it first. Returns `false`
     /// when no target handles it (and counts it).
     pub fn dispatch(&self, id: &ParamId, value: f64) -> bool {
-        self.observe(id);
+        self.observe(id, value);
         self.dispatch_unobserved(id, value)
     }
 
@@ -102,10 +102,10 @@ impl ParameterRouter {
         self.count_if_unhandled(handled)
     }
 
-    fn observe(&self, id: &ParamId) {
+    fn observe(&self, id: &ParamId, value: f64) {
         let observer = lock(&self.observer).clone();
         if let Some(observer) = observer {
-            observer(id);
+            observer(id, value);
         }
     }
 
@@ -182,7 +182,7 @@ impl ParameterTarget for ParameterRouter {
     fn set_parameter(&self, id: &str, value: f64) -> bool {
         let parsed = id.parse::<ParamId>();
         if let Ok(parsed) = &parsed {
-            self.observe(parsed);
+            self.observe(parsed, value);
         }
         let _gate = self.gate.enter();
         let handled = match parsed {
@@ -196,8 +196,8 @@ impl ParameterTarget for ParameterRouter {
 impl CommandSink for ParameterRouter {
     /// A user's command: observed, then routed.
     fn send(&self, cmd: Command) -> Result<(), CommandError> {
-        if let Command::Param { id, .. } = &cmd {
-            self.observe(id);
+        if let Command::Param { id, value } = &cmd {
+            self.observe(id, *value);
         }
         self.send_unobserved(cmd)
     }

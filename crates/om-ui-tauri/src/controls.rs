@@ -1,7 +1,9 @@
 //! The `controls` command's wire form: each slice control's id and value shape, keyed by its
 //! front-end key, camelCase on the wire.
 
-use om_ui_bridge::{readout_name, ControlKind, ControlSpec, SnapSpec, TickSpec, TravelLaw};
+use om_ui_bridge::{
+    readout_name, ChoiceOption, ControlKind, ControlSpec, SnapSpec, TickSpec, TravelLaw,
+};
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -15,7 +17,7 @@ pub struct ControlDto {
     #[serde(rename = "default")]
     pub default_value: f64,
     pub detent: Option<f64>,
-    /// `toggle`, `trigger` or `continuous`.
+    /// `toggle`, `trigger`, `continuous` or `choice`.
     pub kind: &'static str,
     pub label: String,
     pub law: LawDto,
@@ -24,6 +26,16 @@ pub struct ControlDto {
     /// How the knob's value prints under its label (`gain`, `decibels`, `filter`); null for a
     /// control that is no knob.
     pub readout: Option<&'static str>,
+    /// What a choice offers, in the order it is drawn; empty for every other kind.
+    pub options: Vec<ChoiceDto>,
+}
+
+/// One option of a choice: the value it sends, the word on it and what it does.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChoiceDto {
+    pub value: f64,
+    pub label: &'static str,
+    pub hint: &'static str,
 }
 
 /// `{ "kind": "linear" }` or `{ "kind": "knots", "knots": [[position, value], ...] }`.
@@ -68,6 +80,15 @@ fn dto(s: ControlSpec) -> ControlDto {
         ticks: s.ticks.into_iter().map(tick_dto).collect(),
         snap: s.snap.map(snap_dto),
         readout: s.readout.and_then(readout_name),
+        options: s.options.into_iter().map(choice_dto).collect(),
+    }
+}
+
+fn choice_dto(o: ChoiceOption) -> ChoiceDto {
+    ChoiceDto {
+        value: o.value,
+        label: o.label,
+        hint: o.hint,
     }
 }
 
@@ -101,6 +122,7 @@ fn kind_name(kind: ControlKind) -> &'static str {
         ControlKind::Toggle => "toggle",
         ControlKind::Trigger => "trigger",
         ControlKind::Continuous => "continuous",
+        ControlKind::Choice => "choice",
     }
 }
 
@@ -126,6 +148,11 @@ mod tests {
                 width: 0.12,
             }),
             readout: Some(Readout::Gain),
+            options: vec![ChoiceOption {
+                value: 1.0,
+                label: "Left",
+                hint: "Fades in on the left",
+            }],
         }
     }
 
@@ -147,6 +174,7 @@ mod tests {
             "\"ticks\":[]",
             "\"snap\":{\"at\":1.0,\"width\":0.12}",
             "\"readout\":\"gain\"",
+            "\"options\":[{\"value\":1.0,\"label\":\"Left\",\"hint\":\"Fades in on the left\"}]",
         ] {
             assert!(json.contains(part), "{part} missing from {json}");
         }
@@ -183,8 +211,9 @@ mod tests {
             ControlKind::Toggle,
             ControlKind::Trigger,
             ControlKind::Continuous,
+            ControlKind::Choice,
         ]
         .map(kind_name);
-        assert_eq!(names, ["toggle", "trigger", "continuous"]);
+        assert_eq!(names, ["toggle", "trigger", "continuous", "choice"]);
     }
 }

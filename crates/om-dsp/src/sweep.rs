@@ -94,6 +94,8 @@ impl SweepFilter {
         self.applied = v;
         self.active = v.abs() > DEAD_ZONE;
         if !self.active {
+            // History from the old setting would thump when the knob leaves centre again.
+            self.filter.reset();
             return;
         }
 
@@ -151,5 +153,29 @@ mod tests {
         assert_eq!(sweep.position(), -1.0);
         sweep.set_position(0.25);
         assert_eq!(sweep.position(), 0.25);
+    }
+
+    /// Sweeps a loud tone, returns to centre, then sweeps again over silence.
+    fn output_after_return_to_centre(first: f32, second: f32) -> f32 {
+        let mut sweep = SweepFilter::new();
+        sweep.prepare(48_000.0);
+        sweep.set_position(first);
+        let mut left = om_testing::signals::sine_amp(60.0, 0.8, 48_000.0, 4_800);
+        let mut right = left.clone();
+        sweep.process(&mut left, &mut right);
+        let (mut left, mut right) = ([0.0_f32; 512], [0.0_f32; 512]);
+        sweep.set_position(0.0);
+        sweep.process(&mut left, &mut right);
+        sweep.set_position(second);
+        sweep.process(&mut left, &mut right);
+        left.iter().chain(&right).fold(0.0, |p, v| p.max(v.abs()))
+    }
+
+    #[test]
+    fn leaving_centre_again_starts_from_silence() {
+        for (first, second) in [(0.7, 0.03), (-0.7, -0.03), (0.7, -0.5), (-0.7, 0.5)] {
+            let peak = output_after_return_to_centre(first, second);
+            assert_eq!(peak, 0.0, "{first} then {second}");
+        }
     }
 }

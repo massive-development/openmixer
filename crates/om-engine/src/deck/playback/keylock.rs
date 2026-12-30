@@ -5,7 +5,7 @@
 //! hundred source frames, tees them into the stretcher, and discards stretcher output until it lines
 //! up with the interpolator's playhead. Only then does the stretcher take over (`Mode::On`), so the
 //! switch costs no gap and no CPU spike. Leaving the path replays the frames the stretcher had
-//! taken in but not yet played, so nothing is skipped.
+//! taken in but not yet played, so nothing is skipped. A seek or load primes again the same way.
 
 use super::{clear_tail, Playback};
 use crate::deck::shared::Shared;
@@ -72,12 +72,11 @@ impl KeylockState {
         }
     }
 
-    /// Called when the playhead is repositioned: a priming run restarts from the new position.
+    /// Called when the playhead is repositioned: the stretcher still holds the old position, so
+    /// it is primed again while the interpolator plays the new one.
     pub(super) fn on_playhead_reset(&mut self) {
         self.lookahead.clear();
-        if self.mode == Mode::Priming {
-            self.mode = Mode::Off;
-        }
+        self.mode = Mode::Off;
     }
 
     fn max_feed(&self) -> usize {

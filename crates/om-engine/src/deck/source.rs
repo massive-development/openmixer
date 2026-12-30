@@ -108,7 +108,7 @@ impl MemoryReader {
                 frames: audio
                     .samples
                     .chunks_exact(2)
-                    .map(|f| [f[0], f[1]])
+                    .map(|f| [finite(f[0]), finite(f[1])])
                     .collect(),
             }),
             Err(DecodeError::FfmpegMissing) => Err(SourceError::Unsupported(why)),
@@ -133,6 +133,35 @@ impl MemoryReader {
         dst[n..].fill([0.0, 0.0]);
         n
     }
+}
+
+/// Float files can hold NaN or infinity, which would stay in a filter's memory for good.
+fn finite(sample: f32) -> f32 {
+    if sample.is_finite() {
+        sample
+    } else {
+        0.0
+    }
+}
+
+/// Channel count of the first packet of `track_id` that decodes, or 0 when none does. Leaves the
+/// stream partly read, so the caller seeks before reading.
+fn first_packet_channels(
+    format: &mut dyn FormatReader,
+    decoder: &mut dyn Decoder,
+    track_id: u32,
+) -> usize {
+    while let Ok(packet) = format.next_packet() {
+        if packet.track_id() != track_id {
+            continue;
+        }
+        match decoder.decode(&packet) {
+            Ok(decoded) => return decoded.spec().channels.count(),
+            Err(SymError::DecodeError(_)) => {}
+            Err(_) => break,
+        }
+    }
+    0
 }
 
 /// Symphonia-backed reader.
@@ -175,7 +204,7 @@ impl StreamReader {
                 &MetadataOptions::default(),
             )
             .map_err(|e| SourceError::Unsupported(e.to_string()))?;
-        let format = probed.format;
+        let mut format = probed.format;
         let track = format
             .tracks()
             .iter()
@@ -186,13 +215,17 @@ impl StreamReader {
         let sample_rate = params
             .sample_rate
             .ok_or_else(|| SourceError::Unsupported("unknown sample rate".into()))?;
-        let channels = params.channels.map_or(0, |c| c.count());
+        let mut decoder = symphonia::default::get_codecs()
+            .make(&params, &DecoderOptions::default())
+            .map_err(|e| SourceError::Unsupported(e.to_string()))?;
+        // MP4 states no channel count for AAC or ALAC: only a decoded packet tells.
+        let channels = match params.channels.map_or(0, |c| c.count()) {
+            0 => first_packet_channels(format.as_mut(), decoder.as_mut(), track_id),
+            stated => stated,
+        };
         if channels == 0 {
             return Err(SourceError::Unsupported("no channels".into()));
         }
-        let decoder = symphonia::default::get_codecs()
-            .make(&params, &DecoderOptions::default())
-            .map_err(|e| SourceError::Unsupported(e.to_string()))?;
         let time_base = params.time_base;
         let mut reader = Self {
             format,
@@ -253,7 +286,8 @@ impl StreamReader {
                 .iter_mut()
                 .zip(src.chunks_exact(ch))
             {
-                *out = [frame[0], if ch > 1 { frame[1] } else { frame[0] }];
+                let right = if ch > 1 { frame[1] } else { frame[0] };
+                *out = [finite(frame[0]), finite(right)];
             }
             self.cursor += take;
             written += take;

@@ -1,11 +1,11 @@
 /** `OMS1` read little-endian: the first four bytes of every snapshot packet. */
 export const PACKET_MAGIC = 0x4f4d5331;
 /** The packet layout this decoder reads. */
-export const PACKET_VERSION = 4;
+export const PACKET_VERSION = 5;
 
 const HEADER_LEN = 24;
 const DECK_LEN = 64;
-const CHANNEL_LEN = 36;
+const CHANNEL_LEN = 40;
 const MASTER_LEN = 24;
 
 /** One deck's transport in a snapshot; positions and lengths are source frames. */
@@ -39,6 +39,8 @@ export interface ChannelFrame {
   eq: [number, number, number];
   /** Headphone cue (pre-fader listen) on. */
   pfl: boolean;
+  /** The crossfader side, as the value of the option chosen (`ControlSpec.options`). */
+  xfader: number;
 }
 
 /** The master meter and the controls that apply to every channel. */
@@ -138,7 +140,16 @@ function readDeck(view: DataView, at: number): DeckFrame {
 
 function readChannel(view: DataView, at: number): ChannelFrame {
   const f = (i: number): number => view.getFloat32(at + i * 4, true);
-  return { left: f(0), right: f(1), fader: f(2), trim: f(3), filter: f(4), eq: [f(5), f(6), f(7)], pfl: f(8) >= 0.5 };
+  return {
+    left: f(0),
+    right: f(1),
+    fader: f(2),
+    trim: f(3),
+    filter: f(4),
+    eq: [f(5), f(6), f(7)],
+    pfl: f(8) >= 0.5,
+    xfader: f(9),
+  };
 }
 
 function readMaster(view: DataView, at: number): MasterFrame {

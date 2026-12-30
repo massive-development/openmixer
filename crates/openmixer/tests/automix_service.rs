@@ -7,6 +7,7 @@ use om_core::command::AutomixCommand;
 use om_core::param_id::AutomixParam;
 use om_core::{AutomixStyle, Command, CommandSink, ParameterTarget};
 use openmixer::automix_service::AutomixRunner;
+use openmixer::automix_settings::apply_automix_prefs;
 use openmixer::composition::AppComposition;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -41,6 +42,23 @@ fn automix_ids_reach_the_controller_and_the_snapshot_follows() {
     runner.step(&c.engine, 0.2);
     assert!(!c.automix.snapshot().enabled);
     assert_eq!(c.router.unknown_count(), 0);
+}
+
+/// The last session ended with automix on, in a build that still stored the switch.
+#[test]
+fn a_launch_starts_with_automix_off_and_keeps_its_settings() {
+    let scratch = tempfile::tempdir().expect("tempdir");
+    let file = scratch.path().join("prefs.json");
+    let old = r#"{"version":14,"automix":{"enabled":true,"style":2,"lengthBeats":32}}"#;
+    std::fs::write(&file, old).expect("write prefs");
+    let c = AppComposition::new(&file, None);
+    apply_automix_prefs(&c.automix, &c.prefs.automix);
+    let mut runner = AutomixRunner::new(c.automix.clone(), c.automix_sink.clone());
+    runner.step(&c.engine, 0.0);
+    let s = c.automix.snapshot();
+    assert!(!s.enabled, "snapshot {s:?}");
+    assert_eq!(s.style, AutomixStyle::BassSwap);
+    assert_eq!(c.prefs.automix.length_beats, 32);
 }
 
 struct CountingHost(Arc<AtomicUsize>);

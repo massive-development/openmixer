@@ -43,7 +43,7 @@ These are strong defaults, not absolutes. When one blocks a good library or the 
 
 ## Build and test
 
-Every platform needs CMake (Ableton Link). Linux needs `libasound2-dev pkg-config libclang-dev libdbus-1-dev`, and `libwebkit2gtk-4.1-dev` because `om-ui-tauri` is a workspace member. Everything else (soak, benches, optional features, sccache, test helpers in `om-testing`): [docs/guidelines/build.md](docs/guidelines/build.md).
+Every platform needs CMake (Ableton Link). Linux needs `build-essential cmake libasound2-dev pkg-config libclang-dev libdbus-1-dev`, and `libwebkit2gtk-4.1-dev` because `om-ui-tauri` is a workspace member. Everything else (soak, benches, optional features, sccache, test helpers in `om-testing`): [docs/guidelines/build.md](docs/guidelines/build.md).
 
 ```bash
 cargo check -p <crate>                      # while working

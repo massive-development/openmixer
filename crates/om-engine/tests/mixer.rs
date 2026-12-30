@@ -22,7 +22,17 @@ struct Rig {
 }
 
 impl Rig {
+    /// Both channels on Thru, so a test reads the strip's own gain whatever the crossfader does.
     fn new() -> Self {
+        let rig = Self::fresh();
+        for ch in 0..2 {
+            rig.ctl.set_crossfader_assign(ch, CrossfaderAssign::Thru);
+        }
+        rig
+    }
+
+    /// The mixer as it starts.
+    fn fresh() -> Self {
         let (mut mixer, ctl) = Mixer::new(2);
         mixer.prepare(SR, BLOCK);
         Self {
@@ -284,6 +294,61 @@ fn mixer_test_crossfader_curve_and_state_getters_follow_parameters() {
     assert!((m.cue_mix() - 0.4).abs() <= 1e-6);
     assert!((m.trim(1) - 2.0).abs() <= 1e-6);
     assert_eq!(m.crossfader_assign(1), CrossfaderAssign::Right);
+}
+
+/// A and C start on the left, B and D on the right, so the crossfader works without any setup.
+#[test]
+fn channels_start_on_alternate_crossfader_sides() {
+    let (_mixer, m) = Mixer::new(4);
+    let sides: Vec<_> = (0..4).map(|ch| m.crossfader_assign(ch)).collect();
+    let (left, right) = (CrossfaderAssign::Left, CrossfaderAssign::Right);
+    assert_eq!(sides, [left, right, left, right]);
+}
+
+/// With nothing assigned by hand, each end of the crossfader silences the other side's deck.
+#[test]
+fn a_fresh_mixers_crossfader_fades_between_the_decks() {
+    let only_deck = |ch: usize, position: f32| {
+        let mut r = Rig::fresh();
+        r.set_sine(ch, 1000.0, 0.5);
+        r.ctl.set_crossfader(position);
+        r.run();
+        Rig::rms(&r.ml)
+    };
+    let full = f64::from(0.5_f32) / std::f64::consts::SQRT_2;
+    assert!((only_deck(0, 0.0) - full).abs() < 0.01);
+    assert!(only_deck(0, 1.0) < 1e-6);
+    assert!((only_deck(1, 1.0) - full).abs() < 0.01);
+    assert!(only_deck(1, 0.0) < 1e-6);
+}
+
+/// Leaving the hard-right stop ramps from silence over the block, on a left channel too (#450).
+#[test]
+fn moving_off_the_hard_right_stop_fades_in_without_a_step() {
+    let (mut mixer, ctl) = Mixer::new(1);
+    mixer.prepare(SR, BLOCK);
+    let dc = [1.0_f32; BLOCK];
+    let mut block = |position: f32| {
+        ctl.set_crossfader(position);
+        let mut out: [Vec<f32>; 4] = std::array::from_fn(|_| vec![0.0; BLOCK]);
+        let [ml, mr, cl, cr] = &mut out;
+        let input = ChannelInput {
+            left: Some(&dc),
+            right: Some(&dc),
+        };
+        mixer.process(&[input], ml, mr, cl, cr);
+        out[0].clone()
+    };
+    block(1.0);
+    assert!(block(1.0).iter().all(|&s| s == 0.0), "silent at the stop");
+    let fade = block(0.0);
+    assert!(fade[0].abs() < 1e-6, "starts at {}", fade[0]);
+    let step = fade
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0, f32::max);
+    assert!(step < 0.01, "largest step {step}");
+    assert!(fade[BLOCK - 1] > 0.9);
 }
 
 #[test]

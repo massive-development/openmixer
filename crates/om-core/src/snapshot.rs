@@ -206,6 +206,16 @@ pub enum XfaderAssign {
 }
 
 impl XfaderAssign {
+    /// The side channel `channel` starts on: A and C left, B and D right, so the crossfader fades
+    /// between the decks at once.
+    pub fn start(channel: usize) -> Self {
+        if channel.is_multiple_of(2) {
+            Self::Left
+        } else {
+            Self::Right
+        }
+    }
+
     /// The control value of this assignment: `Thru` 0, `Left` 1, `Right` 2.
     pub fn index(self) -> u8 {
         match self {

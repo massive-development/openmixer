@@ -29,15 +29,20 @@
 //!   and automix turns off;
 //! - `automix.cancel` is pressed or `automix.enable` goes off.
 //!
+//! The crossfader assignments a transition changed go back on a finish and on a cancel, but only
+//! when neither channel's level changes with it: otherwise the pair keeps its new sides.
+//!
 //! On a cancel the user's value stays (nothing is sent to the control that was moved, and the
 //! crossfader, faders, play and seek are never put back). EQ, filter and FX moves go back to their
 //! plan-time values when `restore_on_cancel` is on, and stem moves follow `stem_cancel`. The track
-//! is not retried: automix waits for the next track on that deck.
+//! is not retried by itself: automix waits for the next track on that deck, or for the user to press
+//! `automix.start`, switch automix on or choose a track.
 //!
 //! The controller only calls the [`CommandSink`] and the [`AutomixHost`]; it holds no lock and
 //! never waits. Threads: control thread only.
 
 mod cancel;
+mod history;
 mod host;
 mod readiness;
 mod state;
@@ -45,7 +50,7 @@ mod steps;
 #[cfg(test)]
 mod tests;
 
-use cancel::{involves, CancelReason};
+use cancel::{involves, quiet_restores, CancelReason};
 pub use host::{AutomixConfig, AutomixControl, AutomixHost, LoadPoll, NextTrack};
 
 use crate::plan::{PlanOptions, Route, Style, TransitionPlan};
@@ -95,6 +100,8 @@ struct Run {
     underruns: u64,
     /// Last value sent to each id that has no watch (FX, which the snapshot does not carry).
     unwatched: Vec<(ParamId, f64)>,
+    /// The engine when the run began, to tell a control that moved from one that repeats itself.
+    before: Box<EngineSnapshot>,
     /// Every id automix has sent a plan value to.
     sent: Vec<ParamId>,
     /// Ticks run in `Transitioning`.
@@ -114,12 +121,14 @@ pub struct AutomixController {
     state: AutomixState,
     run: Option<Run>,
     /// The deck whose current track already got its turn (planned, cancelled or failed): automix
-    /// does not retry it.
+    /// does not retry it by itself (see `allow_another_turn`).
     suppressed: Option<(u8, i64)>,
     /// A deck automix stopped, with the length and the track id it stopped on. The deck is loaded
     /// over only while it still holds that track: a different id (or, without ids, a different
     /// length) means the user loaded it.
     stale_deck: Option<(u8, i64, Option<i64>)>,
+    /// Which decks the user already mixed out of.
+    history: history::History,
     out_cache: Option<(u8, i64, DeckInfo)>,
     /// A negative lookup of the playing deck's analysis: (deck, length, until, control seconds).
     no_analysis: Option<(u8, i64, f64)>,
@@ -171,6 +180,7 @@ impl AutomixController {
             run: None,
             suppressed: None,
             stale_deck: None,
+            history: Default::default(),
             out_cache: None,
             no_analysis: None,
             no_analysis_told: None,
@@ -209,6 +219,7 @@ impl AutomixController {
     /// The user chose `track_id` to play next: it is offered again even if skipped before, and
     /// a different pick that is loading or armed is abandoned for it.
     pub fn prefer(&mut self, track_id: i64) {
+        self.allow_another_turn();
         self.skipped.retain(|(_, _, id)| *id != track_id);
         let other_pick = self
             .run
@@ -217,6 +228,13 @@ impl AutomixController {
         if other_pick && matches!(self.state, AutomixState::Loading | AutomixState::Armed) {
             self.control.request_skip();
         }
+    }
+
+    /// The user asks for a transition: a playing track automix gave up on, or stepped aside from,
+    /// may be tried again.
+    fn allow_another_turn(&mut self) {
+        self.suppressed = None;
+        self.hold = None;
     }
 
     /// The plan in flight or armed.
@@ -243,17 +261,27 @@ impl AutomixController {
         }
     }
 
-    /// The binding layer (MIDI, UI) reports input on `id`. If it touches an involved control the
-    /// plan is cancelled on the next tick. Do not call it for automix's own commands.
-    pub fn notify_user_input(&mut self, id: &ParamId) {
+    /// The binding layer (MIDI, UI) reports that the user set `id` to `value`. If that changes an
+    /// involved control the plan is cancelled on the next tick. Do not call it for automix's own
+    /// commands.
+    pub fn notify_user_input(&mut self, id: &ParamId, value: f64) {
         if matches!(id, ParamId::Automix(_)) {
             return;
         }
         if let Some(run) = &self.run {
-            if involves(run, id) {
+            // Before the mix, the next deck's fader is the user's to set: automix may have asked for
+            // it. Pulling it down is seen by `waits_for_fader`.
+            let preparing = self.state != AutomixState::Transitioning && *id == fader(run.inc);
+            if involves(run, id) && !preparing && !self.unchanged(run, id, value) {
                 self.pending_input = Some(id.to_string());
             }
         }
+    }
+
+    /// Watches the decks. [`Self::tick`] does it itself; the host calls this on the steps it leaves
+    /// out while automix is off, so a mix made by hand is known when it is switched on.
+    pub fn observe(&mut self, now: f64, decks: &[DeckSnapshot]) {
+        self.history.observe(now, decks, self.cfg.cue_grace_s);
     }
 
     /// One control tick. `now` is seconds on any monotonic clock; `snap` is this tick's engine
@@ -265,14 +293,19 @@ impl AutomixController {
         sink: &dyn CommandSink,
         host: &mut dyn AutomixHost,
     ) {
+        self.observe(now, &snap.decks);
         if self.control.take_cancel() {
             self.force_start = false;
             self.abort(CancelReason::UserCancel, snap, sink);
         }
         self.skip_requested = false;
         let skip = self.control.take_skip();
+        if self.control.take_switched_on() {
+            self.allow_another_turn();
+        }
         if self.control.take_start() && self.state != AutomixState::Transitioning {
             self.force_start = true;
+            self.allow_another_turn();
         }
         if !self.control.is_enabled() {
             self.force_start = false;
@@ -308,7 +341,7 @@ impl AutomixController {
         match self.state {
             AutomixState::Idle => self.tick_idle(now, snap, sink, host),
             AutomixState::Loading => self.tick_loading(now, snap, sink, host),
-            AutomixState::Armed => self.tick_armed(now, snap, host),
+            AutomixState::Armed => self.tick_armed(now, snap, sink, host),
             AutomixState::Transitioning => self.tick_transition(now, snap, sink, host),
             AutomixState::Cleanup => {
                 self.cleanup_left = self.cleanup_left.saturating_sub(1);

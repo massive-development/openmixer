@@ -16,7 +16,7 @@ pub use control::{dispatch_control, slice_control_ids};
 pub use control_law::{
     sampled_law, snap_spec, tick_specs, SnapSpec, TickSpec, TravelLaw, LAW_SAMPLES,
 };
-pub use control_spec::{slice_controls, ControlKind, ControlSpec};
+pub use control_spec::{slice_controls, ChoiceOption, ControlKind, ControlSpec};
 pub use fx::{fx_controls, fx_racks, FxKnobView, FxRackView, FxUnitView};
 pub use knob_text::{caption_text, readout_name};
 pub use peaks::{

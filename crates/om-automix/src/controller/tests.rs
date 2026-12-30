@@ -3,7 +3,7 @@ use crate::fixtures::{info, LENGTH_BEATS};
 use crate::readback::blank_snapshot;
 use crate::stem_fade::CancelMode;
 use om_core::param_id::{AutomixParam, EqBand, FxParam, FxRack, StemParam};
-use om_core::{AutomixStyle, ParamTarget, XfaderAssign};
+use om_core::{AutomixGateLevel, AutomixStyle, ParamTarget, XfaderAssign};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -260,6 +260,7 @@ impl Sim {
                 let c = &mut self.snap.mixer.channels[usize::from(*ch)];
                 match p {
                     ChannelParam::Fader => c.fader = v as f32,
+                    ChannelParam::Trim => c.trim = v as f32,
                     ChannelParam::Filter => c.filter = v as f32,
                     ChannelParam::Xfader => {
                         c.assign = match v.round() as u8 {
@@ -584,31 +585,95 @@ fn input_reported_by_the_binding_layer_cancels() {
     let mut sim = Sim::new(380.0, false);
     sim.run_into_transition();
     sim.ctrl
-        .notify_user_input(&ParamId::Mixer(MixerParam::Crossfader));
+        .notify_user_input(&ParamId::Mixer(MixerParam::Crossfader), 0.9);
     assert_cancelled(&mut sim, "mixer.crossfader");
 
     // Input on an uninvolved channel or on automix itself is ignored.
     let mut sim = Sim::new(380.0, false);
     sim.run_into_transition();
+    sim.ctrl.notify_user_input(&fader(3), 0.2);
     sim.ctrl
-        .notify_user_input(&ParamId::Mixer(MixerParam::Channel {
-            ch: 3,
-            p: ChannelParam::Fader,
-        }));
-    sim.ctrl
-        .notify_user_input(&ParamId::Automix(AutomixParam::Style));
+        .notify_user_input(&ParamId::Automix(AutomixParam::Style), 2.0);
     sim.run(5);
     assert_eq!(sim.state(), AutomixState::Transitioning);
 
     // A deck button on the involved decks cancels, even before the transition begins.
     let mut sim = Sim::new(380.0, false);
     sim.run_until("armed", 600, |s| s.state() == AutomixState::Armed);
-    sim.ctrl.notify_user_input(&ParamId::Deck {
-        deck: 1,
-        p: DeckParam::Play,
-    });
+    sim.ctrl.notify_user_input(&play_id(1), 1.0);
     sim.tick();
     assert_eq!(sim.state(), AutomixState::Idle);
+}
+
+fn channel_id(ch: u8, p: ChannelParam) -> ParamId {
+    ParamId::Mixer(MixerParam::Channel { ch, p })
+}
+
+/// A DJ listens to the next track in the headphones while it is armed and while it fades in.
+#[test]
+fn headphone_cue_never_disturbs_a_mix() {
+    let mut sim = Sim::new(380.0, false);
+    sim.run_until("armed", 600, |s| s.state() == AutomixState::Armed);
+    for on in [true, false, true] {
+        for ch in [0, 1] {
+            sim.snap.mixer.channels[usize::from(ch)].pfl = on;
+            let cue = channel_id(ch, ChannelParam::Pfl);
+            sim.ctrl.notify_user_input(&cue, f64::from(u8::from(on)));
+            sim.tick();
+        }
+    }
+    assert_eq!(sim.state(), AutomixState::Armed);
+    sim.run_into_transition();
+    sim.snap.mixer.channels[1].pfl = false;
+    sim.ctrl
+        .notify_user_input(&channel_id(1, ChannelParam::Pfl), 0.0);
+    sim.run_until("done", 3000, |s| s.states.contains(&AutomixState::Cleanup));
+    assert!(sim.ctrl.snapshot().last_error.is_empty());
+}
+
+/// Controllers repeat a value and a resting fader flickers by one MIDI step. Both reach the engine
+/// like any input, and neither is a move.
+#[test]
+fn a_resting_controls_jitter_is_not_a_move() {
+    let step = 1.0 / 127.0;
+    let resting = [
+        (fader(0), 1.0 - step),
+        (fader(1), 1.0 - step),
+        (channel_id(0, ChannelParam::Trim), 1.0 + 4.0 * step),
+        (channel_id(0, ChannelParam::Eq(EqBand::High)), 54.0 * step),
+        (channel_id(1, ChannelParam::Filter), 2.0 * step),
+    ];
+    for state in [AutomixState::Armed, AutomixState::Transitioning] {
+        let mut sim = Sim::new(380.0, false);
+        sim.run_until("the state", 3000, |s| s.state() == state);
+        for (id, value) in &resting {
+            sim.apply(&Command::Param {
+                id: id.clone(),
+                value: *value,
+            });
+            sim.ctrl.notify_user_input(id, *value);
+            sim.tick();
+            assert_eq!(sim.state(), state, "{id} during {state:?}");
+        }
+    }
+}
+
+/// A slow hand moves a control by less than the tolerance at a time: it still counts.
+#[test]
+fn a_slow_move_adds_up_to_input() {
+    for state in [AutomixState::Armed, AutomixState::Transitioning] {
+        let mut sim = Sim::new(380.0, false);
+        sim.run_until("the state", 3000, |s| s.state() == state);
+        for step in 1..=6 {
+            let value = 1.0 - 0.01 * f64::from(step);
+            sim.snap.mixer.channels[0].fader = value as f32;
+            sim.ctrl.notify_user_input(&fader(0), value);
+            sim.tick();
+        }
+        assert_eq!(sim.state(), AutomixState::Idle, "{state:?}");
+        let error = sim.ctrl.snapshot().last_error;
+        assert!(error.contains("mixer.ch0.fader"), "{state:?}: {error:?}");
+    }
 }
 
 #[test]
@@ -1006,9 +1071,37 @@ fn a_centred_crossfader_is_moved_to_the_outgoing_side_when_a_channel_is_reassign
     let xfader = sim.sent("mixer.crossfader");
     // The first value sent is the outgoing side's edge (one tick into the ramp), not the centre.
     assert!(xfader.first().is_some_and(|v| *v < 0.01), "{xfader:?}");
-    assert_eq!(sim.sent("mixer.ch0.xfader"), vec![1.0, 0.0]);
+    assert_eq!(sim.sent("mixer.ch0.xfader"), vec![1.0]);
     assert_eq!(sim.xfader(), 1.0);
     assert!(sim.snap.decks[1].playing);
+}
+
+/// The mixer as it starts: A left, B right, the crossfader centred. The fader goes to the outgoing
+/// side before the mix, so the new deck fades in from nothing and no level steps.
+#[test]
+fn from_a_centred_crossfader_the_new_deck_fades_in_from_silence() {
+    let mut sim = Sim::new(380.0, false);
+    set_assign(&mut sim, 0, XfaderAssign::Left);
+    set_assign(&mut sim, 1, XfaderAssign::Right);
+    sim.snap.mixer.crossfader = 0.5;
+    sim.run_until("armed", 600, |s| s.state() == AutomixState::Armed);
+    assert_eq!(sim.xfader(), 0.5, "not before it is time");
+    let mut last = level(&sim, 0);
+    while !sim.snap.decks[1].playing {
+        sim.tick();
+        assert!(
+            (level(&sim, 0) - last).abs() < 0.03,
+            "a step to {}",
+            level(&sim, 0)
+        );
+        last = level(&sim, 0);
+    }
+    assert!(level(&sim, 1) < 0.05, "{}", level(&sim, 1));
+    sim.run_until("idle after the transition", 4000, |s| {
+        s.states.contains(&AutomixState::Cleanup) && s.state() == AutomixState::Idle
+    });
+    assert_eq!(level(&sim, 1), 1.0);
+    assert!(sim.ctrl.snapshot().last_error.is_empty());
 }
 
 /// The tempo gate goes to the queue for explicit beat-matched styles only.
@@ -1038,6 +1131,8 @@ fn a_same_length_track_the_user_loads_over_the_stopped_deck_is_not_loaded_over()
         s.states.contains(&AutomixState::Cleanup)
     });
     sim.run_until("idle", 10, |s| s.state() == AutomixState::Idle);
+    // Nobody loads within the instant a stopping deck takes to settle.
+    sim.run(10);
     sim.host.queue.push(NextTrack {
         id: 8,
         title: "Third".into(),
@@ -1194,6 +1289,100 @@ fn the_load_may_finish_after_the_planned_start() {
     }
 }
 
+/// The DJ mixes from deck 0 to deck 1 with automix off, then stops deck 0 `stop` beats in.
+fn mixed_by_hand(stop: f64) -> Sim {
+    let mut sim = Sim::new(stop - 4.0, false);
+    sim.control.set_enabled(false);
+    sim.run(10);
+    sim.snap.decks[1].loaded = true;
+    sim.snap.decks[1].length_frames = beat(LENGTH_BEATS);
+    sim.snap.decks[1].playing = true;
+    sim.host.infos.insert(1, info(1, BPM, "8A", false));
+    sim.run(50);
+    sim.snap.decks[0].playing = false;
+    sim.run(30);
+    sim.host.tracks.insert(7, info(0, BPM, "8A", false));
+    sim
+}
+
+/// Switches automix on with deck 1 due for its mix.
+fn switch_on_near_the_end(sim: &mut Sim) {
+    sim.control.set_enabled(true);
+    sim.snap.decks[1].position_frames = beat(390.0);
+}
+
+#[test]
+fn a_deck_mixed_out_of_by_hand_gets_the_next_track_from_the_queue() {
+    // Stopped in the middle, with plenty of track left.
+    let mut sim = mixed_by_hand(200.0);
+    switch_on_near_the_end(&mut sim);
+    sim.run_until("a load", 60, |s| !s.host.starts.is_empty());
+    assert_eq!(sim.host.starts, vec![(0, 7)]);
+}
+
+/// CUE stops the old deck and sends it back to its cue point: that is no new cue.
+#[test]
+fn a_deck_stopped_with_cue_after_a_mix_by_hand_is_not_mixed_into_again() {
+    let mut sim = mixed_by_hand(200.0);
+    sim.snap.decks[0].playing = true;
+    sim.run(10);
+    sim.snap.decks[0].playing = false;
+    sim.snap.decks[0].position_frames = beat(16.0);
+    sim.run(30);
+    switch_on_near_the_end(&mut sim);
+    sim.run_until("a load", 60, |s| !s.host.starts.is_empty());
+    assert_eq!(sim.host.starts, vec![(0, 7)]);
+}
+
+#[test]
+fn a_played_track_the_user_cues_again_is_mixed_into() {
+    let mut sim = mixed_by_hand(200.0);
+    sim.snap.decks[0].position_frames = beat(32.0);
+    sim.run(10);
+    switch_on_near_the_end(&mut sim);
+    sim.run_until("armed", 60, |s| s.state() == AutomixState::Armed);
+    assert!(sim.host.starts.is_empty(), "no load over the user's track");
+    assert_eq!(sim.ctrl.plan().unwrap().in_cue_beat, 32.0);
+}
+
+/// Listening to the next track while another plays, then leaving it at a point, is a cue.
+#[test]
+fn a_track_previewed_while_another_plays_is_mixed_into() {
+    let mut sim = Sim::new(200.0, false);
+    sim.control.set_enabled(false);
+    sim.run(10);
+    sim.snap.decks[1].loaded = true;
+    sim.snap.decks[1].length_frames = beat(LENGTH_BEATS);
+    sim.snap.decks[1].position_frames = beat(60.0);
+    sim.snap.decks[1].playing = true;
+    sim.host.infos.insert(1, info(1, BPM, "8A", false));
+    sim.run(60);
+    sim.snap.decks[1].playing = false;
+    sim.run(10);
+    sim.control.set_enabled(true);
+    sim.snap.decks[0].position_frames = beat(390.0);
+    sim.run_until("armed", 60, |s| s.state() == AutomixState::Armed);
+    assert!(sim.host.starts.is_empty(), "no load over the user's track");
+}
+
+/// Automix never saw this deck play: only the little that is left tells.
+#[test]
+fn a_deck_left_near_the_end_of_its_track_gets_the_next_one() {
+    let left_at = |at: f64| {
+        let mut sim = Sim::new(380.0, false);
+        sim.snap.decks[1].loaded = true;
+        sim.snap.decks[1].length_frames = beat(LENGTH_BEATS);
+        sim.snap.decks[1].position_frames = beat(at);
+        sim.host.infos.insert(1, info(1, BPM, "8A", false));
+        sim.run_until("a run", 600, |s| s.state() != AutomixState::Idle);
+        sim.run(2);
+        sim.host.starts.len()
+    };
+    assert_eq!(left_at(LENGTH_BEATS - 20.0), 1, "20 beats left");
+    assert_eq!(left_at(LENGTH_BEATS - 0.5), 1, "played out");
+    assert_eq!(left_at(LENGTH_BEATS - 100.0), 0, "a late cue is a cue");
+}
+
 #[test]
 fn a_track_cued_by_hand_on_the_free_deck_is_used_as_it_is() {
     let mut sim = Sim::new(380.0, false);
@@ -1247,6 +1436,170 @@ fn start_begins_the_transition_early_at_the_next_bar() {
     assert!((100.0..120.0).contains(&start), "{start}");
     sim.run_until("done", 3000, |s| s.states.contains(&AutomixState::Cleanup));
     assert_eq!(sim.xfader(), 1.0);
+}
+
+fn press_start(sim: &Sim) {
+    sim.control
+        .set_param(&ParamId::Automix(AutomixParam::Start), 1.0);
+}
+
+/// Runs a mix and cancels it, then stops the incoming deck: the first track plays on alone, and
+/// automix leaves it alone.
+fn cancelled_mix() -> Sim {
+    let mut sim = Sim::new(380.0, false);
+    sim.run_into_transition();
+    sim.control
+        .set_param(&ParamId::Automix(AutomixParam::Cancel), 1.0);
+    assert_cancelled(&mut sim, "cancelled");
+    sim.snap.decks[1].playing = false;
+    sim.snap.decks[1].position_frames = 0;
+    sim.snap.decks[0].position_frames = beat(384.0);
+    sim.run(30);
+    assert_eq!(sim.state(), AutomixState::Idle);
+    sim
+}
+
+#[test]
+fn start_mixes_out_of_a_track_whose_transition_was_cancelled() {
+    let mut sim = cancelled_mix();
+    press_start(&sim);
+    sim.run_until("a second transition", 300, |s| {
+        s.state() == AutomixState::Transitioning
+    });
+}
+
+#[test]
+fn switching_automix_off_and_on_gives_the_playing_track_another_turn() {
+    let mut sim = cancelled_mix();
+    // Both presses land between two ticks.
+    for on in [0.0, 1.0] {
+        sim.control
+            .set_param(&ParamId::Automix(AutomixParam::Enable), on);
+    }
+    sim.run_until("a second transition", 300, |s| {
+        s.state() == AutomixState::Transitioning
+    });
+}
+
+#[test]
+fn choosing_a_track_after_the_queue_ran_dry_gets_it_mixed_in() {
+    let mut sim = Sim::new(380.0, false);
+    let queued = std::mem::take(&mut sim.host.queue);
+    sim.run_until("giving up", 300, |s| {
+        !s.ctrl.snapshot().last_error.is_empty()
+    });
+    assert!(sim
+        .ctrl
+        .snapshot()
+        .last_error
+        .contains("no track in the queue"));
+    sim.host.queue = queued;
+    sim.run(30);
+    assert!(sim.host.starts.is_empty(), "not tried again by itself");
+    sim.ctrl.prefer(7);
+    sim.run_until("the chosen track loads", 10, |s| s.host.starts == [(1, 7)]);
+}
+
+/// Pausing the incoming deck by hand holds automix back for some seconds; Start does not wait.
+#[test]
+fn start_does_not_wait_out_the_hold_after_a_takeover() {
+    let mut sim = Sim::new(380.0, false);
+    sim.run_until("armed", 600, |s| s.state() == AutomixState::Armed);
+    sim.run(10);
+    sim.snap.decks[1].position_frames += beat(40.0);
+    sim.run(10);
+    assert_eq!(sim.state(), AutomixState::Idle);
+    press_start(&sim);
+    sim.run(2);
+    assert_eq!(sim.state(), AutomixState::Armed);
+}
+
+#[test]
+fn start_with_both_decks_playing_says_why_nothing_happens() {
+    let mut sim = Sim::new(380.0, false);
+    sim.snap.decks[1].loaded = true;
+    sim.snap.decks[1].playing = true;
+    sim.run(5);
+    assert!(sim.ctrl.snapshot().last_error.is_empty());
+    press_start(&sim);
+    sim.run(5);
+    let error = sim.ctrl.snapshot().last_error;
+    assert!(error.contains("two decks are playing"), "{error:?}");
+}
+
+fn wait_message(sim: &Sim) -> String {
+    let gates = sim.ctrl.snapshot().gates;
+    let waits = gates.iter().find(|g| g.level == AutomixGateLevel::Waiting);
+    waits.map(|g| g.message.clone()).unwrap_or_default()
+}
+
+/// The next deck's fader is down: nothing is touched and the wait is named. Raising it, step by
+/// step as a hand does, lets the mix go on.
+#[test]
+fn a_mix_waits_for_the_next_decks_channel_fader() {
+    let mut sim = Sim::new(380.0, false);
+    sim.snap.mixer.channels[1].fader = 0.0;
+    sim.run_until("a wait", 600, |s| !wait_message(s).is_empty());
+    sim.run(30);
+    let message = wait_message(&sim);
+    assert!(
+        message.contains("deck B's channel fader is down"),
+        "{message}"
+    );
+    assert!(
+        sim.ctrl.snapshot().last_error.is_empty(),
+        "nothing hides it"
+    );
+    assert!(sim.cmds().is_empty() && sim.host.starts.is_empty());
+    for step in 1..=20 {
+        sim.snap.mixer.channels[1].fader = step as f32 / 20.0;
+        sim.ctrl
+            .notify_user_input(&fader(1), f64::from(step) / 20.0);
+        sim.tick();
+    }
+    sim.run_until("done", 3000, |s| s.states.contains(&AutomixState::Cleanup));
+    assert_eq!(level(&sim, 1), 1.0);
+}
+
+/// Pulled down once the next track is ready: the playing deck plays on, untouched.
+#[test]
+fn pulling_the_next_decks_fader_down_while_armed_holds_the_mix() {
+    let mut sim = Sim::new(380.0, false);
+    sim.run_until("armed", 600, |s| s.state() == AutomixState::Armed);
+    let sent = sim.cmds().len();
+    sim.snap.mixer.channels[1].fader = 0.0;
+    sim.ctrl.notify_user_input(&fader(1), 0.0);
+    sim.run(200);
+    assert_eq!(sim.cmds().len(), sent, "nothing was touched");
+    assert!(sim.snap.decks[0].playing && !sim.snap.decks[1].playing);
+    assert!(wait_message(&sim).contains("deck B"));
+    sim.snap.mixer.channels[1].fader = 1.0;
+    sim.run_until("a transition", 900, |s| {
+        s.state() == AutomixState::Transitioning
+    });
+    assert_eq!(sim.host.starts.len(), 1, "the loaded track is used");
+}
+
+/// Start with the fader down is refused aloud, and does not fire when the fader comes up later.
+#[test]
+fn start_with_the_next_fader_down_is_refused() {
+    let mut sim = Sim::new(100.0, false);
+    sim.snap.mixer.channels[1].fader = 0.0;
+    press_start(&sim);
+    sim.run(30);
+    let error = sim.ctrl.snapshot().last_error;
+    assert!(
+        error.contains("deck B's channel fader is down"),
+        "{error:?}"
+    );
+    sim.snap.mixer.channels[1].fader = 1.0;
+    sim.run(60);
+    assert_eq!(sim.state(), AutomixState::Idle);
+    press_start(&sim);
+    sim.run_until("a transition", 900, |s| {
+        s.state() == AutomixState::Transitioning
+    });
+    assert!(sim.ctrl.snapshot().last_error.is_empty());
 }
 
 #[test]
@@ -1449,7 +1802,7 @@ fn deck_zero_on_the_right_and_deck_one_on_the_left_mix_without_reassigning() {
 }
 
 #[test]
-fn thru_decks_are_routed_for_the_transition_and_put_back_on_finish() {
+fn thru_decks_are_routed_for_the_transition_and_keep_their_sides() {
     let mut sim = Sim::new(380.0, false);
     sim.run_until("idle after the transition", 4000, |s| {
         s.states.contains(&AutomixState::Cleanup) && s.state() == AutomixState::Idle
@@ -1459,15 +1812,13 @@ fn thru_decks_are_routed_for_the_transition_and_put_back_on_finish() {
         1.0,
         "outgoing on the left, incoming on the right"
     );
-    assert_eq!(sim.sent("mixer.ch0.xfader"), vec![1.0, 0.0]);
-    assert_eq!(sim.sent("mixer.ch1.xfader"), vec![2.0, 0.0]);
-    assert_eq!(assign_of(&sim, 0), XfaderAssign::Thru);
-    assert_eq!(assign_of(&sim, 1), XfaderAssign::Thru);
+    assert_eq!(sim.sent("mixer.ch0.xfader"), vec![1.0]);
+    assert_eq!(sim.sent("mixer.ch1.xfader"), vec![2.0]);
     assert!(sim.snap.decks[1].playing);
 }
 
 #[test]
-fn decks_on_the_same_side_reassign_the_incoming_deck_and_restore_it() {
+fn decks_on_the_same_side_reassign_the_incoming_deck_and_leave_it_there() {
     let mut sim = Sim::new(380.0, false);
     set_assign(&mut sim, 0, XfaderAssign::Left);
     set_assign(&mut sim, 1, XfaderAssign::Left);
@@ -1476,20 +1827,79 @@ fn decks_on_the_same_side_reassign_the_incoming_deck_and_restore_it() {
     });
     assert_eq!(sim.xfader(), 1.0);
     assert!(sim.sent("mixer.ch0.xfader").is_empty());
-    assert_eq!(sim.sent("mixer.ch1.xfader"), vec![2.0, 1.0]);
-    assert_eq!(assign_of(&sim, 1), XfaderAssign::Left);
+    assert_eq!(assign_of(&sim, 1), XfaderAssign::Right, "it stays heard");
+    assert_eq!(level(&sim, 1), 1.0);
+}
+
+/// How loud channel `ch` is: its fader times its side of the constant-power crossfader.
+fn level(sim: &Sim, ch: usize) -> f32 {
+    let c = &sim.snap.mixer.channels[ch];
+    let angle = sim.xfader() * std::f32::consts::FRAC_PI_2;
+    let side = match c.assign {
+        XfaderAssign::Thru => 1.0,
+        XfaderAssign::Left => angle.cos().max(0.0),
+        XfaderAssign::Right => angle.sin(),
+    };
+    c.fader * side
+}
+
+const SIDES: [XfaderAssign; 3] = [XfaderAssign::Thru, XfaderAssign::Left, XfaderAssign::Right];
+
+/// Every pair of assignments: once the transition is over the new deck is at full level, and the
+/// old one's channel stays shut, because its echo may still ring.
+#[test]
+fn the_new_deck_is_at_full_level_after_a_transition_from_any_assignment() {
+    for (out, inc) in SIDES.into_iter().flat_map(|a| SIDES.map(|b| (a, b))) {
+        let mut sim = Sim::new(380.0, false);
+        set_assign(&mut sim, 0, out);
+        set_assign(&mut sim, 1, inc);
+        // Where the outgoing deck is heard.
+        sim.snap.mixer.crossfader = if out == XfaderAssign::Right { 1.0 } else { 0.0 };
+        sim.run_until("idle after the transition", 4000, |s| {
+            s.states.contains(&AutomixState::Cleanup) && s.state() == AutomixState::Idle
+        });
+        assert!(level(&sim, 1) > 0.99, "{out:?}/{inc:?}: {}", level(&sim, 1));
+        assert!(level(&sim, 0) < 0.01, "{out:?}/{inc:?}: {}", level(&sim, 0));
+    }
+}
+
+/// Every pair of assignments: a cancel leaves both playing decks as loud as they were.
+#[test]
+fn a_cancel_does_not_change_the_level_of_either_deck() {
+    for (out, inc) in SIDES.into_iter().flat_map(|a| SIDES.map(|b| (a, b))) {
+        let mut sim = Sim::new(380.0, false);
+        set_assign(&mut sim, 0, out);
+        set_assign(&mut sim, 1, inc);
+        sim.snap.mixer.crossfader = if out == XfaderAssign::Right { 1.0 } else { 0.0 };
+        sim.run_until("transitioning", 3000, |s| {
+            s.state() == AutomixState::Transitioning
+        });
+        sim.run(30);
+        let before = [level(&sim, 0), level(&sim, 1)];
+        assert!(before[0] > 0.9 && before[1] < 0.5, "{before:?}");
+        sim.control
+            .set_param(&ParamId::Automix(AutomixParam::Cancel), 1.0);
+        assert_cancelled(&mut sim, "cancelled");
+        assert!(sim.snap.decks[0].playing && sim.snap.decks[1].playing);
+        for (ch, was) in before.into_iter().enumerate() {
+            let now = level(&sim, ch);
+            assert!(
+                (now - was).abs() < 0.03,
+                "{out:?}/{inc:?} ch{ch}: {was} -> {now}"
+            );
+        }
+    }
 }
 
 #[test]
-fn a_cancel_puts_the_reassigned_channel_back() {
+fn a_cancel_puts_the_assignment_back_where_both_sides_are_equally_loud() {
     let mut sim = Sim::new(380.0, false);
     set_assign(&mut sim, 0, XfaderAssign::Left);
     set_assign(&mut sim, 1, XfaderAssign::Left);
     sim.run_into_transition();
     assert_eq!(sim.sent("mixer.ch1.xfader"), vec![2.0]);
-    sim.snap.mixer.crossfader = 0.9;
+    sim.snap.mixer.crossfader = 0.5;
     assert_cancelled(&mut sim, "mixer.crossfader");
-    assert_eq!(sim.sent("mixer.ch1.xfader"), vec![2.0, 1.0]);
     assert_eq!(assign_of(&sim, 1), XfaderAssign::Left);
     assert_eq!(assign_of(&sim, 0), XfaderAssign::Left);
 }

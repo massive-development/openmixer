@@ -369,7 +369,7 @@ impl SettingsHost for TauriSettings {
     }
 
     fn automix(&self) -> AutomixPage {
-        automix_page(&self.composition().prefs.automix)
+        automix_page_of(&self.composition())
     }
 
     fn automix_prefs(&self) -> AutomixPrefs {
@@ -382,13 +382,7 @@ impl SettingsHost for TauriSettings {
             _ => None,
         };
         let mut composition = self.composition();
-        // The control compares the settings it last applied with the edit, so it starts from what
-        // the page held before this change.
-        let mut control = AppAutomixSettings::new(
-            composition.automix.clone(),
-            None,
-            composition.prefs.automix.clone(),
-        );
+        let mut control = AppAutomixSettings::new(composition.automix.clone(), None);
         let changed = {
             let mut page = AutomixSettingsPage::new(&mut composition.prefs, &mut control);
             match change {
@@ -407,7 +401,7 @@ impl SettingsHost for TauriSettings {
         if changed {
             self.store.save_and_apply(&mut composition);
         }
-        Ok(automix_page(&composition.prefs.automix))
+        Ok(automix_page_of(&composition))
     }
 
     fn record(&self) -> RecordPage {
@@ -801,7 +795,13 @@ fn library_page(library: &LibraryPrefs) -> LibraryPrefsPage {
     }
 }
 
-fn automix_page(a: &AutomixPrefs) -> AutomixPage {
+fn automix_page_of(composition: &AppComposition) -> AutomixPage {
+    let running = composition.automix.control().is_enabled();
+    automix_page(&composition.prefs.automix, running)
+}
+
+/// The Automix page: the stored settings, and whether automix runs now.
+fn automix_page(a: &AutomixPrefs, running: bool) -> AutomixPage {
     let queue = if a.queue_search {
         QueueSource {
             kind: "search".to_owned(),
@@ -819,7 +819,7 @@ fn automix_page(a: &AutomixPrefs) -> AutomixPage {
         }
     };
     AutomixPage {
-        enabled: a.enabled,
+        enabled: running,
         style: a.style,
         styles: STYLE_LABELS.iter().map(|s| (*s).to_owned()).collect(),
         length_beats: a.length_beats,
@@ -1395,13 +1395,19 @@ mod tests {
             queue_playlist: 4,
             ..AutomixPrefs::default()
         };
-        let page = automix_page(&prefs);
+        let page = automix_page(&prefs, true);
+        assert!(page.enabled, "the page shows the running state");
+        assert!(!automix_page(&prefs, false).enabled);
         assert_eq!(
             (page.queue.kind.as_str(), page.queue.playlist),
             ("playlist", 4)
         );
         prefs.queue_search = true;
-        assert_eq!(automix_page(&prefs).queue.kind, "search", "the search wins");
+        assert_eq!(
+            automix_page(&prefs, false).queue.kind,
+            "search",
+            "the search wins"
+        );
         assert_eq!(page.styles.len(), 6);
         assert_eq!(page.lengths[0].label, "Auto");
     }
