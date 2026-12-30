@@ -426,6 +426,7 @@ impl Shared {
             artwork_runtime: None,
             cue_meta: crate::decks::CueMetaCache::default(),
             suggestions: crate::decks::SuggestionCache::default(),
+            remote: Arc::default(),
         };
         let handle = app.handle().clone();
         let emit = move |change: DeckChanged| {

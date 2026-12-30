@@ -5,8 +5,9 @@
 
 use crate::widgets::loops::SIZES;
 use om_core::param_id::{
-    AutomixParam, BroadcastParam, ChannelParam, ConnectorParam, DeckParam, DiscordParam, DvsParam,
-    EqBand, FxParam, FxRack, LaserParam, LightingParam, MixerParam, RecordParam, SamplerParam,
+    AutomixParam, BroadcastParam, ChannelParam, ConnectorParam, ControllerParam, DeckParam,
+    DiscordParam, DvsParam, EqBand, FxParam, FxRack, LaserParam, LibraryParam, LightingParam,
+    MixerParam, RecordParam, SamplerParam,
     StemParam, SyncParam, VideoParam, HOTCUES_PER_DECK, SAMPLER_PADS, STEMS_PER_DECK,
 };
 use om_core::ParamId;
@@ -33,6 +34,8 @@ pub fn learnable_targets(decks: usize) -> Vec<String> {
     ids.extend(sync_ids());
     ids.extend(sampler_ids());
     ids.extend(service_ids());
+    ids.extend(browse_ids(decks));
+    ids.push(ParamId::Controller(ControllerParam::Shift));
     ids.iter().map(ParamId::to_string).collect()
 }
 
@@ -67,8 +70,22 @@ pub fn learn_group(id: &str) -> String {
         ParamId::Dvs(_) | ParamId::Video(_) => "Turntables and video".to_owned(),
         ParamId::Connector(_) | ParamId::Discord(_) => "Connections".to_owned(),
         ParamId::Lighting(_) | ParamId::Laser(_) => "Lighting".to_owned(),
+        ParamId::Library(_) => "Library".to_owned(),
+        ParamId::Controller(_) => "Controller".to_owned(),
         ParamId::Ext { .. } => "Other".to_owned(),
     }
+}
+
+fn browse_ids(decks: u8) -> impl Iterator<Item = ParamId> {
+    let moves = [
+        LibraryParam::Browse,
+        LibraryParam::BrowseUp,
+        LibraryParam::BrowseDown,
+    ];
+    moves
+        .into_iter()
+        .chain((0..decks).map(LibraryParam::Load))
+        .map(ParamId::Library)
 }
 
 fn deck_ids(ids: &mut Vec<ParamId>, deck: u8) {
@@ -77,6 +94,7 @@ fn deck_ids(ids: &mut Vec<ParamId>, deck: u8) {
         DeckParam::Play,
         DeckParam::Cue,
         DeckParam::Seek,
+        DeckParam::Jog,
         DeckParam::Rate,
         DeckParam::Keylock,
         DeckParam::Reverse,

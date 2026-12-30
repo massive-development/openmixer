@@ -885,6 +885,23 @@ impl LibraryPanel {
         self.browser.select_row(row);
     }
 
+    /// Moves the selection `rows` down (negative is up), stopping at the ends; with nothing
+    /// selected it takes the first row. False when the table is empty.
+    pub fn move_selection(&mut self, rows: i64) -> bool {
+        let count = self.row_count();
+        if count == 0 {
+            return false;
+        }
+        let next = match self.browser.selected_row() {
+            None => 0,
+            Some(row) => (row as i64)
+                .saturating_add(rows)
+                .clamp(0, count as i64 - 1) as usize,
+        };
+        self.browser.select_row(next);
+        true
+    }
+
     /// Extends the selection from the first selected row (or `row`) to `row`.
     pub fn extend_selection(&mut self, row: usize) {
         let anchor = self.browser.selected_row().unwrap_or(row);
@@ -1054,18 +1071,11 @@ impl LibraryPanel {
                 KeyOutcome::Edited
             }
             "up" | "down" => {
-                let count = self.row_count();
-                if count == 0 {
-                    return KeyOutcome::Ignored;
+                if self.move_selection(if key == "up" { -1 } else { 1 }) {
+                    KeyOutcome::Moved
+                } else {
+                    KeyOutcome::Ignored
                 }
-                let current = self.browser.selected_row();
-                let next = match (current, key) {
-                    (None, _) => 0,
-                    (Some(row), "up") => row.saturating_sub(1),
-                    (Some(row), _) => (row + 1).min(count - 1),
-                };
-                self.browser.select_row(next);
-                KeyOutcome::Moved
             }
             "enter" => match self.browser.selected_row() {
                 Some(row) => {

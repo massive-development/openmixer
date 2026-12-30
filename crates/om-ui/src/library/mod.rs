@@ -5,12 +5,14 @@
 
 pub mod hub;
 mod mix_match;
+mod remote;
 mod services;
 mod track_drag;
 mod track_source;
 mod track_table;
 mod tree;
 
+pub use remote::LibraryRemote;
 pub use mix_match::{
     bpm_distance_percent, key_relation, score as mix_score, KeyRelation, MixLevel, MixMatch,
     MixReference, BPM_TOLERANCE_PERCENT,
