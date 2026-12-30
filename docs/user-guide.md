@@ -11,7 +11,7 @@ For build, test and architecture details see [docs/guidelines/build.md](guidelin
 Install Rust with [rustup](https://rustup.rs/) (the toolchain is pinned in `rust-toolchain.toml`) and Node 22.12 or newer (22.12+, 24, or 26+; 23 and 25 are refused by the front-end tools). On Ubuntu or Debian install the build libraries:
 
 ```bash
-sudo apt-get install pkg-config libasound2-dev libclang-dev libdbus-1-dev libwebkit2gtk-4.1-dev
+sudo apt-get install build-essential cmake pkg-config libasound2-dev libclang-dev libdbus-1-dev libwebkit2gtk-4.1-dev
 ```
 
 Build the Svelte front end first: it is embedded in the executable at compile time, so a cargo build without it opens a blank window. Then run the window:
@@ -133,11 +133,11 @@ Each channel strip has **GAIN** (trim), **HIGH**, **MID**, **LOW** EQ, **FILTER*
 
 ### Library browser
 
-The Library button shows the band under the decks: a sidebar (All tracks, Playlists, Watch folders, Prep queue), search box, toolbar, status/analysis line and track table. The table is virtualised and drag targets are pointer-based.
+The Library button shows the band under the decks: a sidebar (All tracks, History, Playlists, Watch folders, Prep queue), search box, toolbar, status/analysis line and track table. The table is virtualised and drag targets are pointer-based.
 
 - Double-click or Enter loads the selected row into the suggested deck; dragging a row onto a deck loads it there; dragging tracks onto a playlist or row adds/reorders them; dragging a playlist onto a folder moves it.
 - Toolbar: **Copy** (copies selected tracks as text), **Analyse**, **Split stems** and **Cancel stems** when a stems host is attached, **New**, **Rename**, **New folder**, **Delete playlist**, **Remove from playlist**.
-- With the library focused and no text field active: Up/Down select, Enter loads, `p` prepares stems, `/` focuses search, Escape clears search, Ctrl/Cmd+C copies.
+- With the library focused and no text field active: Up/Down select, Enter loads, `p` prepares stems, `/` focuses search, Ctrl/Cmd+C copies. Escape clears the search only while the search box has focus.
 - The status line shows analysis progress, the selected track's BPM/key/duration, and whether it is analysed, queued, analysing or failed.
 - Supported audio file types offered by the Load dialog: MP3, WAV, FLAC, AIFF/AIF, M4A, AAC, OGG and Opus. The built-in metadata reader covers WAV, AIFF/AIF, FLAC, OGG/OGA, MP3, M4A/M4B/MP4 and AAC; Opus is not decoded by the current engine build, so an Opus file will not ingest unless a future decoder/ffmpeg build supports it.
 
@@ -278,7 +278,7 @@ The waveform palette names (`low-band`, `colour`, `three-band`, `mono`, `colour-
 
 ## Known limits and where to check hardware
 
-- **Pre-release and unverified on hardware.** The code is tested headlessly on Linux on a host with no display, GPU, MIDI device or real audio session. Audio quality, latency under load, MIDI controllers, record/play behaviour, loudness meter accuracy beyond partial EBU conformance vectors, desktops notifications and media keys all need a real machine check. The checklist is [docs/testing/hardware-checklist.md](testing/hardware-checklist.md); known gaps are tracked in [issue #283](https://github.com/massive-development/openmixer/issues/283).
+- **Pre-release and unverified on hardware.** The code is tested headlessly on Linux on a host with no display, GPU, MIDI device or real audio session. Audio quality, latency under load, MIDI controllers, record/play behaviour, loudness meter accuracy beyond partial EBU conformance vectors, desktops notifications and media keys all need a real machine check. The checklist is [docs/testing/hardware-checklist.md](testing/hardware-checklist.md); known gaps are tracked in the [open issues](https://github.com/massive-development/openmixer/issues).
 - **Platforms.** Linux is the main development and test platform. The release binary has passed a first-start smoke check in CI; the installed Windows and macOS packages have not been run or checked by hand. The packaging workflow runs that smoke on tag and dispatch runs only. WSL needs `WAYLAND_DISPLAY=`.
 - **Packaging.** No stable release is published yet; packaged artifacts are unsigned unless keys/secrets are configured, macOS is not notarised without credentials, and the app inside the Windows installer is not signed even when the installer is. See [docs/packaging.md](packaging.md).
 - **Unheard features.** Stems and live stems, Automix, recording, sampler playback and varispeed/key-lock have not been judged by ear. Media keys may show next/previous/seek buttons the app ignores. System notifications require a desktop notification service. Plugin own-window support is unverified on a display.

@@ -67,7 +67,7 @@ impl ModelGate {
         let id = &self.manifest.id;
         if !weights.is_installed(&self.manifest) {
             return Err(format!(
-                "stem model {id} is not installed; install it in Settings > Library"
+                "stem model {id} is not installed; install it in Settings > Stems"
             ));
         }
         if !weights.has_accepted_licence(&self.manifest) {
