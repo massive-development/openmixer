@@ -10,7 +10,9 @@
 #   SIGNPATH_SIGNING_POLICY_SLUG                     Windows installers signed by SignPath
 # Outside pull requests every package also gets a GitHub build provenance attestation. On a `v*`
 # tag, the `release` job puts every OS's packages into a draft GitHub release, for a person to
-# check and publish.
+# check and publish. After the build every OS verifies that the package carries the licence texts
+# and, when it includes stems, the pinned ONNX Runtime build with the right linker floor; the
+# Windows step also checks the executable/DLL imports against the shipped VC runtime DLLs.
 name: Package
 
 on:
@@ -24,6 +26,10 @@ on:
       - crates/om-ui-tauri/tauri.conf.json
       - crates/om-ui-tauri/tauri.bundle.json
       - crates/om-ui-tauri/icons/**
+      - THIRD-PARTY-NOTICES.txt
+      - NOTICE
+      - LICENSE
+      - resources/fonts/**
       - .github/workflows/package.yml
 
 concurrency:
@@ -84,6 +90,11 @@ jobs:
           cache: npm
           cache-dependency-path: crates/om-ui-tauri/web/package-lock.json
 
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - uses: Swatinem/rust-cache@v2
         with:
           key: package
@@ -129,6 +140,92 @@ jobs:
           # The window smoke run is a pre-release check: package.sh runs it on tags and dispatch only.
           OPENMIXER_SMOKE: ${{ github.event_name == 'pull_request' && '0' || '1' }}
         run: tools/package.sh
+
+      - name: Check Linux package licence files and runtime versions
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb=$(ls target/packages/linux/*.deb | head -1)
+          rpm=$(ls target/packages/linux/*.rpm | head -1)
+          appimage=$(ls target/packages/linux/*.AppImage | head -1)
+          rm -rf "$RUNNER_TEMP/appimage" && mkdir -p "$RUNNER_TEMP/appimage"
+          (cd "$RUNNER_TEMP/appimage" && "$GITHUB_WORKSPACE/$appimage" --appimage-extract >/dev/null)
+          for f in licenses/LICENSE licenses/NOTICE licenses/THIRD-PARTY-NOTICES.txt \
+            licenses/fonts/Sansation-OFL.txt licenses/fonts/SourceSans3-OFL.txt licenses/fonts/UbuntuMono-UFL.txt; do
+            dpkg-deb -c "$deb" | grep -q "/$f$" || { echo "missing $f in $deb"; exit 1; }
+            rpm -qlp "$rpm" | grep -q "/$f$" || { echo "missing $f in $rpm"; exit 1; }
+            find "$RUNNER_TEMP/appimage/squashfs-root/usr/lib" -path "*/$f" | grep -q . || { echo "missing $f in $appimage"; exit 1; }
+          done
+          ort=$(ls target/onnxruntime/*/libonnxruntime.so.1 2>/dev/null | head -1 || true)
+          if [ -n "$ort" ]; then
+            max=$(python tools/package/binary_check.py elf-glibc "$ort" | sed 's/.*GLIBC_//')
+            python - "$max" <<'PY'
+          import sys
+          if tuple(int(x) for x in sys.argv[1].split('.')) > (2, 35):
+              raise SystemExit(f"ONNX Runtime needs glibc {sys.argv[1]}, newer than the 2.35 package target")
+          PY
+            for archive in "$deb" "$rpm"; do
+              case "$archive" in
+                *.deb) dpkg-deb -c "$archive" | grep -q "/libonnxruntime.so.1$" ;;
+                *.rpm) rpm -qlp "$archive" | grep -q "/libonnxruntime.so.1$" ;;
+              esac || { echo "missing ONNX Runtime in $archive"; exit 1; }
+            done
+            find "$RUNNER_TEMP/appimage/squashfs-root/usr/lib" -name libonnxruntime.so.1 | grep -q . || { echo "missing ONNX Runtime in $appimage"; exit 1; }
+            find "$RUNNER_TEMP/appimage/squashfs-root/usr/lib" -path '*/licenses/onnxruntime/ThirdPartyNotices.txt' | grep -q . || { echo "missing ONNX Runtime notices in $appimage"; exit 1; }
+          fi
+
+      - name: Check macOS package licence files and runtime versions
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip=$(ls target/packages/macos/*.app.zip | head -1)
+          for f in licenses/LICENSE licenses/NOTICE licenses/THIRD-PARTY-NOTICES.txt \
+            licenses/fonts/Sansation-OFL.txt licenses/fonts/SourceSans3-OFL.txt licenses/fonts/UbuntuMono-UFL.txt; do
+            unzip -l "$zip" | grep -q "Contents/Resources/$f$" || { echo "missing $f in $zip"; exit 1; }
+          done
+          ort=$(ls target/onnxruntime/*/libonnxruntime.dylib 2>/dev/null | head -1 || true)
+          if [ -n "$ort" ]; then
+            min=$(python tools/package/binary_check.py macho-min-os "$ort")
+            python - "$min" <<'PY'
+          import sys
+          if tuple(int(x) for x in sys.argv[1].split('.')) > (13, 4):
+              raise SystemExit(f"ONNX Runtime macOS minimum {sys.argv[1]} is newer than the 13.4 bundle promise")
+          PY
+            unzip -l "$zip" | grep -q "Contents/Frameworks/libonnxruntime.dylib$" || { echo "missing ONNX Runtime framework in $zip"; exit 1; }
+            unzip -l "$zip" | grep -q "Contents/Resources/licenses/onnxruntime/LICENSE$" || { echo "missing ONNX Runtime licence in $zip"; exit 1; }
+          fi
+
+      - name: Verify Windows package runtime and DLL imports
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem target/packages/windows -Filter *.msi | Select-Object -First 1
+          if (-not $msi) { throw "no MSI built in target/packages/windows" }
+          $dir = Join-Path $env:RUNNER_TEMP "msi-app"
+          if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+          $proc = Start-Process msiexec.exe -ArgumentList @("/a", "`"$($msi.FullName)`"", "/qn", "TARGETDIR=`"$dir`"") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "msiexec /a failed with exit $($proc.ExitCode)" }
+          $exe = Get-ChildItem $dir -Recurse -Filter openmixer.exe | Select-Object -First 1
+          if (-not $exe) { throw "openmixer.exe not found in the MSI payload" }
+          $app = $exe.DirectoryName
+          foreach ($dll in @("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
+            if (-not (Test-Path (Join-Path $app $dll))) { throw "missing Visual C++ runtime DLL $dll beside openmixer.exe" }
+          }
+          foreach ($rel in @("licenses\LICENSE", "licenses\NOTICE", "licenses\THIRD-PARTY-NOTICES.txt",
+            "licenses\fonts\Sansation-OFL.txt", "licenses\fonts\SourceSans3-OFL.txt", "licenses\fonts\UbuntuMono-UFL.txt")) {
+            if (-not (Test-Path (Join-Path $app $rel))) { throw "missing bundled $rel in the MSI payload ($app)" }
+          }
+          $files = @($exe.FullName)
+          $ort = Join-Path $app "onnxruntime.dll"
+          if (Test-Path $ort) {
+            $files += $ort
+            if (-not (Test-Path (Join-Path $app "licenses\onnxruntime\LICENSE"))) { throw "missing ONNX Runtime licence in the MSI payload" }
+            if (-not (Test-Path (Join-Path $app "licenses\onnxruntime\ThirdPartyNotices.txt"))) { throw "missing ONNX Runtime third-party notices in the MSI payload" }
+          }
+          & python tools/package/binary_check.py verify-pe --shipped-dir "$app" @files
+          if ($LASTEXITCODE -ne 0) { throw "DLL import check failed" }
 
       # SignPath signs the uploaded installers and hands them back; then the checksums are redone.
       # Not on pull requests: the token is a secret and every request waits for an approval.

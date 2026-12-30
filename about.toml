@@ -1,0 +1,23 @@
+# Accepted licences for THIRD-PARTY-NOTICES.txt (tools/package/generate-notices.sh).
+# Mirrors deny.toml's allow list; keep the two in step (the legal guards job checks both).
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+    "AGPL-3.0-only",
+    "GPL-2.0-or-later",
+    "GPL-3.0-only",
+    "GPL-3.0-or-later",
+    "Apache-2.0 WITH LLVM-exception",
+    "CC0-1.0",
+    "BSL-1.0",
+    "0BSD",
+    "NCSA",
+]
