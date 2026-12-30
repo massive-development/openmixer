@@ -25,6 +25,8 @@ pub struct ClapPlugin {
     /// The latest state seen: restored from the app's store or saved from a live instance. New
     /// stages load it before they activate, so a plugin with no stage keeps its state too.
     state: Arc<Mutex<Option<Vec<u8>>>>,
+    /// A state a new instance refused, so the next save does not replace it with defaults.
+    rejected: Arc<Mutex<Option<Vec<u8>>>>,
 }
 
 impl ClapPlugin {
@@ -43,6 +45,7 @@ impl ClapPlugin {
             params: Arc::new(ParamSet::new(params)),
             stages: Arc::default(),
             state: Arc::default(),
+            rejected: Arc::default(),
         }
     }
 
@@ -50,7 +53,8 @@ impl ClapPlugin {
     pub fn stage_states(&self) -> Vec<Arc<StageState>> {
         let mut stages = self.stages.lock().unwrap_or_else(|e| e.into_inner());
         stages.retain(|w| w.strong_count() > 0);
-        stages.iter().filter_map(Weak::upgrade).collect()
+        // Newest first: a stage just taken out of a slot lives until the engine lets go of it.
+        stages.iter().rev().filter_map(Weak::upgrade).collect()
     }
 
     pub fn descriptor(&self) -> &StageDescriptor {
@@ -70,21 +74,27 @@ impl ClapPlugin {
     }
 }
 
-/// Loads the latest saved state into a new instance, before it activates. A refusal is logged and
-/// the instance keeps its defaults.
+/// Loads the latest saved state into a new instance, before it activates. A refusal is logged, the
+/// bytes are set aside and the instance keeps its defaults.
 fn restore_into(
     worker: &Worker,
     label: &str,
     saved: &Mutex<Option<Vec<u8>>>,
+    rejected: &Mutex<Option<Vec<u8>>>,
     params: &Arc<ParamSet>,
 ) {
+    let shared = Arc::clone(params);
+    worker.call(move |ctx| ctx.params = Some(shared));
     let Some(bytes) = saved.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
         return;
     };
-    let (plugin, params) = (label.to_owned(), Arc::clone(params));
+    let (plugin, params, kept) = (label.to_owned(), Arc::clone(params), bytes.clone());
     match worker.call(move |ctx| persist::load(ctx, &plugin, &bytes, &params)) {
         Some(Ok(())) => {}
-        Some(Err(error)) => tracing::warn!(%error, plugin = %label, "cannot restore CLAP state"),
+        Some(Err(error)) => {
+            tracing::warn!(%error, plugin = %label, "cannot restore CLAP state");
+            *rejected.lock().unwrap_or_else(|e| e.into_inner()) = Some(kept);
+        }
         None => tracing::warn!(plugin = %label, "plugin thread ended while restoring state"),
     }
 }
@@ -143,7 +153,17 @@ impl Plugin for ClapPlugin {
                 failure.get_or_insert(error);
             }
         }
+        if failure.is_some() {
+            *self.rejected.lock().unwrap_or_else(|e| e.into_inner()) = Some(state.to_vec());
+        }
         failure.map_or(Ok(()), Err)
+    }
+
+    fn rejected_state(&self) -> Option<Vec<u8>> {
+        self.rejected
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     fn latency(&self) -> Option<LatencyReport> {
@@ -165,6 +185,7 @@ impl Plugin for ClapPlugin {
         let (stages, label) = (Arc::clone(&self.stages), self.info.id.clone());
         let params = Arc::clone(&self.params);
         let saved = Arc::clone(&self.state);
+        let rejected = Arc::clone(&self.rejected);
         let factory = Box::new(move || {
             let state = Arc::new(StageState::default());
             stages
@@ -180,14 +201,14 @@ impl Plugin for ClapPlugin {
                 Some(w) => {
                     state.set_gui(PluginGui::new(w.handle()));
                     state.set_worker(w.handle());
-                    restore_into(w, &label, &saved, &params);
+                    restore_into(w, &label, &saved, &rejected, &params);
                 }
                 None => state.set_fault(Fault::ActivationFailed),
             }
             Box::new(ClapStage::new(worker, state, Arc::clone(&params)))
                 as Box<dyn crate::ProcessStage>
         });
-        // A stage id another plugin took leaves this one without a stage; the Plugins page shows it.
+        // The registry records a refusal for the Plugins page.
         let _ = host.register_stage(&self.info.id, StageKind::Fx, factory);
         if !self.params.params.is_empty() {
             let target = Arc::new(ClapTarget {

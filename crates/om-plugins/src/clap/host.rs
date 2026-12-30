@@ -35,6 +35,15 @@ pub(super) fn mark_audio_thread() {
     IS_AUDIO.with(|f| f.set(true));
 }
 
+/// Runs `f` with the calling thread declared as the audio thread, as CLAP requires for
+/// `stop_processing` on the control thread that deactivates.
+pub(super) fn as_audio_thread<R>(f: impl FnOnce() -> R) -> R {
+    let was = IS_AUDIO.with(|flag| flag.replace(true));
+    let result = f();
+    IS_AUDIO.with(|flag| flag.set(was));
+    result
+}
+
 /// Requests the plugin made, read by the worker and the stage. All atomics.
 #[derive(Default)]
 pub(super) struct Signals {
@@ -49,6 +58,8 @@ pub(super) struct Signals {
     pub gui_resize_pending: AtomicBool,
     pub gui_resize: AtomicU64,
     pub gui_closed: AtomicBool,
+    /// Log messages the plugin sent from the audio thread, not yet reported.
+    pub audio_logs: AtomicU32,
 }
 
 /// Marker type tying the handler types together for `PluginInstance<Host>`.
@@ -133,6 +144,11 @@ impl AudioProcessorHandler<'_> for HostAudio {}
 
 impl HostLogImpl for HostShared {
     fn log(&self, severity: LogSeverity, message: &str) {
+        // Writing a log line locks and allocates: the control thread reports the count instead.
+        if IS_AUDIO.with(Cell::get) {
+            self.signals.audio_logs.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
         let plugin = self.plugin.as_str();
         match severity {
             LogSeverity::Debug => tracing::debug!(plugin, "{message}"),

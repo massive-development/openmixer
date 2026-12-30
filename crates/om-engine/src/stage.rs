@@ -15,6 +15,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub const INTERFACE_VERSION: u32 = 1;
 /// Insert slots per chain.
 pub const MAX_STAGES: usize = 4;
+/// The first slot free for plugin stages: the slots below it hold the built-in FX racks.
+pub const FIRST_PLUGIN_SLOT: usize = crate::fx_routing::INSERT_SLOT + 1;
 const RING_CAPACITY: usize = 32;
 
 /// A stereo in-place audio stage that can be inserted into a channel or the master bus.
@@ -30,6 +32,11 @@ pub trait ProcessStage: Send {
     fn prepare(&mut self, _sample_rate: f64, _max_block_size: usize) {}
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]);
+
+    /// The stage failed for good and its output can no longer be trusted. Audio thread: lock-free.
+    fn faulted(&self) -> bool {
+        false
+    }
 
     /// Frames of delay this stage adds, for delay compensation. Audio thread: lock-free.
     fn latency_frames(&self) -> usize {

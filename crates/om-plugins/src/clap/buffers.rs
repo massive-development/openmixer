@@ -4,11 +4,37 @@
 use super::events::{EventList, HostEvent};
 use super::host::Host;
 use clack_host::events::event_types::ParamValueEvent;
+use clack_host::events::io::{OutputEventBuffer, TryPushError};
 use clack_host::events::spaces::CoreEventSpace;
+use clack_host::events::UnknownEvent;
 use clack_host::prelude::*;
 
-/// Event slots per block in each direction.
+/// Event slots per block from the plugin, and the least into it.
 pub(super) const EVENT_CAPACITY: usize = 256;
+
+/// The plugin's output events: parameter values into a fixed list, "full" when it is. A growable
+/// buffer would allocate on the audio thread.
+struct Output<'a>(&'a mut EventList);
+
+impl OutputEventBuffer for Output<'_> {
+    fn try_push(&mut self, event: &UnknownEvent) -> Result<(), TryPushError> {
+        let Some(CoreEventSpace::ParamValue(e)) = event.as_core_event() else {
+            return Ok(());
+        };
+        let Some(id) = e.param_id() else {
+            return Ok(());
+        };
+        let value = HostEvent::ParamValue {
+            param_id: id.get(),
+            value: e.value(),
+        };
+        if self.0.push(e.header().time(), value) {
+            Ok(())
+        } else {
+            Err(TryPushError::new())
+        }
+    }
+}
 
 pub(super) struct BlockBuffers {
     input: [Vec<f32>; 2],
@@ -16,7 +42,6 @@ pub(super) struct BlockBuffers {
     ports_in: AudioPorts,
     ports_out: AudioPorts,
     events_in: EventBuffer,
-    events_out: EventBuffer,
     /// The events for this block, in our own type (the shared list the process block carries).
     pub(super) to_plugin: EventList,
     pub(super) from_plugin: EventList,
@@ -24,16 +49,17 @@ pub(super) struct BlockBuffers {
 }
 
 impl BlockBuffers {
-    /// Allocates for blocks of up to `max_block` frames. Control thread.
-    pub(super) fn new(max_block: usize) -> Self {
+    /// Allocates for blocks of up to `max_block` frames and a plugin with `params` parameters, all
+    /// of which are sent in one block after an activation. Control thread.
+    pub(super) fn new(max_block: usize, params: usize) -> Self {
+        let events = params.max(EVENT_CAPACITY);
         Self {
             input: [vec![0.0; max_block], vec![0.0; max_block]],
             output: [vec![0.0; max_block], vec![0.0; max_block]],
             ports_in: AudioPorts::with_capacity(2, 1),
             ports_out: AudioPorts::with_capacity(2, 1),
-            events_in: EventBuffer::with_capacity(EVENT_CAPACITY),
-            events_out: EventBuffer::with_capacity(EVENT_CAPACITY),
-            to_plugin: EventList::with_capacity(EVENT_CAPACITY),
+            events_in: EventBuffer::with_capacity(events),
+            to_plugin: EventList::with_capacity(events),
             from_plugin: EventList::with_capacity(EVENT_CAPACITY),
             frames: 0,
         }
@@ -47,7 +73,6 @@ impl BlockBuffers {
         self.input[1][..n].copy_from_slice(&right[..n]);
         self.output[0][..n].fill(0.0);
         self.output[1][..n].fill(0.0);
-        self.events_out.clear();
         self.from_plugin.clear();
     }
 
@@ -70,21 +95,6 @@ impl BlockBuffers {
         }
         self.events_in.sort();
         self.to_plugin.clear();
-    }
-
-    /// Copies the plugin's output parameter events into `from_plugin`.
-    fn read_events(&mut self) {
-        for event in self.events_out.iter() {
-            if let Some(CoreEventSpace::ParamValue(e)) = event.as_core_event() {
-                if let Some(id) = e.param_id() {
-                    let value = HostEvent::ParamValue {
-                        param_id: id.get(),
-                        value: e.value(),
-                    };
-                    self.from_plugin.push(e.header().time(), value);
-                }
-            }
-        }
     }
 
     /// Calls the plugin on the loaded block.
@@ -111,15 +121,14 @@ impl BlockBuffers {
                 [out_l, out_r].into_iter().map(|b| &mut b[..n]),
             ),
         }]);
-        let status = processor.process(
+        let mut sink = Output(&mut self.from_plugin);
+        processor.process(
             &inputs,
             &mut outputs,
             &InputEvents::from_buffer(&self.events_in),
-            &mut OutputEvents::from_buffer(&mut self.events_out),
+            &mut OutputEvents::from_buffer(&mut sink),
             Some(steady),
             None,
-        );
-        self.read_events();
-        status
+        )
     }
 }

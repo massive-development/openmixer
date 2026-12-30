@@ -11,13 +11,13 @@ use crate::api::{
     API_VERSION,
 };
 use crate::catalog::{InsertAt, InsertPoint, StageCatalog};
+use crate::guard::LoadGuard;
+use crate::hosted::StageStatus;
 use crate::loader::{builtin_plugins, PluginLoader};
 use om_controllers::midi::{MidiMap, MidiMapper};
 use om_core::{ParameterRouter, ParameterTarget};
 use std::collections::BTreeMap;
-use std::path::Path;
-#[cfg(feature = "clap")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// A theme a plugin provided, ready for the UI registry. `owner` is the plugin id.
@@ -31,6 +31,8 @@ pub struct ProvidedTheme {
 struct Entry {
     id: String,
     plugin: Box<dyn Plugin>,
+    /// The file it was loaded from, `None` for an in-process plugin.
+    file: Option<PathBuf>,
 }
 
 struct MapEntry {
@@ -53,6 +55,13 @@ struct Registrations {
     targets: Vec<TargetEntry>,
     themes: Vec<ProvidedTheme>,
     router: Option<Arc<ParameterRouter>>,
+    /// Registrations refused since the last [`PluginRegistry::take_refusals`].
+    refusals: Vec<String>,
+}
+
+/// The id the store keeps state under that a plugin refused to restore.
+fn rejected_id(id: &str) -> String {
+    format!("{id}.bad")
 }
 
 #[derive(Default)]
@@ -75,6 +84,11 @@ pub struct PluginRegistry {
     saved_states: BTreeMap<String, Vec<u8>>,
     /// Why a state could not be saved or restored, until [`PluginRegistry::take_state_errors`].
     state_errors: Vec<String>,
+    /// Why the last folder load left things out, for the Plugins page.
+    load_errors: Vec<String>,
+    guard: Option<LoadGuard>,
+    /// Set by `--no-plugins`: nothing is loaded.
+    disabled: bool,
 }
 
 /// The host side of one `on_load` call. Exists only for the duration of the call.
@@ -83,8 +97,16 @@ struct LoadContext<'a> {
     regs: &'a mut Registrations,
 }
 
-impl PluginHost for LoadContext<'_> {
-    fn register_stage(
+impl LoadContext<'_> {
+    /// Keeps a refusal for the Plugins page: a plugin's `on_load` cannot report it itself.
+    fn recorded(&mut self, outcome: Result<(), PluginError>) -> Result<(), PluginError> {
+        if let Err(error) = &outcome {
+            self.regs.refusals.push(format!("{}: {error}", self.owner));
+        }
+        outcome
+    }
+
+    fn add_stage(
         &mut self,
         stage_id: &str,
         kind: StageKind,
@@ -93,7 +115,7 @@ impl PluginHost for LoadContext<'_> {
         self.regs.stages.add(self.owner, stage_id, kind, factory)
     }
 
-    fn register_midi_map(&mut self, map_name: &str, json: &str) -> Result<(), PluginError> {
+    fn add_midi_map(&mut self, map_name: &str, json: &str) -> Result<(), PluginError> {
         if map_name.is_empty() || self.regs.maps.contains_key(map_name) {
             return Err(PluginError::Rejected(format!(
                 "MIDI map {map_name:?} is taken or unnamed"
@@ -113,7 +135,7 @@ impl PluginHost for LoadContext<'_> {
         Ok(())
     }
 
-    fn register_parameter_target(
+    fn add_parameter_target(
         &mut self,
         prefix: &str,
         target: Arc<dyn ParameterTarget>,
@@ -141,7 +163,7 @@ impl PluginHost for LoadContext<'_> {
         Ok(())
     }
 
-    fn register_theme(&mut self, theme_json: &str) -> Result<(), PluginError> {
+    fn add_theme(&mut self, theme_json: &str) -> Result<(), PluginError> {
         // Only the envelope is checked here: a JSON object with a unique, non-empty string id.
         let value: serde_json::Value = serde_json::from_str(theme_json)
             .map_err(|e| PluginError::Rejected(format!("theme is not JSON: {e}")))?;
@@ -164,6 +186,37 @@ impl PluginHost for LoadContext<'_> {
             owner: self.owner.to_owned(),
         });
         Ok(())
+    }
+}
+
+impl PluginHost for LoadContext<'_> {
+    fn register_stage(
+        &mut self,
+        stage_id: &str,
+        kind: StageKind,
+        factory: StageFactory,
+    ) -> Result<(), PluginError> {
+        let outcome = self.add_stage(stage_id, kind, factory);
+        self.recorded(outcome)
+    }
+
+    fn register_midi_map(&mut self, map_name: &str, json: &str) -> Result<(), PluginError> {
+        let outcome = self.add_midi_map(map_name, json);
+        self.recorded(outcome)
+    }
+
+    fn register_parameter_target(
+        &mut self,
+        prefix: &str,
+        target: Arc<dyn ParameterTarget>,
+    ) -> Result<(), PluginError> {
+        let outcome = self.add_parameter_target(prefix, target);
+        self.recorded(outcome)
+    }
+
+    fn register_theme(&mut self, theme_json: &str) -> Result<(), PluginError> {
+        let outcome = self.add_theme(theme_json);
+        self.recorded(outcome)
     }
 }
 
@@ -198,7 +251,15 @@ impl PluginRegistry {
 
     /// Adds an in-process plugin and runs its `on_load`. Refused for an unsupported API version or
     /// an id that is empty or already loaded.
-    pub fn add_plugin(&mut self, mut plugin: Box<dyn Plugin>) -> Result<(), PluginError> {
+    pub fn add_plugin(&mut self, plugin: Box<dyn Plugin>) -> Result<(), PluginError> {
+        self.add_from(plugin, None)
+    }
+
+    fn add_from(
+        &mut self,
+        mut plugin: Box<dyn Plugin>,
+        file: Option<&Path>,
+    ) -> Result<(), PluginError> {
         if plugin.api_version() != API_VERSION {
             return Err(PluginError::UnsupportedApi(plugin.api_version()));
         }
@@ -210,22 +271,93 @@ impl PluginRegistry {
             owner: &info.id,
             regs: &mut self.regs,
         });
-        if let Some(bytes) = self.saved_states.get(&info.id) {
-            if let Err(error) = plugin.restore_state(bytes) {
+        if let Some(bytes) = self.saved_states.get(&info.id).cloned() {
+            if let Err(error) = plugin.restore_state(&bytes) {
                 self.state_errors.push(error.to_string());
+                // The live state will take this id on the next save; keep what was refused.
+                self.saved_states.insert(rejected_id(&info.id), bytes);
             }
         }
         self.entries.push(Entry {
             id: info.id,
             plugin,
+            file: file.map(Path::to_path_buf),
         });
         Ok(())
     }
 
     /// Loads a shared-library plugin over the C ABI (see [`crate::loader`]) and adds it.
     pub fn load_library(&mut self, path: &Path) -> Result<(), PluginError> {
-        let plugin = PluginLoader::load(path)?;
-        self.add_plugin(plugin)
+        self.guarded(path, |registry| {
+            let plugin = PluginLoader::load(path)?;
+            registry.add_from(plugin, Some(path))
+        })
+    }
+
+    /// Keeps a marker on disk while `open` runs plugin code from `file`, and refuses a file that
+    /// took the app down before (see [`LoadGuard`]).
+    fn guarded<R>(
+        &mut self,
+        file: &Path,
+        open: impl FnOnce(&mut Self) -> Result<R, PluginError>,
+    ) -> Result<R, PluginError> {
+        if self.guard.as_ref().is_some_and(|g| g.is_skipped(file)) {
+            return Err(PluginError::Skipped(file.display().to_string()));
+        }
+        self.mark(file);
+        let result = open(self);
+        if let Some(guard) = &self.guard {
+            guard.end();
+        }
+        result
+    }
+
+    fn mark(&mut self, file: &Path) {
+        if let Some(Err(error)) = self.guard.as_ref().map(|g| g.begin(file)) {
+            // Loading goes on: a disk that cannot take the marker must not remove the plugins.
+            self.load_errors
+                .push(format!("cannot write the load marker: {error}"));
+        }
+    }
+
+    /// Installs the crash marker. Call before anything loads.
+    pub fn set_load_guard(&mut self, guard: Option<LoadGuard>) {
+        self.guard = guard;
+    }
+
+    /// Plugin files that are skipped because they took the app down while loading.
+    pub fn skipped_files(&self) -> Vec<PathBuf> {
+        self.guard
+            .as_ref()
+            .map_or_else(Vec::new, |g| g.skipped().map(Path::to_path_buf).collect())
+    }
+
+    /// Lets a skipped file load on the next folder load.
+    pub fn retry_skipped(&mut self, file: &Path) -> std::io::Result<()> {
+        self.guard.as_mut().map_or(Ok(()), |g| g.forgive(file))
+    }
+
+    /// Turns loading off for this run (`--no-plugins`): folders and built-ins are refused.
+    pub fn set_disabled(&mut self, disabled: bool) {
+        self.disabled = disabled;
+    }
+
+    pub fn disabled(&self) -> bool {
+        self.disabled
+    }
+
+    /// Refusals of plugin registrations since the last call.
+    pub fn take_refusals(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.regs.refusals)
+    }
+
+    /// Replaces what the Plugins page lists as failed to load.
+    pub fn set_load_errors(&mut self, errors: Vec<String>) {
+        self.load_errors = errors;
+    }
+
+    pub fn load_errors(&self) -> &[String] {
+        &self.load_errors
     }
 
     /// Records that the user accepted the first-load warning: CLAP plugins run native code in this
@@ -265,6 +397,9 @@ impl PluginRegistry {
             scan_standard_paths: self.clap_scan_standard,
         };
         self.clap_found = search.candidates(home);
+        if self.disabled {
+            return 0;
+        }
         if !self.clap_acknowledged {
             self.clap_waiting.clone_from(&self.clap_found);
             return 0;
@@ -305,19 +440,24 @@ impl PluginRegistry {
         if !self.clap_acknowledged {
             return Err(PluginError::NotAcknowledged(path.display().to_string()));
         }
-        let mut loaded = 0;
-        for plugin in crate::clap::ClapLoader::load_all(path)? {
-            match plugin.and_then(|p| self.add_plugin(p)) {
-                Ok(()) => loaded += 1,
-                Err(error) => errors.push(format!("{}: {error}", path.display())),
+        self.guarded(path, |registry| {
+            let mut loaded = 0;
+            for plugin in crate::clap::ClapLoader::load_all(path)? {
+                match plugin.and_then(|p| registry.add_from(p, Some(path))) {
+                    Ok(()) => loaded += 1,
+                    Err(error) => errors.push(format!("{}: {error}", path.display())),
+                }
             }
-        }
-        Ok(loaded)
+            Ok(loaded)
+        })
     }
 
     /// Loads every shared library in `dir` and every built-in plugin. Failures are appended to
     /// `errors`. Returns how many plugins loaded.
     pub fn load_directory(&mut self, dir: &Path, errors: &mut Vec<String>) -> usize {
+        if self.disabled {
+            return 0;
+        }
         let mut loaded = 0;
         for file in PluginLoader::candidates(dir) {
             match self.load_library(&file) {
@@ -342,19 +482,34 @@ impl PluginRegistry {
             return false;
         };
         // Before the stages go: a live instance is where the current state is.
-        match self.entries[index].plugin.save_state() {
-            Ok(Some(bytes)) => {
-                self.saved_states.insert(id.to_owned(), bytes);
-            }
-            Ok(None) => {}
-            Err(error) => self.state_errors.push(error.to_string()),
-        }
+        self.remember_state(index);
+        self.close_window(index);
         let held = self.regs.remove_owner(id);
         let mut entry = self.entries.remove(index);
         entry.plugin.on_unload();
         drop(entry);
         drop(held);
         true
+    }
+
+    fn remember_state(&mut self, index: usize) {
+        let entry = &self.entries[index];
+        match entry.plugin.save_state() {
+            Ok(Some(bytes)) => {
+                self.saved_states.insert(entry.id.clone(), bytes);
+            }
+            Ok(None) => {}
+            Err(error) => self.state_errors.push(error.to_string()),
+        }
+    }
+
+    /// Closes a plugin's own window before the instance it belongs to goes.
+    #[cfg_attr(not(feature = "clap"), allow(clippy::unused_self, unused_variables))]
+    fn close_window(&self, index: usize) {
+        #[cfg(feature = "clap")]
+        if let Some(gui) = self.entries[index].plugin.clap_gui() {
+            gui.close();
+        }
     }
 
     /// Unloads everything, most recently loaded first.
@@ -387,6 +542,9 @@ impl PluginRegistry {
     pub fn plugin_states(&mut self) -> BTreeMap<String, Vec<u8>> {
         let mut states = self.saved_states.clone();
         for entry in &self.entries {
+            if let Some(bytes) = entry.plugin.rejected_state() {
+                states.insert(rejected_id(&entry.id), bytes);
+            }
             match entry.plugin.save_state() {
                 Ok(Some(bytes)) => {
                     states.insert(entry.id.clone(), bytes);
@@ -482,9 +640,62 @@ impl PluginRegistry {
         self.regs.stages.attach(stage_id, point, at, slot)
     }
 
+    /// Attaches the first stage of plugin `id` to `at`/`slot`. Creating it opens plugin code, so it
+    /// runs under the load marker like the load did.
+    pub fn attach_plugin(
+        &mut self,
+        id: &str,
+        point: &Arc<dyn InsertPoint>,
+        at: InsertAt,
+        slot: usize,
+    ) -> Result<(), PluginError> {
+        let stage = self
+            .regs
+            .stages
+            .stage_of(id)
+            .ok_or_else(|| PluginError::UnknownStage(id.to_owned()))?
+            .to_owned();
+        match self
+            .entries
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.file.clone())
+        {
+            Some(file) => self.guarded(&file, |r| r.attach_stage(&stage, point, at, slot)),
+            None => self.attach_stage(&stage, point, at, slot),
+        }
+    }
+
     /// Clears a slot a stage was attached to. Does nothing if the slot is empty.
     pub fn detach_stage(&mut self, point: &Arc<dyn InsertPoint>, at: InsertAt, slot: usize) {
+        if let Some((owner, _)) = self.regs.stages.live(point, at, slot) {
+            if let Some(index) = self.entries.iter().position(|e| e.id == owner) {
+                // The instance goes with the stage: keep its state and take its window down first.
+                self.remember_state(index);
+                self.close_window(index);
+            }
+        }
         self.regs.stages.detach(point, at, slot);
+    }
+
+    /// The plugin in a slot and what its stage reports, `None` for an empty slot.
+    pub fn slot(
+        &self,
+        point: &Arc<dyn InsertPoint>,
+        at: InsertAt,
+        slot: usize,
+    ) -> Option<(&str, &Arc<StageStatus>)> {
+        self.regs.stages.live(point, at, slot)
+    }
+
+    /// The name of loaded plugin `id`.
+    pub fn plugin_name(&self, id: &str) -> Option<String> {
+        self.find(id).map(|p| p.info().name)
+    }
+
+    /// Whether loaded plugin `id` has a stage to put in a slot.
+    pub fn has_stage(&self, id: &str) -> bool {
+        self.regs.stages.stage_of(id).is_some()
     }
 
     /// Themes the plugins registered, in registration order.

@@ -542,18 +542,16 @@ fn c_plugin_zero_max_block_prepare_is_rejected() {
 }
 
 #[test]
-fn c_plugin_frames_over_max_block_faults_and_bypasses() {
+fn c_plugin_never_sees_more_frames_than_it_was_prepared_for() {
     let Some(library) = common::c_library() else {
         return;
     };
     let (_reg, slots, router) = c_registry(&library);
     assert!(set_c(&router, "gain", 0.5));
     prepare_live_with(&slots, 48_000.0, BLOCK / 2);
+    // This plugin faults on an oversized block: the host splits the block instead.
     let (left, right) = render(&slots, 1.0);
-    assert!(
-        left.iter().chain(&right).all(|&s| s == 1.0),
-        "a block larger than prepared max_block faulted and bypassed the instance"
-    );
+    assert!(left.iter().chain(&right).all(|&s| s == 0.5));
 }
 
 #[test]

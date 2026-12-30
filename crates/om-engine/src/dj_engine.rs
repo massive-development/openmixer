@@ -393,6 +393,8 @@ impl DjEngine {
         self.stem_gate.service();
         // Free samples the audio thread has handed back (finished voices, replaced pad samples).
         self.sampler.reclaim();
+        // Stages swapped out of the inserts go the same way, so an unloaded plugin ends.
+        self.mixer.reclaim_inserts();
         self.report_excess_latency();
         self.ticks.fetch_add(1, Relaxed);
     }
