@@ -4,8 +4,9 @@
 
 use crate::control::slice_params;
 use crate::control_law::{sampled_law, snap_spec, tick_specs, SnapSpec, TickSpec, TravelLaw};
-use om_core::param_id::{ChannelParam, DeckParam, EqBand, MixerParam, MAX_CHANNELS};
+use om_core::param_id::{ChannelParam, DeckParam, DvsParam, EqBand, MixerParam, MAX_CHANNELS};
 use om_core::{ParamId, XfaderAssign};
+use om_dvs::DvsMode;
 use om_ui::binding::MixerBinding;
 use om_ui::control::{Knob, Ranged, Readout};
 use om_ui::fader_law::FaderLaw;
@@ -149,6 +150,7 @@ impl Models {
             ParamId::Mixer(MixerParam::Crossfader) => Some(ranged(&self.crossfader.slider, "")),
             ParamId::Mixer(MixerParam::CueMix) => Some(knob(&self.cue.mix)),
             ParamId::Mixer(MixerParam::CueLevel) => Some(snapping(&self.cue.level)),
+            ParamId::Dvs(DvsParam::Mode) => Some(dvs_mode()),
             _ => None,
         }
     }
@@ -196,6 +198,38 @@ fn crossfader_side(ch: u8) -> Shape {
             ),
         ],
         ..trigger("Crossfader side".to_owned())
+    }
+}
+
+/// The modes a turntable deck switches between while mixing; Thru is set on the DVS page.
+fn dvs_mode() -> Shape {
+    let option = |mode: DvsMode, label, hint| ChoiceOption {
+        value: f64::from(mode.index()),
+        label,
+        hint,
+    };
+    Shape {
+        max: f64::from(DvsMode::Thru.index()),
+        default: f64::from(DvsMode::default().index()),
+        kind: ControlKind::Choice,
+        options: vec![
+            option(
+                DvsMode::Absolute,
+                "ABS",
+                "Absolute: the needle sets the position and speed",
+            ),
+            option(
+                DvsMode::Relative,
+                "REL",
+                "Relative: the record sets speed and movement only",
+            ),
+            option(
+                DvsMode::Internal,
+                "INT",
+                "Internal: the deck plays by itself",
+            ),
+        ],
+        ..trigger("Turntable mode".to_owned())
     }
 }
 

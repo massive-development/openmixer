@@ -263,6 +263,7 @@ fn sync_aligns_two_decks_on_fixed_grids() {
         loop_frames: w.engine.deck(d).loop_frames(),
         length_frames: w.engine.deck(d).length_frames(),
         reposition_pending: false,
+        external_clock: false,
     });
     let phase = w.engine.sync().phase_error(&states, 1);
     assert!(

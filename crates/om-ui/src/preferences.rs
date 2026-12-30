@@ -48,6 +48,7 @@ pub use timecode::{
 /// its token is not stored here). 11 adds `lighting` (WLED lighting output). 12 adds `dmx` (Art-Net
 /// and sACN output) and `osc` (OSC output).
 /// 13 adds `timecode` (MTC and LTC) and `laser`. 14 adds `link` (Ableton Link output).
+/// `dvs.inputPair` came without a bump: a file without it reads inputs 1 and 2.
 /// `maxFlashes` in `lighting` and `dmx` came without a bump: a file without it reads as the
 /// default.
 pub const PREFERENCES_VERSION: i64 = 14;
@@ -266,6 +267,8 @@ pub const MIN_DVS_LATENCY_MS: i32 = -100;
 pub const MAX_DVS_LATENCY_MS: i32 = 200;
 /// Decks DVS can control (the grammar's `deck.0` to `deck.3`).
 pub const DVS_DECKS: u8 = om_core::param_id::MAX_DECKS;
+/// Input pairs DVS can take: inputs 1 and 2 up to 31 and 32.
+pub const DVS_INPUT_PAIRS: u8 = 16;
 
 /// Digital vinyl system settings. DVS is off until the user turns it on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -277,6 +280,8 @@ pub struct DvsPrefs {
     pub deck: u8,
     /// Input device name; empty is the system default.
     pub input_device: String,
+    /// Which pair of the device's inputs: 0 is inputs 1 and 2, 1 is 3 and 4.
+    pub input_pair: u8,
     pub vinyl_length_seconds: u32,
     /// Added to the measured latency, for device buffering nothing reports.
     pub latency_offset_ms: i32,
@@ -289,6 +294,7 @@ impl Default for DvsPrefs {
             mode: om_dvs::DvsMode::Absolute.as_str().to_owned(),
             deck: 0,
             input_device: String::new(),
+            input_pair: 0,
             vinyl_length_seconds: DEFAULT_DVS_VINYL_SECONDS,
             latency_offset_ms: 0,
         }
@@ -1223,6 +1229,7 @@ fn write_dvs(d: &DvsPrefs) -> Map<String, Value> {
     m.insert("mode".into(), d.mode.clone().into());
     m.insert("deck".into(), d.deck.into());
     m.insert("inputDevice".into(), d.input_device.clone().into());
+    m.insert("inputPair".into(), d.input_pair.into());
     m.insert("vinylLengthSeconds".into(), d.vinyl_length_seconds.into());
     m.insert("latencyOffsetMs".into(), d.latency_offset_ms.into());
     m
@@ -1239,6 +1246,8 @@ fn read_dvs(s: &Map<String, Value>, d: &mut DvsPrefs) {
     let last = i64::from(DVS_DECKS) - 1;
     d.deck = int_or(s.get("deck"), 0, last, d.deck.into()) as u8;
     d.input_device = string_or(s.get("inputDevice"), d.input_device.clone());
+    let pairs = i64::from(DVS_INPUT_PAIRS) - 1;
+    d.input_pair = int_or(s.get("inputPair"), 0, pairs, d.input_pair.into()) as u8;
     if let Some(seconds) = s.get("vinylLengthSeconds").and_then(Value::as_u64) {
         d.vinyl_length_seconds =
             seconds.clamp(MIN_DVS_VINYL_SECONDS.into(), MAX_DVS_VINYL_SECONDS.into()) as u32;
@@ -1480,6 +1489,7 @@ mod tests {
                 mode: "relative".into(),
                 deck: 1,
                 input_device: "Phono".into(),
+                input_pair: 1,
                 vinyl_length_seconds: 600,
                 latency_offset_ms: 25,
             },
@@ -1598,7 +1608,7 @@ mod tests {
 
         let hostile = Preferences::from_json(
             r#"{"version":7,"dvs":{"enabled":"yes","mode":"warp","deck":4,"inputDevice":3,
-                "vinylLengthSeconds":5,"latencyOffsetMs":-9999}}"#,
+                "inputPair":99,"vinylLengthSeconds":5,"latencyOffsetMs":-9999}}"#,
         )
         .unwrap();
         let expected = DvsPrefs {
@@ -1615,6 +1625,7 @@ mod tests {
             mode: "thru".into(),
             deck: 3,
             input_device: "USB Phono".into(),
+            input_pair: 3,
             vinyl_length_seconds: 1_200,
             latency_offset_ms: -40,
         };

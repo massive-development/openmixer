@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deviceChoices, DVS_MODES, exportName, exportSeconds, modeNote, speedText, stateText, vinylTime } from './dvs';
+import { chipState, deviceChoices, DVS_MODES, exportName, exportSeconds, modeNote, pairLabel, speedText, stateText, vinylTime } from './dvs';
 
 describe('dvs page wording', () => {
   it('explains every mode and nothing else', () => {
@@ -36,5 +36,26 @@ describe('dvs page wording', () => {
     expect(deviceChoices(['A'], '').map((c) => c.value)).toEqual(['', 'A']);
     expect(deviceChoices(['A'], 'A')).toHaveLength(2);
     expect(deviceChoices([], 'Phono')[1]).toEqual({ value: 'Phono', label: 'Phono (not connected)' });
+  });
+});
+
+describe('deck chip', () => {
+  const status = { enabled: true, mode: 'relative', inputDevice: 'Phono', state: 'locked' as const, error: '' };
+
+  it('says what the record reads and warns when it cannot', () => {
+    expect(chipState(status)).toEqual({ text: 'Locked', warn: false, good: true });
+    expect(chipState({ ...status, state: 'noSignal' })).toEqual({ text: 'No signal', warn: true, good: false });
+    expect(chipState({ ...status, state: 'stopped' })).toEqual({ text: 'Stopped', warn: false, good: false });
+    expect(chipState({ ...status, inputDevice: '' })).toEqual({ text: 'No input', warn: true, good: false });
+  });
+
+  it('does not fault the record in internal mode, and says when thru is off', () => {
+    expect(chipState({ ...status, mode: 'internal', state: 'noSignal' }).warn).toBe(false);
+    expect(chipState({ ...status, mode: 'thru' })).toEqual({ text: 'Thru', warn: false, good: true });
+    expect(chipState({ ...status, mode: 'thru', error: 'choose the input device' })).toEqual({ text: 'Thru off', warn: true, good: false });
+  });
+
+  it('numbers the input pairs from one', () => {
+    expect([pairLabel(0), pairLabel(1)]).toEqual(['Inputs 1 and 2', 'Inputs 3 and 4']);
   });
 });

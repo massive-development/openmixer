@@ -335,6 +335,10 @@ pub struct DvsPage {
     pub decks: u8,
     /// Empty is the system default input.
     pub input_device: String,
+    /// Which pair of its inputs: 0 is 1 and 2.
+    pub input_pair: u8,
+    /// Pairs the setting offers.
+    pub input_pairs: u8,
     pub vinyl_length_seconds: u32,
     pub vinyl_min_seconds: u32,
     pub vinyl_max_seconds: u32,
@@ -353,6 +357,7 @@ pub enum DvsChange {
     Mode(String),
     Deck(u8),
     InputDevice(String),
+    InputPair(u8),
     VinylLengthSeconds(u32),
     LatencyOffsetMs(i32),
 }
@@ -371,6 +376,8 @@ pub struct DvsIssue {
 pub struct DvsStatus {
     pub enabled: bool,
     pub mode: String,
+    /// The mode as the `dvs.mode` control's value.
+    pub mode_value: u8,
     pub deck: u8,
     /// `noSignal`, `stopped`, `unreadable`, `acquiring` or `locked`.
     pub state: String,
