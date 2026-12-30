@@ -266,7 +266,10 @@ impl AutomixController {
             return;
         }
         if let Some(run) = &self.run {
-            if involves(run, id) {
+            // Before the mix, the next deck's fader is the user's to set: automix may have asked for
+            // it. Pulling it down is seen by `waits_for_fader`.
+            let preparing = self.state != AutomixState::Transitioning && *id == fader(run.inc);
+            if involves(run, id) && !preparing {
                 self.pending_input = Some(id.to_string());
             }
         }

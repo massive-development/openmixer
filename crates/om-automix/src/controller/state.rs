@@ -78,6 +78,9 @@ impl AutomixController {
                 return;
             }
         };
+        if self.waits_for_fader(snap, inc, force) {
+            return;
+        }
         let mut run = Run {
             out,
             inc,
@@ -613,6 +616,11 @@ impl AutomixController {
             return;
         };
         self.remaining_beats = Some((run.out_info.length_beats - out_beat).max(0.0));
+        if self.waits_for_fader(snap, run.inc, true) {
+            // Pulled down since: idle picks the pair up again once the fader is back.
+            self.drop_run(AutomixState::Idle);
+            return;
+        }
         if force {
             // `automix.start`: replan to begin at the first bar the lead allows.
             if let Some(inc_info) = run.inc_info.clone() {

@@ -3,7 +3,7 @@ use crate::fixtures::{info, LENGTH_BEATS};
 use crate::readback::blank_snapshot;
 use crate::stem_fade::CancelMode;
 use om_core::param_id::{AutomixParam, EqBand, FxParam, FxRack, StemParam};
-use om_core::{AutomixStyle, ParamTarget, XfaderAssign};
+use om_core::{AutomixGateLevel, AutomixStyle, ParamTarget, XfaderAssign};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -1460,6 +1460,80 @@ fn start_with_both_decks_playing_says_why_nothing_happens() {
     sim.run(5);
     let error = sim.ctrl.snapshot().last_error;
     assert!(error.contains("two decks are playing"), "{error:?}");
+}
+
+fn wait_message(sim: &Sim) -> String {
+    let gates = sim.ctrl.snapshot().gates;
+    let waits = gates.iter().find(|g| g.level == AutomixGateLevel::Waiting);
+    waits.map(|g| g.message.clone()).unwrap_or_default()
+}
+
+/// The next deck's fader is down: nothing is touched and the wait is named. Raising it, step by
+/// step as a hand does, lets the mix go on.
+#[test]
+fn a_mix_waits_for_the_next_decks_channel_fader() {
+    let mut sim = Sim::new(380.0, false);
+    sim.snap.mixer.channels[1].fader = 0.0;
+    sim.run_until("a wait", 600, |s| !wait_message(s).is_empty());
+    sim.run(30);
+    let message = wait_message(&sim);
+    assert!(
+        message.contains("deck B's channel fader is down"),
+        "{message}"
+    );
+    assert!(
+        sim.ctrl.snapshot().last_error.is_empty(),
+        "nothing hides it"
+    );
+    assert!(sim.cmds().is_empty() && sim.host.starts.is_empty());
+    for step in 1..=20 {
+        sim.snap.mixer.channels[1].fader = step as f32 / 20.0;
+        sim.ctrl.notify_user_input(&fader(1));
+        sim.tick();
+    }
+    sim.run_until("done", 3000, |s| s.states.contains(&AutomixState::Cleanup));
+    assert_eq!(level(&sim, 1), 1.0);
+}
+
+/// Pulled down once the next track is ready: the playing deck plays on, untouched.
+#[test]
+fn pulling_the_next_decks_fader_down_while_armed_holds_the_mix() {
+    let mut sim = Sim::new(380.0, false);
+    sim.run_until("armed", 600, |s| s.state() == AutomixState::Armed);
+    let sent = sim.cmds().len();
+    sim.snap.mixer.channels[1].fader = 0.0;
+    sim.ctrl.notify_user_input(&fader(1));
+    sim.run(200);
+    assert_eq!(sim.cmds().len(), sent, "nothing was touched");
+    assert!(sim.snap.decks[0].playing && !sim.snap.decks[1].playing);
+    assert!(wait_message(&sim).contains("deck B"));
+    sim.snap.mixer.channels[1].fader = 1.0;
+    sim.run_until("a transition", 900, |s| {
+        s.state() == AutomixState::Transitioning
+    });
+    assert_eq!(sim.host.starts.len(), 1, "the loaded track is used");
+}
+
+/// Start with the fader down is refused aloud, and does not fire when the fader comes up later.
+#[test]
+fn start_with_the_next_fader_down_is_refused() {
+    let mut sim = Sim::new(100.0, false);
+    sim.snap.mixer.channels[1].fader = 0.0;
+    press_start(&sim);
+    sim.run(30);
+    let error = sim.ctrl.snapshot().last_error;
+    assert!(
+        error.contains("deck B's channel fader is down"),
+        "{error:?}"
+    );
+    sim.snap.mixer.channels[1].fader = 1.0;
+    sim.run(60);
+    assert_eq!(sim.state(), AutomixState::Idle);
+    press_start(&sim);
+    sim.run_until("a transition", 900, |s| {
+        s.state() == AutomixState::Transitioning
+    });
+    assert!(sim.ctrl.snapshot().last_error.is_empty());
 }
 
 #[test]
