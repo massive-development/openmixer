@@ -11,7 +11,7 @@ For build, test and architecture details see [docs/guidelines/build.md](guidelin
 Install Rust with [rustup](https://rustup.rs/) (the toolchain is pinned in `rust-toolchain.toml`) and Node 22.12 or newer (22.12+, 24, or 26+; 23 and 25 are refused by the front-end tools). On Ubuntu or Debian install the build libraries:
 
 ```bash
-sudo apt-get install pkg-config libasound2-dev libclang-dev libdbus-1-dev libwebkit2gtk-4.1-dev
+sudo apt-get install build-essential cmake pkg-config libasound2-dev libclang-dev libdbus-1-dev libwebkit2gtk-4.1-dev
 ```
 
 Build the Svelte front end first: it is embedded in the executable at compile time, so a cargo build without it opens a blank window. Then run the window:
