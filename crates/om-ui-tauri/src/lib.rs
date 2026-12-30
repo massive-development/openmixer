@@ -5,6 +5,7 @@
 //! composition (engine, router, theme, demo library) comes from the `openmixer` binary.
 //! [`run`] runs on the main thread; see each module for the thread its code runs on.
 
+mod about;
 mod artwork;
 mod awake;
 mod bench;
@@ -524,6 +525,7 @@ fn build_app(
         .manage(state)
         .manage(header::HeaderSlot(header))
         .invoke_handler(tauri::generate_handler![
+            about::about_info,
             commands::theme_css,
             commands::window_resized,
             commands::save_notice,

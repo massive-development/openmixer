@@ -2,7 +2,7 @@
 //! `--demo-*`.
 
 /// The tabs `--settings=TAB` accepts, in the Tauri settings overlay's nav order (page ids).
-const TABS: [&str; 21] = [
+const TABS: [&str; 22] = [
     "audio",
     "appearance",
     "library",
@@ -24,6 +24,7 @@ const TABS: [&str; 21] = [
     "mapping",
     "plugins",
     "stems",
+    "about",
 ];
 
 /// `--settings` opens the overlay on the first tab, `--settings=midi` on the named one (case is
@@ -186,6 +187,10 @@ mod tests {
         assert_eq!(
             settings_tab(&args(&["--settings=appearance"])),
             Ok(Some("appearance"))
+        );
+        assert_eq!(
+            settings_tab(&args(&["--settings=about"])),
+            Ok(Some("about"))
         );
         assert_eq!(
             settings_tab(&args(&["--settings=stems"])),
