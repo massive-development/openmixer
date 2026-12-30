@@ -46,6 +46,8 @@ pub struct BroadcastStatus {
     /// Sample rate of the master output, in Hz.
     pub sample_rate: u32,
     pub has_error: bool,
+    /// On air, but the mixer delivers nothing, so silence is sent.
+    pub no_audio: bool,
 }
 
 /// The result of one broadcast.
@@ -68,6 +70,7 @@ pub(crate) struct Shared {
     pub bytes: AtomicU64,
     pub dropped: AtomicU64,
     pub elapsed_ms: AtomicU64,
+    pub no_audio: AtomicBool,
     error: Mutex<Option<String>>,
     /// The track on air, and a counter the worker polls so it need not lock.
     tags: Mutex<TrackTags>,
@@ -122,6 +125,7 @@ impl Shared {
             counter.store(0, RELAXED);
         }
         self.bitrate_kbps.store(bitrate_kbps, RELAXED);
+        self.no_audio.store(false, RELAXED);
         *self.error.lock_unpoisoned() = None;
     }
 
@@ -136,6 +140,7 @@ impl Shared {
             bitrate_kbps: self.bitrate_kbps.load(RELAXED),
             sample_rate: self.rate.load() as u32,
             has_error: state == BroadcastState::Error,
+            no_audio: state == BroadcastState::Streaming && self.no_audio.load(RELAXED),
         }
     }
 

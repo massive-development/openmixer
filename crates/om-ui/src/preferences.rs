@@ -406,6 +406,8 @@ pub struct BroadcastPrefs {
     pub description: String,
     pub genre: String,
     pub bitrate_kbps: u32,
+    /// Full path of a PEM certificate to trust for an `https://` server; empty = public only.
+    pub certificate_file: String,
 }
 
 pub const DEFAULT_BROADCAST_MOUNT: &str = "/openmixer";
@@ -422,6 +424,7 @@ impl Default for BroadcastPrefs {
             description: String::new(),
             genre: String::new(),
             bitrate_kbps: DEFAULT_BITRATE_KBPS,
+            certificate_file: String::new(),
         }
     }
 }
@@ -446,6 +449,7 @@ impl BroadcastPrefs {
         c.description = self.description.clone();
         c.genre = self.genre.clone();
         c.bitrate_kbps = self.bitrate_kbps;
+        c.certificate_file = set(&self.certificate_file).map(Into::into);
         c
     }
 
@@ -977,6 +981,7 @@ fn write_broadcast(b: &BroadcastPrefs) -> Map<String, Value> {
     s.insert("description".into(), b.description.clone().into());
     s.insert("genre".into(), b.genre.clone().into());
     s.insert("bitrateKbps".into(), b.bitrate_kbps.into());
+    s.insert("certificateFile".into(), b.certificate_file.clone().into());
     s
 }
 
@@ -997,6 +1002,9 @@ fn read_broadcast(s: &Map<String, Value>, b: &mut BroadcastPrefs) {
     b.name = text("name", DEFAULT_BROADCAST_NAME, |c, v| c.name = v);
     b.description = text("description", "", |c, v| c.description = v);
     b.genre = text("genre", "", |c, v| c.genre = v);
+    b.certificate_file = text("certificateFile", "", |c, v| {
+        c.certificate_file = (!v.is_empty()).then(|| v.into());
+    });
     if let Some(kbps) = s.get("bitrateKbps").and_then(Value::as_u64) {
         b.bitrate_kbps = kbps.clamp(MIN_BITRATE_KBPS.into(), MAX_BITRATE_KBPS.into()) as u32;
     }
@@ -1447,6 +1455,10 @@ mod tests {
                 description: "d".into(),
                 genre: "house".into(),
                 bitrate_kbps: 192,
+                certificate_file: std::env::temp_dir()
+                    .join("server.pem")
+                    .display()
+                    .to_string(),
             },
             dvs: DvsPrefs {
                 enabled: true,

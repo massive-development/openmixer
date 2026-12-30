@@ -579,6 +579,7 @@ fn broadcast_snapshot(control: &BroadcastControl) -> BroadcastSnapshot {
         ),
         reconnecting: s.state == BroadcastState::Reconnecting,
         failed: s.has_error,
+        no_audio: s.no_audio,
         elapsed_s: s.elapsed_ms as f64 / 1000.0,
         bytes: s.bytes_sent,
         dropped_frames: s.dropped_frames,

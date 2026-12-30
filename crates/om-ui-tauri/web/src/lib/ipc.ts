@@ -837,6 +837,7 @@ export interface BroadcastPage {
   name: string;
   description: string;
   genre: string;
+  certificateFile: string;
   bitrateKbps: number;
   bitrates: number[];
   /** Why a broadcast cannot start; empty when it can try. */
@@ -845,7 +846,7 @@ export interface BroadcastPage {
 
 /** One edit of the Broadcast page; an empty password clears the stored one. */
 export type BroadcastChange =
-  | { field: 'server' | 'mount' | 'username' | 'password' | 'name' | 'description' | 'genre'; value: string }
+  | { field: 'server' | 'mount' | 'username' | 'password' | 'name' | 'description' | 'genre' | 'certificateFile'; value: string }
   | { field: 'bitrateKbps'; value: number };
 
 export const broadcastSettings = (): Promise<BroadcastPage> => invoke<BroadcastPage>('broadcast_settings');
