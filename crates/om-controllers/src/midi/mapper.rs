@@ -7,10 +7,12 @@
 
 use crate::lock;
 use crate::mapping::{Input, LearnRequest, Outlet};
+use crate::midi::editor::{channels_overlap, write_atomic};
 use crate::midi::error::MidiError;
 use crate::midi::event::{MidiEvent, MidiKind};
 use crate::midi::learn::MidiLearn;
 use crate::midi::map::{MapMode, Mapping, MidiMap};
+use crate::midi::map_files::{LoadFailure, MapFiles};
 use crate::midi::output_rule::OutputRule;
 use om_core::{ParameterTarget, StateReader};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -56,6 +58,7 @@ pub struct MidiMapper {
     state: Mutex<State>,
     learn: MidiLearn,
     generation: AtomicU64,
+    files: Mutex<MapFiles>,
 }
 
 impl MidiMapper {
@@ -80,24 +83,40 @@ impl MidiMapper {
         Ok(())
     }
 
+    /// Replaces the map with the file's. A file that is there but does not load changes nothing
+    /// and is remembered, see [`MidiMapper::load_failure`].
     pub fn load_from_file(&self, path: &Path) -> Result<(), MidiError> {
         if !path.is_file() {
             return Err(MidiError::NotFound(path.to_path_buf()));
         }
-        let text = fs::read_to_string(path)?;
-        self.load_from_json(&text)
+        let result = fs::read_to_string(path)
+            .map_err(MidiError::from)
+            .and_then(|text| self.load_from_json(&text));
+        let mut files = lock(&self.files);
+        match &result {
+            Ok(()) => files.loaded(path),
+            Err(error) => files.refused(path, error.to_string()),
+        }
+        result
+    }
+
+    /// Why `path` would not load, while it has not loaded since.
+    pub fn load_failure(&self, path: &Path) -> Option<LoadFailure> {
+        lock(&self.files).failure(path)
     }
 
     /// Writes the current map (schema v2) to `path`, creating parent folders. The write replaces
-    /// the file through a temporary sibling, so a crash mid-save keeps the old map.
+    /// the file through a temporary sibling and keeps the previous one as `.bak`. A file the live
+    /// map was not read from is also copied aside first.
     pub fn save_to_file(&self, path: &Path) -> Result<(), MidiError> {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            fs::create_dir_all(parent)?;
-        }
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(".tmp");
-        fs::write(&tmp, self.to_json())?;
-        fs::rename(&tmp, path)?;
+        self.write_map(path, &self.to_json())
+    }
+
+    pub(crate) fn write_map(&self, path: &Path, json: &str) -> Result<(), MidiError> {
+        let mut files = lock(&self.files);
+        files.keep_foreign(path)?;
+        write_atomic(path, json, true)?;
+        files.saved(path);
         Ok(())
     }
 
@@ -315,15 +334,17 @@ impl MidiMapper {
 
     /// MIDI thread: a learned control replaces whatever the target or the control was bound to.
     fn capture_learned(&self, e: &MidiEvent) -> bool {
-        let Some(learned) = self.learn.capture(e) else {
-            return false;
-        };
-        let callback = {
+        let mut callback = None;
+        let captured = self.learn.capture(e, |learned| {
             let mut s = lock(&self.state);
             bind(&mut s, learned.clone());
-            s.on_learned.clone()
+            callback = s.on_learned.clone();
+            drop(s);
+            self.bump();
+        });
+        let Some(learned) = captured else {
+            return false;
         };
-        self.bump();
         if let Some(callback) = callback {
             callback(&learned);
         }
@@ -352,7 +373,7 @@ fn bind(s: &mut State, learned: Mapping) {
     s.map.mappings.retain(|m| {
         !(m.target == learned.target
             || (m.kind == learned.kind
-                && m.channel == learned.channel
+                && channels_overlap(m.channel, learned.channel)
                 && m.number == learned.number))
     });
     s.values.insert(learned.target.clone(), learned.initial);

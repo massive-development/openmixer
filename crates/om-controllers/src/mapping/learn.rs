@@ -33,6 +33,8 @@ pub struct LearnRequest {
     /// `false`: bind to the channel the control sent on.
     pub any_channel: bool,
     pub invert: bool,
+    /// `None`: the control's own detent, if the range is its own.
+    pub center: Option<f64>,
 }
 
 impl Default for LearnRequest {
@@ -46,6 +48,7 @@ impl Default for LearnRequest {
             initial: 0.0,
             any_channel: false,
             invert: false,
+            center: None,
         }
     }
 }
@@ -63,29 +66,18 @@ impl LearnRequest {
     /// sampler pad volume/pitch/mode, buttons for pfl/play/...).
     pub fn for_target(id: &str) -> Self {
         let mut r = Self::new(id);
-        if ends_with_any(id, &[".eq.low", ".eq.mid", ".eq.high"]) {
-            r.min = -48.0;
-            r.max = 6.0;
-            r.initial = 0.0;
-        } else if id.ends_with(".filter") {
-            r.min = -1.0;
-            r.max = 1.0;
-            r.initial = 0.0;
+        if let Some((min, max, detent)) = detent_of(id) {
+            (r.min, r.max, r.initial) = (min, max, detent);
         } else if id.ends_with(".rate") {
             r.min = 0.92;
             r.max = 1.08;
             r.initial = 1.0;
-        } else if id == "mixer.master" || id == "mixer.cue.level" {
-            r.max = 2.0;
         } else if id == "lighting.pattern" {
             // Spectrum, VU meter, pulse.
             r.max = 2.0;
         } else if id == "sync.mode" {
             // Beat, bar, phrase, tempo only.
             r.max = 3.0;
-        } else if id.ends_with(".trim") {
-            r.max = 4.0;
-            r.initial = 1.0;
         } else if id.starts_with("sampler.pad") {
             if id.ends_with(".volume") {
                 r.max = 1.5;
@@ -143,6 +135,29 @@ impl LearnRequest {
             (self.max - self.min) / 127.0
         }
     }
+}
+
+/// Controls with a detent, as `(min, max, detent)`: the on-screen knob sits on the detent at
+/// 12 o'clock.
+fn detent_of(id: &str) -> Option<(f64, f64, f64)> {
+    if ends_with_any(id, &[".eq.low", ".eq.mid", ".eq.high"]) {
+        Some((-48.0, 6.0, 0.0))
+    } else if id.ends_with(".filter") {
+        Some((-1.0, 1.0, 0.0))
+    } else if id.ends_with(".trim") {
+        Some((0.0, 4.0, 1.0))
+    } else if id == "mixer.master" || id == "mixer.cue.level" {
+        Some((0.0, 2.0, 1.0))
+    } else {
+        None
+    }
+}
+
+/// The centre a binding gets when it names none: the control's detent, when the binding spans the
+/// control's own range. Another range stays linear.
+pub(crate) fn default_center(target: &str, min: f64, max: f64) -> Option<f64> {
+    let (low, high, detent) = detent_of(target)?;
+    ((min.min(max), min.max(max)) == (low, high)).then_some(detent)
 }
 
 fn ends_with_any(id: &str, tails: &[&str]) -> bool {

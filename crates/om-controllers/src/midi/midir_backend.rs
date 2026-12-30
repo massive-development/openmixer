@@ -63,6 +63,7 @@ fn list<T: MidiIO>(io: &T) -> Vec<(MidiPortInfo, T::Port)> {
                 MidiPortInfo {
                     name: id.clone(),
                     id,
+                    address: full.clone(),
                 },
                 port,
             ))

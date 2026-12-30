@@ -23,7 +23,11 @@
   }
 
   onMount(() => pager.start(POLL_MS));
-  onDestroy(() => pager.stop());
+  // Leaving the page stops a waiting learn, so a control touched later is not rebound.
+  onDestroy(() => {
+    pager.stop();
+    if (learning !== null) void midiChange({ field: 'cancelLearn' });
+  });
   // The first target is the one a Learn press takes until another is picked.
   $effect(() => {
     if (!target && page && page.targets.length > 0) target = page.targets[0].id;
@@ -60,10 +64,18 @@
     <section class="s-stack" aria-label="Controller map">
       <h3 class="s-title">Controller map</h3>
       <p class="s-note path">Map file: {page.mapFile}</p>
+      {#if page.mapError}<p class="s-notice error path" role="alert">{page.mapError}</p>{/if}
       <div class="s-row">
         <button type="button" class="s-btn" onclick={() => void chooseMap()}>Load map file…</button>
         <button type="button" class="s-btn" onclick={() => void change({ field: 'loadCurrentMap' })}>Load the current map</button>
         <button type="button" class="s-btn" onclick={() => void change({ field: 'useDefaultMap' })}>Use the default map</button>
+      </div>
+      {#if page.unmapped}<p class="s-note">No control is mapped yet: use a built-in map or MIDI learn.</p>{/if}
+      <div class="s-row">
+        <span class="s-note">Built-in maps:</span>
+        {#each page.builtinMaps as map (map.id)}
+          <button type="button" class="s-btn" onclick={() => void change({ field: 'useBuiltinMap', value: map.id })}>{map.label}</button>
+        {/each}
       </div>
     </section>
 

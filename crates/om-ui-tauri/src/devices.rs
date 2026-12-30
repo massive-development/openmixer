@@ -74,6 +74,12 @@ pub struct MidiPage {
     pub enabled_inputs: Vec<String>,
     /// The map file in use (the preference, or the default one).
     pub map_file: String,
+    /// Why the map file would not load, in words for the page.
+    pub map_error: Option<String>,
+    /// True when the map binds nothing, so no control does anything.
+    pub unmapped: bool,
+    /// The maps that ship with the app.
+    pub builtin_maps: Vec<Choice>,
     /// What MIDI learn can bind, with the words the page shows.
     pub targets: Vec<Choice>,
     /// The target an armed learn waits on.
@@ -90,6 +96,8 @@ pub enum MidiChange {
     LoadMap(String),
     LoadCurrentMap,
     UseDefaultMap,
+    /// Loads a built-in map, named by its file name, from the user's copy of it.
+    UseBuiltinMap(String),
     Learn(String),
     CancelLearn,
 }

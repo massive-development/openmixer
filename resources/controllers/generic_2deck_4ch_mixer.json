@@ -15,31 +15,46 @@
       "type": "cc",
       "channel": 1,
       "number": 20,
-      "target": "mixer.ch0.trim"
+      "target": "mixer.ch0.trim",
+      "min": 0,
+      "max": 4,
+      "initial": 1
     },
     {
       "type": "cc",
       "channel": 1,
       "number": 24,
-      "target": "mixer.ch0.eq.high"
+      "target": "mixer.ch0.eq.high",
+      "min": -48,
+      "max": 6,
+      "initial": 0
     },
     {
       "type": "cc",
       "channel": 1,
       "number": 28,
-      "target": "mixer.ch0.eq.mid"
+      "target": "mixer.ch0.eq.mid",
+      "min": -48,
+      "max": 6,
+      "initial": 0
     },
     {
       "type": "cc",
       "channel": 1,
       "number": 32,
-      "target": "mixer.ch0.eq.low"
+      "target": "mixer.ch0.eq.low",
+      "min": -48,
+      "max": 6,
+      "initial": 0
     },
     {
       "type": "cc",
       "channel": 1,
       "number": 36,
-      "target": "mixer.ch0.filter"
+      "target": "mixer.ch0.filter",
+      "min": -1,
+      "max": 1,
+      "initial": 0
     },
     {
       "type": "note",
@@ -57,31 +72,46 @@
       "type": "cc",
       "channel": 1,
       "number": 21,
-      "target": "mixer.ch1.trim"
+      "target": "mixer.ch1.trim",
+      "min": 0,
+      "max": 4,
+      "initial": 1
     },
     {
       "type": "cc",
       "channel": 1,
       "number": 25,
-      "target": "mixer.ch1.eq.high"
+      "target": "mixer.ch1.eq.high",
+      "min": -48,
+      "max": 6,
+      "initial": 0
     },
     {
       "type": "cc",
       "channel": 1,
       "number": 29,
-      "target": "mixer.ch1.eq.mid"
+      "target": "mixer.ch1.eq.mid",
+      "min": -48,
+      "max": 6,
+      "initial": 0
     },
     {
       "type": "cc",
       "channel": 1,
       "number": 33,
-      "target": "mixer.ch1.eq.low"
+      "target": "mixer.ch1.eq.low",
+      "min": -48,
+      "max": 6,
+      "initial": 0
     },
     {
       "type": "cc",
       "channel": 1,
       "number": 37,
-      "target": "mixer.ch1.filter"
+      "target": "mixer.ch1.filter",
+      "min": -1,
+      "max": 1,
+      "initial": 0
     },
     {
       "type": "note",
@@ -99,31 +129,46 @@
       "type": "cc",
       "channel": 1,
       "number": 22,
-      "target": "mixer.ch2.trim"
+      "target": "mixer.ch2.trim",
+      "min": 0,
+      "max": 4,
+      "initial": 1
     },
     {
       "type": "cc",
       "channel": 1,
       "number": 26,
-      "target": "mixer.ch2.eq.high"
+      "target": "mixer.ch2.eq.high",
+      "min": -48,
+      "max": 6,
+      "initial": 0
     },
     {
       "type": "cc",
       "channel": 1,
       "number": 30,
-      "target": "mixer.ch2.eq.mid"
+      "target": "mixer.ch2.eq.mid",
+      "min": -48,
+      "max": 6,
+      "initial": 0
     },
     {
       "type": "cc",
       "channel": 1,
       "number": 34,
-      "target": "mixer.ch2.eq.low"
+      "target": "mixer.ch2.eq.low",
+      "min": -48,
+      "max": 6,
+      "initial": 0
     },
     {
       "type": "cc",
       "channel": 1,
       "number": 38,
-      "target": "mixer.ch2.filter"
+      "target": "mixer.ch2.filter",
+      "min": -1,
+      "max": 1,
+      "initial": 0
     },
     {
       "type": "note",
@@ -141,31 +186,46 @@
       "type": "cc",
       "channel": 1,
       "number": 23,
-      "target": "mixer.ch3.trim"
+      "target": "mixer.ch3.trim",
+      "min": 0,
+      "max": 4,
+      "initial": 1
     },
     {
       "type": "cc",
       "channel": 1,
       "number": 27,
-      "target": "mixer.ch3.eq.high"
+      "target": "mixer.ch3.eq.high",
+      "min": -48,
+      "max": 6,
+      "initial": 0
     },
     {
       "type": "cc",
       "channel": 1,
       "number": 31,
-      "target": "mixer.ch3.eq.mid"
+      "target": "mixer.ch3.eq.mid",
+      "min": -48,
+      "max": 6,
+      "initial": 0
     },
     {
       "type": "cc",
       "channel": 1,
       "number": 35,
-      "target": "mixer.ch3.eq.low"
+      "target": "mixer.ch3.eq.low",
+      "min": -48,
+      "max": 6,
+      "initial": 0
     },
     {
       "type": "cc",
       "channel": 1,
       "number": 39,
-      "target": "mixer.ch3.filter"
+      "target": "mixer.ch3.filter",
+      "min": -1,
+      "max": 1,
+      "initial": 0
     },
     {
       "type": "note",
@@ -183,7 +243,10 @@
       "type": "cc",
       "channel": 1,
       "number": 41,
-      "target": "mixer.master"
+      "target": "mixer.master",
+      "min": 0,
+      "max": 2,
+      "initial": 1
     },
     {
       "type": "cc",

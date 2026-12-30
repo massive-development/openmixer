@@ -524,3 +524,27 @@ fn bak_is_not_written_when_the_file_is_new() {
     f.editor.save().unwrap();
     assert!(!path_in(&f, "map.json.bak").exists());
 }
+
+#[test]
+fn an_editor_save_keeps_a_copy_of_a_map_that_did_not_load() {
+    let mut f = fixture();
+    let path = f.editor.path().unwrap().to_path_buf();
+    std::fs::write(&path, "{ broken").unwrap();
+    assert!(f.mapper.load_from_file(&path).is_err());
+    f.editor.add_binding(cc(0, 7, "mixer.ch0.fader")).unwrap();
+    f.editor.save().unwrap();
+    f.editor.add_binding(cc(0, 8, "mixer.ch1.fader")).unwrap();
+    f.editor.save().unwrap();
+    let kept = path_in(&f, "map.json.bad");
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), "{ broken");
+}
+
+#[test]
+fn editing_a_binding_keeps_its_centre_until_the_range_drops_it() {
+    let mut mapping = cc(0, 7, "mixer.ch0.eq.low");
+    (mapping.min, mapping.max, mapping.center) = (-48.0, 6.0, Some(-12.0));
+    let mut draft = BindingDraft::from_mapping(&mapping);
+    assert_eq!(draft.to_mapping().unwrap().center, Some(-12.0));
+    draft.min = "-6".into();
+    assert_eq!(draft.to_mapping().unwrap().center, None);
+}

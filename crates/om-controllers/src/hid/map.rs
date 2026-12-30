@@ -20,7 +20,7 @@
 
 use crate::hid::backend::HidDeviceInfo;
 use crate::hid::error::HidError;
-use crate::mapping::{Blink, Light, MapMode, OutputMode, Scale};
+use crate::mapping::{default_center, Blink, Light, MapMode, OutputMode, Scale};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{HashMap, HashSet};
 
@@ -184,6 +184,9 @@ pub struct HidBinding {
     pub initial: Option<f64>,
     #[serde(default)]
     pub invert: bool,
+    /// As in a MIDI map: the value at the middle of travel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub center: Option<f64>,
 }
 
 fn one() -> f64 {
@@ -198,6 +201,9 @@ impl HidBinding {
             max: self.max,
             step: self.step.unwrap_or((self.max - self.min) / 127.0),
             invert: self.invert,
+            center: self
+                .center
+                .or_else(|| default_center(&self.target, self.min, self.max)),
         }
     }
 }

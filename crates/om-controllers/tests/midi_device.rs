@@ -91,6 +91,46 @@ fn hot_plug_opens_new_selected_inputs_and_closes_removed_ones() {
 }
 
 #[test]
+fn a_replug_between_two_polls_reopens_the_input() {
+    let (mapper, _) = mapper();
+    let router = MidiInputRouter::new(mapper);
+    let mut backend = MockBackend::new();
+    backend.add_device("Pad");
+    router.enable(&mut backend, true, &[]).unwrap();
+    router.refresh(&mut backend).unwrap();
+
+    backend.replug("Pad");
+    assert!(
+        !backend.inject("Pad", &[0xB0, 7, 1]),
+        "the old link is dead"
+    );
+    assert!(router.refresh(&mut backend).unwrap());
+    assert!(backend.inject("Pad", &[0xB0, 7, 1]));
+}
+
+#[test]
+fn an_input_that_did_not_open_is_tried_again() {
+    let (mapper, _) = mapper();
+    let router = MidiInputRouter::new(mapper);
+    let mut backend = MockBackend::new();
+    backend.add_device("Pad");
+    router.enable(&mut backend, true, &[]).unwrap();
+    router.refresh(&mut backend).unwrap();
+
+    backend.add_device("Deck");
+    backend.set_busy("Deck", true);
+    router.refresh(&mut backend).unwrap();
+    assert_eq!(router.open_ids(), vec!["Pad".to_owned()]);
+    backend.set_busy("Deck", false);
+    assert!(
+        router.refresh(&mut backend).unwrap(),
+        "retried with the same port list"
+    );
+    assert!(backend.is_open("Deck"));
+    assert!(!router.refresh(&mut backend).unwrap(), "nothing left to do");
+}
+
+#[test]
 fn disable_all_closes_every_input() {
     let (mapper, _) = mapper();
     let router = MidiInputRouter::new(mapper);

@@ -89,6 +89,20 @@ impl MidiService {
         self.mapper.load_from_file(file)
     }
 
+    /// What the window says when `file` would not load and has not loaded since.
+    pub fn map_error(&self, file: &Path) -> Option<String> {
+        let failure = self.mapper.load_failure(file)?;
+        let outcome = match failure.kept_as {
+            Some(copy) => format!("The old file is kept as {}.", copy.display()),
+            None => "It will be copied aside before anything is saved over it.".to_owned(),
+        };
+        Some(format!(
+            "The controller map {} did not load: {}. {outcome}",
+            file.display(),
+            failure.reason
+        ))
+    }
+
     /// Writes the live map to `file`.
     pub fn save_map_file(&self, file: &Path) -> Result<(), MidiError> {
         self.mapper.save_to_file(file)

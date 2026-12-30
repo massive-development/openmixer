@@ -250,6 +250,7 @@ fn output_pairing_matches_outputs_to_enabled_inputs_by_name() {
     let port = |id: &str, name: &str| MidiPortInfo {
         id: id.into(),
         name: name.into(),
+        ..MidiPortInfo::default()
     };
     let inputs = vec![port("in1", "Pad"), port("in2", "Deck")];
     let outputs = vec![

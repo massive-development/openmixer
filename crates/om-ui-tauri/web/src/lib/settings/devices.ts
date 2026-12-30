@@ -30,6 +30,12 @@ export interface MidiPage {
   enabledInputs: string[];
   /** The map file in use. */
   mapFile: string;
+  /** Why the map file did not load, in words for the page. */
+  mapError: string | null;
+  /** True when the map binds nothing. */
+  unmapped: boolean;
+  /** The maps that ship with the app. */
+  builtinMaps: Choice[];
   /** What MIDI learn can bind. */
   targets: Choice[];
   /** The target an armed learn waits on. */
@@ -42,6 +48,7 @@ export type MidiChange =
   | { field: 'loadMap'; value: string }
   | { field: 'loadCurrentMap' }
   | { field: 'useDefaultMap' }
+  | { field: 'useBuiltinMap'; value: string }
   | { field: 'learn'; value: string }
   | { field: 'cancelLearn' };
 

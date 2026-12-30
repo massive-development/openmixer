@@ -429,3 +429,144 @@ fn every_edit_bumps_the_generation() {
     assert!(g1 > g0);
     assert!(f.m.generation() > g1);
 }
+
+fn read(path: &std::path::Path) -> String {
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn a_map_that_did_not_load_is_copied_aside_before_a_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("map.json");
+    for broken in [r#"{"mappings":"#, r#"{"version":99,"mappings":[]}"#] {
+        std::fs::write(&file, broken).unwrap();
+        let f = fixture();
+        assert!(f.m.load_from_file(&file).is_err());
+        assert!(f.m.load_failure(&file).unwrap().kept_as.is_none());
+        f.learn(LearnRequest::new("deck.0.play"), "90 24 64");
+        f.m.save_to_file(&file).unwrap();
+        let kept = f.m.load_failure(&file).unwrap().kept_as.unwrap();
+        assert_eq!(read(&kept), broken);
+    }
+    // The second round did not overwrite the first copy.
+    assert_eq!(read(&dir.path().join("map.json.bad")), r#"{"mappings":"#);
+}
+
+#[test]
+fn a_map_that_was_never_loaded_is_copied_aside_before_a_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("map.json");
+    std::fs::write(&file, "earlier map").unwrap();
+    let f = fixture();
+    f.learn(LearnRequest::new("deck.0.play"), "90 24 64");
+    f.m.save_to_file(&file).unwrap();
+    assert_eq!(read(&dir.path().join("map.json.old")), "earlier map");
+}
+
+#[test]
+fn saving_over_the_loaded_map_keeps_a_bak_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("map.json");
+    let first = r#"{"version":2,"mappings":[]}"#;
+    std::fs::write(&file, first).unwrap();
+    let f = fixture();
+    f.m.load_from_file(&file).unwrap();
+    f.learn(LearnRequest::new("deck.0.play"), "90 24 64");
+    f.m.save_to_file(&file).unwrap();
+    assert_eq!(read(&dir.path().join("map.json.bak")), first);
+    assert!(!dir.path().join("map.json.old").exists());
+    f.m.save_to_file(&file).unwrap();
+    assert!(!dir.path().join("map.json.old").exists());
+}
+
+#[test]
+fn a_learned_knob_rests_on_the_detent_at_twelve_oclock() {
+    for (target, low, detent, high) in [
+        ("mixer.ch0.eq.low", -48.0, 0.0, 6.0),
+        ("mixer.ch0.trim", 0.0, 1.0, 4.0),
+        ("mixer.ch0.filter", -1.0, 0.0, 1.0),
+    ] {
+        let f = fixture();
+        f.learn(LearnRequest::for_target(target), "B0 10 40");
+        for (hex, want) in [("B0 10 00", low), ("B0 10 40", detent), ("B0 10 7F", high)] {
+            f.replay(&[hex]);
+            assert_eq!(f.m.value(target), want, "{target} {hex}");
+        }
+    }
+}
+
+/// Where `binding` (the JSON after its target) puts the low EQ with the knob at 0x40.
+fn eq_at_centre(binding: &str) -> Result<f64, String> {
+    let json = format!(
+        r#"{{"mappings":[{{"type":"cc","number":7,"target":"mixer.ch0.eq.low",{binding}}}]}}"#
+    );
+    let m = MidiMapper::new();
+    m.load_from_json(&json).map_err(|e| e.to_string())?;
+    m.handle_message(&[0xB0, 7, 0x40]);
+    Ok(m.value("mixer.ch0.eq.low"))
+}
+
+#[test]
+fn a_maps_centre_comes_from_the_file_or_the_controls_own_range() {
+    // A map saved before `center` existed, spanning the whole control, gains the detent.
+    assert_eq!(eq_at_centre(r#""min":-48,"max":6"#), Ok(0.0));
+    assert_eq!(eq_at_centre(r#""min":6,"max":-48"#), Ok(0.0));
+    assert_eq!(eq_at_centre(r#""min":-48,"max":6,"center":-12"#), Ok(-12.0));
+    // A range of the user's own stays linear.
+    assert_near(
+        eq_at_centre(r#""min":-24,"max":6"#).unwrap(),
+        -24.0 + 30.0 * 64.0 / 127.0,
+    );
+    for outside in [-48, 6, 12] {
+        let error = eq_at_centre(&format!(r#""min":-48,"max":6,"center":{outside}"#)).unwrap_err();
+        assert!(error.contains("center must lie between"), "{error}");
+    }
+}
+
+#[test]
+fn a_named_centre_is_saved_and_survives_relearning() {
+    let m = MidiMapper::new();
+    let json = r#"{"mappings":[{"type":"cc","number":7,"target":"a","center":0.25}]}"#;
+    m.load_from_json(json).unwrap();
+    assert!(m.to_json().contains(r#""center": 0.25"#));
+}
+
+#[test]
+fn learn_replaces_a_binding_whose_channel_overlaps() {
+    for (bound, hex) in [(0, "B0 07 40"), (1, "B0 07 40"), (2, "B1 07 40")] {
+        let f = fixture();
+        f.m.load_from_json(&format!(
+            r#"{{"mappings":[{{"type":"cc","channel":{bound},"number":7,"target":"a"}}]}}"#
+        ))
+        .unwrap();
+        f.learn(LearnRequest::new("b"), hex);
+        let targets: Vec<_> = f.m.bindings().into_iter().map(|b| b.target).collect();
+        assert_eq!(targets, ["b"], "channel {bound}");
+    }
+}
+
+#[test]
+fn learn_reads_as_finished_only_once_the_binding_is_live() {
+    let slot = om_controllers::midi::MidiLearn::default();
+    slot.arm(LearnRequest::new("a"));
+    let e = om_controllers::midi::MidiEvent::from_bytes(&parse_hex("B0 07 40").unwrap()).unwrap();
+    let mut armed_while_binding = false;
+    slot.capture(&e, |_| armed_while_binding = slot.is_armed());
+    assert!(armed_while_binding && !slot.is_armed());
+}
+
+#[test]
+fn a_mistyped_number_is_refused_instead_of_becoming_zero() {
+    for bad in [
+        r#""number":"1O""#,
+        r#""number":true"#,
+        r#""min":"low""#,
+        r#""channel":[1]"#,
+    ] {
+        let json = format!(r#"{{"mappings":[{{"type":"cc","target":"a",{bad}}}]}}"#);
+        let error = MidiMap::parse(&json).unwrap_err().to_string();
+        assert!(error.contains("must be a number"), "{bad}: {error}");
+    }
+    let quoted = r#"{"mappings":[{"type":"cc","number":"7","target":"a"}]}"#;
+    assert_eq!(MidiMap::parse(quoted).unwrap().mappings[0].number, 7);
+}

@@ -8,6 +8,7 @@
 //! Control-thread only. Learn captures happen on the MIDI thread; the editor settles them when
 //! the UI calls [`MapEditor::poll_learn`] or before the next edit.
 
+use crate::mapping::between;
 use crate::mapping::{LearnRequest, LearnType};
 use crate::midi::error::MidiError;
 use crate::midi::event::MidiKind;
@@ -63,6 +64,8 @@ pub struct BindingDraft {
     pub invert: bool,
     /// Absolute14 only: the LSB controller.
     pub lsb: String,
+    /// Kept from the binding; the form does not show it.
+    pub center: Option<f64>,
 }
 
 impl BindingDraft {
@@ -83,6 +86,7 @@ impl BindingDraft {
             } else {
                 String::new()
             },
+            center: m.center,
         }
     }
 
@@ -143,6 +147,8 @@ impl BindingDraft {
             step,
             initial,
             invert: self.invert,
+            // A centre the edited range no longer holds is dropped.
+            center: self.center.filter(|&c| between(c, min, max)),
             lsb_number,
         };
         mapping.validate()?;
@@ -195,7 +201,7 @@ fn addresses(m: &Mapping) -> Vec<i32> {
     out
 }
 
-fn channels_overlap(a: i32, b: i32) -> bool {
+pub(crate) fn channels_overlap(a: i32, b: i32) -> bool {
     a == 0 || b == 0 || a == b
 }
 
@@ -437,6 +443,7 @@ impl MapEditor {
             initial: current.initial,
             any_channel: current.channel == 0,
             invert: current.invert,
+            center: current.center,
         };
         self.start_learn(request)
     }
@@ -456,6 +463,8 @@ impl MapEditor {
 
     pub fn cancel_learn(&mut self) {
         self.mapper.cancel_learn();
+        // A control that had already bound keeps its undo step.
+        self.settle_learn();
         self.pending_learn = None;
     }
 
@@ -565,7 +574,7 @@ impl MapEditor {
             .clone()
             .ok_or_else(|| invalid("No map file is set; choose one in the MIDI settings first"))?;
         let json = self.mapper.to_json();
-        write_atomic(&path, &json, true)?;
+        self.mapper.write_map(&path, &json)?;
         self.saved_json = json;
         Ok(path)
     }

@@ -3,7 +3,7 @@
 //! composition), turned into the page data the front end draws.
 
 use crate::gui_tauri_settings::PrefsStore;
-use om_controllers::midi::{BindingDraft, Conflict, Keep, MapMode, MidiKind};
+use om_controllers::midi::{BindingDraft, Conflict, Keep, MapMode, MidiKind, BUILTIN_MAPS};
 use om_ui::labels::param_label;
 use om_ui::mapping_editor::{mode_label, MappingEditorPage, MappingFilter as UiFilter};
 use om_ui::preferences::{ClapScan, Preferences};
@@ -88,6 +88,9 @@ impl Devices {
             enable_all: prefs.midi.enable_all,
             enabled_inputs: prefs.midi.enabled_inputs.clone(),
             map_file: prefs.effective_map_file().display().to_string(),
+            map_error: midi.map_error(&prefs.effective_map_file()),
+            unmapped: midi.mapper().num_mappings() == 0,
+            builtin_maps: builtin_choices(),
             targets: learn_choices(&learnable_targets(decks)),
             learning: self.learning.borrow().as_ref().map(|(t, _)| t.clone()),
         }
@@ -160,12 +163,9 @@ impl Devices {
                     "The default map file is used from the next load",
                 ))
             }
+            MidiChange::UseBuiltinMap(file) => Some(self.use_builtin(midi, &file)),
             MidiChange::Learn(target) => Some(self.arm(midi, &target)),
-            MidiChange::CancelLearn => {
-                midi.cancel_learn();
-                *self.learning.borrow_mut() = None;
-                Some(Notice::info("Learn cancelled"))
-            }
+            MidiChange::CancelLearn => Some(self.cancel_learn(midi)),
         }
     }
 
@@ -181,6 +181,28 @@ impl Devices {
         }
     }
 
+    /// Makes the user's copy of the built-in map `file` the map in use.
+    fn use_builtin(&self, midi: &MidiService, file: &str) -> Notice {
+        let Some(map) = BUILTIN_MAPS.iter().find(|m| m.file == file) else {
+            return Notice::error(format!("There is no built-in map {file}"));
+        };
+        let folder = self.store.folder().to_path_buf();
+        let mut used = None;
+        self.edit_prefs(|prefs| {
+            let result = MidiSettingsPage::new(prefs, midi).use_builtin_map(midi, map, &folder);
+            let changed = matches!(result, Ok((_, true)));
+            used = Some(result);
+            changed
+        });
+        // The editor keeps the path it was made with.
+        *self.mapping.borrow_mut() = None;
+        match used {
+            Some(Ok((path, _))) => Notice::info(format!("Loaded the map {}", path.display())),
+            Some(Err(error)) => Notice::error(format!("Map not loaded: {error}")),
+            None => Notice::error("MIDI is not available"),
+        }
+    }
+
     fn load_current(&self, midi: &MidiService) -> Notice {
         let file = self.prefs().effective_map_file();
         match midi.load_map(&file) {
@@ -190,6 +212,19 @@ impl Devices {
             }
             Err(error) => Notice::error(format!("Map not loaded: {error}")),
         }
+    }
+
+    /// Stops a waiting learn. A control that bound since the last poll is saved, not dropped.
+    fn cancel_learn(&self, midi: &MidiService) -> Notice {
+        midi.cancel_learn();
+        let armed = self.learning.borrow().as_ref().map(|(_, g)| *g);
+        if armed.is_some_and(|g| midi.map_generation() != g) {
+            if let Some(notice) = self.poll_learn(midi) {
+                return notice;
+            }
+        }
+        *self.learning.borrow_mut() = None;
+        Notice::info("Learn cancelled")
     }
 
     fn arm(&self, midi: &MidiService, target: &str) -> Notice {
@@ -596,6 +631,13 @@ fn clap_section(composition: &AppComposition) -> Option<ClapSection> {
     })
 }
 
+fn builtin_choices() -> Vec<Choice> {
+    BUILTIN_MAPS
+        .iter()
+        .map(|m| Choice::new(m.file, m.label))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -759,6 +801,7 @@ mod tests {
             step: 0.0,
             initial: 0.0,
             invert: false,
+            center: None,
             lsb_number: -1,
         });
         let mut dto = form_dto(&draft);
@@ -780,6 +823,58 @@ mod tests {
             MidiKind::PitchBend,
             "an unknown kind changes nothing"
         );
+    }
+
+    #[test]
+    fn a_map_that_did_not_load_is_shown_and_survives_a_learn() {
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("map.json");
+        std::fs::write(&file, "{ broken").unwrap();
+        let d = devices(&dir);
+        let midi = d.midi_service().unwrap();
+        assert!(MidiHost::load_map(&*midi, &file).is_err());
+        let error = d.midi().page.map_error.expect("the page says why");
+        assert!(error.contains("did not load"), "{error}");
+        assert!(d.composition().borrow().midi_map_banner().is_some());
+
+        d.change_midi(MidiChange::Learn("deck.0.play".into()));
+        midi.mapper().handle_message(&[0x90, 36, 100]);
+        let view = d.midi();
+        assert!(view.notice.is_some_and(|n| !n.error), "learned and saved");
+        let kept = dir.path().join("map.json.bad");
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{ broken");
+        let error = view.page.map_error.expect("still says where the file went");
+        assert!(error.contains("kept as"), "{error}");
+    }
+
+    #[test]
+    fn cancelling_after_a_control_moved_still_saves_the_binding() {
+        let dir = TempDir::new().unwrap();
+        let d = devices(&dir);
+        let midi = d.midi_service().unwrap();
+        d.change_midi(MidiChange::Learn("deck.0.play".into()));
+        midi.mapper().handle_message(&[0x90, 36, 100]);
+        let view = d.change_midi(MidiChange::CancelLearn);
+        assert!(view.notice.is_some_and(|n| n.text.contains("saved")));
+        let saved = std::fs::read_to_string(dir.path().join("map.json")).unwrap();
+        assert!(saved.contains("deck.0.play"), "{saved}");
+    }
+
+    #[test]
+    fn a_fresh_install_can_load_a_built_in_map_from_the_midi_page() {
+        let dir = TempDir::new().unwrap();
+        let d = devices(&dir);
+        let page = d.midi().page;
+        assert!(page.unmapped);
+        for choice in page.builtin_maps {
+            let view = d.change_midi(MidiChange::UseBuiltinMap(choice.id.clone()));
+            assert!(view.notice.is_some_and(|n| !n.error), "{}", choice.id);
+            assert!(!view.page.unmapped && view.page.map_error.is_none());
+            assert_eq!(
+                view.page.map_file,
+                dir.path().join(&choice.id).display().to_string()
+            );
+        }
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! app); tests use [`MockBackend`] and feed bytes straight into the mapper.
 
 mod backend;
+mod builtin;
 mod catalog;
 mod echo;
 mod editor;
@@ -14,6 +15,7 @@ mod feedback;
 mod input;
 mod learn;
 mod map;
+mod map_files;
 mod mapper;
 mod message;
 mod midir_backend;
@@ -29,6 +31,7 @@ pub use backend::{
     system_backend, MidiBackend, MidiCallback, MidiInputConnection, MidiOutputPort, MidiPortInfo,
     PortSnapshot,
 };
+pub use builtin::{BuiltinMap, BUILTIN_MAPS};
 pub use catalog::{
     check_map, check_map_json, normalize_device_name, select_map, MapCandidate, MapChoice,
 };
@@ -43,6 +46,7 @@ pub use feedback::{system_clock, Clock, MidiFeedback};
 pub use input::{EnableReport, MidiInputRouter};
 pub use learn::MidiLearn;
 pub use map::{MapMode, Mapping, MidiMap, MAP_VERSION};
+pub use map_files::LoadFailure;
 pub use mapper::{MidiMapper, MonitorEntry, MONITOR_CAPACITY};
 pub use message::{control_change, message_length, note_off, note_on, pitch_bend, program_change};
 pub use midir_backend::MidirBackend;

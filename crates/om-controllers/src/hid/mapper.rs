@@ -157,6 +157,7 @@ fn bind_request(request: &LearnRequest, control: &Control) -> Option<HidBinding>
         step: Some(request.step_or_default()),
         initial: Some(request.initial),
         invert: request.invert,
+        center: request.center,
     })
 }
 

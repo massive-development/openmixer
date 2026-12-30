@@ -333,6 +333,8 @@ fn run_window(
     let Some((output, banner)) = start_audio(&mut composition, &device, window.smoke) else {
         return ExitCode::FAILURE;
     };
+    // The audio start's preferences push loaded the map; an audio warning goes first.
+    let banner = banner.or_else(|| composition.midi_map_banner());
     // Reopens an output that goes away.
     let watch = OutputWatch::start(output.clone())
         .map_err(|error| eprintln!("openmixer: audio devices are not watched: {error}"))
