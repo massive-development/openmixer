@@ -30,13 +30,26 @@ pub struct MockServer {
 impl MockServer {
     /// Answers the request with `response`, then records everything the client sends.
     pub fn start(response: &'static str) -> Self {
+        Self::answering(move |_| (response, ""))
+    }
+
+    /// Answers as that server does, which depends on whether the request asks to continue.
+    pub fn icecast(version: Icecast) -> Self {
+        Self::answering(move |head| {
+            let asks = head.contains("\r\nExpect: 100-continue\r\n");
+            version.answers(asks)
+        })
+    }
+
+    /// `answers` maps the request head to what is sent at once and what is sent at the end.
+    fn answering(answers: impl Fn(&str) -> (&'static str, &'static str) + Send + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let captured = Arc::new(Mutex::new(Captured::default()));
         let shared = Arc::clone(&captured);
         std::thread::spawn(move || {
             let (socket, _) = listener.accept().unwrap();
-            serve(socket, response, &shared);
+            serve(socket, answers, &shared);
         });
         Self { url, captured }
     }
@@ -53,16 +66,48 @@ impl MockServer {
     }
 }
 
-fn serve(mut socket: TcpStream, response: &str, captured: &Mutex<Captured>) {
+/// The source handshakes of real servers, after their `connection.c` and `source.c`.
+#[derive(Clone, Copy, Debug)]
+pub enum Icecast {
+    /// 2.4.4: `100 Continue` then `200`.
+    V244,
+    /// 2.5.0: `100 Continue` if asked and the `200` only when the source ends; else nothing.
+    V250,
+    /// Anything that answers `200` whatever the request says.
+    IgnoresExpect,
+}
+
+impl Icecast {
+    fn answers(self, asks: bool) -> (&'static str, &'static str) {
+        const CONTINUE: &str = "HTTP/1.1 100 Continue\r\nContent-Length: 0\r\n\r\n";
+        const BOTH: &str =
+            "HTTP/1.1 100 Continue\r\nContent-Length: 0\r\n\r\nHTTP/1.0 200 OK\r\n\r\n";
+        const OK: &str = "HTTP/1.0 200 OK\r\n\r\n";
+        match (self, asks) {
+            (Self::V244, true) => (BOTH, ""),
+            (Self::V250, true) => (CONTINUE, OK),
+            (Self::V250, false) => ("", ""),
+            (Self::V244, false) | (Self::IgnoresExpect, _) => (OK, ""),
+        }
+    }
+}
+
+fn serve(
+    mut socket: TcpStream,
+    answers: impl Fn(&str) -> (&'static str, &'static str),
+    captured: &Mutex<Captured>,
+) {
     socket.set_read_timeout(Some(TIMEOUT)).unwrap();
     let mut head = Vec::new();
     let mut byte = [0u8];
     while !head.ends_with(b"\r\n\r\n") && matches!(socket.read(&mut byte), Ok(1)) {
         head.push(byte[0]);
     }
-    captured.lock().unwrap().head = String::from_utf8(head).unwrap();
+    let head = String::from_utf8(head).unwrap();
+    let (first, last) = answers(&head);
+    captured.lock().unwrap().head = head;
     // The client may already be gone; the tests look at what was captured.
-    let _ = socket.write_all(response.as_bytes());
+    let _ = socket.write_all(first.as_bytes());
     let mut chunk = [0u8; 4096];
     loop {
         match socket.read(&mut chunk) {
@@ -70,6 +115,7 @@ fn serve(mut socket: TcpStream, response: &str, captured: &Mutex<Captured>) {
             _ => break,
         }
     }
+    let _ = socket.write_all(last.as_bytes());
     captured.lock().unwrap().closed = true;
 }
 

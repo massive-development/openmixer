@@ -9,10 +9,21 @@ use std::time::{Duration, Instant};
 
 const MAX_HEAD: usize = 8 * 1024;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long after `100 Continue` a refusal from a proxy or server may still arrive.
+const FINAL_GRACE: Duration = Duration::from_millis(500);
 const MAX_STATUS_LINE: usize = 120;
 
+/// A stream whose next read can be given a shorter limit.
+pub(crate) trait ReadLimit {
+    /// `None` restores the usual limit.
+    fn limit_reads(&mut self, limit: Option<Duration>) -> io::Result<()>;
+}
+
 /// Sends the request and returns once the server accepts the body.
-pub(crate) fn handshake<S: Read + Write>(
+///
+/// `100 Continue` is acceptance: Icecast sends it only after the source passed every check, and
+/// Icecast 2.5.0 holds its `200` until the stream ends.
+pub(crate) fn handshake<S: Read + Write + ReadLimit>(
     stream: &mut S,
     config: &BroadcastConfig,
     endpoint: &Endpoint,
@@ -20,14 +31,32 @@ pub(crate) fn handshake<S: Read + Write>(
     stream.write_all(request(config, endpoint).as_bytes())?;
     stream.flush()?;
     let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
-    loop {
-        let line = read_status_line(stream, deadline)?;
-        match status_code(&line) {
-            Some(100) => continue,
-            Some(200..=299) => return Ok(()),
-            _ => return Err(BroadcastError::Rejected(printable(&line, config))),
-        }
+    let line = read_status_line(stream, deadline)?;
+    match status_code(&line) {
+        Some(100) => after_continue(stream, config),
+        Some(200..=299) => Ok(()),
+        _ => Err(BroadcastError::Rejected(printable(&line, config))),
     }
+}
+
+/// Takes the final answer if it comes at once; silence means the server is waiting for audio.
+fn after_continue<S: Read + ReadLimit>(
+    stream: &mut S,
+    config: &BroadcastConfig,
+) -> Result<(), BroadcastError> {
+    stream.limit_reads(Some(FINAL_GRACE))?;
+    let answer = read_status_line(stream, Instant::now() + FINAL_GRACE);
+    stream.limit_reads(None)?;
+    match answer {
+        Ok(line) if matches!(status_code(&line), Some(100..=299)) => Ok(()),
+        Ok(line) => Err(BroadcastError::Rejected(printable(&line, config))),
+        Err(e) if is_timeout(e.kind()) => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn is_timeout(kind: io::ErrorKind) -> bool {
+    matches!(kind, io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
 }
 
 fn request(config: &BroadcastConfig, endpoint: &Endpoint) -> String {
@@ -49,6 +78,8 @@ fn request(config: &BroadcastConfig, endpoint: &Endpoint) -> String {
     push_header(&mut head, "Ice-Genre", &config.genre);
     push_header(&mut head, "Ice-Public", "0");
     push_header(&mut head, "User-Agent", "OpenMixer");
+    // Icecast 2.5.0 answers a PUT only when this is asked for.
+    push_header(&mut head, "Expect", "100-continue");
     head.push_str("\r\n");
     head
 }
@@ -122,6 +153,39 @@ mod tests {
         }
     }
 
+    impl ReadLimit for Scripted {
+        fn limit_reads(&mut self, _: Option<Duration>) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Answers, then stays silent until the read limit passes.
+    struct Waiting(Cursor<Vec<u8>>);
+
+    impl Read for Waiting {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            match self.0.read(buf)? {
+                0 => Err(io::ErrorKind::WouldBlock.into()),
+                n => Ok(n),
+            }
+        }
+    }
+
+    impl Write for Waiting {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl ReadLimit for Waiting {
+        fn limit_reads(&mut self, _: Option<Duration>) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
     fn run(response: &str, password: &str) -> Result<(), BroadcastError> {
         let mut config = BroadcastConfig::new("http://host:1", "/m");
         config.password = Some(password.into());
@@ -138,6 +202,32 @@ mod tests {
             "pw",
         )
         .unwrap();
+    }
+
+    #[test]
+    fn continue_alone_accepts_a_server_that_waits_for_the_audio() {
+        let config = BroadcastConfig::new("http://host:1", "/m");
+        let endpoint = config.endpoint().unwrap();
+        let answer = "HTTP/1.1 100 Continue\r\nContent-Length: 0\r\n\r\n";
+        let mut stream = Waiting(Cursor::new(answer.as_bytes().to_vec()));
+        handshake(&mut stream, &config, &endpoint).unwrap();
+    }
+
+    #[test]
+    fn a_refusal_after_continue_is_still_a_refusal() {
+        let answer = "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 401 No\r\n\r\n";
+        assert!(matches!(
+            run(answer, "pw"),
+            Err(BroadcastError::Rejected(_))
+        ));
+    }
+
+    #[test]
+    fn asks_the_server_to_continue() {
+        let mut config = BroadcastConfig::new("http://host:1", "/m");
+        config.password = Some("pw".into());
+        let head = request(&config, &config.endpoint().unwrap());
+        assert!(head.contains("\r\nExpect: 100-continue\r\n"), "{head}");
     }
 
     #[test]

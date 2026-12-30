@@ -134,6 +134,7 @@ pub(crate) struct FinishedWatcher {
     finished_stems: Vec<JobStatus>,
     dropped_announced: bool,
     failed_announced: bool,
+    silence_announced: bool,
 }
 
 impl FinishedWatcher {
@@ -169,6 +170,8 @@ impl FinishedWatcher {
         error: impl FnOnce() -> Option<String>,
     ) -> Option<Notice> {
         let dropped = snapshot.reconnecting && !self.dropped_announced;
+        let silent = snapshot.no_audio && !self.silence_announced;
+        self.silence_announced = snapshot.no_audio;
         let failed = snapshot.failed && !self.failed_announced;
         // Back on air or stopped: the next trouble is news again.
         self.dropped_announced = snapshot.reconnecting;
@@ -177,10 +180,16 @@ impl FinishedWatcher {
             let body = error().unwrap_or_else(|| "The stream to the server ended.".to_owned());
             return Some(Notice::new("Broadcast failed", body));
         }
-        dropped.then(|| {
-            Notice::new(
+        if dropped {
+            return Some(Notice::new(
                 "Broadcast connection lost",
                 "Reconnecting to the server. The audience hears nothing until it is back.",
+            ));
+        }
+        silent.then(|| {
+            Notice::new(
+                "Broadcast has no audio",
+                "The mixer is sending nothing, so the audience hears silence. Check the audio device.",
             )
         })
     }
@@ -354,6 +363,15 @@ mod tests {
             ..Default::default()
         };
         let why = || Some("cannot connect".to_owned());
+        assert_eq!(watcher.broadcast_trouble(&state(false, false), why), None);
+        let silent = BroadcastSnapshot {
+            live: true,
+            no_audio: true,
+            ..BroadcastSnapshot::default()
+        };
+        let notice = watcher.broadcast_trouble(&silent, why).unwrap();
+        assert_eq!(notice.title, "Broadcast has no audio");
+        assert_eq!(watcher.broadcast_trouble(&silent, why), None);
         assert_eq!(watcher.broadcast_trouble(&state(false, false), why), None);
         let dropped = watcher.broadcast_trouble(&state(true, false), why);
         assert_eq!(dropped.unwrap().title, "Broadcast connection lost");

@@ -1,12 +1,13 @@
 //! The bot's life: log in, join the voice channel, stream, and come back after a dropped link. A
-//! dropped voice link is resumed, and a bot moved to another channel carries on there.
+//! dropped voice or gateway link is resumed, and a bot moved to another channel carries on there.
 
 use crate::config::DiscordConfig;
 use crate::gateway::{GatewayEvent, GatewaySession, DEFAULT_GATEWAY_URL};
+use crate::link::{await_event, GatewayLink, Ticket, STEP_TIMEOUT};
 use crate::rest::{self, DEFAULT_API_BASE};
 use crate::stream::Pacer;
-use crate::util::{cancellable, check_stop, wait_for};
-use crate::voice::{resumable, voice_url, VoiceParams, VoiceSession, DISCONNECTED};
+use crate::util::{cancellable, check_stop, pause, wait_for};
+use crate::voice::{resumable, unexplained, voice_url, VoiceParams, VoiceSession, DISCONNECTED};
 use crate::DiscordError;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
@@ -14,7 +15,6 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const STEP_TIMEOUT: Duration = Duration::from_secs(10);
 const BACKOFF: [u64; 3] = [1, 5, 15];
 // A connection that lasted this long starts the backoff over.
 const STABLE: Duration = Duration::from_secs(30);
@@ -112,6 +112,8 @@ enum StreamEnd {
     Moved(Place),
     /// The voice connection failed; the gateway is still fine.
     VoiceLost(DiscordError),
+    /// Discord closed the voice connection and the gateway said nothing about why.
+    Unexplained(DiscordError),
 }
 
 /// A voice channel and the voice session the bot has in it.
@@ -126,21 +128,35 @@ enum Whereabouts {
     Removed,
 }
 
-/// Counts resumes in a row.
-#[derive(Default)]
-struct Resumes {
+/// What the gateway said after the voice connection closed.
+enum Departure {
+    Voice(Whereabouts),
+    NewServer(VoiceServer),
+}
+
+/// Allows `limit` tries in a row; a stable stretch starts the count again.
+struct Budget {
+    limit: u32,
     count: u32,
     last: Option<Instant>,
 }
 
-impl Resumes {
+impl Budget {
+    fn new(limit: u32) -> Self {
+        Self {
+            limit,
+            count: 0,
+            last: None,
+        }
+    }
+
     fn allow(&mut self) -> bool {
         if self.last.is_some_and(|t| t.elapsed() >= STABLE) {
             self.count = 0;
         }
         self.count += 1;
         self.last = Some(Instant::now());
-        self.count <= MAX_RESUMES
+        self.count <= self.limit
     }
 }
 
@@ -195,28 +211,35 @@ impl Bot {
     fn back_off(&self, delay: Duration) -> Result<(), DiscordError> {
         let end = Instant::now() + delay;
         while Instant::now() < end {
-            check_stop(&self.stop)?;
             // Old audio is worthless; do not let it pile up.
             while self.packets.try_recv().is_ok() {}
-            thread::sleep(Duration::from_millis(50));
+            pause(&self.stop, Duration::from_millis(50))?;
         }
         Ok(())
     }
 
-    // One gateway connection, from login until it fails or the bot is told to stop.
+    // One gateway session, from login until it fails or the bot is told to stop.
     fn session(&mut self) -> Result<(), DiscordError> {
         self.report(BotPhase::Connecting, "connecting to Discord");
         let guild = self.guild()?;
-        let (mut gateway, mut identity) = self.log_in()?;
-        let result = self.voice_loop(&mut gateway, &identity, &guild);
-        identity.seq = gateway.seq();
+        let (gateway, mut identity) = self.log_in()?;
+        let ticket = Ticket {
+            url: identity.url.clone(),
+            token: self.config.token.clone(),
+            session_id: identity.session_id.clone(),
+        };
+        let mut link = GatewayLink::new(gateway, ticket);
+        let result = self.voice_loop(&mut link, &identity, &guild);
+        identity.seq = link.session.seq();
         match &result {
+            // Discord will not take this session back: log in afresh.
+            Err(DiscordError::SessionEnded) => {}
             // Dropped without a close frame, so the session stays resumable.
             Err(error) if !error.is_fatal() => self.resume = Some(identity),
             // Done for good: leave the channel now, not when Discord notices we are gone.
             _ => {
-                let _ = gateway.voice_state_update(&guild, None);
-                gateway.close();
+                let _ = link.session.voice_state_update(&guild, None);
+                link.session.close();
             }
         }
         result
@@ -295,38 +318,28 @@ impl Bot {
         &self,
         gateway: &mut GatewaySession,
         what: &'static str,
-        mut wanted: impl FnMut(GatewayEvent) -> Option<T>,
+        wanted: impl FnMut(GatewayEvent) -> Option<T>,
     ) -> Result<T, DiscordError> {
-        wait_for(&self.stop, STEP_TIMEOUT, what, || {
-            while let Some(event) = gateway.poll()? {
-                usable(&event)?;
-                if let Some(value) = wanted(event) {
-                    return Ok(Some(value));
-                }
-            }
-            Ok(None)
-        })
+        await_event(&self.stop, gateway, what, wanted)
     }
 
     fn voice_loop(
         &mut self,
-        gateway: &mut GatewaySession,
+        link: &mut GatewayLink,
         identity: &Resume,
         guild: &str,
     ) -> Result<(), DiscordError> {
         self.report(BotPhase::JoiningVoice, "joining the voice channel");
         // Discord only sends new voice details when our voice state changes.
-        if std::mem::replace(&mut self.joined, true) {
-            gateway.voice_state_update(guild, None)?;
-        }
-        gateway.voice_state_update(guild, Some(&self.channel))?;
-        let (mut session_id, mut server) = self.await_voice(gateway, &identity.user_id, guild)?;
+        let rejoin = std::mem::replace(&mut self.joined, true);
+        let (mut session_id, mut server) = self.join_voice(link, identity, guild, rejoin)?;
+        let mut rejoins = Budget::new(1);
         loop {
             let params = self.voice_params(identity, guild, &session_id, &server);
             let mut voice = VoiceSession::connect(&params, &self.stop)?;
             self.report(BotPhase::Streaming, "streaming to the voice channel");
             self.streaming_since.get_or_insert_with(Instant::now);
-            let end = self.stream_resuming(gateway, &mut voice, &params);
+            let end = self.stream_resuming(link, &mut voice, &params);
             voice.close();
             match end? {
                 StreamEnd::SourceEnded => return Ok(()),
@@ -336,34 +349,53 @@ impl Bot {
                     self.report(BotPhase::JoiningVoice, message);
                     self.channel = place.channel;
                     session_id = place.session_id;
-                    server = self.server_after_move(gateway, guild)?.unwrap_or(server);
+                    server = self.server_after_move(link, guild)?.unwrap_or(server);
                 }
                 StreamEnd::VoiceLost(error) => return Err(error),
+                StreamEnd::Unexplained(error) if !rejoins.allow() => return Err(error),
+                StreamEnd::Unexplained(error) => {
+                    let message = "the voice connection closed; joining again";
+                    self.report(BotPhase::JoiningVoice, message);
+                    (session_id, server) = match self.join_voice(link, identity, guild, true) {
+                        // Discord does not let the bot back in: the close meant it.
+                        Err(DiscordError::Timeout(_)) => return Err(error),
+                        joined => joined?,
+                    };
+                }
             }
         }
+    }
+
+    fn join_voice(
+        &self,
+        link: &mut GatewayLink,
+        identity: &Resume,
+        guild: &str,
+        leave_first: bool,
+    ) -> Result<(String, VoiceServer), DiscordError> {
+        if leave_first {
+            link.session.voice_state_update(guild, None)?;
+        }
+        link.session
+            .voice_state_update(guild, Some(&self.channel))?;
+        self.await_voice(link, &identity.user_id, guild)
     }
 
     // Streams, resuming the voice connection when only its link was lost.
     fn stream_resuming(
         &self,
-        gateway: &mut GatewaySession,
+        link: &mut GatewayLink,
         voice: &mut VoiceSession,
         params: &VoiceParams,
     ) -> Result<StreamEnd, DiscordError> {
-        let mut resumes = Resumes::default();
+        let mut resumes = Budget::new(MAX_RESUMES);
         loop {
-            let error = match self.stream(gateway, voice, params)? {
+            let error = match self.stream(link, voice, params)? {
                 StreamEnd::VoiceLost(error) => error,
                 end => return Ok(end),
             };
-            if matches!(
-                error,
-                DiscordError::Rejected {
-                    code: DISCONNECTED,
-                    ..
-                }
-            ) {
-                return self.after_disconnect(gateway, params, error);
+            if unexplained(&error) {
+                return self.after_disconnect(link, params, error);
             }
             if !resumable(&error) || !resumes.allow() {
                 return Ok(StreamEnd::VoiceLost(error));
@@ -372,6 +404,9 @@ impl Bot {
             self.report(BotPhase::Reconnecting, "resuming the voice connection");
             match voice.resume(params, &self.stop) {
                 Ok(()) => self.report(BotPhase::Streaming, "streaming to the voice channel"),
+                Err(failed) if unexplained(&failed) => {
+                    return self.after_disconnect(link, params, failed);
+                }
                 Err(failed) if failed.is_fatal() => return Err(failed),
                 // Discord would not take the session back: join afresh.
                 Err(failed) => return Ok(StreamEnd::VoiceLost(failed)),
@@ -379,29 +414,39 @@ impl Bot {
         }
     }
 
-    // A move closes the old voice connection too, so ask the gateway which it was.
+    // A move, a new voice server and a kick all close the link the same way; ask the gateway.
     fn after_disconnect(
         &self,
-        gateway: &mut GatewaySession,
+        link: &mut GatewayLink,
         params: &VoiceParams,
         error: DiscordError,
     ) -> Result<StreamEnd, DiscordError> {
-        let found = self.wait_briefly(gateway, "the bot's voice state", |event| {
-            whereabouts(&event, params)
-        })?;
+        let found = loop {
+            let found = self.wait_briefly(link, "the bot's voice state", |event| {
+                whereabouts(&event, params)
+                    .map(Departure::Voice)
+                    .or_else(|| voice_server(event, &params.guild_id).map(Departure::NewServer))
+            })?;
+            // A gateway that is away replays the answer once it is back.
+            if found.is_some() || !link.is_down() {
+                break found;
+            }
+        };
         match found {
-            Some(Whereabouts::Moved(place)) => Ok(StreamEnd::Moved(place)),
-            _ => Err(error),
+            Some(Departure::NewServer(server)) => Ok(StreamEnd::ServerMoved(server)),
+            Some(Departure::Voice(Whereabouts::Moved(place))) => Ok(StreamEnd::Moved(place)),
+            Some(Departure::Voice(Whereabouts::Removed)) => Err(removed()),
+            None => Ok(StreamEnd::Unexplained(error)),
         }
     }
 
     // Discord names the voice server again after a move; without that the old one still serves.
     fn server_after_move(
         &self,
-        gateway: &mut GatewaySession,
+        link: &mut GatewayLink,
         guild: &str,
     ) -> Result<Option<VoiceServer>, DiscordError> {
-        self.wait_briefly(gateway, "the new voice server", |event| {
+        self.wait_briefly(link, "the new voice server", |event| {
             voice_server(event, guild)
         })
     }
@@ -409,13 +454,12 @@ impl Bot {
     // Like `wait_gateway`, but silence is an answer rather than a failure.
     fn wait_briefly<T>(
         &self,
-        gateway: &mut GatewaySession,
+        link: &mut GatewayLink,
         what: &'static str,
         mut wanted: impl FnMut(GatewayEvent) -> Option<T>,
     ) -> Result<Option<T>, DiscordError> {
         let found = wait_for(&self.stop, MOVE_TIMEOUT, what, || {
-            while let Some(event) = gateway.poll()? {
-                usable(&event)?;
+            while let Some(event) = link.poll()? {
                 if let Some(value) = wanted(event) {
                     return Ok(Some(value));
                 }
@@ -432,28 +476,30 @@ impl Bot {
     // Both updates are needed, in either order.
     fn await_voice(
         &self,
-        gateway: &mut GatewaySession,
+        link: &mut GatewayLink,
         user_id: &str,
         guild: &str,
     ) -> Result<(String, VoiceServer), DiscordError> {
         let (mut session, mut server) = (None, None);
         let what = "Discord to let the bot into the voice channel (check its Connect permission)";
-        self.wait_gateway(gateway, what, |event| {
-            match event {
-                GatewayEvent::VoiceState {
-                    user_id: user,
-                    channel_id,
-                    session_id,
-                    ..
-                } if user == user_id && channel_id.as_deref() == Some(&self.channel) => {
-                    session = Some(session_id);
+        wait_for(&self.stop, STEP_TIMEOUT, what, || {
+            while let Some(event) = link.poll()? {
+                match event {
+                    GatewayEvent::VoiceState {
+                        user_id: user,
+                        channel_id,
+                        session_id,
+                        ..
+                    } if user == user_id && channel_id.as_deref() == Some(&self.channel) => {
+                        session = Some(session_id);
+                    }
+                    other => server = voice_server(other, guild).or(server.take()),
                 }
-                other => server = voice_server(other, guild).or(server.take()),
+                if session.is_some() && server.is_some() {
+                    return Ok(session.take().zip(server.take()));
+                }
             }
-            if session.is_none() || server.is_none() {
-                return None;
-            }
-            session.take().zip(server.take())
+            Ok(None)
         })
     }
 
@@ -477,7 +523,7 @@ impl Bot {
 
     fn stream(
         &self,
-        gateway: &mut GatewaySession,
+        link: &mut GatewayLink,
         voice: &mut VoiceSession,
         params: &VoiceParams,
     ) -> Result<StreamEnd, DiscordError> {
@@ -485,8 +531,7 @@ impl Bot {
         loop {
             check_stop(&self.stop)?;
             // Gateway first: a moved bot or server must be seen before the old link's close.
-            while let Some(event) = gateway.poll()? {
-                usable(&event)?;
+            while let Some(event) = link.poll()? {
                 match whereabouts(&event, params) {
                     Some(Whereabouts::Moved(place)) => return Ok(StreamEnd::Moved(place)),
                     Some(Whereabouts::Removed) => return Err(removed()),
@@ -539,19 +584,6 @@ fn whereabouts(event: &GatewayEvent, params: &VoiceParams) -> Option<Whereabouts
             session_id: session_id.clone(),
         })),
         Some(_) => None,
-    }
-}
-
-// Events that end this connection.
-fn usable(event: &GatewayEvent) -> Result<(), DiscordError> {
-    match event {
-        GatewayEvent::Reconnect => Err(DiscordError::Network(
-            "Discord asked the bot to reconnect".into(),
-        )),
-        GatewayEvent::InvalidSession { .. } => Err(DiscordError::Network(
-            "the Discord session is no longer valid".into(),
-        )),
-        _ => Ok(()),
     }
 }
 

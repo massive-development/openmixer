@@ -336,8 +336,20 @@ fn random() -> Result<[u8; 10], DiscordError> {
     Ok(bytes)
 }
 
-/// Discord closes with this when the bot is kicked, and also when it is moved.
+/// Discord closes with this when the bot is kicked, moved or given another voice server.
 pub(crate) const DISCONNECTED: u16 = 4014;
+const CALL_ENDED: u16 = 4022;
+
+/// True for the closes that say nothing about why: the gateway has to be asked.
+pub(crate) fn unexplained(error: &DiscordError) -> bool {
+    matches!(
+        error,
+        DiscordError::Rejected {
+            code: DISCONNECTED | CALL_ENDED,
+            ..
+        }
+    )
+}
 
 /// True for a lost link that the same voice session can survive: a dead socket or a crashed voice
 /// server. Anything else Discord says ends the session.
@@ -358,9 +370,9 @@ fn classify(error: DiscordError) -> DiscordError {
         return error;
     };
     let reason = match code {
-        DISCONNECTED => "removed from the voice channel",
+        DISCONNECTED => "disconnected from the voice channel",
         4021 => "rate limited",
-        4022 => "the call ended",
+        CALL_ENDED => "the call ended",
         4016 => return DiscordError::CryptoModeUnavailable,
         4017 => return DiscordError::E2eeRequired,
         _ => return error,

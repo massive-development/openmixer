@@ -161,3 +161,57 @@ impl Drop for BroadcastControl {
         self.stop();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::Instant;
+
+    /// Answers one source with 200 and reads until it leaves.
+    fn server() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut chunk = [0u8; 4096];
+            let _ = socket.read(&mut chunk);
+            let _ = socket.write_all(b"HTTP/1.0 200 OK\r\n\r\n");
+            while matches!(socket.read(&mut chunk), Ok(n) if n > 0) {}
+        });
+        url
+    }
+
+    fn until(what: &str, done: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < end, "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_worker_abandoned_while_connecting_does_not_mute_the_next_broadcast() {
+        let (mut tap, control) = Broadcaster::create();
+        tap.prepare(48_000.0);
+        let config = BroadcastConfig::new(server(), "/live");
+        control.start(&config).unwrap();
+        until("on air", || control.state() == BroadcastState::Streaming);
+
+        // The first broadcast's worker, still dialling when it was stopped and abandoned.
+        let cancel = Arc::new(Cancel::default());
+        cancel.cancel();
+        cancel.abandon();
+        worker::run(Job {
+            shared: Arc::clone(&control.shared),
+            endpoint: config.endpoint().unwrap(),
+            config,
+            rx: Arc::clone(&control.rx),
+            cancel,
+        });
+
+        tap.process(&[0.5; 480], &[0.5; 480]);
+        until("the audio to flow", || control.status().frames == 480);
+    }
+}

@@ -16,6 +16,9 @@ pub enum DiscordError {
     /// A close that says reconnecting will not help.
     #[error("Discord ended the connection (code {code}): {reason}")]
     Rejected { code: u16, reason: &'static str },
+    /// Discord will not resume the gateway session; a new login is needed.
+    #[error("Discord ended the session")]
+    SessionEnded,
     #[error("timed out waiting for {0}")]
     Timeout(&'static str),
     #[error("Discord refused the bot: the voice channel requires end-to-end encryption (DAVE) and it was not accepted")]

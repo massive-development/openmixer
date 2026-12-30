@@ -4,6 +4,7 @@
 use super::announce::{announcement, farewell, Announced};
 use om_core::sync::LockExt;
 use om_discord::{BotEndpoints, BotStatus, DiscordConfig, DiscordError, OggPacketReader};
+use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
@@ -13,6 +14,8 @@ use std::time::{Duration, Instant};
 /// The connector may have only just started, with no audio yet.
 const AUDIO_TRIES: u32 = 10;
 const AUDIO_RETRY: Duration = Duration::from_millis(500);
+/// The connector's HTTP status while the mixer has no audio device.
+const NOT_READY: u16 = 503;
 const ANNOUNCE_EVERY: Duration = Duration::from_secs(1);
 const AUDIO_ENDED: &str = "the audio from the local connector ended";
 
@@ -143,13 +146,31 @@ fn outcome(
     }
 }
 
-/// Feeds the connector's Opus packets to the bot until either side is gone.
+/// Feeds the connector's Opus packets to the bot until either side is gone. A mix that stops for
+/// longer than the connector client waits (no audio device) is opened again.
 fn read_audio(
     source: &ConnectorEndpoint,
     packets: &Sender<Vec<u8>>,
     stop: &AtomicBool,
 ) -> Result<(), DiscordError> {
-    let mut reader = OggPacketReader::new(open_audio(source, stop)?);
+    let mut audio = open_audio(source, stop, false)?;
+    loop {
+        match forward(audio, packets, stop) {
+            Err(DiscordError::Timeout(_)) if !stop.load(Ordering::Acquire) => {
+                tracing::warn!("no audio from the local connector; opening it again");
+                audio = open_audio(source, stop, true)?;
+            }
+            done => return done,
+        }
+    }
+}
+
+fn forward(
+    audio: Box<dyn Read + Send>,
+    packets: &Sender<Vec<u8>>,
+    stop: &AtomicBool,
+) -> Result<(), DiscordError> {
+    let mut reader = OggPacketReader::new(audio);
     while !stop.load(Ordering::Acquire) {
         let Some(packet) = reader.next_packet()? else {
             break;
@@ -161,14 +182,17 @@ fn read_audio(
     Ok(())
 }
 
+/// With `patient`, a mixer without audio is waited for as long as the bot is wanted.
 fn open_audio(
     source: &ConnectorEndpoint,
     stop: &AtomicBool,
-) -> Result<Box<dyn std::io::Read + Send>, DiscordError> {
+    patient: bool,
+) -> Result<Box<dyn Read + Send>, DiscordError> {
     let mut tries = 1;
     loop {
         match om_discord::connector::open_audio(&source.base_url, &source.token) {
             Ok(audio) => return Ok(audio),
+            Err(DiscordError::Http { status, .. }) if patient && status == NOT_READY => {}
             Err(error) if tries >= AUDIO_TRIES => return Err(error),
             Err(_) => tries += 1,
         }
@@ -187,9 +211,16 @@ fn announce(
     let client = om_discord::rest::Client::new(&config.token, api_base);
     let mut announced = Announced::default();
     let read = || om_discord::connector::open_state(&connector.base_url, &connector.token).ok();
+    // Tried twice: once it has been said it is never said again.
     let post = |text: String| {
-        if let Err(error) = client.create_message(&config.announce_channel_id, &text) {
-            tracing::warn!(%error, "discord announcement not sent");
+        let send = || client.create_message(&config.announce_channel_id, &text);
+        if let Err(error) = send() {
+            tracing::warn!(%error, "discord announcement not sent; trying once more");
+            // Returns at once when the bot is stopping.
+            pause(stop, ANNOUNCE_EVERY);
+            if let Err(error) = send() {
+                tracing::warn!(%error, "discord announcement not sent");
+            }
         }
     };
     while pause(stop, ANNOUNCE_EVERY) {
@@ -218,6 +249,67 @@ fn pause(stop: &AtomicBool, length: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    /// Answers one request per entry: `Some(body)` is a stream that then stays silent, `None` a
+    /// "not ready". The connections are held until the test ends.
+    fn connector(answers: Vec<Option<Vec<u8>>>) -> ConnectorEndpoint {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            let mut held = Vec::new();
+            for (answer, stream) in answers.into_iter().zip(listener.incoming()) {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0; 1024]);
+                match answer {
+                    Some(body) => {
+                        stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
+                        stream.write_all(&body).unwrap();
+                    }
+                    None => stream
+                        .write_all(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n")
+                        .unwrap(),
+                }
+                held.push(stream);
+            }
+            thread::sleep(Duration::from_secs(60));
+        });
+        ConnectorEndpoint {
+            base_url,
+            token: "connector-token".into(),
+        }
+    }
+
+    /// One Ogg page holding one packet.
+    fn page(packet: &[u8]) -> Vec<u8> {
+        let mut page = b"OggS".to_vec();
+        page.extend([0; 22]);
+        page.extend([1, packet.len() as u8]);
+        page.extend(packet);
+        page
+    }
+
+    #[test]
+    fn a_stream_that_goes_quiet_is_opened_again_once_there_is_audio() {
+        let mut answers = vec![Some(page(b"before"))];
+        // More "not ready" answers than a first connection would put up with.
+        answers.extend((0..AUDIO_TRIES + 2).map(|_| None));
+        answers.push(Some(page(b"after")));
+        let source = connector(answers);
+        let (sender, packets) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let reader = thread::spawn(move || read_audio(&source, &sender, &flag));
+
+        let wait = Duration::from_secs(30);
+        assert_eq!(packets.recv_timeout(wait).unwrap(), b"before");
+        assert_eq!(packets.recv_timeout(wait).unwrap(), b"after");
+        stop.store(true, Ordering::Release);
+        // The reader is left in its read; it ends on its own.
+        drop(packets);
+        drop(reader);
+    }
 
     #[test]
     fn only_a_stop_we_asked_for_is_clean() {
