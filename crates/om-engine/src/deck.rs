@@ -45,6 +45,10 @@ use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+const JOG_BEND_PER_TICK: f64 = 0.01;
+const MAX_JOG_BEND: f64 = 0.25;
+const JOG_SEEK_SECONDS: f64 = 0.01;
+
 pub(crate) use clock::{DeckClock, Heard};
 pub use hotcues::NUM_CUES;
 pub use live_stems::{LiveStemReader, LiveStemStats, MixSource, ReadSummary, CROSSFADE_FRAMES};
@@ -172,6 +176,7 @@ impl Deck {
         sh.file_sample_rate.store(info.sample_rate);
         sh.length_frames.store(info.length_frames, Relaxed);
         sh.rate_correction.store(1.0);
+        sh.jog_bend.store(0.0);
         sh.reverse.store(false, Relaxed);
         sh.loop_state.store(LoopSnapshot::default());
         sh.hotcues.clear_all();
@@ -306,6 +311,7 @@ impl Deck {
         sh.loaded.store(false, Relaxed);
         sh.length_frames.store(0, Relaxed);
         sh.rate_correction.store(1.0);
+        sh.jog_bend.store(0.0);
         sh.reverse.store(false, Relaxed);
         sh.loop_state.store(LoopSnapshot::default());
         sh.hotcues.clear_all();
@@ -525,6 +531,24 @@ impl Deck {
     /// True when the loop start is prefetched, so a loop jump is gapless.
     pub fn is_loop_prefetched(&self) -> bool {
         self.shared.prefetch.is_published()
+    }
+
+    /// Turns the jog wheel by `ticks` (positive is forward): while playing a short speed bend of
+    /// 1% per tick (25% at most), while paused a seek of 10 ms per tick.
+    pub fn jog(&self, ticks: f64) {
+        if !ticks.is_finite() || !self.is_loaded() {
+            return;
+        }
+        if self.is_playing() {
+            let bend = self.shared.jog_bend.load() + ticks * JOG_BEND_PER_TICK;
+            self.shared
+                .jog_bend
+                .store(bend.clamp(-MAX_JOG_BEND, MAX_JOG_BEND));
+        } else {
+            let step = ticks * JOG_SEEK_SECONDS * self.file_sample_rate();
+            let last = self.length_frames().max(1) - 1;
+            self.seek((self.position_frames() + step.round() as i64).clamp(0, last));
+        }
     }
 
     /// Sets the user's tempo fader rate. Sync never calls this: it only changes the temporary
@@ -857,6 +881,7 @@ impl Deck {
                     self.reloop();
                 }
             }
+            DeckParam::Jog => self.jog(value),
             DeckParam::Seek => {
                 let len = self.length_frames() as f64;
                 self.seek((value.clamp(0.0, 1.0) * len) as i64);

@@ -107,6 +107,7 @@ impl Playback {
         let step =
             sh.effective_rate() * (sh.file_sample_rate.load() / sh.device_sample_rate.load());
         self.render_block(sh, left, right, step);
+        sh.decay_jog(left.len() as f64 / sh.device_sample_rate.load());
         // No source clock in reverse: beat-synced effects free-run.
         if self.reversing() {
             self.heard = None;

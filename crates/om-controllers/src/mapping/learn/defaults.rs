@@ -3,8 +3,8 @@
 
 use super::{LearnRequest, LearnType};
 use om_core::param_id::{
-    AutomixParam, BroadcastParam, ChannelParam, ConnectorParam, DeckParam, DiscordParam, DvsParam,
-    FxParam, LaserParam, MixerParam, RecordParam, StemParam, SyncParam, VideoParam, MAX_DECKS,
+    AutomixParam, BroadcastParam, ChannelParam, ConnectorParam, ControllerParam, DeckParam, DiscordParam, DvsParam,
+    FxParam, LaserParam, LibraryParam, MixerParam, RecordParam, StemParam, SyncParam, VideoParam, MAX_DECKS,
 };
 use om_core::{AutomixStyle, ParamId};
 use om_engine::fx::{builtin_params, MAX_BPM, MIN_BPM};
@@ -16,6 +16,11 @@ pub(super) fn apply(r: &mut LearnRequest, id: &ParamId) {
             p: DeckParam::Seek, ..
         } => set_range(r, 0.0, 1.0, 0.0),
         ParamId::Mixer(p) => mixer(r, p),
+        // Signed ticks from an encoder: one per detent, offset-64 unless the page says otherwise.
+        ParamId::Deck {
+            p: DeckParam::Jog, ..
+        }
+        | ParamId::Library(LibraryParam::Browse) => delta(r),
         ParamId::Stem {
             p: StemParam::Volume,
             ..
@@ -35,7 +40,11 @@ pub(super) fn apply(r: &mut LearnRequest, id: &ParamId) {
             BroadcastParam::Start | BroadcastParam::Stop | BroadcastParam::Toggle,
         )
         | ParamId::Video(VideoParam::Reload)
-        | ParamId::Laser(LaserParam::Disarm) => button(r),
+        | ParamId::Laser(LaserParam::Disarm)
+        | ParamId::Library(
+            LibraryParam::BrowseUp | LibraryParam::BrowseDown | LibraryParam::Load(_),
+        )
+        | ParamId::Controller(ControllerParam::Shift) => button(r),
         // Absolute, relative, internal, thru.
         ParamId::Dvs(DvsParam::Mode) => set_range(r, 0.0, 3.0, 0.0),
         ParamId::Dvs(DvsParam::Enable)
@@ -86,6 +95,12 @@ fn last_style() -> f64 {
 
 fn set_range(r: &mut LearnRequest, min: f64, max: f64, initial: f64) {
     (r.min, r.max, r.initial) = (min, max, initial);
+}
+
+fn delta(r: &mut LearnRequest) {
+    set_range(r, -127.0, 127.0, 0.0);
+    r.step = 1.0;
+    r.learn_type = LearnType::Relative;
 }
 
 fn button(r: &mut LearnRequest) {

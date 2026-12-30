@@ -1,6 +1,6 @@
 use super::{
     AutomixParam, BroadcastParam, ChannelParam, ConnectorParam, DeckParam, DiscordParam, DvsParam,
-    EqBand, FxParam, FxRack, FxRackParam, LaserParam, LightingParam, MixerParam, ParamError,
+    ControllerParam, EqBand, FxParam, FxRack, FxRackParam, LaserParam, LibraryParam, LightingParam, MixerParam, ParamError,
     ParamId, RecordParam, SamplerParam, StemParam, SyncParam, VideoParam, HOTCUES_PER_DECK,
     MAX_CHANNELS, MAX_DECKS, MAX_FX_UNIT, MAX_LOOP_BEATS, SAMPLER_PADS, STEMS_PER_DECK,
 };
@@ -28,6 +28,8 @@ impl FromStr for ParamId {
             "discord" => parse_discord(id, rest),
             "lighting" => parse_lighting(id, rest),
             "laser" => parse_laser(id, rest),
+            "library" => parse_library(id, rest),
+            "controller" => parse_controller(id, rest),
             _ => parse_ext(id, &parts),
         }
     }
@@ -143,6 +145,7 @@ fn parse_deck_param(id: &str, tail: &[&str]) -> Result<DeckParam, ParamError> {
         ["keylock"] => DeckParam::Keylock,
         ["reverse"] => DeckParam::Reverse,
         ["seek"] => DeckParam::Seek,
+        ["jog"] => DeckParam::Jog,
         ["loop", "exit"] => DeckParam::LoopExit,
         ["loop", "reloop"] => DeckParam::LoopReloop,
         ["loop", "quantized", beats @ ..] if !beats.is_empty() => {
@@ -376,6 +379,24 @@ fn parse_discord(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {
 fn parse_laser(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {
     match rest {
         ["disarm"] => Ok(ParamId::Laser(LaserParam::Disarm)),
+        _ => Err(unknown(id)),
+    }
+}
+
+fn parse_library(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {
+    let p = match rest {
+        ["browse"] => LibraryParam::Browse,
+        ["browse", "up"] => LibraryParam::BrowseUp,
+        ["browse", "down"] => LibraryParam::BrowseDown,
+        ["load", deck] => LibraryParam::Load(index_u8(id, deck, "deck", MAX_DECKS)?),
+        _ => return Err(unknown(id)),
+    };
+    Ok(ParamId::Library(p))
+}
+
+fn parse_controller(id: &str, rest: &[&str]) -> Result<ParamId, ParamError> {
+    match rest {
+        ["shift"] => Ok(ParamId::Controller(ControllerParam::Shift)),
         _ => Err(unknown(id)),
     }
 }

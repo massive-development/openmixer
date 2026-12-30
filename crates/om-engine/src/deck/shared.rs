@@ -54,6 +54,9 @@ pub(super) struct Pending {
     pub live_window: Option<Arc<StemWindow>>,
 }
 
+/// Time constant of the jog bend fading out once the wheel stops.
+const JOG_DECAY_SECONDS: f64 = 0.08;
+
 pub(super) struct Shared {
     pub playing: AtomicBool,
     pub loaded: AtomicBool,
@@ -70,6 +73,8 @@ pub(super) struct Shared {
     pub rate: AtomicF64,
     /// Temporary multiplier sync puts on top of `rate`; 1.0 when not following.
     pub rate_correction: AtomicF64,
+    /// Short speed bend from a jog wheel, decaying to 0; the audio thread decays it.
+    pub jog_bend: AtomicF64,
     pub device_sample_rate: AtomicF64,
     pub file_sample_rate: AtomicF64,
     pub length_frames: AtomicI64,
@@ -125,9 +130,22 @@ pub(super) struct Shared {
 }
 
 impl Shared {
-    /// What the audio side plays at: the tempo fader times the temporary sync correction.
+    /// What the audio side plays at: the tempo fader times the temporary sync correction and jog
+    /// bend.
     pub(super) fn effective_rate(&self) -> f64 {
-        (self.rate.load() * self.rate_correction.load()).clamp(0.0, super::MAX_RATE)
+        (self.rate.load() * self.rate_correction.load() * (1.0 + self.jog_bend.load()))
+            .clamp(0.0, super::MAX_RATE)
+    }
+
+    /// Fades the jog bend over `seconds` of audio. Lock-free, for the audio thread.
+    pub(super) fn decay_jog(&self, seconds: f64) {
+        let bend = self.jog_bend.load();
+        if bend == 0.0 {
+            return;
+        }
+        let left = bend * (-seconds / JOG_DECAY_SECONDS).exp();
+        self.jog_bend
+            .store(if left.abs() < 1e-4 { 0.0 } else { left });
     }
 
     /// Initial state of an unloaded deck. Device and file rates default to 44.1 kHz.
@@ -143,6 +161,7 @@ impl Shared {
             errored: AtomicBool::new(false),
             rate: AtomicF64::new(1.0),
             rate_correction: AtomicF64::new(1.0),
+            jog_bend: AtomicF64::new(0.0),
             device_sample_rate: AtomicF64::new(44_100.0),
             file_sample_rate: AtomicF64::new(44_100.0),
             length_frames: AtomicI64::new(0),

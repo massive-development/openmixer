@@ -2,7 +2,7 @@
 //! an index or a shape the grammar cannot print back. [`ParamId::validate`] is the check.
 
 use super::{
-    DeckParam, FxParam, FxRack, MixerParam, ParamError, ParamId, SyncParam, HOTCUES_PER_DECK,
+    LibraryParam, DeckParam, FxParam, FxRack, MixerParam, ParamError, ParamId, SyncParam, HOTCUES_PER_DECK,
     MAX_CHANNELS, MAX_DECKS, MAX_FX_UNIT, MAX_LOOP_BEATS, SAMPLER_PADS, STEMS_PER_DECK,
 };
 
@@ -30,7 +30,12 @@ impl ParamId {
             | Self::Connector(_)
             | Self::Discord(_)
             | Self::Lighting(_)
-            | Self::Laser(_) => Ok(()),
+            | Self::Laser(_)
+            | Self::Controller(_) => Ok(()),
+            Self::Library(LibraryParam::Load(deck)) => {
+                index(self, u16::from(*deck), "deck", MAX_DECKS)
+            }
+            Self::Library(_) => Ok(()),
             Self::Stem { deck, stem, .. } => {
                 index(self, u16::from(*deck), "deck", MAX_DECKS)?;
                 index(self, u16::from(*stem), "stem", STEMS_PER_DECK)
