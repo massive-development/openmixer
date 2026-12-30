@@ -266,6 +266,12 @@ CREATE INDEX idx_tracks_album_nocase ON tracks (album COLLATE NOCASE);
 CREATE INDEX idx_tracks_genre_nocase ON tracks (genre COLLATE NOCASE);
 "#;
 
+/// Offline loudness and true peak from the loudness analyser, for auto gain.
+const SCHEMA_V16: &str = r#"
+ALTER TABLE tracks ADD COLUMN loudness_lufs REAL;
+ALTER TABLE tracks ADD COLUMN true_peak_dbtp REAL;
+"#;
+
 const CORE_MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -355,6 +361,12 @@ const CORE_MIGRATIONS: &[Migration] = &[
         version: 15,
         name: "case-insensitive sort indexes",
         sql: SCHEMA_V15,
+        needs_fts5: false,
+    },
+    Migration {
+        version: 16,
+        name: "track loudness and true peak",
+        sql: SCHEMA_V16,
         needs_fts5: false,
     },
 ];

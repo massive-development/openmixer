@@ -102,7 +102,7 @@ pub fn registry_with(real: Option<Arc<dyn Analyzer>>) -> Arc<AnalyzerRegistry> {
         chroma: [0.0; 12],
         tonal: true,
     };
-    let analyzers: [(&str, String); 5] = [
+    let analyzers: [(&str, String); 6] = [
         ("bpm", bpm_json(128.0)),
         ("key", key.to_json()),
         ("waveform", waveform_json()),
@@ -111,6 +111,10 @@ pub fn registry_with(real: Option<Arc<dyn Analyzer>>) -> Arc<AnalyzerRegistry> {
             "vocal-activity",
             r#"{"version":1,"source":"full-mix","fallback":true,"limitations":[],"regions":[]}"#
                 .to_owned(),
+        ),
+        (
+            "loudness",
+            r#"{"lufs":-14.0,"truePeakDbtp":-1.0}"#.to_owned(),
         ),
     ];
     for (id, payload) in analyzers {

@@ -48,7 +48,8 @@ pub use timecode::{
 /// its token is not stored here). 11 adds `lighting` (WLED lighting output). 12 adds `dmx` (Art-Net
 /// and sACN output) and `osc` (OSC output).
 /// 13 adds `timecode` (MTC and LTC) and `laser`. 14 adds `link` (Ableton Link output).
-pub const PREFERENCES_VERSION: i64 = 14;
+/// 15 adds `library.autoGain` (auto-gain trim on track load, off by default).
+pub const PREFERENCES_VERSION: i64 = 15;
 
 /// Longest clip offset, in seconds of deck position.
 pub const MAX_VIDEO_OFFSET_SECONDS: f64 = 86_400.0;
@@ -578,6 +579,8 @@ impl Default for MidiPrefs {
 pub struct LibraryPrefs {
     pub scan_on_start: bool,
     pub scan_interval_minutes: i32,
+    /// Apply an automatic loudness gain trim when a track loads (true-peak limited). Off by default.
+    pub auto_gain: bool,
 }
 
 impl Default for LibraryPrefs {
@@ -585,6 +588,7 @@ impl Default for LibraryPrefs {
         Self {
             scan_on_start: true,
             scan_interval_minutes: 5,
+            auto_gain: false,
         }
     }
 }
@@ -781,6 +785,7 @@ impl Preferences {
             "scanIntervalMinutes".into(),
             self.library.scan_interval_minutes.into(),
         );
+        library.insert("autoGain".into(), self.library.auto_gain.into());
 
         let mut plugins = Map::new();
         plugins.insert("folder".into(), self.plugin_folder.clone().into());
@@ -1395,6 +1400,7 @@ fn read_library(s: &Map<String, Value>, l: &mut LibraryPrefs) {
         MAX_INTERVAL_MINUTES,
         l.scan_interval_minutes.into(),
     ) as i32;
+    l.auto_gain = bool_or(s.get("autoGain"), l.auto_gain);
 }
 
 #[cfg(test)]
@@ -1419,6 +1425,7 @@ mod tests {
             library: LibraryPrefs {
                 scan_on_start: false,
                 scan_interval_minutes: 15,
+                auto_gain: true,
             },
             plugin_folder: "/opt/openmixer/plugins".into(),
             plugins: PluginPrefs {
@@ -2102,7 +2109,7 @@ mod tests {
             "[]",
             "{}",
             r#"{"version":0}"#,
-            r#"{"version":15}"#,
+            r#"{"version":16}"#,
             r#"{"version":"1"}"#,
         ] {
             assert!(Preferences::from_json(bad).is_err(), "{bad}");

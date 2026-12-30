@@ -162,3 +162,34 @@ fn file_source_decodes_an_opus_file_through_ffmpeg() {
     assert!(clip.samples.iter().any(|s| s.abs() > 0.05));
     assert!(source.content_hash().is_some());
 }
+
+#[test]
+fn only_one_long_file_decode_runs_at_a_time() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::Duration;
+    let active = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+    let handles: Vec<_> = (0..2)
+        .map(|_| {
+            let active = Arc::clone(&active);
+            let peak = Arc::clone(&peak);
+            thread::spawn(move || {
+                let _guard = crate::clip_source::serialize_long_clip(Some(
+                    crate::clip_source::LONG_CLIP_SECONDS + 1.0,
+                ))
+                .expect("long clip guard");
+                let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                thread::sleep(Duration::from_millis(30));
+                active.fetch_sub(1, Ordering::SeqCst);
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().expect("thread");
+    }
+    assert_eq!(peak.load(Ordering::SeqCst), 1);
+    assert!(crate::clip_source::serialize_long_clip(Some(60.0)).is_none());
+}

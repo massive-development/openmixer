@@ -158,6 +158,12 @@ fn parse_deck_param(id: &str, tail: &[&str]) -> Result<DeckParam, ParamError> {
         ["sync", "master"] => DeckParam::SyncMaster,
         ["slip"] => DeckParam::Slip,
         ["quantize"] => DeckParam::Quantize,
+        ["grid", "x2"] => DeckParam::GridDouble,
+        ["grid", "half"] => DeckParam::GridHalf,
+        ["grid", "downbeat"] => DeckParam::GridDownbeatHere,
+        ["grid", "nudge", "back"] => DeckParam::GridNudgeBack,
+        ["grid", "nudge", "forward"] => DeckParam::GridNudgeForward,
+        ["grid", "meter"] => DeckParam::GridBeatsPerBar,
         [hot, action @ ..] if hot.starts_with("hotcue") => parse_hotcue(id, hot, action)?,
         _ => return Err(unknown(id)),
     };

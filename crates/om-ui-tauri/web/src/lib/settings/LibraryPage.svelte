@@ -100,6 +100,11 @@
         </label>
         <p class="s-note">This option applies the next time OpenMixer starts.</p>
         <label class="s-check">
+          <input type="checkbox" checked={prefs.autoGain} onchange={(e) => void changePrefs({ field: 'autoGain', value: e.currentTarget.checked })} />
+          Auto gain on track load
+        </label>
+        <p class="s-note">Trims each loaded track toward -14 LUFS without passing -1 dBTP, using its analysed loudness. Off by default.</p>
+        <label class="s-check">
           Scan again every
           <input
             class="s-field minutes num"

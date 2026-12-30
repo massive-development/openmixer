@@ -594,6 +594,8 @@ fn carry_analysis(from: &TrackRecord, to: &mut TrackRecord) {
     to.bpm = from.bpm;
     to.key = from.key.clone();
     to.camelot = from.camelot.clone();
+    to.loudness_lufs = from.loudness_lufs;
+    to.true_peak_dbtp = from.true_peak_dbtp;
 }
 
 /// Changed content drops what analysis found, never what another program's library said.

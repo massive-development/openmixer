@@ -6,9 +6,13 @@ export interface LibraryPrefs {
   scanOnStart: boolean;
   scanIntervalMinutes: number;
   maxIntervalMinutes: number;
+  autoGain: boolean;
 }
 
-export type LibraryPrefsChange = { field: 'scanOnStart'; value: boolean } | { field: 'scanIntervalMinutes'; value: number };
+export type LibraryPrefsChange =
+  | { field: 'scanOnStart'; value: boolean }
+  | { field: 'scanIntervalMinutes'; value: number }
+  | { field: 'autoGain'; value: boolean };
 
 /** Where the last import stands; `line` says it in words. */
 export interface ImportState {

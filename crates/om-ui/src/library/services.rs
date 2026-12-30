@@ -64,6 +64,8 @@ pub struct TrackAnalysis {
     pub waveform: Option<Arc<WaveformData>>,
     /// The cache holds a current-version waveform entry (even an empty one).
     pub waveform_cached: bool,
+    /// 0..1 confidence of the grid; `None` for a stored (imported or user-corrected) grid.
+    pub grid_confidence: Option<f64>,
     /// `None` when no pulse was found.
     pub grid: Option<Arc<dyn BeatGrid>>,
     /// Vocal-activity regions from the current analyser version, when cached.
@@ -88,6 +90,8 @@ pub struct Options {
     /// Stem cache root for vocal-activity's vocal stem; `None` derives `<db folder>/stems` for a
     /// file library and disables cached stems for an in-memory one.
     pub stem_cache_root: Option<PathBuf>,
+    /// Apply loudness auto gain as each deck channel's trim on track load.
+    pub auto_gain: bool,
     /// Always called on the owner thread, from `pump` or the call that failed.
     pub on_error: Option<ErrorHandler>,
 }
@@ -105,6 +109,7 @@ impl Options {
             analysis_workers: 2,
             analyzers: None,
             stem_cache_root: None,
+            auto_gain: false,
             on_error: None,
         }
     }
@@ -197,6 +202,8 @@ pub struct LibraryServices {
     held_analysis: Vec<(i64, bool)>,
     /// Tracks whose vocal activity needs a focused refresh once an import stops writing.
     held_refresh: Vec<i64>,
+    /// Apply auto gain trim to deck channels when tracks load.
+    auto_gain: bool,
     /// Counts library-change notifications, so cached cue presentation also refreshes after a
     /// worker connection (import, scan) wrote the database.
     revision: u64,
@@ -219,6 +226,7 @@ impl LibraryServices {
     /// folders. Fails with the reason when the library cannot be opened; a cache or watch-folder
     /// failure is reported through `on_error` and the services still start.
     pub fn create(mut options: Options) -> Result<Self, LibraryError> {
+        let options_auto_gain = options.auto_gain;
         let in_memory = options.db_path == MEMORY_PATH;
         if !in_memory {
             if let Some(parent) = Path::new(&options.db_path).parent() {
@@ -267,7 +275,8 @@ impl LibraryServices {
         let service = Arc::new(AnalysisService::new(
             Arc::clone(&analyzers),
             cache.clone(),
-            options.analysis_workers.max(1),
+            // One extra worker lets a watched deck's job start beside the background jobs.
+            options.analysis_workers.max(1) + 1,
         ));
 
         let observer_outbox = Rc::clone(&outbox);
@@ -354,6 +363,7 @@ impl LibraryServices {
             watch_paused_for_import: false,
             held_analysis: Vec::new(),
             held_refresh: Vec::new(),
+            auto_gain: options_auto_gain,
             revision: 0,
             analyzers,
             cache,
@@ -479,6 +489,11 @@ impl LibraryServices {
         self.revision
     }
 
+    /// Whether loaded tracks get their stored loudness trim applied as channel trim.
+    pub fn auto_gain(&self) -> bool {
+        self.auto_gain
+    }
+
     pub fn library(&self) -> &Library {
         &self.library
     }
@@ -579,6 +594,9 @@ impl LibraryServices {
         if let Some(grid) = stored {
             out.grid = make_engine_grid(&grid);
         } else if let Some(result) = cached_bpm {
+            if result.grid.is_valid() {
+                out.grid_confidence = Some(result.confidence);
+            }
             out.grid = make_engine_grid(&result.grid);
         }
         out.vocal_activity = self.vocal_activity_for(track).map(Arc::new);
