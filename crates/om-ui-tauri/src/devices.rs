@@ -63,6 +63,17 @@ pub struct View<P> {
 
 // ---- MIDI ----
 
+/// HID controllers: what is in use and what went wrong.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HidSection {
+    pub maps: Vec<String>,
+    pub devices: Vec<String>,
+    pub errors: Vec<String>,
+    /// How to fix a device that would not open.
+    pub hint: Option<String>,
+}
+
 /// The MIDI page: the inputs, the controller map in use and MIDI learn.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +91,11 @@ pub struct MidiPage {
     pub unmapped: bool,
     /// The maps that ship with the app.
     pub builtin_maps: Vec<Choice>,
+    pub hid: HidSection,
+    /// The words for what this map can start or stop (recording, going on air).
+    pub live_targets: Vec<String>,
+    /// How learn may read a control.
+    pub learn_controls: Vec<Choice>,
     /// What MIDI learn can bind, with the words the page shows.
     pub targets: Vec<Choice>,
     /// The target an armed learn waits on.
@@ -98,11 +114,23 @@ pub enum MidiChange {
     UseDefaultMap,
     /// Loads a built-in map, named by its file name, from the user's copy of it.
     UseBuiltinMap(String),
-    Learn(String),
+    Learn(LearnChange),
     CancelLearn,
 }
 
 // ---- Mapping ----
+
+/// What to learn, and how to read the control that answers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LearnChange {
+    pub target: String,
+    /// A `learnControls` id; empty is automatic.
+    #[serde(default)]
+    pub control: String,
+    #[serde(default)]
+    pub pickup: bool,
+}
 
 /// What the binding table can be filtered by.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +168,10 @@ pub struct MappingForm {
     pub step: String,
     pub initial: String,
     pub invert: bool,
+    #[serde(default)]
+    pub pickup: bool,
+    #[serde(default)]
+    pub shift: bool,
     pub lsb: String,
     #[serde(skip_deserializing)]
     pub error: Option<String>,

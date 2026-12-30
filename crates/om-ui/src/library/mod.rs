@@ -5,6 +5,7 @@
 
 pub mod hub;
 mod mix_match;
+mod remote;
 mod services;
 mod track_drag;
 mod track_source;
@@ -15,6 +16,7 @@ pub use mix_match::{
     bpm_distance_percent, key_relation, score as mix_score, KeyRelation, MixLevel, MixMatch,
     MixReference, BPM_TOLERANCE_PERCENT,
 };
+pub use remote::LibraryRemote;
 pub use services::{
     default_options, GridReanalysis, LibraryEvent, LibraryServices, Options, TrackAnalysis,
     LIBRARY_DB_ENV, MEMORY_PATH,

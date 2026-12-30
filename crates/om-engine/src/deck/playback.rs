@@ -138,6 +138,7 @@ impl Playback {
                 self.gain = 0.0;
             }
         }
+        sh.decay_jog(left.len() as f64 / sh.device_sample_rate.load());
         // No source clock in reverse: beat-synced effects free-run.
         if self.reversing() {
             self.heard = None;

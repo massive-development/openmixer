@@ -13,7 +13,7 @@ use crate::mapping::{LearnRequest, LearnType};
 use crate::midi::error::MidiError;
 use crate::midi::event::MidiKind;
 use crate::midi::map::{MapMode, Mapping, MidiMap};
-use crate::midi::mapper::MidiMapper;
+use crate::midi::mapper::{MidiMapper, SHIFT_TARGET};
 use crate::midi::output_rule::OutputRule;
 use om_core::ParamId;
 use std::collections::VecDeque;
@@ -62,6 +62,10 @@ pub struct BindingDraft {
     pub step: String,
     pub initial: String,
     pub invert: bool,
+    /// Soft takeover (absolute modes).
+    pub pickup: bool,
+    /// On the shift layer.
+    pub shift: bool,
     /// Absolute14 only: the LSB controller.
     pub lsb: String,
     /// Kept from the binding; the form does not show it.
@@ -81,6 +85,8 @@ impl BindingDraft {
             step: m.step.to_string(),
             initial: m.initial.to_string(),
             invert: m.invert,
+            pickup: m.pickup,
+            shift: m.shift,
             lsb: if m.lsb_number >= 0 {
                 m.lsb_number.to_string()
             } else {
@@ -150,6 +156,8 @@ impl BindingDraft {
             // A centre the edited range no longer holds is dropped.
             center: self.center.filter(|&c| between(c, min, max)),
             lsb_number,
+            pickup: self.pickup && matches!(self.mode, MapMode::Absolute | MapMode::Absolute14),
+            shift: self.shift && target != "controller.shift",
         };
         mapping.validate()?;
         Ok(mapping)
@@ -211,7 +219,10 @@ pub fn find_conflicts(bindings: &[Mapping]) -> Vec<Conflict> {
     let mut out = Vec::new();
     for (i, a) in bindings.iter().enumerate() {
         for (j, b) in bindings.iter().enumerate().skip(i + 1) {
-            if a.kind != b.kind || !channels_overlap(a.channel, b.channel) {
+            // The two layers never fire together, unless one side is the shift button itself.
+            let layered =
+                a.shift != b.shift && a.target != SHIFT_TARGET && b.target != SHIFT_TARGET;
+            if layered || a.kind != b.kind || !channels_overlap(a.channel, b.channel) {
                 continue;
             }
             let shared = addresses(a).into_iter().find(|n| addresses(b).contains(n));
@@ -444,6 +455,7 @@ impl MapEditor {
             any_channel: current.channel == 0,
             invert: current.invert,
             center: current.center,
+            pickup: current.pickup,
         };
         self.start_learn(request)
     }

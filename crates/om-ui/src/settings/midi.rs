@@ -2,8 +2,35 @@
 
 use super::{set_if_changed, SettingsError};
 use crate::preferences::{default_user_map_file, Preferences};
-use om_controllers::midi::{write_atomic, BuiltinMap};
+use om_controllers::midi::{write_atomic, BuiltinMap, LearnType};
 use std::path::{Path, PathBuf};
+
+/// How the next learn reads the control. The default takes the target's own type.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LearnOptions {
+    pub control: Option<LearnType>,
+    /// Soft takeover, for a learned knob or fader.
+    pub pickup: bool,
+}
+
+/// The control types the page offers: id, words and type.
+pub const LEARN_CONTROLS: [(&str, &str, Option<LearnType>); 7] = [
+    ("auto", "Automatic", None),
+    ("absolute", "Knob or fader", Some(LearnType::Absolute)),
+    (
+        "relative",
+        "Encoder, 64 is still",
+        Some(LearnType::Relative),
+    ),
+    (
+        "relative2c",
+        "Encoder, two's complement",
+        Some(LearnType::RelativeTwosComplement),
+    ),
+    ("button", "Held button", Some(LearnType::Button)),
+    ("toggle", "Toggle button", Some(LearnType::Toggle)),
+    ("absolute14", "14-bit fader", Some(LearnType::Absolute14)),
+];
 
 /// What the MIDI page needs: the input devices the host can see.
 pub trait MidiInputs {
@@ -83,7 +110,7 @@ pub trait MidiHost {
     /// Selects the inputs named in `inputs` (every one when `enable_all`) and opens them.
     fn enable_inputs(&self, enable_all: bool, inputs: &[String]);
     /// The next control that moves binds to `target`.
-    fn arm_learn(&self, target: &str);
+    fn arm_learn(&self, target: &str, options: LearnOptions);
     fn cancel_learn(&self);
     fn is_learning(&self) -> bool;
     /// Writes the live map to `file` (atomically).
@@ -108,8 +135,8 @@ impl MidiSettingsPage<'_> {
     }
 
     /// Starts MIDI learn for `target`; the page shows the learning state from [`MidiHost::is_learning`].
-    pub fn learn(&self, control: &dyn MidiHost, target: &str) {
-        control.arm_learn(target);
+    pub fn learn(&self, control: &dyn MidiHost, target: &str, options: LearnOptions) {
+        control.arm_learn(target, options);
     }
 
     pub fn cancel_learn(&self, control: &dyn MidiHost) {
@@ -233,7 +260,7 @@ mod tests {
             self.saved.borrow_mut().push(file.to_path_buf());
             Ok(())
         }
-        fn arm_learn(&self, target: &str) {
+        fn arm_learn(&self, target: &str, _options: LearnOptions) {
             *self.learning.borrow_mut() = Some(target.to_owned());
         }
         fn cancel_learn(&self) {
@@ -292,7 +319,7 @@ mod tests {
             [PathBuf::from("/maps/pad.json")]
         );
 
-        page.learn(&control, "deck.0.play");
+        page.learn(&control, "deck.0.play", LearnOptions::default());
         assert!(control.is_learning());
         page.cancel_learn(&control);
         assert!(!control.is_learning());

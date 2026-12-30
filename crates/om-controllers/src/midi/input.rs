@@ -5,8 +5,10 @@ use crate::lock;
 use crate::midi::backend::{MidiBackend, MidiInputConnection, MidiPortInfo};
 use crate::midi::echo::EchoGuard;
 use crate::midi::error::MidiError;
+use crate::midi::event::MidiEvent;
 use crate::midi::mapper::MidiMapper;
 use crate::midi::trace::MidiTrace;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -19,6 +21,8 @@ struct Shared {
     mapper: Arc<MidiMapper>,
     recording: Mutex<Option<Recording>>,
     echo: Arc<EchoGuard>,
+    /// Button controls held down now, per input port id.
+    held: Mutex<HashMap<String, Vec<MidiEvent>>>,
 }
 
 impl Shared {
@@ -31,7 +35,37 @@ impl Shared {
             }
         }
         self.record(port, bytes);
-        self.mapper.handle_message(bytes)
+        let Some(event) = MidiEvent::from_bytes(bytes) else {
+            return 0;
+        };
+        if let Some(port) = port {
+            self.track_held(&port.id, &event);
+        }
+        self.mapper.handle_event(&event)
+    }
+
+    fn track_held(&self, port: &str, e: &MidiEvent) {
+        let pressed = e.is_press();
+        let same = |h: &MidiEvent| (h.kind, h.channel, h.number) == (e.kind, e.channel, e.number);
+        let mut held = lock(&self.held);
+        if pressed && self.mapper.is_momentary(e) {
+            let list = held.entry(port.to_owned()).or_default();
+            if !list.iter().any(same) {
+                list.push(*e);
+            }
+        } else if !pressed {
+            if let Some(list) = held.get_mut(port) {
+                list.retain(|h| !same(h));
+            }
+        }
+    }
+
+    /// Sends the release of everything `port` still holds; call once its input is closed.
+    fn release_held(&self, port: &str) {
+        let held = lock(&self.held).remove(port).unwrap_or_default();
+        for event in held {
+            self.mapper.release(&event);
+        }
     }
 
     fn record(&self, port: Option<&MidiPortInfo>, bytes: &[u8]) {
@@ -104,6 +138,7 @@ impl MidiInputRouter {
                 mapper,
                 recording: Mutex::new(None),
                 echo,
+                held: Mutex::new(HashMap::new()),
             }),
             open: Mutex::new(Open::default()),
         }
@@ -137,7 +172,7 @@ impl MidiInputRouter {
         ids: &[String],
     ) -> Result<EnableReport, MidiError> {
         let mut open = lock(&self.open);
-        open.connections.clear();
+        self.close_where(&mut open, |_| true);
         open.selection = Selection {
             all,
             ids: ids.to_vec(),
@@ -161,8 +196,21 @@ impl MidiInputRouter {
     /// Closes every input. The selection is kept, so [`MidiInputRouter::refresh`] stays quiet.
     pub fn disable_all(&self) {
         let mut open = lock(&self.open);
-        open.connections.clear();
+        self.close_where(&mut open, |_| true);
         open.retry = false;
+    }
+
+    /// Closes the inputs `gone` picks, then releases what each still held.
+    fn close_where(&self, open: &mut Open, gone: impl Fn(&MidiPortInfo) -> bool) {
+        let (closed, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut open.connections)
+            .into_iter()
+            .partition(|(port, _)| gone(port));
+        open.connections = kept;
+        for (port, connection) in closed {
+            // Dropped first, so no late press can arrive after the release.
+            drop(connection);
+            self.shared.release_held(&port.id);
+        }
     }
 
     /// Ids of the inputs that are open now.
@@ -185,7 +233,7 @@ impl MidiInputRouter {
         }
         let inputs = backend.inputs()?;
         let before = open.connections.len();
-        open.connections.retain(|(port, _)| inputs.contains(port));
+        self.close_where(&mut open, |port| !inputs.contains(port));
         let closed = open.connections.len() != before;
         let opened = self.open_missing(backend, &mut open, &inputs);
         Ok(closed || opened)

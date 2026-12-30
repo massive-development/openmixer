@@ -179,6 +179,8 @@
           </datalist>
         </label>
         <label class="s-check"><input type="checkbox" checked={draft.invert} onchange={(e) => typed({ invert: e.currentTarget.checked })} /> Invert</label>
+        <label class="s-check"><input type="checkbox" checked={draft.pickup} onchange={(e) => typed({ pickup: e.currentTarget.checked })} /> Soft takeover</label>
+        <label class="s-check"><input type="checkbox" checked={draft.shift} onchange={(e) => typed({ shift: e.currentTarget.checked })} /> Shift layer</label>
         {#if draft.error}<p class="s-error wide" role="status">Not valid yet: {draft.error}</p>{/if}
         <div class="s-row wide">
           <button type="submit" class="s-btn" disabled={draft.error !== null}>Apply</button>

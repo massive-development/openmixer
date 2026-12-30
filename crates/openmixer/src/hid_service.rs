@@ -5,12 +5,13 @@
 //! MIDI input.
 
 use om_controllers::hid::{HidBackend, HidError, HidHub, HidMap, HidMapper};
+use om_core::sync::LockExt;
 use om_core::{ParameterTarget, StateReader};
 use std::fs;
 use std::io;
 use std::path::Path;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -18,6 +19,32 @@ use std::time::Duration;
 const HOTPLUG_PERIOD: Duration = Duration::from_secs(1);
 /// The folder beside the preferences file that holds the user's report maps.
 pub const MAP_DIR: &str = "hid-maps";
+
+/// What the MIDI page shows about HID.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HidReport {
+    /// The report maps that loaded, by name.
+    pub maps: Vec<String>,
+    /// The devices in use now.
+    pub devices: Vec<String>,
+    /// Map and start-up problems: these last until the app restarts.
+    pub errors: Vec<String>,
+    /// Devices a map names that would not open; retried every second.
+    pub refused: Vec<String>,
+}
+
+impl HidReport {
+    /// What to do about a device that would not open, where the system has a usual cause.
+    pub fn hint(&self) -> Option<&'static str> {
+        (cfg!(target_os = "linux") && !self.refused.is_empty()).then_some(
+            "Give your user access to the device with a udev rule, then plug it in again. \
+             The rule is in docs/features/hid-controllers.md.",
+        )
+    }
+}
+
+/// The report as the page reads it, written by the hot-plug thread.
+pub type SharedHidReport = Arc<Mutex<HidReport>>;
 
 /// Every `*.json` in `dir`, by file name. A missing folder is no maps; a bad file is reported in
 /// the second list and the rest still load.
@@ -55,6 +82,7 @@ impl HidService {
         maps: Vec<HidMap>,
         state: Arc<dyn StateReader>,
         target: Arc<dyn ParameterTarget>,
+        report: SharedHidReport,
     ) -> io::Result<Self> {
         let mut mappers = Vec::new();
         for map in maps {
@@ -63,9 +91,14 @@ impl HidService {
                 Ok(mapper) => {
                     mapper.set_target(Arc::clone(&target));
                     mapper.set_state_reader(Arc::clone(&state));
+                    report.lock_unpoisoned().maps.push(name);
                     mappers.push(Arc::new(mapper));
                 }
-                Err(error) => eprintln!("openmixer: HID map {name}: {error}"),
+                Err(error) => {
+                    eprintln!("openmixer: HID map {name}: {error}");
+                    let line = format!("HID map {name}: {error}");
+                    report.lock_unpoisoned().errors.push(line);
+                }
             }
         }
         let mut hub = HidHub::new(backend, mappers, state);
@@ -82,8 +115,15 @@ impl HidService {
                                 eprintln!("openmixer: HID device {failure}");
                             }
                             failed = status.failed;
+                            let devices = hub.open_names();
+                            let mut report = report.lock_unpoisoned();
+                            report.devices = devices;
+                            report.refused.clone_from(&failed);
                         }
-                        Err(error) => eprintln!("openmixer: HID hot-plug: {error}"),
+                        Err(error) => {
+                            eprintln!("openmixer: HID hot-plug: {error}");
+                            report.lock_unpoisoned().refused = vec![error.to_string()];
+                        }
                     }
                     if stopped.recv_timeout(HOTPLUG_PERIOD) != Err(RecvTimeoutError::Timeout) {
                         return;
