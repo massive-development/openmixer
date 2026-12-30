@@ -8,6 +8,7 @@ use std::net::Ipv4Addr;
 mod discovery;
 pub mod dmx;
 mod error;
+mod flash;
 mod protocol;
 mod render;
 mod spectrum;
@@ -16,6 +17,7 @@ mod wled;
 
 pub use discovery::{discover, DiscoveredDevice, DISCOVERY_WINDOW};
 pub use error::LightingError;
+pub use flash::{FlashLimit, DEFAULT_FLASHES, MAX_FLASHES, MIN_FLASHES};
 pub use protocol::{ddp_packets, realtime_exit_packet, sound_sync_packet};
 pub use render::{default_band_colors, gamma_channel, render_pixels, PixelConfig};
 pub use spectrum::{band_label, manual_frame, SpectrumAnalyzer, SpectrumFrame};
