@@ -724,8 +724,9 @@ def tempo(dr, d):
     dr.press()
     dr.glide(*fader_point(dr, key, start + 0.25))
     dr.release()
-    s = dr.wait(lambda s: dr.value(key, s) > before + 0.01)
-    rate = dr.value(key, s)
+    dr.wait(lambda s: dr.value(key, s) > before + 0.01)
+    # The drag's last moves may still be on their way.
+    rate = dr.value(key, dr.settle(0.5))
     ok = rate > before and law.min <= rate <= law.max
     dr.check(f"{key} drag up raises the rate inside its range", ok,
              f"> {fmt(before)} within [{fmt(law.min)}, {fmt(law.max)}]", fmt(rate))
@@ -736,6 +737,15 @@ def tempo(dr, d):
     dr.check(f"{key} double-click does not reset", near(after, rate, tol) and not near(after, law.default, 1e-4),
              f"{fmt(rate)} (not {fmt(law.default)})", fmt(after))
     dr.click_at(*fader_point(dr, key, 0.5))
+    s = dr.settle(0.5)
+    still = dr.value(key, s)
+    dr.check(f"{key} click does not jump the tempo", near(still, after, tol), fmt(after), fmt(still))
+    # The tempo drags from where it is: move the pointer by the distance back to the middle.
+    at = law.position(still)
+    dr.point(*fader_point(dr, key, at))
+    dr.press()
+    dr.glide(*fader_point(dr, key, law.position(law.default)))
+    dr.release()
     dr.wait(lambda s: near(dr.value(key, s), law.default, tol))
 
 

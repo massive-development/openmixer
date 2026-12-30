@@ -11,12 +11,12 @@
 //! separates live (`crate::offline_hold`). Nothing here downloads outside the installer.
 
 use crate::composition::{
-    installed_separator, STEM_MANIFEST_FILE, STEM_SEPARATOR_ID, STEM_SEPARATOR_VERSION,
+    installed_separator, separator_id, STEM_MANIFEST_FILE, STEM_SEPARATOR_VERSION,
 };
 use crate::error::AppError;
 use crate::live_setup::{mock_setup, real_setup, LiveSettings, LiveSetup, RateSource};
 use crate::live_stems::LiveStems;
-use crate::offline_hold::HeldSeparator;
+use crate::offline_hold::{HeldSeparator, HoldCheck};
 use om_core::jobs::JobHandle;
 use om_stems::{
     clear_stem_cache, InstallState, LazySeparator, MockSeparator, ModelGate, ModelInstaller,
@@ -25,7 +25,7 @@ use om_stems::{
 };
 use om_ui::settings::{SettingsError, SettingsResult};
 use om_ui::stems::{
-    LiveStemProvider, LiveStemsState, LiveUnavailable, ModelState, StemHost, StemJob,
+    ClearTask, LiveStemProvider, LiveStemsState, LiveUnavailable, ModelState, StemHost, StemJob,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -183,6 +183,8 @@ impl StemsHost {
             .folder
             .clone()
             .ok_or_else(|| AppError::Stems("the library is in memory".into()))?;
+        let live = self.live.clone();
+        let hold: HoldCheck = Arc::new(move || live.holds_offline());
         let (inner, gate) = if self.mock {
             (
                 Arc::new(MockSeparator::new()) as Arc<dyn StemSeparator>,
@@ -199,14 +201,15 @@ impl StemsHost {
             let native_rate = f64::from(manifest.contract_or_default().sample_rate);
             let model_dir = folder.join(MODEL_DIR);
             let load_manifest = manifest.clone();
+            let pause = Arc::clone(&hold);
             let lazy = LazySeparator::new(
-                STEM_SEPARATOR_ID,
+                separator_id(Some(&manifest)),
                 STEM_SEPARATOR_VERSION,
                 native_rate,
                 Box::new(move || {
                     let weights =
                         WeightManager::new(model_dir.clone(), Box::new(UrlDownloader::default()));
-                    installed_separator(&weights, &load_manifest)
+                    installed_separator(&weights, &load_manifest, Arc::clone(&pause))
                         .map_err(|e| StemError::Inference(e.to_string()))?
                         .ok_or_else(|| StemError::Inference("the stem model is not ready".into()))
                 }),
@@ -218,11 +221,7 @@ impl StemsHost {
                 Some(ModelGate::new(manifest, weights)),
             )
         };
-        let live = self.live.clone();
-        let separator: Arc<dyn StemSeparator> = Arc::new(HeldSeparator::new(
-            inner,
-            Arc::new(move || live.holds_offline()),
-        ));
+        let separator: Arc<dyn StemSeparator> = Arc::new(HeldSeparator::new(inner, hold));
         let service = Arc::new(
             StemService::new(StemServiceConfig {
                 separator,
@@ -305,7 +304,7 @@ impl StemHost for StemsHost {
                 om_stems::StemSeparator::version(&mock),
             );
         }
-        (STEM_SEPARATOR_ID.to_owned(), STEM_SEPARATOR_VERSION)
+        (separator_id(self.manifest.as_ref()), STEM_SEPARATOR_VERSION)
     }
 
     fn cache_bytes(&self) -> u64 {
@@ -316,13 +315,20 @@ impl StemHost for StemsHost {
     }
 
     fn clear_cache(&mut self) -> SettingsResult<usize> {
+        self.clear_cache_task()?()
+    }
+
+    fn clear_cache_task(&mut self) -> SettingsResult<ClearTask> {
         for job in self.jobs.iter().filter(|job| !job.is_finished()) {
             job.cancel();
         }
-        let Some(root) = self.cache_root() else {
-            return Ok(0);
-        };
-        clear_stem_cache(&root, &self.library_path).map_err(|e| SettingsError::Stems(Box::new(e)))
+        let (root, library) = (self.cache_root(), self.library_path.clone());
+        Ok(Box::new(move || match root {
+            Some(root) => {
+                clear_stem_cache(&root, &library).map_err(|e| SettingsError::Stems(Box::new(e)))
+            }
+            None => Ok(0),
+        }))
     }
 
     fn set_max_cache_bytes(&mut self, bytes: u64) {
@@ -418,6 +424,26 @@ mod tests {
             other => panic!("unexpected state {other:?}"),
         }
         assert!(host.licence().is_none());
+    }
+
+    #[test]
+    fn a_new_model_is_cached_under_a_new_separator_id() {
+        let dir = tempfile::tempdir().expect("dir");
+        let models = dir.path().join("db").join(MODEL_DIR);
+        std::fs::create_dir_all(&models).expect("models folder");
+        let id_for = |sha256: &str| {
+            let manifest = format!(
+                r#"{{"id":"htdemucs","url":"file:///m.onnx","sha256":"{sha256}",
+                    "licenseName":"MIT","licenseText":"text"}}"#
+            );
+            std::fs::write(models.join(STEM_MANIFEST_FILE), manifest).expect("manifest");
+            StemsHost::new(false, library_in(dir.path()), None, false)
+                .separator()
+                .0
+        };
+        let first = id_for(&"ab".repeat(32));
+        assert_eq!(first, "htdemucs-abababababab");
+        assert_ne!(first, id_for(&"cd".repeat(32)));
     }
 
     #[test]

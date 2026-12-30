@@ -136,3 +136,15 @@ fn a_knob_on_record_or_broadcast_fires_only_on_a_rising_edge() {
     }
     assert_eq!(target.count("broadcast.toggle"), 2, "once per press");
 }
+
+/// A held control: a CC button must release it too, and so must an unplug.
+#[test]
+fn nudge_is_learned_as_a_held_button() {
+    for id in ["deck.0.nudge.back", "deck.1.nudge.forward"] {
+        assert_eq!(
+            LearnRequest::for_target(id).learn_type,
+            LearnType::Button,
+            "{id}"
+        );
+    }
+}

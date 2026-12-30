@@ -118,6 +118,8 @@ impl LearnRequest {
                 ".loop.reloop",
                 ".cue",
                 ".reverse",
+                ".nudge.back",
+                ".nudge.forward",
             ],
         ) || id.contains(".hotcue")
             || id.contains(".loop.quantized.")

@@ -4,12 +4,12 @@
 
 use crate::commands::ShellState;
 use crate::live_dto::LiveFactsDto;
-use crate::settings::{with_host, StemsPrefsChange, StemsPrefsPage};
+use crate::settings::{with_host_from, StemsPrefsChange, StemsPrefsPage};
 use om_ui::library::hub::{HubStems, LibraryPanel};
 use om_ui::settings::format_gib;
 use om_ui::stems::{LiveStemsState, ModelState, StemHost};
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -127,10 +127,15 @@ fn page(prefs: StemsPrefsPage, host: HostFacts) -> StemsPageDto {
     }
 }
 
+// The commands here run off the main thread: the control thread may take seconds to answer.
+
 /// The page as it stands.
-#[tauri::command]
-pub fn stems_settings(state: State<'_, ShellState>) -> Result<StemsPageDto, String> {
-    let prefs = with_host(|host| host.stems_prefs())?;
+#[tauri::command(async)]
+pub fn stems_settings(
+    app: AppHandle,
+    state: State<'_, ShellState>,
+) -> Result<StemsPageDto, String> {
+    let prefs = with_host_from(&app, |host| host.stems_prefs())?;
     let host = state
         .library
         .call(|panel| host_facts(panel))
@@ -140,12 +145,14 @@ pub fn stems_settings(state: State<'_, ShellState>) -> Result<StemsPageDto, Stri
 
 /// One edit of the preferences: saved, then pushed to the stem host (see [`push`]); the page
 /// afterwards.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn stems_settings_change(
     change: StemsPrefsChange,
+    app: AppHandle,
     state: State<'_, ShellState>,
 ) -> Result<StemsPageDto, String> {
-    let prefs = with_host(|host| host.change_stems_prefs(change.clone()))??;
+    let edit = change.clone();
+    let prefs = with_host_from(&app, |host| host.change_stems_prefs(edit))??;
     let pushed = prefs.clone();
     let host = state
         .library
@@ -161,9 +168,12 @@ pub fn stems_settings_change(
 
 /// 'Test speed again': live stems measure this computer again, ignoring stored results; the page
 /// afterwards (live stems then read as starting).
-#[tauri::command]
-pub fn stems_live_retest(state: State<'_, ShellState>) -> Result<StemsPageDto, String> {
-    let prefs = with_host(|host| host.stems_prefs())?;
+#[tauri::command(async)]
+pub fn stems_live_retest(
+    app: AppHandle,
+    state: State<'_, ShellState>,
+) -> Result<StemsPageDto, String> {
+    let prefs = with_host_from(&app, |host| host.stems_prefs())?;
     let host = state.library.call(|panel| {
         match panel.hub().borrow_mut().stem_host.as_deref_mut() {
             Some(host) => host.retest_live(),
@@ -199,15 +209,17 @@ pub fn stems_cancel_download(state: State<'_, ShellState>) -> Result<(), String>
 /// end confirms first.
 #[tauri::command(async)]
 pub fn stems_clear_cache(state: State<'_, ShellState>) -> Result<usize, String> {
-    state.library.call(|panel| {
+    let delete = state.library.call(|panel| {
         if panel.hub().borrow().stem_host.is_none() {
             return Err("stems are not available".to_owned());
         }
         // Through the hub host so a writing import refuses the clear at once (see HubStems).
         HubStems(std::rc::Rc::clone(panel.hub()))
-            .clear_cache()
+            .clear_cache_task()
             .map_err(|e| e.to_string())
-    })?
+    })??;
+    // Deleting the files happens here, so the control thread keeps ticking.
+    delete().map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

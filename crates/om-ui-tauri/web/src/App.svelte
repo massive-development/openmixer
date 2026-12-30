@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { deckName } from './lib/a11y';
   import DeckHeader from './lib/deck/DeckHeader.svelte';
   import DeckPanel from './lib/deck/DeckPanel.svelte';
@@ -33,6 +33,8 @@
     runConfig,
     startStream,
     themeCss,
+    windowResized,
+    saveNotice,
     uiLayout,
     type Controls,
   } from './lib/ipc';
@@ -179,6 +181,28 @@
     });
   }
 
+  // The density follows the window: the shell answers a new theme only when it changes.
+  async function fitDensity(): Promise<void> {
+    try {
+      const css = await windowResized(window.innerWidth, window.innerHeight);
+      if (!css) return;
+      applyThemeCss(document, css);
+      themeEpoch.n++;
+    } catch (error) {
+      console.error('openmixer: window size', error);
+    }
+  }
+
+  // A change that did not reach the disk, said until one does.
+  const SAVE_CHECK_MS = 1000;
+  let unsaved: string | null = $state(null);
+  onMount(() => {
+    const timer = setInterval(() => {
+      saveNotice().then((said) => (unsaved = said), () => {});
+    }, SAVE_CHECK_MS);
+    return () => clearInterval(timer);
+  });
+
   async function start(): Promise<void> {
     try {
       const config = await runConfig();
@@ -194,6 +218,12 @@
       }
       if (config.hud) ticker.onHud((text) => setText(hud, text));
       applyThemeCss(document, await themeCss());
+      await fitDensity();
+      let fit: ReturnType<typeof setTimeout> | undefined;
+      window.addEventListener('resize', () => {
+        clearTimeout(fit);
+        fit = setTimeout(() => void fitDensity(), RESIZE_SETTLE_MS);
+      });
       controls = await loadControls().catch((error: unknown) => {
         console.error('openmixer: no control list', error);
         return {};
@@ -217,8 +247,27 @@
     }
   }
 
+  // Settings is modal: what had the keyboard gets it back when it closes.
+  let opener: HTMLElement | null = null;
+
+  function openSettings(): void {
+    opener = document.activeElement as HTMLElement | null;
+    settingsPage = undefined;
+    settingsOpen = true;
+  }
+
+  async function closeSettings(): Promise<void> {
+    settingsOpen = false;
+    settingsPage = undefined;
+    // `inert` has to be gone before anything behind the dialog can take the focus.
+    await tick();
+    opener?.focus();
+  }
+
   // `r` toggles recording, unless a text field takes the key (the Settings card, a search box).
   function recordKey(event: KeyboardEvent): void {
+    // The mixer behind the dialog takes no keys.
+    if (settingsOpen) return;
     if (!header.state || !isRecordKey(event) || takesTyping(event.target as HTMLElement | null)) return;
     event.preventDefault();
     void header.press(recordToggle);
@@ -255,7 +304,7 @@
 {#if themed}
   <!-- Source order is the reading and Tab order (deck A, mixer, deck B; a deck's header before its
        panel); the grid areas put each region in its row. -->
-  <main class="shell" class:library-hidden={!libraryShown} class:fx-open={fxOpen}>
+  <main class="shell" class:library-hidden={!libraryShown} class:fx-open={fxOpen} inert={settingsOpen}>
     <header class="top-bar">
       <h1 class="wordmark">OPENMIXER</h1>
       <!-- Beside the wordmark, where a narrow bar cannot push it out. -->
@@ -293,6 +342,10 @@
         <p class="notice alert" role="alert" title={bar.error}>
           {bar.failed ? `Broadcast failed: ${bar.error}` : 'Broadcast connection lost. Reconnecting…'}
         </p>
+      {:else if unsaved}
+        <p class="notice alert" role="alert" title={unsaved}>{unsaved}</p>
+      {:else if header.failure}
+        <p class="notice alert" role="alert" title={header.failure}>{header.failure}</p>
       {:else if header.state?.audio.notice}
         <p class="notice alert" role="status" title={header.state.audio.notice}>{header.state.audio.notice}</p>
       {:else if banner}
@@ -306,7 +359,7 @@
         <RecordButton bar={header.state.record} {header} />
         <BroadcastButton bar={header.state.broadcast} {header} />
       {/if}
-      <button type="button" class="settings-button" onclick={() => { settingsPage = undefined; settingsOpen = true; }}>Settings</button>
+      <button type="button" class="settings-button" onclick={openSettings}>Settings</button>
     </header>
     {#snippet deckRegions(deck: number)}
       <section
@@ -359,7 +412,7 @@
     </section>
     {#if samplerOpen}
       <section class="sampler-drawer" id="sampler-drawer" aria-label="Sampler">
-        <SamplerStrip sampler={instruments.sampler} onclose={() => (samplerOpen = false)} />
+        <SamplerStrip sampler={instruments.sampler} blocked={settingsOpen} onclose={() => (samplerOpen = false)} />
       </section>
     {/if}
     {#if fxOpen}
@@ -368,12 +421,12 @@
       </section>
     {/if}
     {#if libraryShown}
-      <section class="region library-band" aria-label="Library band">
+      <section class="region library-band" aria-label="Library band" data-control="library.band">
         <Library />
       </section>
     {/if}
   </main>
-  {#if settingsOpen}<SettingsOverlay initialPage={settingsPage} onclose={() => { settingsOpen = false; settingsPage = undefined; }} />{/if}
+  {#if settingsOpen}<SettingsOverlay initialPage={settingsPage} notice={unsaved} onclose={closeSettings} />{/if}
 {/if}
 
 <style>
@@ -563,5 +616,25 @@
     grid-area: wave;
     min-height: 0;
     background: var(--om-well);
+  }
+
+  /* A short window (1280 x 720 and 800, 1366 x 768): the rows above the library give up height, so
+     it keeps its search row and at least four tracks. */
+  @media (max-height: 899px) {
+    .shell {
+      grid-template-rows: 44px 82px minmax(72px, 0.6fr) 304px minmax(214px, 1fr);
+    }
+
+    .shell.library-hidden {
+      grid-template-rows: 44px 82px minmax(120px, 1fr) 304px;
+    }
+
+    .shell.fx-open {
+      grid-template-rows: 44px 82px minmax(72px, 0.6fr) 304px auto minmax(0, 1fr);
+    }
+
+    .shell.fx-open.library-hidden {
+      grid-template-rows: 44px 82px minmax(72px, 1fr) 304px auto 0;
+    }
   }
 </style>

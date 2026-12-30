@@ -6,13 +6,13 @@ use om_core::{ChannelSnapshot, DeckSnapshot, EngineSnapshot, MixerSnapshot};
 /// `OMS1`: lets the front end reject a packet from another protocol.
 pub const PACKET_MAGIC: u32 = 0x4F4D_5331;
 /// Bumped whenever the layout changes.
-pub const PACKET_VERSION: u16 = 5;
+pub const PACKET_VERSION: u16 = 6;
 
 const HEADER_LEN: usize = 24;
 const DECK_LEN: usize = 64;
 const CHANNEL_LEN: usize = 40;
 const MASTER_LEN: usize = 24;
-const DECK_PAD: [u8; 7] = [0; 7];
+const DECK_PAD: [u8; 6] = [0; 6];
 /// Largest deck or channel count the one-byte header fields hold.
 const MAX_COUNT: usize = u8::MAX as usize;
 
@@ -55,6 +55,7 @@ fn put_deck(deck: &DeckSnapshot, out: &mut Vec<u8>) {
     out.extend_from_slice(&deck.rate.to_le_bytes());
     out.extend_from_slice(&deck.file_sample_rate.to_le_bytes());
     out.push(deck_flags(deck));
+    out.push(mode_flags(deck));
     out.extend_from_slice(&DECK_PAD);
     // The front end wraps its interpolated position inside the loop between packets.
     out.extend_from_slice(&deck.loop_start.to_le_bytes());
@@ -74,6 +75,14 @@ fn deck_flags(deck: &DeckSnapshot) -> u8 {
     .enumerate()
     .fold(0, |acc, (bit, &on)| acc | (u8::from(on) << bit));
     flags | ((deck.sync_state.code() & 0b11) << 5)
+}
+
+// The transport modes, one bit each.
+fn mode_flags(deck: &DeckSnapshot) -> u8 {
+    [deck.slip, deck.quantize, deck.reverse, deck.sync_master]
+        .iter()
+        .enumerate()
+        .fold(0, |acc, (bit, &on)| acc | (u8::from(on) << bit))
 }
 
 fn put_channel(ch: &ChannelSnapshot, out: &mut Vec<u8>) {
@@ -120,6 +129,8 @@ mod tests {
             looping: true,
             sync: true,
             sync_state: SyncState::Locked,
+            quantize: true,
+            sync_master: true,
             loop_start: 440_000,
             loop_end: 450_000,
             ..DeckSnapshot::default()
@@ -174,7 +185,7 @@ mod tests {
             u32::from_le_bytes(out[0..4].try_into().unwrap()),
             PACKET_MAGIC
         );
-        assert_eq!(u16::from_le_bytes(out[4..6].try_into().unwrap()), 5);
+        assert_eq!(u16::from_le_bytes(out[4..6].try_into().unwrap()), 6);
         assert_eq!((out[6], out[7]), (2, 2));
         assert_eq!(f32::from_le_bytes(out[16..20].try_into().unwrap()), 2.5);
     }
@@ -191,6 +202,8 @@ mod tests {
         assert_eq!(f64::from_le_bytes(out[40..48].try_into().unwrap()), 1.02);
         // loaded, playing, looping and sync; sync state locked (3) in bits 5-6.
         assert_eq!(out[56], 0b0110_1111);
+        // quantize (bit 1) and tempo leader (bit 3).
+        assert_eq!(out[57], 0b0000_1010);
         assert_eq!(i64::from_le_bytes(out[64..72].try_into().unwrap()), 440_000);
         assert_eq!(i64::from_le_bytes(out[72..80].try_into().unwrap()), 450_000);
         assert_eq!(f64::from_le_bytes(out[80..88].try_into().unwrap()), 1.12);
@@ -232,7 +245,7 @@ mod tests {
         pack_snapshot(&fixture(), 2.5, &mut out);
         assert_eq!(
             out,
-            include_bytes!("../../../fixtures/ui-bridge/snapshot-v5.bin")
+            include_bytes!("../../../fixtures/ui-bridge/snapshot-v6.bin")
         );
     }
 
@@ -243,7 +256,7 @@ mod tests {
         pack_snapshot(&fixture(), 2.5, &mut out);
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/ui-bridge/snapshot-v5.bin"
+            "/../../fixtures/ui-bridge/snapshot-v6.bin"
         );
         std::fs::write(path, out).unwrap();
     }

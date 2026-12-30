@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { onMount } from 'svelte';
   import {
     automixChange,
@@ -15,6 +16,7 @@
   let playlistsNote: string | null = $state(null);
   let error: string | null = $state(null);
   let busy = $state(false);
+  const refusals = new Refusals();
 
   // The queue source as one choice: `library`, `search` or `playlist:<id>`.
   const queueValue = (p: AutomixPage): string => (p.queue.kind === 'playlist' ? `playlist:${p.queue.playlist}` : p.queue.kind);
@@ -27,6 +29,7 @@
     } catch (e) {
       error = String(e);
       page = await automixSettings().catch(() => page);
+      refusals.add();
     } finally {
       busy = false;
     }
@@ -50,6 +53,7 @@
 </script>
 
 {#if page}
+  {#key refusals.count}
   <form onsubmit={(e) => e.preventDefault()} aria-busy={busy}>
     <label class="check">
       <input type="checkbox" checked={page.enabled} disabled={busy} onchange={(e) => void change({ field: 'enabled', value: e.currentTarget.checked })} />
@@ -105,6 +109,7 @@
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </form>
   <QueuePanel />
+  {/key}
 {:else if error}
   <p class="error" role="alert">{error}</p>
 {:else}

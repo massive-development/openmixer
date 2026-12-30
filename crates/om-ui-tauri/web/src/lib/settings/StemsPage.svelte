@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { onMount } from 'svelte';
   import {
     stemsAcceptDownload,
@@ -18,6 +19,7 @@
   let page = $state<StemsPageData | null>(null);
   let error: string | null = $state(null);
   let busy = $state(false);
+  const refusals = new Refusals();
   // Clearing asks again first, inline: a dialog would stop the shell's own events.
   let confirming = $state(false);
   let cleared: string | null = $state(null);
@@ -45,7 +47,8 @@
       error = null;
     } catch (e) {
       error = String(e);
-      page = await stemsSettings().catch(() => page);
+      show(await stemsSettings().catch(() => page!));
+      refusals.add();
     } finally {
       busy = false;
     }
@@ -83,6 +86,7 @@
 </script>
 
 {#if page && host}
+  {#key refusals.count}
   <form onsubmit={(e) => e.preventDefault()} aria-busy={busy}>
     <p class="note">
       Stems are prepared for the tracks you pick (Split stems in the library, or Prepare on a deck) or, with
@@ -223,6 +227,7 @@
     </div>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </form>
+  {/key}
 {:else}
   <p class="note">Loading stems settings…</p>
 {/if}

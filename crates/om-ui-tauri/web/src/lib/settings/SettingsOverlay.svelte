@@ -25,10 +25,12 @@
 
   interface Props {
     onclose: () => void;
+    /** Something wrong with the settings as a whole, e.g. that they are not being saved. */
+    notice?: string | null;
     /** Page id from `--settings[=TAB]`; unknown or absent opens Audio. */
     initialPage?: string;
   }
-  let { onclose, initialPage }: Props = $props();
+  let { onclose, initialPage, notice = null }: Props = $props();
 
   let dialog: HTMLElement | undefined = $state();
 
@@ -53,6 +55,7 @@
       <h2>Settings</h2>
       <button type="button" class="close" aria-label="Close settings" onclick={onclose}>Close</button>
     </header>
+    {#if notice}<p class="notice" role="alert">{notice}</p>{/if}
     <div class="body">
       <nav aria-label="Settings pages">
         {#each SETTINGS_PAGES as p (p.id)}
@@ -69,6 +72,14 @@
 </div>
 
 <style>
+  .notice {
+    margin: 0;
+    padding: var(--om-density-space-2) var(--om-gap);
+    border-bottom: 1px solid var(--om-border);
+    color: var(--om-warning);
+    font-size: var(--om-type-label);
+  }
+
   .scrim {
     position: fixed;
     inset: 0;

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { open } from '@tauri-apps/plugin-dialog';
+  import { onDestroy } from 'svelte';
+  import { PressHold } from '../controls/held';
   import { AUDIO_EXTENSIONS } from '../loading.svelte';
   import {
     samplerClear,
@@ -19,27 +21,30 @@
   interface Props {
     sampler: SamplerState | null;
     onclose: () => void;
+    /** A modal is over the strip: its keys do nothing. */
+    blocked?: boolean;
   }
 
-  let { sampler, onclose }: Props = $props();
+  let { sampler, onclose, blocked = false }: Props = $props();
 
   const pads = $derived(sampler?.pads ?? []);
   const chosen = $derived(pads.find((p) => p.selected) ?? null);
   // The pad a pointer or key holds; a gate pad plays only while it is held.
-  let held: number | null = null;
+  const held = new PressHold<number>(
+    (pad) => sampler && samplerPress(pad, sampler.pressVelocity),
+    () => samplerRelease(),
+  );
 
   function press(pad: number): void {
-    if (!sampler || held === pad) return;
-    if (held !== null) samplerRelease();
-    held = pad;
-    samplerPress(pad, sampler.pressVelocity);
+    if (sampler) held.press(pad);
   }
 
   function release(pad?: number): void {
-    if (held === null || (pad !== undefined && pad !== held)) return;
-    held = null;
-    samplerRelease();
+    held.release(pad);
   }
+
+  // Closing the strip takes the pads away before their release can arrive.
+  onDestroy(() => release());
 
   function onPointerDown(pad: number, event: PointerEvent): void {
     if (event.button !== 0) return;
@@ -50,7 +55,7 @@
 
   // Keys 1 to 8 press pads while the strip is open and no text field has the keyboard.
   function onKeyDown(event: KeyboardEvent): void {
-    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
+    if (blocked || event.repeat || event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
     const pad = padForKey(pads, event.key);
     if (pad === null) return;
     event.preventDefault();
@@ -61,6 +66,11 @@
     const pad = padForKey(pads, event.key);
     if (pad !== null) release(pad);
   }
+
+  // A pad held when a modal opens would never see its release.
+  $effect(() => {
+    if (blocked) release();
+  });
 
   // Window blur ends a held key whose release the page never sees.
   function onBlur(): void {

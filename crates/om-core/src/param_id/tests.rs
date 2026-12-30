@@ -21,6 +21,8 @@ const GOLDEN: &[&str] = &[
     "controller.shift",
     "deck.0.keylock",
     "deck.1.keylock",
+    "deck.0.nudge.back",
+    "deck.1.nudge.forward",
     "deck.0.seek",
     "deck.1.seek",
     "deck.0.loop.exit",

@@ -452,6 +452,29 @@ fn a_deck_whose_stems_arrive_within_the_retry_window_gets_its_fade() {
     assert!(!runner.is_finished(3.0));
 }
 
+fn separating_engine(deck_one: om_core::LiveStemState) -> EngineSnapshot {
+    let mut eng = engine(2, &[0, 1]);
+    eng.decks = vec![DeckSnapshot::default(); 2];
+    eng.decks[1].stems_live = deck_one;
+    eng
+}
+
+#[test]
+fn a_deck_still_separating_counts_as_no_stems_yet() {
+    use om_core::LiveStemState::{Pending, Ready};
+    let mut runner = StemFadeRunner::new(bass_swap(1.0, 0.0, 0, 1, 0.0, 8.0));
+    let rec = Recorder::default();
+    let report = runner.tick(1.0, &separating_engine(Pending), &rec).unwrap();
+    assert!(report.skipped.is_empty());
+    assert!(rec.values_for(&bass_id(1)).is_empty(), "nothing is written");
+    runner.tick(2.0, &separating_engine(Ready), &rec).unwrap();
+    assert!(!rec.values_for(&bass_id(1)).is_empty());
+    // A fade already under way keeps sending if the deck drops back to the fallback.
+    let sent = rec.values_for(&bass_id(1)).len();
+    runner.tick(3.0, &separating_engine(Pending), &rec).unwrap();
+    assert_eq!(rec.values_for(&bass_id(1)).len(), sent + 1);
+}
+
 #[test]
 fn zero_retry_ticks_skips_on_the_first_tick() {
     let mut runner = StemFadeRunner::new(bass_swap(1.0, 0.0, 0, 1, 0.0, 8.0)).with_retry_ticks(0);

@@ -75,6 +75,9 @@ pub(super) struct Shared {
     pub rate_correction: AtomicF64,
     /// Short speed bend from a jog wheel, decaying to 0; the audio thread decays it.
     pub jog_bend: AtomicF64,
+    /// Nudge buttons held down.
+    pub nudge_back: AtomicBool,
+    pub nudge_forward: AtomicBool,
     pub device_sample_rate: AtomicF64,
     pub file_sample_rate: AtomicF64,
     pub length_frames: AtomicI64,
@@ -130,11 +133,11 @@ pub(super) struct Shared {
 }
 
 impl Shared {
-    /// What the audio side plays at: the tempo fader times the temporary sync correction and jog
-    /// bend.
+    /// What the audio side plays at: the tempo fader times the sync correction, a held nudge and
+    /// the jog bend.
     pub(super) fn effective_rate(&self) -> f64 {
-        (self.rate.load() * self.rate_correction.load() * (1.0 + self.jog_bend.load()))
-            .clamp(0.0, super::MAX_RATE)
+        let rate = self.rate.load() * self.rate_correction.load() * self.nudge_bend();
+        (rate * (1.0 + self.jog_bend.load())).clamp(0.0, super::MAX_RATE)
     }
 
     /// Fades the jog bend over `seconds` of audio. Lock-free, for the audio thread.
@@ -146,6 +149,17 @@ impl Shared {
         let left = bend * (-seconds / JOG_DECAY_SECONDS).exp();
         self.jog_bend
             .store(if left.abs() < 1e-4 { 0.0 } else { left });
+    }
+
+    // Both held cancel out.
+    fn nudge_bend(&self) -> f64 {
+        let held = |b: &AtomicBool| f64::from(u8::from(b.load(Relaxed)));
+        1.0 + super::NUDGE_AMOUNT * (held(&self.nudge_forward) - held(&self.nudge_back))
+    }
+
+    pub(super) fn release_nudge(&self) {
+        self.nudge_back.store(false, Relaxed);
+        self.nudge_forward.store(false, Relaxed);
     }
 
     /// Initial state of an unloaded deck. Device and file rates default to 44.1 kHz.
@@ -162,6 +176,8 @@ impl Shared {
             rate: AtomicF64::new(1.0),
             rate_correction: AtomicF64::new(1.0),
             jog_bend: AtomicF64::new(0.0),
+            nudge_back: AtomicBool::new(false),
+            nudge_forward: AtomicBool::new(false),
             device_sample_rate: AtomicF64::new(44_100.0),
             file_sample_rate: AtomicF64::new(44_100.0),
             length_frames: AtomicI64::new(0),
@@ -284,6 +300,12 @@ impl LiveStemStatus {
     /// Decoder: the reader's running counters.
     pub fn record_stats(&self, stats: &LiveStemStats) {
         self.hard_switches.store(stats.hard_switches, Relaxed);
+    }
+
+    /// Any thread: the live source asked for, or `None` outside live stem mode.
+    pub fn source(&self) -> Option<u64> {
+        let requested = self.requested.load(Acquire);
+        (requested != NO_SOURCE).then_some(requested)
     }
 
     /// Any thread: the status as plain values.

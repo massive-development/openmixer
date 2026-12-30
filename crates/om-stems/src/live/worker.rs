@@ -28,6 +28,8 @@ use std::time::{Duration, Instant};
 
 /// Tries at a window slot before a finished segment is dropped (readers pin slots only while
 /// they compose a chunk, so a free one turns up within microseconds).
+/// Segments given up one after another before the network itself is taken to be broken.
+const ABANDONS_IN_ROW: u32 = 3;
 const WRITE_ATTEMPTS: usize = 50;
 const WRITE_RETRY: Duration = Duration::from_millis(1);
 
@@ -50,11 +52,22 @@ where
         match serve_network(shared, core, stopper, decks) {
             Some((kept, exit)) if !shared.shutdown.load(Acquire) => {
                 decks = kept;
-                if exit == Exit::Sleep {
-                    shared.set_state(LiveServiceState::Asleep);
-                    if !sleep(shared, &mut decks) {
+                match exit {
+                    Exit::Sleep => {
+                        shared.set_state(LiveServiceState::Asleep);
+                        if !sleep(shared, &mut decks) {
+                            break;
+                        }
+                    }
+                    Exit::Failing(why) if shared.demote_to_cpu(&why) => {
+                        decks.iter_mut().for_each(|d| d.failures.clear());
+                    }
+                    Exit::Failing(why) => {
+                        shared.set_state(LiveServiceState::Unavailable(why));
+                        give_up(shared);
                         break;
                     }
+                    Exit::Ended => {}
                 }
                 shared.set_state(LiveServiceState::Starting);
             }
@@ -66,12 +79,14 @@ where
 }
 
 /// Why the worker stopped serving with its network.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Exit {
     /// Shutdown or a device change.
     Ended,
     /// Nothing to separate for `sleep_after`: the network is dropped until a deck needs a segment.
     Sleep,
+    /// The network fails segment after segment; the text is its last error.
+    Failing(String),
 }
 
 /// Without a network: waits until a deck needs a segment or the device changes (true) or the
@@ -329,6 +344,13 @@ impl Job {
     }
 }
 
+/// Why a run failed: a track that cannot be read is that deck's problem, a failing network
+/// everyone's.
+enum RunError {
+    Input(StemError),
+    Network(StemError),
+}
+
 struct Worker<'a, I: StemInference> {
     shared: &'a Shared,
     core: SegmentCore<I>,
@@ -340,6 +362,8 @@ struct Worker<'a, I: StemInference> {
     clock: u64,
     runs: u64,
     measured: bool,
+    /// Segments abandoned since the network last finished a run.
+    abandoned_in_row: u32,
     /// When the worker last had nothing to separate, while it still has nothing.
     idle_since: Option<Instant>,
 }
@@ -361,12 +385,13 @@ impl<'a, I: StemInference> Worker<'a, I> {
             out: SegmentOut::default(),
             runs: 0,
             measured: false,
+            abandoned_in_row: 0,
             idle_since: None,
         }
     }
 
-    /// Runs jobs until shutdown or a device change (a run in progress returns first), or until it
-    /// has had nothing to do for `sleep_after`.
+    /// Runs jobs until shutdown or a device change (a run in progress returns first), until it
+    /// has had nothing to do for `sleep_after`, or until the network proves broken.
     fn serve(&mut self) -> Exit {
         while !self.shared.shutdown.load(Acquire) && !self.shared.reload.load(Acquire) {
             let seen = self.shared.wake.count();
@@ -376,6 +401,10 @@ impl<'a, I: StemInference> Worker<'a, I> {
                 Some(job) => {
                     self.idle_since = None;
                     self.run_job(&job);
+                    if self.abandoned_in_row >= ABANDONS_IN_ROW {
+                        let last = self.shared.last_error.lock_unpoisoned().clone();
+                        return Exit::Failing(last.unwrap_or_default());
+                    }
                 }
                 None if self.sleepy() => return Exit::Sleep,
                 None => {
@@ -409,8 +438,9 @@ impl<'a, I: StemInference> Worker<'a, I> {
         let counters = &shared.counters;
         if self.end_flight() {
             counters.stopped_runs.fetch_add(1, Relaxed);
-        } else if let Err(e) = result {
-            self.failed(job.deck, job.segment, &e);
+        } else if let Err(failed) = result {
+            self.failed(job.deck, job.segment, &failed);
+            return;
         } else if !link.alive() || !scheduler::useful(&link.view(), 0, job.segment) {
             counters.dropped.fetch_add(1, Relaxed);
         } else if self.publish(job) {
@@ -419,18 +449,24 @@ impl<'a, I: StemInference> Worker<'a, I> {
         } else {
             counters.dropped.fetch_add(1, Relaxed);
         }
+        self.abandoned_in_row = 0;
     }
 
     /// Decodes segment `c`, runs the network and resamples the buses into `self.out`.
-    fn separate(&mut self, deck: usize, c: u32) -> Result<(), StemError> {
+    fn separate(&mut self, deck: usize, c: u32) -> Result<(), RunError> {
         let d = &mut self.decks[deck];
-        let (left, right) = d.input.segment_input(&mut *d.source, u64::from(c))?;
+        let (left, right) = d
+            .input
+            .segment_input(&mut *d.source, u64::from(c))
+            .map_err(RunError::Input)?;
         if left.is_empty() {
-            return Err(StemError::Invalid(format!("segment {c} is past the end")));
+            let past = StemError::Invalid(format!("segment {c} is past the end"));
+            return Err(RunError::Input(past));
         }
         let stems = self
             .core
-            .run(left, right, &mut self.scratch, &StopContext(self.shared))?;
+            .run(left, right, &mut self.scratch, &StopContext(self.shared))
+            .map_err(RunError::Network)?;
         let grid = *d.link.window.grid();
         let at = Placement {
             model_start: d.input.grid().start(u64::from(c)),
@@ -459,12 +495,16 @@ impl<'a, I: StemInference> Worker<'a, I> {
         false
     }
 
-    fn failed(&mut self, deck: usize, c: u32, e: &StemError) {
+    fn failed(&mut self, deck: usize, c: u32, failed: &RunError) {
+        let (RunError::Input(e) | RunError::Network(e)) = failed;
         let counters = &self.shared.counters;
         counters.failed_runs.fetch_add(1, Relaxed);
         self.shared.note_error(format!("segment {c}: {e}"));
         if self.decks[deck].fail(c) > self.shared.config.max_retries {
             counters.abandoned.fetch_add(1, Relaxed);
+            if matches!(failed, RunError::Network(_)) {
+                self.abandoned_in_row += 1;
+            }
         }
     }
 

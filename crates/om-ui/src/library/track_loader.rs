@@ -36,7 +36,7 @@ use super::cue_saver::{CueSaver, DeckCues};
 use super::play_tracker::PlayTracker;
 use super::services::{LibraryEvent, LibraryServices, TrackAnalysis};
 use super::waveform_progress::{WaveformDisplay, WaveformProgress, WaveformState};
-use crate::stems::{LiveRegistration, LiveStemProvider, LiveStemsState};
+use crate::stems::{current_stem_row, LiveRegistration, LiveStemProvider, LiveStemsState};
 use crate::widgets::deck::TrackInfo;
 
 mod suggestions;
@@ -195,10 +195,7 @@ impl TrackLoader {
     /// separator. A row whose files are gone does not count.
     pub fn cached_stems(&self, library: &Library, track_id: i64) -> Option<PathBuf> {
         let source = self.stem_source.as_ref()?;
-        let record = library
-            .track_stems()
-            .get(track_id, &source.sep_id, source.version)
-            .ok()??;
+        let record = current_stem_row(library, track_id, (&source.sep_id, source.version))?;
         let dir = source.root.join(&record.dir);
         STEM_FILES
             .iter()
@@ -255,6 +252,27 @@ impl TrackLoader {
         registration.window.close();
         if let Some(live) = &self.live {
             live.unregister(registration.id);
+        }
+    }
+
+    /// Hands decks whose separation stopped (live stems switched off, restarted, failed or too
+    /// slow) back to the plain track, without a break in the audio.
+    fn release_stopped_live(&mut self, engine: &DjEngine) {
+        let Some(live) = self.live.clone() else {
+            return;
+        };
+        for deck in 0..self.slots.len() {
+            let registration = self.slots[deck].live.as_ref();
+            if registration.is_none_or(|r| live.is_live(r.id)) {
+                continue;
+            }
+            engine.deck(deck).retire_live_stems();
+            self.release_live(deck);
+            let why = match live.state() {
+                LiveStemsState::Unavailable(why) => why.line(),
+                _ => "live stems stopped".to_owned(),
+            };
+            self.slots[deck].stem_note = Some(format!("{why}; playing the plain track"));
         }
     }
 
@@ -589,6 +607,7 @@ impl TrackLoader {
         }
         self.sync_watched(services);
         self.poll_waveform(services);
+        self.release_stopped_live(engine);
         self.retry_live(engine);
         let now = Instant::now();
         let elapsed = self

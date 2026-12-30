@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { onMount } from 'svelte';
   import { appearanceChange, appearanceSettings, type AppearanceChange, type AppearancePage } from '../ipc';
   import { applyThemeCss } from '../theme';
@@ -13,6 +14,7 @@
   let page: AppearancePage | null = $state(null);
   let error: string | null = $state(null);
   let busy = $state(false);
+  const refusals = new Refusals();
 
   async function change(c: AppearanceChange): Promise<void> {
     busy = true;
@@ -26,6 +28,7 @@
     } catch (e) {
       error = String(e);
       page = await appearanceSettings().catch(() => page);
+      refusals.add();
     } finally {
       busy = false;
     }
@@ -40,6 +43,7 @@
 </script>
 
 {#if page}
+  {#key refusals.count}
   <form onsubmit={(e) => e.preventDefault()} aria-busy={busy}>
     <label>
       <span>Theme</span>
@@ -55,6 +59,7 @@
     </label>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </form>
+  {/key}
 {:else if error}
   <p class="error" role="alert">{error}</p>
 {:else}

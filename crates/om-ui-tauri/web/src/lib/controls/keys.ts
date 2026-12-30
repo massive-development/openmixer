@@ -14,9 +14,10 @@ export type SliderKeyEvent = Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlKey' 
  * key that restores the default, or null for a key the slider leaves alone. Up and Right raise the
  * value, Home and End are the ends of the travel.
  */
-export function sliderKey(event: SliderKeyEvent, position: number): number | 'reset' | null {
+export function sliderKey(event: SliderKeyEvent, position: number, step = STEP): number | 'reset' | null {
   if (event.ctrlKey || event.altKey || event.metaKey) return null;
-  const arrow = event.shiftKey ? BIG_STEP : STEP;
+  const big = step === STEP ? BIG_STEP : step * 10;
+  const arrow = event.shiftKey ? big : step;
   switch (event.key) {
     case 'ArrowUp':
     case 'ArrowRight':
@@ -25,9 +26,9 @@ export function sliderKey(event: SliderKeyEvent, position: number): number | 're
     case 'ArrowLeft':
       return nextMark(position, arrow, -1);
     case 'PageUp':
-      return nextMark(position, BIG_STEP, 1);
+      return nextMark(position, big, 1);
     case 'PageDown':
-      return nextMark(position, BIG_STEP, -1);
+      return nextMark(position, big, -1);
     case 'Home':
       return 0;
     case 'End':
@@ -60,8 +61,9 @@ export function keyValue(
   value: number,
   spec: Travel & Pick<ControlSpec, 'default'>,
   resettable = true,
+  step = STEP,
 ): number | null {
-  const next = sliderKey(event, toPosition(value, spec));
+  const next = sliderKey(event, toPosition(value, spec), step);
   if (next === 'reset') return resettable ? spec.default : null;
   return next === null ? null : toValue(next, spec);
 }

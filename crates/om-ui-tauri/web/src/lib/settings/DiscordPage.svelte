@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { onMount } from 'svelte';
   import { discordChange, discordSettings, discordStatus, type DiscordChange, type DiscordPage } from '../ipc';
   import { detailText, refusalText, stateText, tokenText } from './discord';
@@ -27,6 +28,7 @@
   let error: { at: Place; text: string } | null = $state(null);
   let loadError = $state('');
   let busy = $state(false);
+  const refusals = new Refusals();
 
   function show(p: DiscordPage): void {
     page = p;
@@ -44,6 +46,7 @@
     } catch (e) {
       // The typed text stays, so a mistake can be corrected rather than typed again.
       error = { at: PLACES[c.field], text: refusalText(c.field, String(e)) };
+      refusals.add();
     } finally {
       busy = false;
     }
@@ -103,6 +106,7 @@
 {/snippet}
 
 {#if page}
+  {#key refusals.count}
   <div class="s-stack">
     <label class="s-check">
       <input type="checkbox" checked={page.enabled} disabled={busy} onchange={(e) => void flip(e.currentTarget, 'enable')} />
@@ -222,6 +226,7 @@
 
     {#if loadError !== ''}<p class="s-error" role="alert">{loadError}</p>{/if}
   </div>
+  {/key}
 {:else if loadError !== ''}
   <p class="s-error" role="alert">{loadError}</p>
 {:else}

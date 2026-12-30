@@ -348,6 +348,30 @@ fn registered_decks_hold_offline_jobs_and_unregister_releases_them() {
 }
 
 #[test]
+fn a_registration_stops_being_live_when_live_stems_restart_or_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = track(dir.path());
+    let builds = Arc::new(Builds::default());
+    let live = LiveStems::new(setup(one_tier(), network(&builds, true, false)));
+    live.apply(settings(Device::Cpu));
+    assert!(settled(&live).is_ready());
+    let first = live.register(&path).expect("registers");
+    assert!(live.is_live(first.id));
+
+    live.remeasure();
+    assert!(!live.is_live(first.id), "a restart drops it");
+    assert!(settled(&live).is_ready());
+    assert!(!live.is_live(first.id), "and it stays dropped");
+
+    let second = live.register(&path).expect("registers");
+    live.apply(LiveSettings {
+        on: false,
+        ..settings(Device::Cpu)
+    });
+    assert!(!live.is_live(second.id), "switched off");
+}
+
+#[test]
 fn a_tier_that_cannot_keep_up_steps_down_at_the_next_load_then_stops() {
     let dir = tempfile::tempdir().unwrap();
     let path = track(dir.path());
@@ -376,6 +400,11 @@ fn a_tier_that_cannot_keep_up_steps_down_at_the_next_load_then_stops() {
         "{:?}",
         ready.notes
     );
+    // A deck stays loaded: the waiting step is not judged again, so nothing stops.
+    for _ in 0..12 {
+        live.check_load();
+    }
+    assert!(live.state().is_ready(), "{:?}", live.state());
     live.unregister(deck.id);
     assert!(wait_until(WAIT, DEFAULT_POLL, || !live.holds_offline()));
     let deck = live.register(&path).expect("registers on the lower tier");
@@ -393,6 +422,7 @@ fn a_tier_that_cannot_keep_up_steps_down_at_the_next_load_then_stops() {
         }
         other => panic!("no tier left should stop live stems: {other:?}"),
     }
+    assert!(!live.is_live(deck.id), "the deck is handed back");
     assert!(live.register(&path).is_err());
     live.unregister(deck.id);
 }

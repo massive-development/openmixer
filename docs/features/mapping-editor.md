@@ -17,7 +17,7 @@ Decided for [#452](https://github.com/massive-development/openmixer/issues/452).
 | In 1.0 | Not in 1.0 |
 |--------|------------|
 | Library browse and load (`library.*`) | Touch-sensitive platters and scratching |
-| Jog wheel (`deck.<d>.jog`): speed bend while playing, fine seek while paused | A jog that drags the deck by its absolute position |
+| Jog wheel (`deck.<d>.jog`): speed bend while playing, fine seek while paused; held nudge buttons (`deck.<d>.nudge.back` / `.forward`) | A jog that drags the deck by its absolute position |
 | One held shift layer (`controller.shift`), MIDI | More layers, latching shift, lit shift feedback |
 | Soft takeover per binding, MIDI | Soft takeover and shift for HID maps |
 

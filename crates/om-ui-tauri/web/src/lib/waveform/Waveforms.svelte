@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { watchContext } from './context';
   import { onMount, untrack } from 'svelte';
   import { deckName, Paced } from '../a11y';
   import { interpolate } from '../clock';
@@ -336,6 +337,27 @@
     wgl?.release(lane.peaks);
     lane.peaks = peaks;
     lane.levels = levels;
+    dirty = true;
+  }
+
+  const NO_GL = 'Waveforms need WebGL2, which is not available here. Playback is unaffected.';
+  // Why the lanes are not drawing, shown in their place.
+  let glProblem: string | null = $state(null);
+
+  function contextLost(): void {
+    wgl = null;
+    glProblem = 'The graphics context was lost. Waveforms return when it is restored.';
+  }
+
+  // The new context holds nothing: rebuild the program and fetch every deck's peaks again.
+  function contextRestored(): void {
+    wgl = WaveGl.create(canvas);
+    glProblem = wgl ? null : NO_GL;
+    for (let i = 0; i < lanes.length; i++) {
+      lanes[i].peaks = null;
+      lanes[i].sync = new PeakSync();
+      void loadInfo(i);
+    }
     dirty = true;
   }
 
@@ -716,6 +738,8 @@
   onMount(() => {
     measureMainCueReach();
     wgl = WaveGl.create(canvas);
+    if (!wgl) glProblem = NO_GL;
+    const stopWatching = watchContext(canvas, contextLost, contextRestored);
     const observer = new ResizeObserver(([entry]) => {
       cssWidth = entry.contentRect.width;
       cssHeight = entry.contentRect.height;
@@ -745,6 +769,7 @@
     sliders.onKey = onLaneKey;
     return () => {
       sliders.onKey = null;
+      stopWatching();
       stopFrames();
       observer.disconnect();
       root.removeEventListener('wheel', onWheel);
@@ -765,6 +790,7 @@
   title={`Zoom: ${zoomLabel(zoomPlan, zoomStep)}`}
 >
   <canvas bind:this={canvas}>{summary}</canvas>
+  {#if glProblem}<p class="gl-problem" role="status">{glProblem}</p>{/if}
   {#each boxes as box, i (i)}
     {#if i > 0}
       <div class="separator" style:top="{box.top}px" style:transform="translateY(-100%)"></div>
@@ -852,6 +878,16 @@
     background: var(--om-well);
     touch-action: none;
     user-select: none;
+  }
+
+  .gl-problem {
+    position: absolute;
+    inset: auto var(--om-gap) var(--om-gap);
+    z-index: 1;
+    margin: 0;
+    color: var(--om-text-secondary);
+    font-size: var(--om-type-body);
+    text-align: center;
   }
 
   canvas {

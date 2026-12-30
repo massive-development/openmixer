@@ -222,7 +222,8 @@
   const name = (action: NameAction): void => {
     searchSession.whenIdle(() => void browser.run((w) => libraryName(action, null, w)));
   };
-  const status = $derived(view?.status ?? '');
+  const failed = $derived(browser.failure ?? browser.problem);
+  const status = $derived(failed ?? view?.status ?? '');
   const analysis = $derived(view?.analysis ?? null);
   const queue = $derived(analysis ? prepSummary(analysis.queued, analysis.running, analysis.failed) : '');
   const selectedTrack = $derived(analysis?.track ?? null);
@@ -275,8 +276,8 @@
         <Button disabled={searching} onpress={deletePlaylist}>Delete playlist</Button>
         <Button disabled={searching} onpress={removeFromPlaylist}>Remove from playlist</Button>
       </div>
-      <div class="status" class:error={view.statusIsError}>
-        <span class="line" role="status">{status}</span>
+      <div class="status" class:error={failed !== null || view.statusIsError}>
+        <span class="line" role="status" title={status}>{status}</span>
         {#if queue}
           <span class="queue" title="The analysis queue">
             {queue}
