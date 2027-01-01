@@ -7,6 +7,8 @@ const PHASES: Record<DiscordStatus['phase'], string> = {
   connecting: 'Connecting to Discord…',
   joining: 'Joining the voice channel…',
   streaming: 'Streaming',
+  paused: 'Paused',
+  waiting: 'Waiting for /join',
   reconnecting: 'Reconnecting…',
   error: 'Error',
   stopped: 'Stopped',
@@ -21,7 +23,7 @@ export function stateText(status: DiscordStatus): string {
 
 /** The bot's own words, only where they add to the state. */
 export function detailText(status: DiscordStatus): string {
-  const telling = status.phase === 'reconnecting' || status.phase === 'stopped';
+  const telling = status.phase === 'reconnecting' || status.phase === 'waiting' || status.phase === 'stopped';
   return telling && status.message !== 'stopped' && status.message !== status.lastError ? status.message : '';
 }
 

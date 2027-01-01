@@ -1,11 +1,14 @@
-//! The three REST calls the bot needs.
+//! The REST calls the bot needs.
 
 use crate::{config::is_snowflake, DiscordError};
 use serde::Deserialize;
+use serde_json::Value;
 use std::time::Duration;
 
 pub const DEFAULT_API_BASE: &str = "https://discord.com/api/v10";
 const MAX_MESSAGE_CHARS: usize = 2000;
+/// An interaction reply that only the member who ran the command can see.
+const EPHEMERAL: u64 = 64;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct User {
@@ -55,16 +58,55 @@ impl Client {
     }
 
     pub fn create_message(&self, channel_id: &str, content: &str) -> Result<(), DiscordError> {
-        let length = content.chars().count();
-        if length == 0 || length > MAX_MESSAGE_CHARS {
-            return Err(DiscordError::InvalidConfig(
-                "a message must be 1 to 2000 characters",
-            ));
-        }
+        check_content(content)?;
         let path = format!("/channels/{}/messages", checked_id(channel_id)?);
         // Track titles are untrusted text: never let them ping anyone.
         let body = serde_json::json!({ "content": content, "allowed_mentions": { "parse": [] } });
-        self.request("POST", &path)
+        self.post_json(&path, &body)
+    }
+
+    /// Replaces the bot's guild slash commands.
+    pub fn register_commands(
+        &self,
+        application_id: &str,
+        guild_id: &str,
+        commands: &Value,
+    ) -> Result<(), DiscordError> {
+        let path = format!(
+            "/applications/{}/guilds/{}/commands",
+            checked_id(application_id)?,
+            checked_id(guild_id)?
+        );
+        self.put_json(&path, commands)
+    }
+
+    /// Answers a slash command with a short message only its invoker sees.
+    pub fn respond_interaction(
+        &self,
+        id: &str,
+        token: &str,
+        content: &str,
+    ) -> Result<(), DiscordError> {
+        check_content(content)?;
+        let token = checked_token(token)?;
+        let path = format!("/interactions/{}/{token}/callback", checked_id(id)?);
+        let body = serde_json::json!({
+            "type": 4,
+            "data": { "content": content, "flags": EPHEMERAL, "allowed_mentions": { "parse": [] } }
+        });
+        self.post_json(&path, &body)
+    }
+
+    fn post_json(&self, path: &str, body: &Value) -> Result<(), DiscordError> {
+        self.send_json("POST", path, body)
+    }
+
+    fn put_json(&self, path: &str, body: &Value) -> Result<(), DiscordError> {
+        self.send_json("PUT", path, body)
+    }
+
+    fn send_json(&self, method: &str, path: &str, body: &Value) -> Result<(), DiscordError> {
+        self.request(method, path)
             .set("Content-Type", "application/json")
             .send_string(&body.to_string())
             .map_err(api_error)?;
@@ -93,6 +135,28 @@ fn checked_id(id: &str) -> Result<&str, DiscordError> {
         .ok_or(DiscordError::InvalidConfig(
             "a channel id must be a Discord id (digits)",
         ))
+}
+
+// Interaction tokens go into the URL path too; Discord's are URL-safe.
+fn checked_token(token: &str) -> Result<&str, DiscordError> {
+    let shaped = !token.is_empty()
+        && token.len() <= 1024
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    shaped.then_some(token).ok_or(DiscordError::InvalidConfig(
+        "the interaction token is malformed",
+    ))
+}
+
+fn check_content(content: &str) -> Result<(), DiscordError> {
+    let length = content.chars().count();
+    if length == 0 || length > MAX_MESSAGE_CHARS {
+        return Err(DiscordError::InvalidConfig(
+            "a message must be 1 to 2000 characters",
+        ));
+    }
+    Ok(())
 }
 
 fn api_error(error: ureq::Error) -> DiscordError {

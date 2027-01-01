@@ -137,6 +137,7 @@
         <li>Paste it below and save. Open the invite link and pick your server.</li>
         <li>In Discord, turn on Developer Mode (Settings, Advanced), right-click your voice channel, then Copy Channel ID.</li>
         <li>Tick the box for the music and switch the bot on at the top of this page.</li>
+        <li>Server managers can then use /join, /leave, /stream and /status in Discord.</li>
       </ol>
     </section>
 
@@ -174,7 +175,7 @@
               <input id="discord-invite" class="s-field grow mono" type="text" value={page.inviteUrl} readonly spellcheck="false" />
               <button type="button" class="s-btn" onclick={() => void copy(page?.inviteUrl ?? '')}>Copy</button>
             </span>
-            <p class="s-note" role="status">{copied !== '' ? copied : 'Lets the bot view the channel, connect, speak and send messages.'}</p>
+            <p class="s-note" role="status">{copied !== '' ? copied : 'Lets the bot view the channel, connect, speak, send messages and register slash commands.'}</p>
           </div>
         </div>
       {/if}
@@ -194,7 +195,7 @@
             onblur={() => applyChannel('voiceChannel', voice)}
             onkeydown={(e) => onEnter(e, () => applyChannel('voiceChannel', voice))}
           />
-          <p class="s-note">Required. Right-click the voice channel, then Copy Channel ID.</p>
+          <p class="s-note">Required. Right-click the voice channel, then Copy Channel ID. Used at start and by /join without a channel.</p>
           {@render refusal('voice')}
         </div>
       </div>

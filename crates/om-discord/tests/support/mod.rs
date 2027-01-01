@@ -112,6 +112,8 @@ pub fn discord_api(line: &str) -> (&'static str, String) {
             "200 OK",
             json!({ "id": CHANNEL, "guild_id": GUILD, "name": "music", "type": 2 }).to_string(),
         ),
+        "PUT /api/applications/300/guilds/100/commands" => ("200 OK", "[]".to_string()),
+        "POST /api/interactions/900/abc/callback" => ("204 No Content", String::new()),
         "GET /api/users/@me" => (
             "200 OK",
             json!({ "id": BOT_USER, "username": "mixbot" }).to_string(),
@@ -158,6 +160,8 @@ pub struct Discord {
     pub fail_voice: Once<Option<u16>>,
     /// Puts the bot in this voice channel, or out of voice.
     pub move_bot: Once<Option<String>>,
+    /// Dispatches this interaction payload once.
+    pub interact: Once<Value>,
     log: Receiver<Seen>,
     kept: Vec<Seen>,
 }
@@ -169,11 +173,12 @@ impl Discord {
         let call = Call::default();
         let fail_voice: Once<Option<u16>> = Arc::default();
         let move_bot: Once<Option<String>> = Arc::default();
+        let interact: Once<Value> = Arc::default();
         let fail = fail_voice.clone();
         let voice_url = voice_server(voice, udp_port, call.clone(), fail, seen.clone());
         let drop_gateway = Arc::new(AtomicBool::new(false));
-        let (drop, moves) = (drop_gateway.clone(), move_bot.clone());
-        let gateway_url = gateway_server(voice_url.clone(), drop, moves, seen.clone());
+        let (drop, moves, interacts) = (drop_gateway.clone(), move_bot.clone(), interact.clone());
+        let gateway_url = gateway_server(voice_url.clone(), drop, moves, interacts, seen.clone());
         let api_base = format!("{}/api", http_server(route, seen));
         Self {
             endpoints: BotEndpoints {
@@ -186,6 +191,7 @@ impl Discord {
             drop_gateway,
             fail_voice,
             move_bot,
+            interact,
             log,
             kept: Vec::new(),
         }
@@ -315,6 +321,7 @@ fn gateway_server(
     voice_url: String,
     drop_once: Arc<AtomicBool>,
     move_bot: Once<Option<String>>,
+    interact: Once<Value>,
     seen: Sender<Seen>,
 ) -> String {
     let (listener, url) = listen();
@@ -324,7 +331,9 @@ fn gateway_server(
             let Some(socket) = accept(stream) else {
                 continue;
             };
-            gateway_connection(socket, &own, &voice_url, &drop_once, &move_bot, &seen);
+            gateway_connection(
+                socket, &own, &voice_url, &drop_once, &move_bot, &interact, &seen,
+            );
         }
     });
     url
@@ -336,6 +345,7 @@ fn gateway_connection(
     voice_url: &str,
     drop_once: &AtomicBool,
     move_bot: &Mutex<Option<Option<String>>>,
+    interact: &Mutex<Option<Value>>,
     seen: &Sender<Seen>,
 ) {
     send(
@@ -360,6 +370,9 @@ fn gateway_connection(
             if channel.is_some() {
                 dispatch(&mut socket, "VOICE_SERVER_UPDATE", server.clone());
             }
+        }
+        if let Some(interaction) = interact.lock().unwrap().take() {
+            dispatch(&mut socket, "INTERACTION_CREATE", interaction);
         }
         let message = match receive(&mut socket) {
             Ok(Some(Incoming::Json(message))) => message,

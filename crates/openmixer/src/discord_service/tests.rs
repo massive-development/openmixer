@@ -212,6 +212,8 @@ fn starting_switches_the_connector_on_and_follows_the_bot() {
         (BotPhase::Connecting, DiscordPhase::Connecting),
         (BotPhase::JoiningVoice, DiscordPhase::Joining),
         (BotPhase::Streaming, DiscordPhase::Streaming),
+        (BotPhase::Paused, DiscordPhase::Paused),
+        (BotPhase::Waiting, DiscordPhase::Waiting),
         (BotPhase::Reconnecting, DiscordPhase::Reconnecting),
     ] {
         rig.bot.report(0, reported);
@@ -315,6 +317,7 @@ fn tokens_are_checked_stored_and_forgotten() {
     assert!(rig.service.has_token());
     let url = rig.service.invite_url().unwrap();
     assert!(url.contains("client_id=123456789012345678"), "{url}");
+    assert!(url.contains("scope=bot%20applications.commands"), "{url}");
     assert!(url.contains("permissions=3148800"), "{url}");
     assert!(!format!("{:?}", rig.service.status()).contains(TOKEN));
 

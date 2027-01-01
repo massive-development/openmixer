@@ -39,6 +39,36 @@ impl Pacer {
         self.source_ended && self.queue.is_empty()
     }
 
+    /// Drops audio while streaming is paused, telling the channel once that it went quiet.
+    pub(crate) fn pause(
+        &mut self,
+        packets: &Receiver<Vec<u8>>,
+        voice: &mut VoiceSession,
+    ) -> Result<(), DiscordError> {
+        loop {
+            match packets.try_recv() {
+                Ok(_) => {}
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.source_ended = true;
+                    break;
+                }
+            }
+        }
+        self.queue.clear();
+        let now = Instant::now();
+        if self.speaking {
+            for _ in 0..SILENT_FRAMES {
+                voice.send_frame(&rtp::SILENCE)?;
+            }
+            voice.set_speaking(false)?;
+            self.speaking = false;
+        }
+        self.last_audio = now;
+        self.next = now + FRAME;
+        Ok(())
+    }
+
     pub(crate) fn until_next(&self) -> Duration {
         self.next.saturating_duration_since(Instant::now())
     }

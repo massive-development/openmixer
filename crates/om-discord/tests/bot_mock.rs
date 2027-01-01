@@ -5,6 +5,7 @@ mod support;
 use davey::MediaType;
 use om_discord::rtp::{decrypt_rtp_frame, RtpFrame};
 use om_discord::{BotPhase, BotStatus, DiscordError};
+use serde_json::json;
 use support::*;
 
 fn rtp(discord: &mut Discord) -> RtpFrame {
@@ -367,6 +368,136 @@ fn a_channel_that_demands_end_to_end_encryption_stops_the_bot() {
     assert!(statuses.last().unwrap().message.contains("DAVE"));
     assert_eq!(join(&mut discord).as_deref(), Some(CHANNEL));
     assert_eq!(join(&mut discord), None, "does not linger in the channel");
+}
+
+fn interaction(name: &str, options: serde_json::Value, permissions: &str) -> serde_json::Value {
+    serde_json::json!({
+        "type": 2,
+        "id": "900",
+        "token": "abc",
+        "guild_id": GUILD,
+        "member": { "permissions": permissions },
+        "data": { "name": name, "options": options }
+    })
+}
+
+fn http(discord: &mut Discord, line: &str) -> Request {
+    discord.expect(line, |seen| match seen {
+        Seen::Http(request) if request.line == line => Some(request.clone()),
+        _ => None,
+    })
+}
+
+fn reply(discord: &mut Discord) -> String {
+    let request = http(discord, "POST /api/interactions/900/abc/callback");
+    let body: serde_json::Value = serde_json::from_str(&request.body).unwrap();
+    assert_eq!(body["type"], 4);
+    assert_eq!(body["data"]["flags"], 64, "replies are ephemeral");
+    body["data"]["content"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn registers_admin_commands_and_answers_only_managers() {
+    let mut discord = Discord::start(discord_api, Voice::Normal);
+    let bot = Bot::start(discord.endpoints.clone());
+    let registered = http(
+        &mut discord,
+        "PUT /api/applications/300/guilds/100/commands",
+    );
+    let commands: serde_json::Value = serde_json::from_str(&registered.body).unwrap();
+    let names: Vec<&str> = commands
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["join", "leave", "stream", "status"]);
+    for command in commands.as_array().unwrap() {
+        assert_eq!(command["default_member_permissions"], "32");
+    }
+
+    *discord.interact.lock().unwrap() = Some(interaction("status", json!([]), "0"));
+    assert!(reply(&mut discord).contains("Only server managers"));
+    *discord.interact.lock().unwrap() = Some(interaction("status", json!([]), "32"));
+    assert!(reply(&mut discord).contains(CHANNEL));
+
+    let (result, _) = bot.stop();
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn admins_pause_and_resume_the_stream() {
+    let (mut discord, bot) = streaming(Voice::Normal);
+    *discord.interact.lock().unwrap() = Some(interaction(
+        "stream",
+        json!([{ "name": "state", "value": "off" }]),
+        "32",
+    ));
+    assert!(reply(&mut discord).contains("paused"));
+    for _ in 0..5 {
+        discord.expect("a silence frame", |s| match s {
+            Seen::Rtp(_) => Some(()),
+            _ => None,
+        });
+    }
+    discord.expect("speaking off", |s| match s {
+        Seen::Speaking(d) if d["speaking"] == 0 => Some(()),
+        _ => None,
+    });
+    bot.packets.send(b"while paused".to_vec()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    *discord.interact.lock().unwrap() = Some(interaction(
+        "stream",
+        json!([{ "name": "state", "value": "on" }]),
+        "32",
+    ));
+    assert!(reply(&mut discord).contains("Streaming the mix"));
+    bot.packets.send(b"after".to_vec()).unwrap();
+    assert_eq!(rtp(&mut discord).payload, b"after");
+
+    let (result, _) = bot.stop();
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn admins_leave_and_join_voice() {
+    let (mut discord, bot) = streaming(Voice::Normal);
+    *discord.interact.lock().unwrap() = Some(interaction("leave", json!([]), "32"));
+    assert!(reply(&mut discord).contains("Leaving"));
+    assert_eq!(join(&mut discord), None, "leaves the channel");
+    bot.packets.send(b"gone".to_vec()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+
+    *discord.interact.lock().unwrap() = Some(interaction("join", json!([]), "32"));
+    assert!(reply(&mut discord).contains("Joining"));
+    assert_eq!(join(&mut discord).as_deref(), Some(CHANNEL));
+    voice_identify(&mut discord);
+    speaking(&mut discord);
+    bot.packets.send(b"back".to_vec()).unwrap();
+    assert_eq!(rtp(&mut discord).payload, b"back");
+
+    let (result, statuses) = bot.stop();
+    assert!(result.is_ok(), "{result:?}");
+    assert!(phases(&statuses).contains(&BotPhase::Waiting));
+}
+
+#[test]
+fn admins_join_another_voice_channel() {
+    let (mut discord, bot) = streaming(Voice::Normal);
+    *discord.interact.lock().unwrap() = Some(interaction(
+        "join",
+        json!([{ "name": "channel", "value": "250" }]),
+        "32",
+    ));
+    assert!(reply(&mut discord).contains("Switching"));
+    assert_eq!(join(&mut discord).as_deref(), Some("250"));
+    assert_eq!(voice_identify(&mut discord)["channel_id"], "250");
+    speaking(&mut discord);
+    bot.packets.send(b"there".to_vec()).unwrap();
+    assert_eq!(rtp(&mut discord).payload, b"there");
+
+    let (result, _) = bot.stop();
+    assert!(result.is_ok(), "{result:?}");
 }
 
 #[test]

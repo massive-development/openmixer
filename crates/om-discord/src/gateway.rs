@@ -1,5 +1,6 @@
 //! The main Discord gateway (API v10, JSON): login, heartbeats and voice state.
 
+use crate::commands::Interaction;
 use crate::ws::{Frame, Ws};
 use crate::DiscordError;
 use serde_json::{json, Value};
@@ -33,6 +34,7 @@ pub enum GatewayEvent {
         /// `None` while Discord is finding a new server.
         endpoint: Option<String>,
     },
+    Interaction(Interaction),
     HeartbeatAck,
     Reconnect,
     InvalidSession {
@@ -192,6 +194,7 @@ fn dispatch(kind: &str, data: &Value) -> Option<GatewayEvent> {
             token: text(&data["token"])?,
             endpoint: text(&data["endpoint"]),
         }),
+        "INTERACTION_CREATE" => Interaction::parse(data).map(GatewayEvent::Interaction),
         _ => None,
     }
 }
