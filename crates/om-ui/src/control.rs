@@ -67,7 +67,7 @@ impl Ranged {
 /// How a knob's value reads on screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Readout {
-    /// Linear gain as `+3 dB`; zero reads `-inf`.
+    /// Linear gain as `+3 dB`; the bottom of the range reads `min`.
     Gain,
     /// Decibels as `-12 dB`.
     Decibels,
@@ -88,7 +88,9 @@ impl Readout {
         match self {
             Readout::Gain => {
                 if value <= 0.0 {
-                    "-inf".to_owned()
+                    "min".to_owned()
+                } else if value.is_infinite() {
+                    "max".to_owned()
                 } else {
                     format::whole_decibels(20.0 * value.log10())
                 }
@@ -237,7 +239,8 @@ mod tests {
 
     #[test]
     fn readouts_match_the_value_formats() {
-        assert_eq!(Readout::Gain.text(0.0), "-inf");
+        assert_eq!(Readout::Gain.text(0.0), "min");
+        assert_eq!(Readout::Gain.text(f64::INFINITY), "max");
         assert_eq!(Readout::Gain.text(2.0), "+6 dB");
         assert_eq!(Readout::Gain.text(1.0), "0 dB");
         assert_eq!(Readout::Decibels.text(-12.4), "-12 dB");

@@ -35,7 +35,7 @@ mod tests {
     fn the_caption_drops_the_unit_the_label_names() {
         assert_eq!(caption_text(Readout::Gain, 1.0), "0");
         assert_eq!(caption_text(Readout::Gain, 2.0), "+6");
-        assert_eq!(caption_text(Readout::Gain, 0.0), "-inf");
+        assert_eq!(caption_text(Readout::Gain, 0.0), "min");
         assert_eq!(caption_text(Readout::Decibels, -12.4), "-12");
         assert_eq!(caption_text(Readout::Decibels, -48.0), "KILL");
         assert_eq!(caption_text(Readout::Filter, 0.0), "Off");
