@@ -3,7 +3,7 @@
 # each control spec carries) and the web front end (src/lib/controls/readout.test.ts).
 # Rewrite: cargo test -p om-ui-bridge --test knob_text_table write_table -- --ignored
 # <key> <readout> <value> <text, the rest of the line>
-ch0.trim gain 0 -inf
+ch0.trim gain 0 min
 ch0.trim gain 0.25 -12
 ch0.trim gain 0.5 -6
 ch0.trim gain 1 0
@@ -35,7 +35,7 @@ ch0.filter filter 0.005 HPF 1%
 ch0.filter filter 0.125 HPF 13%
 ch0.filter filter 0.995 HPF 100%
 ch0.filter filter 1 HPF 100%
-mixer.master gain 0 -inf
+mixer.master gain 0 min
 mixer.master gain 0.5 -6
 mixer.master gain 0.7 -3
 mixer.master gain 1 0

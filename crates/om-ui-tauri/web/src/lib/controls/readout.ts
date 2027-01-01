@@ -12,7 +12,11 @@ const FILTER_OFF = 0.005;
 
 /** What GPUI prints under the knob's label for `value`, in engine units. */
 export function captionText(readout: KnobReadout, value: number): string {
-  if (readout === 'gain') return value > 0 ? wholeDb(20 * Math.log10(value)) : '-inf';
+  if (readout === 'gain') {
+    if (value <= 0) return 'min';
+    if (!Number.isFinite(value)) return 'max';
+    return wholeDb(20 * Math.log10(value));
+  }
   if (readout === 'decibels') return value <= KILL_AT_DB ? 'KILL' : wholeDb(value);
   if (readout === 'percent') return `${roundHalfAway(value * 100)}%`;
   if (readout === 'whole') return String(roundHalfAway(value));
@@ -43,10 +47,14 @@ function filterText(value: number): string {
 /**
  * What a screen reader speaks for a knob at `value`: the caption's reading with its unit and its
  * sign in words (`0 dB`, `plus 12 dB`, `minus 3.5 dB`, `kill`, `off`, `low-pass 40 percent`,
- * `minus infinity`), to a tenth of a decibel where the caption rounds to whole ones.
+ * `min`, `max`), to a tenth of a decibel where the caption rounds to whole ones.
  */
 export function spokenText(readout: KnobReadout, value: number): string {
-  if (readout === 'gain') return value > 0 ? spokenDb(20 * Math.log10(value)) : 'minus infinity';
+  if (readout === 'gain') {
+    if (value <= 0) return 'min';
+    if (!Number.isFinite(value)) return 'max';
+    return spokenDb(20 * Math.log10(value));
+  }
   if (readout === 'decibels') return value <= KILL_AT_DB ? 'kill' : spokenDb(value);
   if (readout === 'filter') return spokenFilter(value);
   if (readout === 'percent') return `${roundHalfAway(value * 100)} percent`;

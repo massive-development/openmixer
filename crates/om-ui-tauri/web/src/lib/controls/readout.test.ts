@@ -36,13 +36,15 @@ test('a value that rounds to zero carries no sign', () => {
   expect(captionText('gain', 0.99)).toBe('0');
 });
 
-test('a gain is spoken in tenths of a decibel, silence as minus infinity', () => {
+test('a gain is spoken in tenths of a decibel, the bottom as min', () => {
   expect(spokenText('gain', 1)).toBe('0 dB');
   expect(spokenText('gain', 2)).toBe('plus 6 dB');
   expect(spokenText('gain', 0.5)).toBe('minus 6 dB');
   expect(spokenText('gain', 10 ** (-3.5 / 20))).toBe('minus 3.5 dB');
-  expect(spokenText('gain', 0)).toBe('minus infinity');
-  expect(spokenText('gain', -0.1)).toBe('minus infinity');
+  expect(spokenText('gain', 0)).toBe('min');
+  expect(spokenText('gain', -0.1)).toBe('min');
+  expect(spokenText('gain', Infinity)).toBe('max');
+  expect(captionText('gain', Infinity)).toBe('max');
 });
 
 test('an EQ band is spoken in decibels, the floor as kill', () => {
