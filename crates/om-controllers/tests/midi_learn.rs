@@ -551,7 +551,7 @@ fn learn_reads_as_finished_only_once_the_binding_is_live() {
     slot.arm(LearnRequest::new("a"));
     let e = om_controllers::midi::MidiEvent::from_bytes(&parse_hex("B0 07 40").unwrap()).unwrap();
     let mut armed_while_binding = false;
-    slot.capture(&e, |_| armed_while_binding = slot.is_armed());
+    slot.capture(&e, false, |_| armed_while_binding = slot.is_armed());
     assert!(armed_while_binding && !slot.is_armed());
 }
 

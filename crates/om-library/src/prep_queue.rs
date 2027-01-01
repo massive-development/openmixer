@@ -12,7 +12,7 @@
 use crate::error::Result;
 use crate::library::Library;
 use crate::prep_queue_dao::{PrepEntry, PrepStatus};
-use crate::prep_results::apply_prep_results;
+use crate::prep_results::{apply_prep_results, PrepOutcome};
 use crate::track_record::TrackRecord;
 use om_analysis::{
     AnalysisJob, AnalysisService, ClipSource, FileClipSource, JobStatus, PartialGate,
@@ -43,9 +43,16 @@ pub struct PrepOptions {
 impl Default for PrepOptions {
     fn default() -> Self {
         Self {
-            analyzer_ids: ["bpm", "key", "waveform", "structure", "vocal-activity"]
-                .map(str::to_owned)
-                .to_vec(),
+            analyzer_ids: [
+                "bpm",
+                "key",
+                "waveform",
+                "structure",
+                "vocal-activity",
+                "loudness",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
             max_in_flight: 2,
             source_factory: None,
             observer: None,
@@ -61,6 +68,8 @@ struct Finished {
     status: JobStatus,
     results: BTreeMap<String, String>,
     error: String,
+    /// Empty when the job stopped before hashing the file.
+    content_hash: String,
 }
 
 #[derive(Default)]
@@ -173,8 +182,10 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
         self.watched.is_watched(track_id)
     }
 
-    /// Queues a track. `urgent` runs it before everything queued.
+    /// Queues a track. `urgent` runs it before everything queued. A full run replaces any
+    /// pending vocal-only refresh.
     pub fn enqueue(&mut self, track_id: i64, urgent: bool) -> Result<()> {
+        self.focused.remove(&track_id);
         let dao = self.lib.borrow().prep_queue();
         dao.enqueue(track_id)?;
         if urgent {
@@ -186,6 +197,9 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
 
     /// Queues `track_id` to run only `analyzer_ids` on its next run (a stale vocal-activity refresh
     /// after a stem job). A job already running finishes first, then the focused run follows.
+    /// When the row is already queued for a full run, or the track has never run, the focused list
+    /// is skipped so the full analysis still includes every analyser; a full `enqueue` clears any
+    /// pending focused list.
     pub fn enqueue_analyzers(
         &mut self,
         track_id: i64,
@@ -195,10 +209,38 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
         if analyzer_ids.is_empty() {
             return Ok(());
         }
-        self.focused.insert(track_id, analyzer_ids);
         if self.in_flight.contains_key(&track_id) {
+            self.focused.insert(track_id, analyzer_ids);
             return Ok(());
         }
+        let existing = self.lib.borrow().prep_queue().find(track_id)?;
+        let queued_full = existing
+            .as_ref()
+            .is_some_and(|e| e.status == PrepStatus::Queued)
+            && !self.focused.contains_key(&track_id);
+        if queued_full {
+            return Ok(());
+        }
+        let never_ran = existing
+            .as_ref()
+            .is_none_or(|e| matches!(e.status, PrepStatus::Failed | PrepStatus::Cancelled));
+        if never_ran {
+            self.focused.remove(&track_id);
+            let result = {
+                let dao = self.lib.borrow().prep_queue();
+                dao.enqueue(track_id).and_then(|()| {
+                    if urgent {
+                        dao.prioritise(track_id)
+                    } else {
+                        Ok(())
+                    }
+                })
+            };
+            result?;
+            self.notify(track_id);
+            return Ok(());
+        }
+        self.focused.insert(track_id, analyzer_ids);
         let result = {
             let dao = self.lib.borrow().prep_queue();
             dao.enqueue(track_id).and_then(|()| {
@@ -373,30 +415,62 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
         }
         self.in_flight.remove(&finished.track_id);
         let pending_focused = self.focused.remove(&finished.track_id);
-        let mut status_error = None;
+        // why: a replaced file must not inherit the old file's BPM or key; queue the new content
+        let stored_hash = self
+            .lib
+            .borrow()
+            .tracks()
+            .find_by_id(finished.track_id)
+            .ok()
+            .flatten()
+            .map(|track| track.content_hash)
+            .unwrap_or_default();
+        let stale = !finished.content_hash.is_empty()
+            && !stored_hash.is_empty()
+            && stored_hash != finished.content_hash;
+        // why: an imported row has no hash, and hashing it again when it is shown would stall
+        if !stale && !finished.content_hash.is_empty() {
+            let stored = self
+                .lib
+                .borrow()
+                .tracks()
+                .fill_content_hash(finished.track_id, &finished.content_hash);
+            if let Err(error) = stored {
+                self.error(&error.to_string());
+            }
+        }
+        let status_error;
         match finished.status {
             JobStatus::Done => {
-                let apply_error = {
-                    let dao = self.lib.borrow().prep_queue();
-                    match apply_prep_results(
-                        &self.lib.borrow().tracks(),
-                        finished.track_id,
-                        &finished.results,
-                    ) {
-                        Ok(()) => {
-                            status_error = dao
-                                .set_status(finished.track_id, PrepStatus::Done, "")
-                                .err()
-                                .map(|e| e.to_string());
-                            None
-                        }
-                        Err(e) => Some(e.to_string()),
-                    }
-                };
-                if let Some(message) = apply_error {
-                    self.fail(finished.track_id, &message);
-                    self.requeue_focused(finished.track_id, pending_focused);
+                if stale {
+                    self.requeue_stale(finished.track_id);
                     return;
+                }
+                match apply_prep_results(
+                    &self.lib.borrow().tracks(),
+                    finished.track_id,
+                    &finished.content_hash,
+                    &finished.results,
+                ) {
+                    Ok(PrepOutcome::Applied) => {
+                        status_error = self
+                            .lib
+                            .borrow()
+                            .prep_queue()
+                            .set_status(finished.track_id, PrepStatus::Done, "")
+                            .err()
+                            .map(|e| e.to_string());
+                    }
+                    Ok(PrepOutcome::Stale) => {
+                        self.requeue_stale(finished.track_id);
+                        return;
+                    }
+                    Err(e) => {
+                        let message = e.to_string();
+                        self.fail(finished.track_id, &message);
+                        self.requeue_focused(finished.track_id, pending_focused);
+                        return;
+                    }
                 }
             }
             JobStatus::Cancelled => {
@@ -418,6 +492,20 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
         }
         self.notify(finished.track_id);
         self.requeue_focused(finished.track_id, pending_focused);
+    }
+
+    /// Drops stale results and puts the track back at the front of the queue, so the new content
+    /// is analysed. The row is still Running from the finished job, so reset it to Queued first.
+    fn requeue_stale(&mut self, track_id: i64) {
+        let result = {
+            let dao = self.lib.borrow().prep_queue();
+            dao.set_status(track_id, PrepStatus::Queued, "")
+                .and_then(|()| dao.prioritise(track_id))
+        };
+        if let Err(error) = result {
+            self.error(&error.to_string());
+        }
+        self.notify(track_id);
     }
 
     /// Puts a focused refresh back in the queue after the track's previous job finished.
@@ -452,22 +540,55 @@ impl<L: Borrow<Library>, S: Borrow<AnalysisService>> PrepQueue<L, S> {
     }
 
     fn fill(&mut self) {
-        while self.in_flight.len() + self.draining.len() < self.opts.max_in_flight
-            && self.submit_next()
-        {}
+        loop {
+            let active = self.in_flight.len() + self.draining.len();
+            // One extra slot is reserved for a track a deck is showing, so a load never waits
+            // behind background jobs; the service has a matching extra worker.
+            let next = if active < self.opts.max_in_flight {
+                match self.lib.borrow().prep_queue().next_queued() {
+                    Ok(Some(next)) => Some(next),
+                    Ok(None) => None,
+                    Err(e) => {
+                        self.error(&e.to_string());
+                        None
+                    }
+                }
+            } else if active == self.opts.max_in_flight {
+                match self.next_queued_watched() {
+                    Ok(next) => next,
+                    Err(e) => {
+                        self.error(&e.to_string());
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            let Some(next) = next else { break };
+            if !self.submit_entry(next) {
+                break;
+            }
+        }
     }
 
-    /// Submits the next queued track. False when there is nothing to submit (or the queue is
-    /// unreadable, which is retried on the next pump).
-    fn submit_next(&mut self) -> bool {
-        let next = match self.lib.borrow().prep_queue().next_queued() {
-            Ok(Some(next)) => next,
-            Ok(None) => return false,
-            Err(e) => {
-                self.error(&e.to_string());
-                return false;
-            }
-        };
+    fn next_queued_watched(&self) -> Result<Option<PrepEntry>> {
+        let entries = self.lib.borrow().prep_queue().all()?;
+        let mut queued: Vec<PrepEntry> = entries
+            .into_iter()
+            .filter(|e| e.status == PrepStatus::Queued && self.watched.is_watched(e.track_id))
+            .collect();
+        queued.sort_by(|a, b| {
+            b.priority
+                .cmp(&a.priority)
+                .then(a.position.cmp(&b.position))
+                .then(a.track_id.cmp(&b.track_id))
+        });
+        Ok(queued.into_iter().next())
+    }
+
+    /// Submits one queued entry. False when it could not be started (the queue is unreadable or
+    /// the status write failed, which is retried on the next pump).
+    fn submit_entry(&mut self, next: PrepEntry) -> bool {
         let id = next.track_id;
         match self.lib.borrow().tracks().find_by_id(id) {
             Err(e) => self.fail(id, &e.to_string()),
@@ -588,6 +709,7 @@ fn post(inbox: &Inbox, track_id: i64, generation: i64, job: &AnalysisJob) {
         status: job.status(),
         results: job.results(),
         error: job.error(),
+        content_hash: job.content_hash(),
     };
     inbox.done.lock_unpoisoned().push(finished);
     inbox.wake.notify_all();

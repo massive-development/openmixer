@@ -52,6 +52,11 @@ impl<'a> LibrarySettingsPage<'a> {
         set_if_changed(&mut self.prefs.library.scan_on_start, on)
     }
 
+    /// Auto gain trim on load; read the next time the library services start.
+    pub fn set_auto_gain(&mut self, on: bool) -> bool {
+        set_if_changed(&mut self.prefs.library.auto_gain, on)
+    }
+
     /// Clamped to `1..=MAX_INTERVAL_MINUTES`, as the preferences reader does.
     pub fn set_scan_interval(&mut self, minutes: i32) -> bool {
         let clamped = minutes.clamp(1, Self::MAX_INTERVAL_MINUTES);

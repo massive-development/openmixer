@@ -87,6 +87,25 @@ pub fn theme_css(state: State<'_, ShellState>) -> String {
     crate::lock(&state.theme).css.clone()
 }
 
+/// The window's size in logical px, at start and after a resize; the `--om-*` block to apply when
+/// that changed the density, and nothing otherwise.
+#[tauri::command]
+pub fn window_resized(width: u32, height: u32, state: State<'_, ShellState>) -> Option<String> {
+    let side = |n: u32| i32::try_from(n).unwrap_or(i32::MAX);
+    let theme = with_host(|host| host.window_resized((side(width), side(height))))
+        .ok()
+        .flatten()?;
+    let css = theme.css.clone();
+    *crate::lock(&state.theme) = theme;
+    Some(css)
+}
+
+/// Why the last settings change was not saved, if it was not.
+#[tauri::command]
+pub fn save_notice() -> Option<String> {
+    with_host(|host| host.save_notice()).ok().flatten()
+}
+
 /// How the shell runs the window, as the front end reads it once at start.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -916,11 +935,18 @@ mod tests {
     /// another one and would always be refused.
     #[test]
     fn no_async_command_reads_the_settings_host() {
-        let source = include_str!("commands.rs");
-        let commands = source.split("\nmod tests {").next().unwrap_or_default();
-        for block in commands.split("#[tauri::command(async)]").skip(1) {
-            let body = block.split("\n}").next().unwrap_or_default();
-            assert!(!body.contains("with_host"), "{body}");
+        for (name, source) in [
+            ("commands.rs", include_str!("commands.rs")),
+            ("header.rs", include_str!("header.rs")),
+            ("library_commands.rs", include_str!("library_commands.rs")),
+            ("library_settings.rs", include_str!("library_settings.rs")),
+            ("stems_settings.rs", include_str!("stems_settings.rs")),
+        ] {
+            let commands = source.split("\nmod tests {").next().unwrap_or_default();
+            for block in commands.split("#[tauri::command(async)]").skip(1) {
+                let body = block.split("\n}").next().unwrap_or_default();
+                assert!(!body.contains("with_host("), "{name}: {body}");
+            }
         }
     }
 }

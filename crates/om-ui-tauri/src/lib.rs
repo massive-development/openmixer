@@ -5,7 +5,9 @@
 //! composition (engine, router, theme, demo library) comes from the `openmixer` binary.
 //! [`run`] runs on the main thread; see each module for the thread its code runs on.
 
+mod about;
 mod artwork;
+mod awake;
 mod bench;
 mod closing;
 mod commands;
@@ -26,6 +28,7 @@ mod media_keys;
 mod notifications;
 mod pacer;
 mod plugin_window;
+mod quit;
 mod settings;
 mod smoke;
 mod stems_settings;
@@ -48,9 +51,9 @@ pub use deck_info::{
 };
 pub use decks::{DeckChanged, DeckLibrary, LibrarySetup, LoadFailed};
 pub use devices::{
-    Choice, ClapSection, DevicesHost, MappingChange, MappingConflict, MappingFilter, MappingForm,
-    MappingPage, MappingRow, MidiChange, MidiPage, Notice, PluginParam, PluginRow, PluginsChange,
-    PluginsPage, View,
+    Choice, ClapSection, DevicesHost, HidSection, LearnChange, MappingChange, MappingConflict,
+    MappingFilter, MappingForm, MappingPage, MappingRow, MidiChange, MidiPage, Notice, PluginParam,
+    PluginRow, PluginSlotRow, PluginsChange, PluginsPage, View,
 };
 pub use drive::{
     drive_state, parse_layout, write_json_atomic, ControlRect, DriveError, DriveLayout, DriveOut,
@@ -70,6 +73,7 @@ pub use library::{
     SidebarDto, TrackAnalysisDto, TrackDetailDto, MAX_VIEW_ROWS,
 };
 pub use live_dto::{reason_id, ChoiceDto, LiveDeckDto, LiveFactsDto, LiveReadyDto};
+pub use notifications::notify_already_running;
 pub use settings::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioDeviceEntry, AudioPage,
     AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage,
@@ -115,6 +119,8 @@ use tauri::{App, Emitter, Manager};
 pub const DECK_CHANGED_EVENT: &str = "deck-changed";
 /// Event the control thread emits when a load the front end asked for did not happen.
 pub const LOAD_FAILED_EVENT: &str = "load-failed";
+/// A controller moved the library selection.
+pub const LIBRARY_BROWSED_EVENT: &str = "library-browsed";
 
 /// The lanes' frame cap when none is given (the plan's default).
 pub const DEFAULT_FPS_CAP: u32 = 60;
@@ -149,6 +155,8 @@ pub struct RunOptions {
     pub settings_tab: Option<String>,
     /// Open the video output window at start (`--video-output`).
     pub video_output: bool,
+    /// The main window's opening size (`--ui-window-size=WxH`); `None` keeps `tauri.conf.json`'s.
+    pub window_size: Option<(u32, u32)>,
     /// Registers with the OS media controls (media keys, now-playing). Off for `--smoke`, bench
     /// and drive runs.
     pub media_keys: bool,
@@ -173,6 +181,7 @@ impl Default for RunOptions {
             stems_tab: false,
             settings_tab: None,
             video_output: false,
+            window_size: None,
             media_keys: true,
             notifications: false,
         }
@@ -242,7 +251,14 @@ pub fn run(
         None => (None, None),
     };
     let closing_host = host.clone();
-    let app = build_app(Arc::clone(&engine), router, state, host, media_worker)?;
+    let app = build_app(
+        Arc::clone(&engine),
+        router,
+        state,
+        host,
+        media_worker,
+        options.window_size,
+    )?;
     app.manage(video_feed);
     if options.video_output {
         if let Err(error) = commands::video_output_open(app.handle().clone()) {
@@ -261,6 +277,7 @@ pub fn run(
     } else {
         notifications::Notifier::disabled()
     };
+    let playing = Arc::clone(&engine);
     let control = shared.spawn_control(
         &app,
         engine,
@@ -269,6 +286,11 @@ pub fn run(
         drive_state,
         DesktopHooks { media, notifier },
     )?;
+    // Held until the window closes.
+    let output = Arc::clone(&app.state::<Arc<video_output::VideoOutput>>());
+    let awake = awake::watch(move || {
+        output.is_open() || playing.snapshot().decks.iter().any(|d| d.playing)
+    });
     let code = app.run_return(move |app, event| {
         closing::on_run_event(app, &event, || {
             if let Some(host) = &closing_host {
@@ -276,6 +298,7 @@ pub fn run(
             }
         });
     });
+    drop(awake);
     settings::uninstall();
     shared.shut_down(control);
     bench_outcome(bench.as_deref())?;
@@ -418,6 +441,7 @@ impl Shared {
             artwork_runtime: None,
             cue_meta: crate::decks::CueMetaCache::default(),
             suggestions: crate::decks::SuggestionCache::default(),
+            remote: Arc::default(),
         };
         let handle = app.handle().clone();
         let emit = move |change: DeckChanged| {
@@ -438,6 +462,7 @@ impl Shared {
                 InstrumentEvent::Sampler(state) => handle.emit(SAMPLER_EVENT, state),
                 InstrumentEvent::Stems(state) => handle.emit(STEMS_EVENT, state),
                 InstrumentEvent::Fx(rack) => handle.emit(FX_EVENT, rack),
+                InstrumentEvent::Browsed => handle.emit(LIBRARY_BROWSED_EVENT, ()),
             };
             if let Err(error) = sent {
                 tracing::debug!(%error, "instrument state not delivered");
@@ -469,10 +494,19 @@ fn build_app(
     state: ShellState,
     header: Option<Arc<dyn HeaderHost>>,
     media_worker: Option<MediaWorker>,
+    window_size: Option<(u32, u32)>,
 ) -> Result<App, ShellError> {
+    let mut context = tauri::generate_context!();
+    if let (Some((width, height)), Some(main)) =
+        (window_size, context.config_mut().app.windows.first_mut())
+    {
+        main.width = f64::from(width);
+        main.height = f64::from(height);
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
+            quit::exit_on_signals(app.handle().clone());
             if let Some(worker) = media_worker {
                 let hwnd = app
                     .get_webview_window("main")
@@ -486,12 +520,16 @@ fn build_app(
         })
         .manage(engine)
         .manage(Arc::new(video_output::VideoOutput::default()))
+        .manage(quit::QuitPrompt::default())
         .on_window_event(on_window_event)
         .manage(router)
         .manage(state)
         .manage(header::HeaderSlot(header))
         .invoke_handler(tauri::generate_handler![
+            about::about_info,
             commands::theme_css,
+            commands::window_resized,
+            commands::save_notice,
             commands::run_config,
             commands::bench_done,
             commands::smoke_play,
@@ -561,6 +599,8 @@ fn build_app(
             library_commands::library_name,
             library_commands::library_delete_playlist,
             library_commands::library_remove_from_playlist,
+            library_commands::library_locate_track,
+            library_commands::library_remove_track,
             library_commands::library_drop_on_playlist,
             library_commands::library_drop_playlist,
             library_commands::library_drop_on_row,
@@ -622,13 +662,14 @@ fn build_app(
             commands::video_output_frame,
             library_settings::library_prefs,
             library_settings::library_prefs_change,
+            library_settings::library_apply_scan_interval,
             library_settings::library_sources,
             library_settings::library_sources_change,
             commands::sync_settings,
             commands::sync_change,
             header::automix_playlists,
         ])
-        .build(tauri::generate_context!())?;
+        .build(context)?;
     Ok(app)
 }
 
@@ -636,6 +677,11 @@ fn build_app(
 /// work once it is focused.
 fn on_window_event<R: tauri::Runtime>(window: &tauri::Window<R>, event: &tauri::WindowEvent) {
     let app = window.app_handle();
+    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        if window.label() == "main" {
+            quit::confirm_close(window, api);
+        }
+    }
     // Opened without focus, its webview never takes the keyboard by itself.
     if matches!(event, tauri::WindowEvent::Focused(true)) && window.label() == OUTPUT_LABEL {
         if let Some(output) = app.get_webview_window(OUTPUT_LABEL) {

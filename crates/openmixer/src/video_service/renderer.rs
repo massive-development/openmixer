@@ -76,6 +76,8 @@ pub enum VideoDeckState {
     Empty,
     /// A clip is open but the deck has no track.
     Idle,
+    /// The first picture is still being decoded.
+    Loading,
     /// The deck is before the clip's offset.
     Waiting,
     Showing,
@@ -88,6 +90,7 @@ impl VideoDeckState {
         match self {
             Self::Empty => "empty",
             Self::Idle => "idle",
+            Self::Loading => "loading",
             Self::Waiting => "waiting",
             Self::Showing => "showing",
             Self::Ended => "ended",
@@ -199,6 +202,7 @@ impl Renderer {
         let (state, error) = match engine.status(slot) {
             DeckStatus::Empty => (VideoDeckState::Empty, String::new()),
             DeckStatus::Idle => (VideoDeckState::Idle, String::new()),
+            DeckStatus::Loading => (VideoDeckState::Loading, String::new()),
             DeckStatus::Waiting => (VideoDeckState::Waiting, String::new()),
             DeckStatus::Showing { .. } => (VideoDeckState::Showing, String::new()),
             DeckStatus::Ended => (VideoDeckState::Ended, String::new()),

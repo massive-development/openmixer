@@ -352,11 +352,82 @@ fn a_failing_segment_is_retried_and_then_left_to_the_fallback() {
         "{:?}",
         rig.service.stats()
     );
-    std::thread::sleep(Duration::from_millis(100));
+    // Three given up in a row mean the network is broken: the service says so and stops.
+    assert!(
+        wait_until(WAIT, DEFAULT_POLL, || matches!(
+            rig.service.state(),
+            LiveServiceState::Unavailable(why) if why.contains("injected failure")
+        )),
+        "{:?}",
+        rig.service.state()
+    );
     let stats = rig.service.stats();
     assert_eq!(stats.failed_runs, 2 + 3 * 3, "three runs each: {stats:?}");
     assert!(![8, 9, 10].iter().any(|&c| d.window.contains(c)));
-    assert_eq!(rig.service.state(), LiveServiceState::Ready);
+}
+
+#[test]
+fn a_graphics_device_that_keeps_failing_is_rebuilt_on_cpu() {
+    let built = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&built);
+    let factory = move |device: om_stems::Device| {
+        let (inference, control) = ControlledInference::new(Latency::Delay(Duration::ZERO));
+        control.fail_always(device != om_stems::Device::Cpu);
+        seen.lock().unwrap().push(device);
+        Ok(inference)
+    };
+    let config = LiveStemConfig {
+        fixed_estimate: Some(Duration::ZERO),
+        predict_margin: Duration::ZERO,
+        max_retries: 0,
+        ..LiveStemConfig::default()
+    };
+    let service = LiveStemService::start_on(om_stems::Device::Cuda, factory, contract(SEG), config);
+    let d = service
+        .register_source(Box::new(memory_track(SEGMENTS)))
+        .expect("register");
+    wait_holding(&d.window, &[0, 1, 2]);
+    assert_eq!(
+        *built.lock().unwrap(),
+        [om_stems::Device::Cuda, om_stems::Device::Cpu]
+    );
+    assert_eq!(service.state(), LiveServiceState::Ready);
+    let outcome = service.device().expect("device");
+    assert_eq!(
+        (outcome.requested, outcome.used),
+        (om_stems::Device::Cuda, om_stems::Device::Cpu)
+    );
+    assert!(outcome
+        .fallback_reason
+        .is_some_and(|why| why.contains("injected failure")));
+}
+
+#[test]
+fn a_held_offline_run_rests_its_network_and_finishes_once_released() {
+    let (inference, control) = ControlledInference::new(Latency::Delay(Duration::ZERO));
+    let held = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let hold = Arc::clone(&held);
+    let separator = om_stems::HtDemucsSeparator::new("held", 1, inference, contract(SEG))
+        .expect("separator")
+        .pausing_while(Arc::new(move || {
+            hold.load(std::sync::atomic::Ordering::SeqCst)
+        }));
+    let job = std::thread::spawn(move || {
+        let audio = vec![0.25_f32; SEG * 2];
+        let mut input = om_stems::SliceSource::stereo(&audio, &audio, 44_100.0);
+        let mut sink = om_stems::StemSetSink::new(44_100.0);
+        om_stems::StemSeparator::separate_to(
+            &separator,
+            &mut input,
+            &mut sink,
+            &om_analysis::NullAnalysisContext,
+        )
+    });
+    assert!(wait_until(WAIT, DEFAULT_POLL, || control.rested() == 1));
+    assert_eq!(control.started(), 0, "no segment runs while held");
+    held.store(false, std::sync::atomic::Ordering::SeqCst);
+    job.join().expect("job").expect("separates");
+    assert!(control.started() > 0);
 }
 
 #[test]

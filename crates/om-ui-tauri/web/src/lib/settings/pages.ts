@@ -26,6 +26,7 @@ export const SETTINGS_PAGES: readonly SettingsPageChoice[] = [
   { id: 'mapping', label: 'Mapping' },
   { id: 'plugins', label: 'Plugins' },
   { id: 'stems', label: 'Stems' },
+  { id: 'about', label: 'About' },
 ];
 
 /** The page a `--settings[=TAB]` run opens: `id` when it names a page, else Audio. */

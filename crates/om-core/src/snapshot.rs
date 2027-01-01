@@ -65,6 +65,8 @@ pub struct DeckSnapshot {
     pub loaded: bool,
     pub playing: bool,
     pub keylock: bool,
+    /// Playing backwards.
+    pub reverse: bool,
     /// A loop is set and enabled.
     pub looping: bool,
     pub slip: bool,
@@ -89,6 +91,17 @@ pub struct DeckSnapshot {
     pub main_cue: Option<i64>,
     /// Live stem separation on this deck. `Off` while the deck plays a plain file or file stems.
     pub stems_live: LiveStemState,
+    /// Why the deck cannot go on with its track, until another one is loaded.
+    pub fault: Option<DeckFault>,
+}
+
+/// Why a deck cannot go on playing its track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DeckFault {
+    /// The deck's decoder crashed. The deck is silent.
+    Decoder,
+    /// The file could not be read further, so playback stops where the good audio ends.
+    Read,
 }
 
 /// A deck's sync status, from idle to following the leader's phase.
@@ -149,6 +162,7 @@ impl DeckSnapshot {
             DeckState::Playing => flag(self.playing),
             DeckState::Loaded => flag(self.loaded),
             DeckState::Keylock => flag(self.keylock),
+            DeckState::Reverse => flag(self.reverse),
             DeckState::Looping => flag(self.looping),
             DeckState::Cue => flag(self.loaded && !self.playing),
             DeckState::Sync => flag(self.sync),
@@ -610,6 +624,8 @@ pub struct BroadcastSnapshot {
     pub reconnecting: bool,
     /// The sender stopped itself with an error.
     pub failed: bool,
+    /// On air, but the mixer delivers nothing, so silence is sent.
+    pub no_audio: bool,
     pub elapsed_s: f64,
     /// Ogg bytes accepted by the socket.
     pub bytes: u64,

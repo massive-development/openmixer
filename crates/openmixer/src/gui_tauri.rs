@@ -58,10 +58,8 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// The size the faceplate was designed for; it picks the density an `Automatic` choice gets. The
-/// window opens taller (`tauri.conf.json`, 960) so the library band fits under the decks, and the
-/// density stays what the faceplate above it was tuned at.
-const WINDOW_SIZE: (i32, i32) = (1600, 780);
+/// The size the window opens at (`tauri.conf.json`), until the front end reports the real one.
+pub(crate) const WINDOW_SIZE: (i32, i32) = (1600, 960);
 
 /// The environment variable naming the bench report's file.
 const BENCH_OUT_ENV: &str = "OPENMIXER_BENCH_OUT";
@@ -75,6 +73,7 @@ struct Frames {
 
 /// The flag naming the drive run's layout map; its state file sits beside it.
 const DRIVE_FLAG: &str = "--ui-drive-out";
+const WINDOW_SIZE_FLAG: &str = "--ui-window-size=";
 
 /// How the window runs: the smoke check, the frame flags, the bench report's file, the drive
 /// files, and whether the frame counter shows.
@@ -90,8 +89,12 @@ struct Window<'a> {
     mock_stems: bool,
     /// Settings overlay page to open at start (`--settings[=TAB]`).
     settings_tab: Option<String>,
+    /// `--ui-window-size`: the main window's opening size.
+    window_size: Option<(u32, u32)>,
     /// Open the video output window at start (`--video-output`).
     video_output: bool,
+    /// `--no-plugins`: nothing is loaded this run.
+    no_plugins: bool,
 }
 
 /// The output choice: the silent mock or the sound card, and whether a demo is staged (no notice).
@@ -119,8 +122,9 @@ pub fn main(args: &[String]) -> ExitCode {
     let parsed = settings_of(args)
         .and_then(|settings_tab| Ok((settings_tab, demo_of(args)?)))
         .and_then(|(settings_tab, demo)| Ok((settings_tab, demo, frames_of(args, smoke)?)))
-        .and_then(|(settings_tab, demo, frames)| Ok((settings_tab, demo, frames, drive_of(args)?)));
-    let (settings_tab, demo, frames, drive) = match parsed {
+        .and_then(|(settings_tab, demo, frames)| Ok((settings_tab, demo, frames, drive_of(args)?)))
+        .and_then(|parsed| Ok((parsed, window_size_of(args)?)));
+    let ((settings_tab, demo, frames, drive), window_size) = match parsed {
         Ok(parsed) => parsed,
         Err(message) => {
             eprintln!("openmixer: {message}");
@@ -152,6 +156,8 @@ pub fn main(args: &[String]) -> ExitCode {
             || demo.as_ref().and_then(|d| d.scene) == Some(DemoScene::Stems),
         settings_tab,
         video_output: openmixer::flags::video_output(args),
+        no_plugins: openmixer::flags::no_plugins(args),
+        window_size,
     };
     let device = device_of(args, smoke, demo.is_some());
     let result = run_window(window, device, demo, sim, scratch.as_deref());
@@ -228,6 +234,20 @@ fn int_flag(args: &[String], prefix: &str, min: u32, max: u32) -> Result<Option<
         Ok(n) if (min..=max).contains(&n) => Ok(Some(n)),
         _ => Err(format!(
             "{flag} needs a whole number from {min} to {max}, not {text:?}"
+        )),
+    }
+}
+
+/// `--ui-window-size=<width>x<height>`: the main window's opening size, for layout checks.
+fn window_size_of(args: &[String]) -> Result<Option<(u32, u32)>, String> {
+    let Some(text) = args.iter().find_map(|a| a.strip_prefix(WINDOW_SIZE_FLAG)) else {
+        return Ok(None);
+    };
+    let side = |n: &str| n.parse::<u32>().ok().filter(|n| (1..=16_384).contains(n));
+    match text.split_once('x').map(|(w, h)| (side(w), side(h))) {
+        Some((Some(w), Some(h))) => Ok(Some((w, h))),
+        _ => Err(format!(
+            "--ui-window-size needs <width>x<height>, not {text:?}"
         )),
     }
 }
@@ -315,7 +335,28 @@ fn run_window(
     sim: Option<MidiSim>,
     scratch: Option<&Path>,
 ) -> ExitCode {
+    let prefs_file = prefs_save_target(
+        device.demo_run,
+        om_ui::preferences::default_file(),
+        &library_smoke::scratch_dir(),
+    );
+    // One copy per settings folder: a second one would overwrite the first's preferences.
+    let _instance_lock = match crate::gui_tauri_settings::lock_instance(&prefs_file) {
+        Ok(Some(lock)) => Some(lock),
+        Ok(None) => {
+            eprintln!("openmixer: another copy is already running");
+            om_ui_tauri::notify_already_running();
+            return ExitCode::FAILURE;
+        }
+        Err(message) => {
+            eprintln!("openmixer: {message}");
+            None
+        }
+    };
     let mut composition = AppComposition::with_defaults();
+    if window.no_plugins {
+        composition.disable_plugins();
+    }
     // Before the audio start and MIDI apply, so every demo path is scratch and the demo map loads
     // through the normal preferences apply, never from or into the user's folder.
     if let (Some(root), Some(demo)) = (scratch, demo.as_ref()) {
@@ -334,7 +375,10 @@ fn run_window(
         return ExitCode::FAILURE;
     };
     // The audio start's preferences push loaded the map; an audio warning goes first.
-    let banner = banner.or_else(|| composition.midi_map_banner());
+    let banner = banner
+        .or_else(|| composition.prefs_problem.clone())
+        .or_else(|| composition.midi_map_banner())
+        .or_else(|| composition.plugin_banner());
     // Reopens an output that goes away.
     let watch = OutputWatch::start(output.clone())
         .map_err(|error| eprintln!("openmixer: audio devices are not watched: {error}"))
@@ -391,6 +435,7 @@ fn run_window(
         fx_open: scene == Some(DemoScene::Fx),
         stems_tab: scene == Some(DemoScene::Stems),
         settings_tab: window.settings_tab.clone(),
+        window_size: window.window_size,
         video_output: window.video_output,
         media_keys,
         notifications,
@@ -403,12 +448,11 @@ fn run_window(
         host: Arc::new(header_host(&composition, &router, &output)),
         tick: Some(control_tick(&composition)),
     });
-    let theme = shell_theme(&composition, engine.num_decks());
-    let prefs_file = prefs_save_target(
-        device.demo_run,
-        om_ui::preferences::default_file(),
-        &library_smoke::scratch_dir(),
-    );
+    let opening = window.window_size.map_or(WINDOW_SIZE, |(w, h)| {
+        let side = |n: u32| i32::try_from(n).unwrap_or(i32::MAX);
+        (side(w), side(h))
+    });
+    let theme = shell_theme(&composition, engine.num_decks(), opening);
     let connector = start_connector(&composition, &prefs_file, unattended);
     let discord = start_discord(&composition, unattended);
     let lighting = start_lighting(&composition, unattended);
@@ -426,17 +470,14 @@ fn run_window(
     }
     let (dmx, osc) = start_outputs(&composition, unattended);
     let link = start_link(&composition, &output, unattended);
+    let composition = Rc::new(RefCell::new(composition));
     let store = Rc::new(PrefsStore::new(
-        Rc::new(RefCell::new(composition)),
+        Rc::clone(&composition),
         output.clone(),
         prefs_file,
     ));
-    let settings: Box<dyn SettingsHost> = Box::new(TauriSettings::new(
-        store,
-        output.clone(),
-        device.mock,
-        engine.num_decks(),
-    ));
+    let settings = TauriSettings::new(store, output.clone(), device.mock, engine.num_decks());
+    let settings: Box<dyn SettingsHost> = Box::new(settings.opening_at(opening));
     // After the preferences push, so the map is loaded and the input is open.
     let replay = sim.and_then(|sim| {
         sim.start()
@@ -456,6 +497,9 @@ fn run_window(
     // laser; this covers a run that ended without its close event.
     laser.shutdown();
     dmx.shutdown();
+    // The window is gone: what the plugins hold now is what the next start restores.
+    composition.borrow_mut().persist_plugin_states();
+    drop(composition);
     let played = round_trip.then(|| deck_a_playing(&engine));
     drop(replay);
     // While the output still runs, so the strip is released before the audio stops.
@@ -567,6 +611,7 @@ fn header_host(
         Arc::clone(&composition.laser),
         output.clone(),
     )
+    .watching(composition.plugin_health())
 }
 
 /// The automix runner, built on the control thread once the library hub exists (its host reads the
@@ -812,7 +857,7 @@ fn user_library(
 ) -> LibrarySetup {
     let prefs = prefs.clone();
     Box::new(move || {
-        let mut services = LibraryServices::create(library_options(&prefs, None))
+        let mut services = LibraryServices::create_or_temporary(library_options(&prefs, None))
             .map_err(|error| eprintln!("openmixer: library unavailable: {error}"))
             .ok()?;
         let mut loader = TrackLoader::new(&mut services, engine.num_decks());
@@ -896,11 +941,15 @@ fn demo_stems(
         .map_err(|error| error.to_string())
 }
 
-/// The active theme (the saved one, or `OPENMIXER_THEME`) as CSS at the opening density, and the
-/// waveform lane ink of each of the engine's `decks`.
-pub(crate) fn shell_theme(composition: &AppComposition, decks: usize) -> ShellTheme {
+/// The active theme (the saved one, or `OPENMIXER_THEME`) as CSS at the density a `size` window
+/// takes, and the waveform lane ink of each of the engine's `decks`.
+pub(crate) fn shell_theme(
+    composition: &AppComposition,
+    decks: usize,
+    size: (i32, i32),
+) -> ShellTheme {
     let tokens = composition.themes.current();
-    let density = resolve_density(composition.prefs.density, tokens, WINDOW_SIZE);
+    let density = resolve_density(composition.prefs.density, tokens, size);
     ShellTheme {
         css: om_ui_bridge::theme_css(tokens, density),
         strip_inks: (0..decks)

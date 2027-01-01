@@ -30,6 +30,10 @@ pub trait MixSource: Send {
     fn length_frames(&self) -> i64;
     /// Fills `dst` from frame `from` and returns how many frames were decoded; the rest is silence.
     fn read_stereo(&mut self, from: i64, dst: &mut [[f32; 2]]) -> usize;
+    /// True once after a read failed for another reason than the end of the audio.
+    fn take_read_error(&mut self) -> bool {
+        false
+    }
 }
 
 impl MixSource for SourceReader {
@@ -39,6 +43,10 @@ impl MixSource for SourceReader {
 
     fn read_stereo(&mut self, from: i64, dst: &mut [[f32; 2]]) -> usize {
         SourceReader::read_stereo(self, from, dst)
+    }
+
+    fn take_read_error(&mut self) -> bool {
+        SourceReader::take_read_error(self)
     }
 }
 
@@ -97,6 +105,10 @@ pub struct LiveStemReader<S: MixSource = SourceReader> {
 }
 
 impl<S: MixSource> LiveStemReader<S> {
+    pub(super) fn take_read_error(&mut self) -> bool {
+        self.source.take_read_error()
+    }
+
     /// `scratch_frames` bounds one internal decode; longer reads are split. Control thread.
     pub fn new(
         source: S,

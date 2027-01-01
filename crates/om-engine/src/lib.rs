@@ -31,6 +31,7 @@ pub mod sampler;
 pub mod slip;
 mod stage;
 pub mod stem_control;
+mod stem_gate;
 pub mod sync;
 pub mod timecode;
 pub mod video;
@@ -44,7 +45,7 @@ pub use latency::{LatencyMonitor, LatencyStats};
 pub use loudness::{
     Loudness, LoudnessAnalyser, LoudnessControl, LoudnessError, LoudnessReading, LoudnessTap,
 };
-pub use mixer::{ChannelInput, Mixer, MixerControl, MAX_COMPENSATION_SECONDS};
+pub use mixer::{ChannelInput, Mixer, MixerControl, MASTER_CEILING, MAX_COMPENSATION_SECONDS};
 pub use om_dsp::MAX_STEM_GAIN;
 pub use output::{OutputPairs, OutputRouter, NO_PAIR};
 pub use recorder::{
@@ -52,8 +53,11 @@ pub use recorder::{
     RecorderControl, RecorderTap,
 };
 pub use sampler::{PadMode, Sample, SampleRegistry, SamplerAudio, SamplerControl, SamplerError};
-pub use stage::{ProcessStage, StageChain, StageInsert, INTERFACE_VERSION, MAX_STAGES};
+pub use stage::{
+    ProcessStage, StageChain, StageInsert, FIRST_PLUGIN_SLOT, INTERFACE_VERSION, MAX_STAGES,
+};
 pub use stem_control::{EngineCommands, StemSetEntry, StemSetRegistry};
+pub use stem_gate::QueuedStem;
 pub use sync::{KeepSync, Sync, SyncMode, SyncSettings, SyncState, TempoMatch};
 pub use timecode::{TimecodeClock, TimecodeLink};
 pub use video::VideoLink;

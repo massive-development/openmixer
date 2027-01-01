@@ -128,6 +128,7 @@ test('TrackDetail renders the empty hint or the selected track metadata', () => 
         lastPlayedMs: new Date(2026, 11, 22, 18, 5).getTime(),
         comment: 'Peak time',
         path: '/music/kick.wav',
+        missing: false,
       },
     },
   }).body;
@@ -138,6 +139,33 @@ test('TrackDetail renders the empty hint or the selected track metadata', () => 
   expect(detail).toContain('8A');
   expect(detail).toContain('2:05');
   expect(detail).toContain('Peak time');
+
+  const missing = render(TrackDetail, {
+    props: {
+      detail: {
+        trackId: 6,
+        title: 'Gone',
+        artist: '',
+        album: '',
+        genre: '',
+        year: 0,
+        durationSec: 0,
+        bpm: null,
+        key: '',
+        camelot: '',
+        rating: 0,
+        playCount: 0,
+        dateAddedMs: 0,
+        lastPlayedMs: null,
+        comment: '',
+        path: '/music/gone.wav',
+        missing: true,
+      },
+    },
+  }).body;
+  expect(missing).toContain('The file is missing from this location.');
+  expect(missing).toContain('Locate…');
+  expect(missing).toContain('Remove');
 });
 
 test('Sidebar renders headings from selectable and folders as buttons', () => {
@@ -209,6 +237,7 @@ const row = (index: number): Row => ({
   error: null,
   preparing: null,
   colourArgb: null,
+  missing: false,
 });
 
 const tableView = (overrides: Partial<LibraryView> = {}): LibraryView => ({
@@ -222,8 +251,10 @@ const tableView = (overrides: Partial<LibraryView> = {}): LibraryView => ({
   naming: null,
   status: '1 track',
   statusIsError: false,
+  notice: null,
   rowCount: 1,
   selected: [],
+  browsed: 0,
   sort: null,
   stemsAvailable: false,
   stemsInFlight: 0,
@@ -251,4 +282,13 @@ test('TrackTable disables sortable headers while a search is busy', () => {
   expect(body).toContain('aria-busy="true"');
   expect(body).toMatch(/<button[^>]*disabled[^>]*>Title/);
   expect(body).toMatch(/<button[^>]*disabled[^>]*>Artist/);
+});
+
+
+test('a missing row is marked in the table', () => {
+  const view = tableView();
+  view.rows = [{ ...row(0), missing: true }];
+  const { body } = render(TrackTable, { props: { view, drag, onwindow: noop, onsort: noop, onselect: noop, onactivate: noop, follow: null } });
+  expect(body).toContain('Missing');
+  expect(body).toContain('class="row');
 });

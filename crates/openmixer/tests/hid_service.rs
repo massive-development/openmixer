@@ -1,9 +1,9 @@
 //! The app's HID wiring over the mock backend: maps from a folder, hot-plug, input to the router,
 //! and the capture flags.
 
-use om_controllers::hid::{HidDeviceInfo, MockHidBackend};
+use om_controllers::hid::{HidBackend, HidDevice, HidDeviceInfo, HidError, MockHidBackend};
 use om_core::{ParameterTarget, StateReader};
-use openmixer::hid_service::{load_maps, HidService};
+use openmixer::hid_service::{load_maps, HidReport, HidService, SharedHidReport};
 use openmixer::hid_tool::{command, list, pick, HidCommand};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -59,11 +59,13 @@ fn a_mapped_device_drives_the_router_target() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.json"), MAP).unwrap();
     let seen = Arc::new(Seen::default());
+    let report = SharedHidReport::default();
     let service = HidService::start(
         Box::new(mock.clone()),
         load_maps(dir.path()).0,
         Arc::new(NoState),
         seen.clone(),
+        report.clone(),
     )
     .unwrap();
     let end = Instant::now() + Duration::from_secs(5);
@@ -77,7 +79,55 @@ fn a_mapped_device_drives_the_router_target() {
         std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(seen.0.lock().unwrap()[0], "deck.0.play");
+    let shown = wait_for(&report, |r| !r.devices.is_empty());
+    assert_eq!(shown.devices, ["Pad (pad)"]);
+    assert_eq!(shown.maps.len(), 1);
+    assert_eq!(shown.hint(), None);
     drop(service);
+}
+
+fn wait_for(report: &SharedHidReport, ready: impl Fn(&HidReport) -> bool) -> HidReport {
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let now = report.lock().unwrap().clone();
+        if ready(&now) {
+            return now;
+        }
+        assert!(Instant::now() < end, "{now:?}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// A device that is listed but refuses to open, as one without a udev rule does.
+struct Refusing;
+
+impl HidBackend for Refusing {
+    fn devices(&mut self) -> Result<Vec<HidDeviceInfo>, HidError> {
+        Ok(vec![pad()])
+    }
+
+    fn open(&mut self, _id: &str) -> Result<Box<dyn HidDevice>, HidError> {
+        Err(HidError::Device("Permission denied".to_owned()))
+    }
+}
+
+#[test]
+fn a_device_that_will_not_open_is_reported_with_a_hint() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.json"), MAP).unwrap();
+    let report = SharedHidReport::default();
+    let _service = HidService::start(
+        Box::new(Refusing),
+        load_maps(dir.path()).0,
+        Arc::new(NoState),
+        Arc::new(Seen::default()),
+        report.clone(),
+    )
+    .unwrap();
+    let shown = wait_for(&report, |r| !r.refused.is_empty());
+    assert_eq!(shown.refused, ["Pad (pad): HID device: Permission denied"]);
+    assert_eq!(shown.hint().is_some(), cfg!(target_os = "linux"));
+    assert!(shown.devices.is_empty());
 }
 
 fn args(list: &[&str]) -> Vec<String> {

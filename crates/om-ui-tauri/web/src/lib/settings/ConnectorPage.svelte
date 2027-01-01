@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { onMount } from 'svelte';
   import { connectorChange, connectorSettings, connectorStatus, type ConnectorChange, type ConnectorPage } from '../ipc';
   import { clientsText, dropsText, stateText, typedCount } from './connector';
@@ -17,6 +18,7 @@
   let copied = $state('');
   let error: string | null = $state(null);
   let busy = $state(false);
+  const refusals = new Refusals();
 
   function show(p: ConnectorPage): void {
     page = p;
@@ -34,6 +36,9 @@
     } catch (e) {
       // The typed text stays, so a mistake can be corrected rather than typed again.
       error = String(e);
+      // What is stored goes back on screen.
+      if (page) show(page);
+      refusals.add();
     } finally {
       busy = false;
     }
@@ -84,6 +89,7 @@
 </script>
 
 {#if page}
+  {#key refusals.count}
   <div class="s-stack">
     <label class="s-check">
       <input type="checkbox" checked={page.enabled} disabled={busy} onchange={(e) => void change({ field: 'enable', value: e.currentTarget.checked })} />
@@ -170,6 +176,7 @@
     <p class="s-note">Serves the master audio, mixed video and deck state over HTTP. Programs send the token with each request.</p>
     <p class="s-note">Changing the host, port, limit or token disconnects every client. The token is saved unencrypted in the settings file.</p>
   </div>
+  {/key}
 {:else if error}
   <p class="s-error" role="alert">{error}</p>
 {:else}

@@ -9,6 +9,7 @@ use om_engine::DjEngine;
 use om_ui::library::hub::{LibraryHub, LibraryPanel};
 use om_ui::library::{SuggestionError, TrackLoader};
 use serde::Deserialize;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::State;
 
@@ -235,6 +236,31 @@ pub fn library_delete_playlist(
     state: State<'_, ShellState>,
 ) -> Result<LibraryView, String> {
     act(&state, window, |panel| panel.delete_playlist())
+}
+
+/// "Locate": points a missing track at the file the user chose for it.
+#[tauri::command(async)]
+pub fn library_locate_track(
+    track_id: i64,
+    path: String,
+    window: Window,
+    state: State<'_, ShellState>,
+) -> Result<LibraryView, String> {
+    act(&state, window, move |panel| {
+        panel.locate_track(track_id, PathBuf::from(path));
+    })
+}
+
+/// "Remove": drops a missing track from the library; its file is never touched.
+#[tauri::command(async)]
+pub fn library_remove_track(
+    track_id: i64,
+    window: Window,
+    state: State<'_, ShellState>,
+) -> Result<LibraryView, String> {
+    act(&state, window, move |panel| {
+        panel.remove_track(track_id);
+    })
 }
 
 /// "Remove from playlist": takes the selected rows out of the playlist shown.

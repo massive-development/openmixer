@@ -5,8 +5,18 @@
 pub trait BeatGrid: Send + Sync {
     fn bpm(&self) -> f64;
 
+    /// The tempo of the stretch that holds `frame`.
+    fn bpm_at(&self, _frame: i64) -> f64 {
+        self.bpm()
+    }
+
     fn beats_per_bar(&self) -> i32 {
         4
+    }
+
+    /// Sample rate of the source the grid's frames are counted in; 0 when unknown.
+    fn source_sample_rate(&self) -> f64 {
+        0.0
     }
 
     fn beat_at_frame(&self, frame: i64) -> f64;
@@ -79,6 +89,8 @@ pub struct FixedTempoGrid {
     tempo: f64,
     frames_per_beat: f64,
     origin: i64,
+    sample_rate: f64,
+    beats_per_bar: i32,
 }
 
 impl FixedTempoGrid {
@@ -87,6 +99,21 @@ impl FixedTempoGrid {
             tempo: bpm,
             frames_per_beat: source_sample_rate * 60.0 / bpm,
             origin: first_beat_frame,
+            sample_rate: source_sample_rate,
+            beats_per_bar: 4,
+        }
+    }
+
+    /// A constant grid with a manual meter (beats per bar).
+    pub fn with_beats_per_bar(
+        bpm: f64,
+        source_sample_rate: f64,
+        first_beat_frame: i64,
+        beats_per_bar: i32,
+    ) -> Self {
+        Self {
+            beats_per_bar: beats_per_bar.max(1),
+            ..Self::new(bpm, source_sample_rate, first_beat_frame)
         }
     }
 }
@@ -94,6 +121,14 @@ impl FixedTempoGrid {
 impl BeatGrid for FixedTempoGrid {
     fn bpm(&self) -> f64 {
         self.tempo
+    }
+
+    fn beats_per_bar(&self) -> i32 {
+        self.beats_per_bar
+    }
+
+    fn source_sample_rate(&self) -> f64 {
+        self.sample_rate
     }
 
     fn beat_at_frame(&self, frame: i64) -> f64 {
@@ -129,5 +164,8 @@ mod tests {
         assert!((grid.beat_at_frame(1000 + 22_050) - 1.0).abs() < 1e-9);
         assert!((grid.beat_at_frame(0) - (-1000.0 / 22_050.0)).abs() < 1e-9);
         assert_eq!(grid.beats_per_bar(), 4);
+        let three = FixedTempoGrid::with_beats_per_bar(120.0, RATE, 1000, 3);
+        assert_eq!(three.beats_per_bar(), 3);
+        assert_eq!(three.source_sample_rate(), RATE);
     }
 }

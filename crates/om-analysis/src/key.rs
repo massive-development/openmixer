@@ -11,6 +11,13 @@ use serde_json::{Map, Value};
 const MAJOR_TEMPLATE: Chroma = [1.0, 0.1, 0.5, 0.1, 0.8, 0.5, 0.1, 0.85, 0.1, 0.5, 0.1, 0.45];
 const MINOR_TEMPLATE: Chroma = [1.0, 0.1, 0.5, 0.8, 0.1, 0.5, 0.1, 0.85, 0.4, 0.2, 0.4, 0.35];
 const MIN_PEAK: f64 = 1.0e-6;
+/// A tonal result needs a real match, not the best of 24 templates for noise. Tuned on synthetic
+/// chord progressions against click tracks (drums) and white noise: pure rhythm/noise score well
+/// below the correlation floor, while a cadence clears it comfortably.
+const MIN_CORRELATION: f64 = 0.55;
+/// And the best template must beat the runner-up by a clear margin; uniform or noisy chroma
+/// lands close to every template.
+const MIN_MARGIN: f64 = 0.04;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct KeyResult {
@@ -167,6 +174,9 @@ impl KeyEstimator {
                 }
             }
         }
+        if best < MIN_CORRELATION || (best - second) < MIN_MARGIN {
+            return None;
+        }
         Some(KeyResult {
             key: best_key,
             confidence: jlimit(0.0, 1.0, (best - second) * 5.0),
@@ -188,7 +198,8 @@ impl Analyzer for KeyAnalyzer {
     }
 
     fn version(&self) -> i32 {
-        1
+        // 2: correlation and margin floors reject drums and noise instead of naming a key.
+        2
     }
 
     fn analyze(&self, clip: &AudioClip, context: &dyn AnalysisContext) -> Option<String> {

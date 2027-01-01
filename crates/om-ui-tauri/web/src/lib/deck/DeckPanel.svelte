@@ -3,13 +3,18 @@
   import Fader from '../controls/Fader.svelte';
   import { setText } from '../dom';
   import { formatBpm, formatPitch, formatTime } from '../format';
-  import type { Controls, DeckInfo, StemsState, StripInk } from '../ipc';
+  import type { Controls, DeckInfo, DvsStatus, StemsState, StripInk } from '../ipc';
   import type { Snapshot } from '../packet';
   import { ticker } from '../ticker';
   import CueSuggestion from './CueSuggestion.svelte';
+  import DeckModes from './DeckModes.svelte';
   import DeckTag from './DeckTag.svelte';
+  import GridControls from './GridControls.svelte';
+  import DvsChip from './DvsChip.svelte';
+  import { lowConfidenceNote } from './gridControls';
   import HotcuePads from './HotcuePads.svelte';
   import LoopRow from './LoopRow.svelte';
+  import Nudge from './Nudge.svelte';
   import StemsPanel from './StemsPanel.svelte';
   import Transport from './Transport.svelte';
 
@@ -25,12 +30,14 @@
     startOnStems?: boolean;
     /** Deck B's panel mirrors deck A's: the tempo fader is on each panel's outer edge. */
     mirrored?: boolean;
+    /** The turntable driving this deck; null when none does. */
+    dvs?: DvsStatus | null;
   }
 
-  let { deck, controls, info, ink, snapshot, stems = null, startOnStems = false, mirrored = false }: Props = $props();
+  let { deck, controls, info, ink, snapshot, stems = null, startOnStems = false, mirrored = false, dvs = null }: Props = $props();
 
-  // The drawer under the read-outs: the hot cue pads or the stems.
-  let tab: 'cues' | 'stems' = $state('cues');
+  // The drawer under the read-outs: hot cue pads, stems or beat-grid corrections.
+  let tab: 'cues' | 'stems' | 'grid' = $state('cues');
   $effect(() => {
     if (startOnStems) tab = 'stems';
   });
@@ -43,6 +50,11 @@
   const bpm = $derived(loaded && info?.bpm && frame ? formatBpm(info.bpm * frame.effectiveRate) : '--');
   const pitch = $derived(formatPitch(rate));
   const tempoKey = $derived(`deck${deck}.tempo`);
+  // One arrow press changes the tempo by 0.05 %; Shift and the page keys by ten times that.
+  const TEMPO_KEY_STEP = 0.0005;
+  const tempoStep = $derived(
+    controls[tempoKey] ? TEMPO_KEY_STEP / (controls[tempoKey].max - controls[tempoKey].min) : TEMPO_KEY_STEP,
+  );
 
   $effect(() => {
     if (snapshot) ticker.wake(step);
@@ -68,7 +80,17 @@
     <div class="tempo">
       <!-- As in GPUI: an accidental double-click mid-mix must not jump the tempo. -->
       <!-- The pitch shows once, in the read-out row beside the BPM, as GPUI shows it. -->
-      <Fader key={tempoKey} spec={controls[tempoKey]} value={rate} stamp={snapshot?.receivedAt ?? 0} resettable={false} />
+      <!-- A press never jumps the tempo: drag from where it is, Shift for a tenth of the travel. -->
+      <Fader
+        key={tempoKey}
+        spec={controls[tempoKey]}
+        value={rate}
+        stamp={snapshot?.receivedAt ?? 0}
+        resettable={false}
+        relative
+        keyStep={tempoStep}
+      />
+      <Nudge {deck} {controls} {loaded} />
     </div>
   {/if}
   <div class="main">
@@ -86,6 +108,15 @@
         <span class="label">Elapsed</span>
         <b class="num" bind:this={elapsedEl}>--</b>
       </div>
+      {#if loaded && info?.gridLowConfidence}
+        <div class="sub grid-low" role="status" title={lowConfidenceNote(info) ?? 'Check the beat grid'}>
+          <span class="label">Grid</span>
+          <b>Check</b>
+        </div>
+      {/if}
+      {#if dvs}
+        <div class="turntable"><DvsChip {deck} {controls} status={dvs} {mirrored} /></div>
+      {/if}
       <div class="tabs" role="group" aria-label="Deck drawer">
         <button type="button" class="tab" class:on={tab === 'cues'} aria-pressed={tab === 'cues'} onclick={() => (tab = 'cues')}>
           Cues
@@ -93,11 +124,22 @@
         <button type="button" class="tab" class:on={tab === 'stems'} aria-pressed={tab === 'stems'} onclick={() => (tab = 'stems')}>
           Stems
         </button>
+        <button
+          type="button"
+          class="tab"
+          class:on={tab === 'grid'}
+          aria-pressed={tab === 'grid'}
+          onclick={() => (tab = 'grid')}
+        >
+          Grid
+        </button>
       </div>
     </div>
     <div class="drawer" class:stems-open={tab === 'stems'}>
       {#if tab === 'stems'}
         <StemsPanel {deck} {stems} tint={ink?.cues[0] ?? null} {loaded} />
+      {:else if tab === 'grid'}
+        <div class="grid-panel"><GridControls {deck} {controls} {info} {loaded} /></div>
       {:else}
         <HotcuePads {deck} {controls} {info} {ink} {loaded} />
       {/if}
@@ -106,7 +148,10 @@
         <LoopRow {deck} {controls} {info} {frame} />
       </div>
     </div>
-    <Transport {deck} {controls} {frame} {mirrored} />
+    <div class="foot">
+      <DeckModes {deck} {controls} {frame} />
+      <Transport {deck} {controls} {frame} {mirrored} />
+    </div>
   </div>
 </div>
 
@@ -131,7 +176,8 @@
   .tempo {
     grid-area: tempo;
     display: grid;
-    grid-template-rows: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: var(--om-inner-gap);
     justify-items: center;
     min-height: 0;
   }
@@ -150,6 +196,12 @@
     container-type: inline-size;
   }
 
+  .foot {
+    display: grid;
+    gap: var(--om-inner-gap);
+    min-width: 0;
+  }
+
   /* The open tab over the loop row. */
   .drawer {
     display: grid;
@@ -159,12 +211,38 @@
     min-height: 0;
   }
 
+  .grid-panel {
+    display: grid;
+    align-content: start;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .grid-low b {
+    color: var(--om-warning);
+    font-size: var(--om-type-label);
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+
   .readouts {
     display: flex;
     align-items: flex-end;
     gap: var(--om-density-space-5);
     padding-bottom: var(--om-inner-gap);
     border-bottom: var(--om-border-width) solid var(--om-border);
+  }
+
+  /* A turntable's deck has its chip on a row of its own, above the read-outs. */
+  .turntable {
+    flex: 0 0 100%;
+    min-width: 0;
+    order: -1;
+  }
+
+  .readouts:has(.turntable) {
+    flex-wrap: wrap;
+    row-gap: var(--om-inner-gap);
   }
 
   /* The deck's tag sits at the panel's outer end, level with the BPM digits. */
@@ -266,5 +344,52 @@
     color: var(--om-readout-dim);
     font-size: var(--om-type-numeral);
     font-weight: 400;
+  }
+
+  /* A short window: tighter gaps, so the pads, loops and transport keep clear of each other. */
+  @media (max-height: 899px) {
+    .main,
+    .drawer,
+    .foot {
+      gap: var(--om-inset-large);
+    }
+
+    @container (max-width: 400px) {
+      .readouts {
+        row-gap: var(--om-inset-small);
+        margin-bottom: 0;
+        padding-bottom: var(--om-inset-small);
+      }
+
+      .drawer {
+        margin-bottom: 0;
+      }
+    }
+  }
+
+  /* A short window has no height for that row: the chip shares the drawer tabs' row. */
+  @media (max-height: 899px) {
+    .turntable {
+      flex: 1 1 50%;
+      order: 0;
+    }
+
+    .readouts:has(.turntable) {
+      row-gap: var(--om-inset-small);
+    }
+
+    .readouts:has(.turntable) .tabs {
+      width: auto;
+      margin: 0 0 0 auto;
+    }
+
+    .mirrored .readouts:has(.turntable) .tabs {
+      margin: 0 auto 0 0;
+    }
+
+    .readouts:has(.turntable) .tab {
+      flex: none;
+      padding: 0 var(--om-inset-small);
+    }
   }
 </style>

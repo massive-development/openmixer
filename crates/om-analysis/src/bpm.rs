@@ -15,6 +15,8 @@ use crate::{jlimit, AnalysisContext, Analyzer, AudioClip, SubProgressContext};
 use serde_json::{Map, Value};
 
 const MIN_SECONDS: f64 = 4.0;
+/// Analysed grids below this confidence get a low-confidence mark in the deck UI.
+pub const LOW_CONFIDENCE: f64 = 0.5;
 const FULL_BAND: FrequencyBand = FrequencyBand {
     low_hz: 30.0,
     high_hz: 16_000.0,

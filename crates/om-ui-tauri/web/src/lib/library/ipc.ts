@@ -1,3 +1,4 @@
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 
 /** Which sidebar line this is; headings (`playlists`, `folders`, `watches`) are not selectable. */
@@ -9,7 +10,8 @@ export type SidebarKind =
   | 'playlist'
   | 'watches'
   | 'watch'
-  | 'prep';
+  | 'prep'
+  | 'missing';
 
 export interface SidebarLine {
   /** Position in the flattened tree; kept as the list key, not used for selection. */
@@ -54,6 +56,8 @@ export interface Row {
   colourArgb: number | null;
   /** Analysis progress `0..1` while queued or running; null otherwise. */
   preparing: number | null;
+  /** The file is gone: the row can be located at a new path or removed. */
+  missing: boolean;
 }
 
 export interface Naming {
@@ -130,6 +134,8 @@ export interface TrackDetail {
   lastPlayedMs: number | null;
   comment: string;
   path: string;
+  /** The track's file is gone. */
+  missing: boolean;
 }
 
 /** Everything the browser shows, in one answer. */
@@ -143,6 +149,8 @@ export interface LibraryView {
   statusIsError: boolean;
   rowCount: number;
   selected: number[];
+  /** Counts controller moves of the selection. */
+  browsed: number;
   /** Column id and direction (true ascending) of the last header click. */
   sort: [number, boolean] | null;
   stemsAvailable: boolean;
@@ -155,6 +163,8 @@ export interface LibraryView {
   history: HistoryView | null;
   /** The selected track's metadata, when one is selected in the table. */
   detail: TrackDetail | null;
+  /** Set when the library runs in memory because its file could not be used. */
+  notice: string | null;
 }
 
 /** The rows to draw: `count` from `first`. */
@@ -200,6 +210,10 @@ export const libraryName = (action: NameAction, text: string | null, window: Row
 export const libraryDeletePlaylist = (window: RowWindow): View => invoke('library_delete_playlist', { window });
 export const libraryRemoveFromPlaylist = (window: RowWindow): View =>
   invoke('library_remove_from_playlist', { window });
+export const libraryLocateTrack = (trackId: number, path: string, window: RowWindow): View =>
+  invoke('library_locate_track', { trackId, path, window });
+export const libraryRemoveTrack = (trackId: number, window: RowWindow): View =>
+  invoke('library_remove_track', { trackId, window });
 export const libraryDropOnPlaylist = (playlistId: number, trackId: number, window: RowWindow): View =>
   invoke('library_drop_on_playlist', { playlistId, trackId, window });
 export const libraryDropPlaylist = (playlistId: number, folder: number | null, window: RowWindow): View =>
@@ -207,3 +221,8 @@ export const libraryDropPlaylist = (playlistId: number, folder: number | null, w
 export const libraryDropOnRow = (source: number, target: number, window: RowWindow): View =>
   invoke('library_drop_on_row', { source, target, window });
 export const libraryCopy = (): Promise<string> => invoke('library_copy');
+
+/** A controller moved the selection. */
+export function onLibraryBrowsed(cb: () => void): Promise<UnlistenFn> {
+  return listen('library-browsed', () => cb());
+}

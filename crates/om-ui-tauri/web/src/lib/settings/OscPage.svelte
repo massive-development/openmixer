@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { onMount } from 'svelte';
   import { oscChange, oscSettings, oscStatus, type OscChange, type OscPage } from '../ipc';
   import { serialQueue, typedWhole } from './lighting';
@@ -11,12 +12,11 @@
 
   let page: OscPage | null = $state(null);
   let error = $state('');
-  // Rebuilds the controls after a refusal: an unchanged stored value would not redraw them.
-  let refusals = $state(0);
+  const refusals = new Refusals();
 
   function refuse(why: string): void {
     error = why;
-    refusals += 1;
+    refusals.add();
   }
   let edits = 0;
   const queue = serialQueue();
@@ -62,7 +62,7 @@
 </script>
 
 {#if page}
-  {#key refusals}
+  {#key refusals.count}
   <div class="s-stack">
     <div class="o-head">
       <p class="o-state" role="status">{outputText(page.status, 'bundles')}</p>

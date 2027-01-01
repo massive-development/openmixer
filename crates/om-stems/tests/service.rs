@@ -620,6 +620,30 @@ fn the_model_is_released_when_the_last_job_is_final_and_loaded_again_by_the_next
     }
 }
 
+#[test]
+fn a_failed_model_load_is_tried_again_by_the_next_prepare() {
+    use om_testing::wait::{wait_until, DEFAULT_POLL};
+    let fx = fixture(1);
+    let loads = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&loads);
+    let lazy = om_stems::LazySeparator::new(
+        "lazy-retry-test",
+        1,
+        44_100.0,
+        Box::new(move || match counter.fetch_add(1, Ordering::SeqCst) {
+            0 => Err(StemError::Inference("out of memory".into())),
+            _ => Ok(Arc::new(MockSeparator::new()) as Arc<dyn StemSeparator>),
+        }),
+    );
+    let svc = service(&fx, Arc::new(lazy), None, None);
+    assert_eq!(finish(&svc.submit(request(&fx, 0))), JobStatus::Failed);
+    // The release after the last job runs just after it is final.
+    assert!(wait_until(WAIT, DEFAULT_POLL, || {
+        finish(&svc.submit(request(&fx, 0))) == JobStatus::Done
+    }));
+    assert_eq!(loads.load(Ordering::SeqCst), 2);
+}
+
 /// The app's real path with the real model: install from a `file://` URL (size and SHA-256 checked,
 /// licence accepted), load it through `OrtInference` with the manifest's contract, and separate a
 /// 48 kHz track through `StemService` into the cache and the library.

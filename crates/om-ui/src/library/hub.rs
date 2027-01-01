@@ -7,6 +7,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -17,7 +18,7 @@ use crate::library::{
 };
 use crate::settings::{SettingsError, SettingsResult};
 use crate::sidebar::{SidebarKind, SidebarNode};
-use crate::stems::{ModelState, StemHost, StemJob, StemQueue};
+use crate::stems::{ClearTask, ModelState, StemHost, StemJob, StemQueue};
 use crate::widgets::deck::TrackInfo;
 use om_analysis::WaveformData;
 use om_core::jobs::{JobHandle, JobStatus};
@@ -116,14 +117,18 @@ impl StemHost for HubStems {
     }
 
     fn clear_cache(&mut self) -> SettingsResult<usize> {
+        self.clear_cache_task()?()
+    }
+
+    fn clear_cache_task(&mut self) -> SettingsResult<ClearTask> {
         // Why: clearing deletes files first and waits on the library after, so while an import
         // writes it must refuse at once instead of deleting the cache and then stalling.
         if self.0.borrow().services.writes_held() {
             return Err(LibraryError::Busy.into());
         }
         match self.0.borrow_mut().stem_host.as_deref_mut() {
-            Some(host) => host.clear_cache(),
-            None => Ok(0),
+            Some(host) => host.clear_cache_task(),
+            None => Ok(Box::new(|| Ok(0))),
         }
     }
 
@@ -195,6 +200,8 @@ pub struct RowView {
     pub error: Option<&'static str>,
     /// Imported track colour as opaque ARGB (0xFF...); 0 = none.
     pub colour_argb: u32,
+    /// Its file is gone: the row can be located at a new path or removed.
+    pub missing: bool,
     /// Drag payload for the row (the library track id).
     pub drag: String,
 }
@@ -314,6 +321,8 @@ pub struct LibraryPanel {
     pub name_entry: Option<NameEntry>,
     /// Set when a stems action needs the model first: the window opens the Library settings page.
     licence_request: bool,
+    /// Counts selection moves made by a controller, so the window can scroll to them.
+    pub browsed: u64,
     /// Column and direction of the last header click (`true` = ascending).
     sort: Option<(i32, bool)>,
     shown_reference: String,
@@ -381,6 +390,7 @@ impl LibraryPanel {
             browser,
             name_entry: None,
             licence_request: false,
+            browsed: 0,
             sort: None,
             shown_reference: String::new(),
             unplayable,
@@ -730,6 +740,38 @@ impl LibraryPanel {
         self.browser.remove_selected_from_playlist(&mut h.services)
     }
 
+    /// Points a missing track at the file chosen for it; reports why when it cannot.
+    pub fn locate_track(&mut self, track_id: i64, path: PathBuf) -> bool {
+        let mut h = self.hub.borrow_mut();
+        match h.services.locate_track(track_id, &path) {
+            Ok(()) => {
+                self.browser.refresh(&h.services);
+                true
+            }
+            Err(error) => {
+                self.browser
+                    .set_status(format!("Couldn't locate the track: {error}"), true);
+                false
+            }
+        }
+    }
+
+    /// Removes a missing track from the library; the file itself is never touched.
+    pub fn remove_track(&mut self, track_id: i64) -> bool {
+        let mut h = self.hub.borrow_mut();
+        match h.services.remove_track(track_id) {
+            Ok(()) => {
+                self.browser.refresh(&h.services);
+                true
+            }
+            Err(error) => {
+                self.browser
+                    .set_status(format!("Couldn't remove the track: {error}"), true);
+                false
+            }
+        }
+    }
+
     /// A drop on a sidebar playlist: adds the dragged track, or the whole selection when the
     /// dragged track is part of it. `None` when the drag was not a library track.
     pub fn drop_on_playlist(&mut self, playlist_id: i64, description: &str) -> Option<usize> {
@@ -798,6 +840,14 @@ impl LibraryPanel {
     pub fn row(&mut self, row: usize) -> Option<RowView> {
         let track: TrackRecord = self.browser.model.row_at(row as isize)?.clone();
         let stems = self.stems_label(track.id);
+        let missing = self
+            .hub
+            .borrow()
+            .services
+            .library()
+            .track_files()
+            .is_missing(track.id)
+            .unwrap_or(false);
         let cells = columns()
             .iter()
             .map(|c| {
@@ -819,6 +869,7 @@ impl LibraryPanel {
                 .find(|&deck| self.loaded_track_id(deck) == Some(track.id)),
             error: self.unplayable.borrow().get(&track.id).copied(),
             colour_argb: track.colour_argb,
+            missing,
             drag: describe_track_drag(track.id),
         })
     }
@@ -883,6 +934,21 @@ impl LibraryPanel {
 
     pub fn select_row(&mut self, row: usize) {
         self.browser.select_row(row);
+    }
+
+    /// Moves the selection `rows` down (negative is up), stopping at the ends; with nothing
+    /// selected it takes the first row. False when the table is empty.
+    pub fn move_selection(&mut self, rows: i64) -> bool {
+        let count = self.row_count();
+        if count == 0 {
+            return false;
+        }
+        let next = match self.browser.selected_row() {
+            None => 0,
+            Some(row) => (row as i64).saturating_add(rows).clamp(0, count as i64 - 1) as usize,
+        };
+        self.browser.select_row(next);
+        true
     }
 
     /// Extends the selection from the first selected row (or `row`) to `row`.
@@ -1054,18 +1120,11 @@ impl LibraryPanel {
                 KeyOutcome::Edited
             }
             "up" | "down" => {
-                let count = self.row_count();
-                if count == 0 {
-                    return KeyOutcome::Ignored;
+                if self.move_selection(if key == "up" { -1 } else { 1 }) {
+                    KeyOutcome::Moved
+                } else {
+                    KeyOutcome::Ignored
                 }
-                let current = self.browser.selected_row();
-                let next = match (current, key) {
-                    (None, _) => 0,
-                    (Some(row), "up") => row.saturating_sub(1),
-                    (Some(row), _) => (row + 1).min(count - 1),
-                };
-                self.browser.select_row(next);
-                KeyOutcome::Moved
             }
             "enter" => match self.browser.selected_row() {
                 Some(row) => {

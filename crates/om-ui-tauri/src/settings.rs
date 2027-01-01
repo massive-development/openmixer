@@ -16,7 +16,8 @@ use om_ui::preferences::AutomixPrefs;
 pub use outputs::{DmxChange, DmxLimits, DmxPage, OscChange, OscLimits, OscPage, OutputStatus};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
+use tauri::AppHandle;
 
 /// Frames and the output window's settings. The [`SettingsHost`] lives on the window's thread
 /// only, so anything an `async` command reads comes through here.
@@ -66,6 +67,21 @@ pub(crate) fn with_host<R>(f: impl FnOnce(&dyn SettingsHost) -> R) -> Result<R, 
         Some(host) => Ok(f(host)),
         None => Err("settings are not available here".to_owned()),
     })
+}
+
+/// [`with_host`] for a command that runs off the main thread, which alone owns the host.
+pub(crate) fn with_host_from<R: Send + 'static>(
+    app: &AppHandle,
+    f: impl FnOnce(&dyn SettingsHost) -> R + Send + 'static,
+) -> Result<R, String> {
+    let (reply, answer) = mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = reply.send(with_host(f));
+    })
+    .map_err(|e| e.to_string())?;
+    answer
+        .recv()
+        .map_err(|_| "the window is closing".to_owned())?
 }
 
 /// The audio page as the front end draws it: the choices the device offers and the current pick.
@@ -266,6 +282,7 @@ pub struct BroadcastPage {
     pub description: String,
     pub genre: String,
     pub bitrate_kbps: u32,
+    pub certificate_file: String,
     pub bitrates: Vec<u32>,
     /// Why a broadcast cannot start with these settings; empty when it can try.
     pub problem: String,
@@ -283,6 +300,7 @@ pub enum BroadcastChange {
     Name(String),
     Description(String),
     Genre(String),
+    CertificateFile(String),
     BitrateKbps(u32),
 }
 
@@ -296,6 +314,7 @@ impl std::fmt::Debug for BroadcastChange {
             Self::Name(v) => ("Name", v.as_str()),
             Self::Description(v) => ("Description", v.as_str()),
             Self::Genre(v) => ("Genre", v.as_str()),
+            Self::CertificateFile(v) => ("CertificateFile", v.as_str()),
             Self::BitrateKbps(v) => return write!(f, "BitrateKbps({v})"),
         };
         write!(f, "{field}({value:?})")
@@ -316,6 +335,10 @@ pub struct DvsPage {
     pub decks: u8,
     /// Empty is the system default input.
     pub input_device: String,
+    /// Which pair of its inputs: 0 is 1 and 2.
+    pub input_pair: u8,
+    /// Pairs the setting offers.
+    pub input_pairs: u8,
     pub vinyl_length_seconds: u32,
     pub vinyl_min_seconds: u32,
     pub vinyl_max_seconds: u32,
@@ -334,6 +357,7 @@ pub enum DvsChange {
     Mode(String),
     Deck(u8),
     InputDevice(String),
+    InputPair(u8),
     VinylLengthSeconds(u32),
     LatencyOffsetMs(i32),
 }
@@ -352,6 +376,8 @@ pub struct DvsIssue {
 pub struct DvsStatus {
     pub enabled: bool,
     pub mode: String,
+    /// The mode as the `dvs.mode` control's value.
+    pub mode_value: u8,
     pub deck: u8,
     /// `noSignal`, `stopped`, `unreadable`, `acquiring` or `locked`.
     pub state: String,
@@ -463,6 +489,7 @@ pub struct LibraryPrefsPage {
     pub scan_on_start: bool,
     pub scan_interval_minutes: i32,
     pub max_interval_minutes: i32,
+    pub auto_gain: bool,
 }
 
 /// One edit of the scan preferences.
@@ -471,6 +498,7 @@ pub struct LibraryPrefsPage {
 pub enum LibraryPrefsChange {
     ScanOnStart(bool),
     ScanIntervalMinutes(i32),
+    AutoGain(bool),
 }
 
 /// One sync mode the Sync page offers: the stored id, its label and what it does.
@@ -647,6 +675,7 @@ pub struct LightingPage {
     pub gamma: f32,
     /// Percent.
     pub sensitivity: u8,
+    pub max_flashes: u8,
     pub auto_gain: bool,
     pub sync_multicast: bool,
     pub mirror: bool,
@@ -671,6 +700,8 @@ pub struct LightingLimits {
     pub max_gamma: f32,
     pub min_sensitivity: u8,
     pub max_sensitivity: u8,
+    pub min_flashes: u8,
+    pub max_flashes: u8,
     pub band_count: usize,
 }
 
@@ -771,6 +802,7 @@ pub enum LightingChange {
     Fps { value: u32 },
     Gamma { value: f32 },
     Sensitivity { value: u32 },
+    MaxFlashes { value: u32 },
     AutoGain { value: bool },
     SyncMulticast { value: bool },
     Mirror { value: bool },
@@ -798,6 +830,14 @@ pub trait SettingsHost {
     /// Applies one edit (saved, and the theme switched in the composition); the page and the
     /// theme to show, or the reason it was refused.
     fn change_appearance(&self, change: AppearanceChange) -> Result<AppearanceResult, String>;
+    /// The window is now `size` logical px: the theme again when that changes the density.
+    fn window_resized(&self, _size: (i32, i32)) -> Option<crate::ShellTheme> {
+        None
+    }
+    /// Why the last settings change was not saved to disk, if it was not.
+    fn save_notice(&self) -> Option<String> {
+        None
+    }
     /// The stems preferences as they stand.
     fn stems_prefs(&self) -> StemsPrefsPage;
     /// Applies one edit (saved); the preferences afterwards, or why it was refused.
@@ -956,6 +996,7 @@ mod tests {
             ("fps", "40", C::Fps { value: 40 }),
             ("gamma", "2", C::Gamma { value: 2.0 }),
             ("sensitivity", "100", C::Sensitivity { value: 100 }),
+            ("maxFlashes", "3", C::MaxFlashes { value: 3 }),
             ("autoGain", "false", C::AutoGain { value: false }),
             ("syncMulticast", "true", C::SyncMulticast { value: true }),
             ("mirror", "true", C::Mirror { value: true }),

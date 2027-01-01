@@ -53,10 +53,14 @@ pub struct SyncDeckState {
     pub rate: f64,
     pub playing: bool,
     pub looping: bool,
+    /// Length of the active loop in source frames; 0 when not looping.
+    pub loop_frames: i64,
     /// Source frames of the track; `0` or less when unknown.
     pub length_frames: i64,
     /// A control reposition has not yet landed on the audio thread.
     pub reposition_pending: bool,
+    /// The deck's tempo comes from outside (a turntable): it may lead but is never steered.
+    pub external_clock: bool,
 }
 
 impl Default for SyncDeckState {
@@ -66,8 +70,10 @@ impl Default for SyncDeckState {
             rate: 1.0,
             playing: false,
             looping: false,
+            loop_frames: 0,
             length_frames: 0,
             reposition_pending: false,
+            external_clock: false,
         }
     }
 }
@@ -243,8 +249,10 @@ impl Sync {
                         // A deck running backwards is not beat matched.
                         playing: deck.is_playing() && !deck.is_reverse(),
                         looping: deck.is_looping(),
+                        loop_frames: deck.loop_frames(),
                         length_frames: deck.length_frames(),
                         reposition_pending: deck.reposition_pending(),
+                        external_clock: deck.is_externally_clocked(),
                     });
                 }
                 None => {

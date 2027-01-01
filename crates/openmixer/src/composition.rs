@@ -21,14 +21,16 @@ use crate::dmx_service::DmxService;
 use crate::dvs_service::DvsService;
 use crate::engine_state::EngineStateReader;
 use crate::error::AppError;
-use crate::hid_service::{self, HidService};
+use crate::hid_service::{self, HidReport, HidService, SharedHidReport};
 use crate::laser_level::engine_level;
 use crate::laser_service::LaserService;
 use crate::lighting_service::LightingService;
 use crate::link_service::LinkService;
 use crate::live_setup::{LiveSettings, RateSource};
 use crate::midi::{FeedbackThread, MidiService};
+use crate::offline_hold::HoldCheck;
 use crate::osc_service::OscService;
+use crate::plugin_slots::PluginHealth;
 use crate::plugin_state::{state_file_for, PluginStateStore};
 use crate::record_service::RecordService;
 use crate::stems_host::StemsHost;
@@ -38,8 +40,9 @@ use om_audio::{DjEngine, DjEngineAudio};
 use om_controllers::hid::{HidBackend, HidError};
 use om_controllers::midi::MidiBackend;
 use om_core::param_id::Namespace;
+use om_core::sync::LockExt;
 use om_core::{AutomixSink, CommandSink, ParamId, ParameterRouter, StateReader};
-use om_plugins::{InsertAt, InsertPoint, PluginError, PluginRegistry};
+use om_plugins::{InsertAt, InsertPoint, LoadGuard, PluginError, PluginRegistry};
 use om_stems::{ModelManifest, StemSeparator, StemService, WeightManager};
 use om_ui::library::{default_options, LibraryServices, Options};
 use om_ui::mapping_editor::MappingEditorPage;
@@ -48,6 +51,7 @@ use om_ui::preferences_applier::PreferencesApplier;
 use om_ui::sample_bank::{self, SampleBank};
 use om_ui::settings::{MidiHost, PluginHost};
 use om_ui::theme::{default_user_directory, session_theme_override, Source, ThemeRegistry};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -60,6 +64,15 @@ pub const STEM_MANIFEST_FILE: &str = "htdemucs.manifest.json";
 /// The separator's id and version: part of every stem cache key.
 pub const STEM_SEPARATOR_ID: &str = "htdemucs";
 pub const STEM_SEPARATOR_VERSION: i32 = 1;
+
+/// The id stems are cached under. It names the model file's hash, so a new model finds no old
+/// stems and offers to prepare them again.
+pub fn separator_id(manifest: Option<&ModelManifest>) -> String {
+    match manifest.and_then(|m| m.sha256.get(..12)) {
+        Some(model) => format!("{STEM_SEPARATOR_ID}-{model}"),
+        None => STEM_SEPARATOR_ID.to_owned(),
+    }
+}
 const GIB: u64 = 1024 * 1024 * 1024;
 
 /// Environment variable that selects a theme for the session (wins over the saved preference).
@@ -75,6 +88,8 @@ pub fn library_options(prefs: &LibraryPrefs, db_path: Option<PathBuf>) -> Option
     };
     options.scan_on_start = prefs.scan_on_start;
     options.scan_interval_ms = i64::from(prefs.scan_interval_minutes.max(1)) * 60_000;
+    options.auto_gain = prefs.auto_gain;
+    options.auto_gain = prefs.auto_gain;
     options.on_error = Some(Box::new(|message| {
         eprintln!("openmixer: library: {message}")
     }));
@@ -149,12 +164,19 @@ pub struct AppComposition {
     /// False when the preferences file exists but could not be read or is from a newer schema:
     /// saving would replace data this build cannot read, so changes are not written.
     pub prefs_replaceable: bool,
+    /// Why the stored preferences were not used, for the start banner.
+    pub prefs_problem: Option<String>,
     pub services: Services,
     /// The plugins: loaded from the plugin folder by the preferences, or added in-process. Their
     /// parameter targets are routed through [`AppComposition::router`].
     pub plugins: PluginRegistry,
     /// Where the plugins' saved state lives (`plugin-state.json` beside the preferences).
     plugin_state: PluginStateStore,
+    /// Where the plugin load marker goes; taken when the guard is installed, before the first load.
+    guard_dir: Option<PathBuf>,
+    pub(crate) plugin_health: Arc<PluginHealth>,
+    /// Why a slot could not be filled on the last sync, for the Plugins page.
+    pub(crate) slot_errors: BTreeMap<Option<usize>, String>,
     /// Automix: the `automix.*` target is registered with the router. The window steps the
     /// controller (an [`AutomixRunner`]) once it has a host.
     pub automix: Arc<AutomixShared>,
@@ -195,6 +217,7 @@ pub struct AppComposition {
     midi_feedback: Option<FeedbackThread>,
     /// The HID hot-plug thread, when the user has report maps.
     hid: Option<HidService>,
+    hid_report: SharedHidReport,
     /// Where the preferences live; the HID map folder sits beside it.
     prefs_dir: PathBuf,
     /// Drives the engine's control clock (sync, slip, FX tempo) from its own thread.
@@ -222,11 +245,18 @@ impl AppComposition {
         let mut plugin_state = PluginStateStore::new(state_file_for(prefs_file));
         load_plugin_states(&mut plugin_state, &mut plugins);
 
-        let (prefs, prefs_replaceable) = match Preferences::load(prefs_file) {
-            Ok(p) => (p, true),
+        let (prefs, prefs_replaceable, prefs_problem) = match Preferences::load(prefs_file) {
+            Ok(p) => (p, true, None),
             Err(error) => {
                 eprintln!("openmixer: {error}; using defaults");
-                (Preferences::default(), error.allows_replacing_file())
+                let replaceable = error.allows_replacing_file();
+                let kept = if replaceable {
+                    "A copy was kept beside it."
+                } else {
+                    "Changes will not be saved."
+                };
+                let said = format!("Settings could not be read, using defaults. {kept} ({error})");
+                (Preferences::default(), replaceable, Some(said))
             }
         };
 
@@ -310,11 +340,16 @@ impl AppComposition {
             themes,
             prefs,
             prefs_replaceable,
+            prefs_problem,
             services: Services::default(),
             plugins,
             plugin_state,
+            guard_dir: prefs_file.parent().map(PathBuf::from),
+            plugin_health: Arc::default(),
+            slot_errors: BTreeMap::new(),
             midi_feedback: None,
             hid: None,
+            hid_report: SharedHidReport::default(),
             prefs_dir: prefs_file.parent().map(PathBuf::from).unwrap_or_default(),
             applier: PreferencesApplier::new(),
             targets: AppTargetsState::default(),
@@ -436,6 +471,8 @@ impl AppComposition {
         let (maps, errors) = hid_service::load_maps(&self.prefs_dir.join(hid_service::MAP_DIR));
         for error in errors {
             eprintln!("openmixer: HID map {error}");
+            let line = format!("HID map {error}");
+            self.hid_report.lock_unpoisoned().errors.push(line);
         }
         if maps.is_empty() {
             return;
@@ -444,12 +481,22 @@ impl AppComposition {
             Arc::new(EngineStateReader::new(Arc::clone(&self.engine)));
         let target: Arc<dyn om_core::ParameterTarget> = self.router.clone();
         let started = backend().map_err(|e| e.to_string()).and_then(|backend| {
-            HidService::start(backend, maps, state, target).map_err(|e| e.to_string())
+            let report = Arc::clone(&self.hid_report);
+            HidService::start(backend, maps, state, target, report).map_err(|e| e.to_string())
         });
         match started {
             Ok(service) => self.hid = Some(service),
-            Err(error) => eprintln!("openmixer: HID unavailable: {error}"),
+            Err(error) => {
+                eprintln!("openmixer: HID unavailable: {error}");
+                let line = format!("HID is unavailable: {error}");
+                self.hid_report.lock_unpoisoned().errors.push(line);
+            }
         }
+    }
+
+    /// HID as the MIDI page shows it.
+    pub fn hid_report(&self) -> HidReport {
+        self.hid_report.lock_unpoisoned().clone()
     }
 
     /// Pushes every changed preference section to its subsystem (first call pushes everything).
@@ -463,6 +510,7 @@ impl AppComposition {
         device: Option<&mut dyn AudioDeviceControl>,
         started_with: Option<&str>,
     ) -> usize {
+        self.install_load_guard();
         let plugins: &mut dyn PluginSink = &mut self.plugins;
         let mut targets = AppPreferencesTargets::new(
             &mut self.targets,
@@ -483,6 +531,7 @@ impl AppComposition {
                 eprintln!("openmixer: {THEME_ENV} theme '{theme}' not found");
             }
         }
+        self.sync_plugin_slots();
         pushed
     }
 
@@ -605,7 +654,31 @@ impl AppComposition {
             Some(&mut self.plugins),
         );
         targets.reload_plugins();
+        self.sync_plugin_slots();
         self.persist_plugin_states();
+    }
+
+    /// Keeps the plugin load marker in `dir` (a demo run points it at its scratch folder). Call
+    /// before the first preferences apply.
+    pub fn use_load_guard_dir(&mut self, dir: PathBuf) {
+        self.guard_dir = Some(dir);
+    }
+
+    /// Only a run that is about to load installs the guard, so merely composing writes nothing.
+    fn install_load_guard(&mut self) {
+        let Some(dir) = self.guard_dir.take() else {
+            return;
+        };
+        let (guard, issues) = LoadGuard::open(&dir);
+        for issue in &issues {
+            eprintln!("openmixer: {issue}");
+        }
+        self.plugins.set_load_guard(Some(guard));
+    }
+
+    /// `--no-plugins`: nothing is loaded this run. Stored slots and states are left as they are.
+    pub fn disable_plugins(&mut self) {
+        self.plugins.set_disabled(true);
     }
 }
 
@@ -638,6 +711,7 @@ fn load_plugin_states(store: &mut PluginStateStore, plugins: &mut PluginRegistry
 pub(crate) fn installed_separator(
     weights: &WeightManager,
     manifest: &ModelManifest,
+    hold: HoldCheck,
 ) -> Result<Option<Arc<dyn StemSeparator>>, AppError> {
     use om_stems::{
         default_threads, effective_device, effective_ort_options, Device, HtDemucsSeparator,
@@ -666,12 +740,13 @@ pub(crate) fn installed_separator(
     )
     .map_err(|e| AppError::Stems(e.to_string()))?;
     let separator = HtDemucsSeparator::new(
-        STEM_SEPARATOR_ID,
+        separator_id(Some(manifest)),
         STEM_SEPARATOR_VERSION,
         inference,
         contract,
     )
-    .map_err(|e| AppError::Stems(e.to_string()))?;
+    .map_err(|e| AppError::Stems(e.to_string()))?
+    .pausing_while(hold);
     Ok(Some(Arc::new(separator)))
 }
 
@@ -679,6 +754,7 @@ pub(crate) fn installed_separator(
 pub(crate) fn installed_separator(
     _weights: &WeightManager,
     _manifest: &ModelManifest,
+    _hold: HoldCheck,
 ) -> Result<Option<Arc<dyn StemSeparator>>, AppError> {
     eprintln!("openmixer: built without the onnx feature; stem separation is off");
     Ok(None)

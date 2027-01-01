@@ -3,12 +3,14 @@
 use crate::endpoint::Endpoint;
 use crate::BroadcastError;
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const MIN_BITRATE_KBPS: u32 = 32;
 pub const MAX_BITRATE_KBPS: u32 = 256;
 pub const DEFAULT_BITRATE_KBPS: u32 = 128;
 const MAX_FIELD: usize = 256;
+const MAX_PATH: usize = 4096;
 
 /// How a connection that dropped while on air is set up again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +60,9 @@ pub struct BroadcastConfig {
     /// Clamped to [`MIN_BITRATE_KBPS`]..=[`MAX_BITRATE_KBPS`].
     pub bitrate_kbps: u32,
     pub reconnect: Reconnect,
+    /// A PEM certificate (a self-signed server's own, or its authority's) to trust for
+    /// `https://` besides the public authorities.
+    pub certificate_file: Option<PathBuf>,
 }
 
 impl BroadcastConfig {
@@ -72,6 +77,7 @@ impl BroadcastConfig {
             genre: String::new(),
             bitrate_kbps: DEFAULT_BITRATE_KBPS,
             reconnect: Reconnect::default(),
+            certificate_file: None,
         }
     }
 
@@ -91,6 +97,9 @@ impl BroadcastConfig {
         check_field(&self.description)?;
         check_field(&self.genre)?;
         self.check_credentials()?;
+        self.certificate_file
+            .as_deref()
+            .map_or(Ok(()), check_certificate_path)?;
         Endpoint::parse(&self.server)
     }
 
@@ -130,6 +139,17 @@ fn check_field(value: &str) -> Result<(), BroadcastError> {
     Ok(())
 }
 
+fn check_certificate_path(path: &Path) -> Result<(), BroadcastError> {
+    let length = path.as_os_str().len();
+    if path.is_absolute() && length <= MAX_PATH {
+        Ok(())
+    } else {
+        Err(BroadcastError::InvalidConfig(
+            "the certificate file needs its full path",
+        ))
+    }
+}
+
 fn check_mount(mount: &str) -> Result<(), BroadcastError> {
     let printable = mount
         .bytes()
@@ -161,6 +181,7 @@ impl fmt::Debug for BroadcastConfig {
             .field("description", &self.description)
             .field("genre", &self.genre)
             .field("bitrate_kbps", &self.bitrate_kbps)
+            .field("certificate_file", &self.certificate_file)
             .finish()
     }
 }
@@ -208,6 +229,15 @@ mod tests {
         let mut c = config();
         c.username = Some("a:b".into());
         assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn the_certificate_file_needs_a_full_path() {
+        let mut c = config();
+        c.certificate_file = Some("server.pem".into());
+        assert!(c.validate().is_err());
+        c.certificate_file = Some(std::env::temp_dir().join("server.pem"));
+        c.validate().unwrap();
     }
 
     #[test]

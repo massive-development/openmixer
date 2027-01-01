@@ -1,7 +1,7 @@
 mod ffmpeg;
 mod sequence;
 
-pub use ffmpeg::FfmpegSource;
+pub use ffmpeg::{BackgroundSource, FfmpegSource};
 pub use sequence::PngSource;
 
 use crate::{VideoError, VideoFrame};
@@ -29,8 +29,14 @@ pub struct ClipMetadata {
 pub trait VideoSource: Send {
     fn metadata(&self) -> ClipMetadata;
 
-    /// The frame at `index`, or `None` past the end of the clip.
+    /// The frame at `index`, or `None` past the end of the clip. A source that decodes in the
+    /// background answers with the frame it has while the wanted one is on its way.
     fn frame_at(&mut self, index: u64) -> Result<Option<VideoFrame>, VideoError>;
+
+    /// The last [`VideoSource::frame_at`] gave nothing only because nothing is decoded yet.
+    fn is_pending(&self) -> bool {
+        false
+    }
 
     /// Finds the length of a clip that does not know it yet; may block while it reads.
     fn resolve_length(&mut self) -> Result<ClipLength, VideoError> {

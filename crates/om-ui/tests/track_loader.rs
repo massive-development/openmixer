@@ -13,6 +13,7 @@ use om_analysis::{
     hash_file_content, AnalysisContext, Analyzer, AudioClip, PartialWaveform, WaveformData,
     WaveformLevel, WaveformPoint, PARTIAL_WAVEFORM_VERSION,
 };
+use om_core::param_id::DeckParam;
 use om_engine::DjEngine;
 use om_library::{PrepStatus, TrackRecord};
 use om_testing::wait::{wait_until, DEFAULT_POLL};
@@ -758,10 +759,17 @@ fn load_by_path_reports_missing_files_and_bad_decks() {
     assert!(!rig.engine.deck(0).is_loaded());
 }
 
+/// The cache directory name of `track_id`'s file as it is now.
+fn entry_name(rig: &LoaderRig, track_id: i64) -> String {
+    let tracks = rig.services.library().tracks();
+    let hash = tracks.find_by_id(track_id).unwrap().unwrap().content_hash;
+    format!("{hash}-htdemucs-v1")
+}
+
 /// A complete four-stem set for `track_id` in the rig's cache, registered as the track's row.
 /// `corrupt` writes a garbage `vocals.wav` instead of a stereo file.
 fn cache_stems(rig: &LoaderRig, track_id: i64, corrupt: bool) -> std::path::PathBuf {
-    let dir_name = format!("cache-{track_id}-htdemucs-v1");
+    let dir_name = entry_name(rig, track_id);
     let dir = rig.dir.path().join("stems").join(&dir_name);
     std::fs::create_dir_all(&dir).unwrap();
     for (i, name) in ["drums", "bass", "vocals", "other"].iter().enumerate() {
@@ -799,6 +807,21 @@ fn stereo_stem(path: &std::path::Path, freq: f64) {
         })
         .collect();
     om_testing::wav::write_pcm16_wav(path, 2, 44_100, &samples);
+}
+
+#[test]
+fn stems_made_from_an_earlier_version_of_the_file_do_not_count() {
+    let mut rig = LoaderRig::new();
+    let id = rig.add_file("a.wav", "8A", true);
+    let root = cache_stems(&rig, id, false);
+    rig.loader.configure_stems(source(root), true, None);
+    let library = rig.services.library();
+    assert!(rig.loader.cached_stems(library, id).is_some());
+    let tracks = library.tracks();
+    let mut track = tracks.find_by_id(id).unwrap().unwrap();
+    track.content_hash = "cd".repeat(32);
+    tracks.update(&track).unwrap();
+    assert!(rig.loader.cached_stems(library, id).is_none());
 }
 
 fn source(root: std::path::PathBuf) -> Option<om_ui::library::StemSource> {
@@ -880,7 +903,7 @@ fn a_cache_row_whose_files_are_gone_loads_plain_without_a_note() {
     let mut rig = LoaderRig::new();
     let track = rig.add_file("song.wav", "8A", true);
     let root = cache_stems(&rig, track, false);
-    std::fs::remove_dir_all(root.join(format!("cache-{track}-htdemucs-v1"))).unwrap();
+    std::fs::remove_dir_all(root.join(entry_name(&rig, track))).unwrap();
     rig.loader.configure_stems(source(root), true, None);
     rig.load(0, track).expect("the track still loads");
     assert!(!rig.engine.deck(0).has_stems());
@@ -910,7 +933,7 @@ fn starting_cached_stems_marks_the_entry_as_recently_used() {
     let mut rig = LoaderRig::new();
     let track = rig.add_file("song.wav", "8A", true);
     let root = cache_stems(&rig, track, false);
-    let entry = root.join(format!("cache-{track}-htdemucs-v1"));
+    let entry = root.join(entry_name(&rig, track));
     let meta = entry.join("meta.json");
     std::fs::write(&meta, "{}").unwrap();
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
@@ -1197,6 +1220,51 @@ impl om_ui::stems::LiveStemProvider for FakeLive {
     fn unregister(&self, id: u64) {
         self.unregistered.lock().unwrap().push(id);
     }
+
+    fn is_live(&self, id: u64) -> bool {
+        self.state().is_ready() && !self.unregistered().contains(&id)
+    }
+}
+
+#[test]
+fn a_deck_whose_live_stems_stop_goes_back_to_the_plain_track() {
+    use om_ui::stems::{LiveStemsState, LiveUnavailable};
+    let mut rig = LoaderRig::new();
+    let first = rig.add_file("a.wav", "8A", true);
+    let live = FakeLive::new(ready());
+    with_live(&mut rig, &live);
+    rig.load(0, first).expect("loads");
+    let deck = rig.engine.deck(0);
+    assert!(deck.has_stems());
+    let control = deck.stem_control();
+    control.set_muted(2, true);
+    deck.play();
+
+    live.set(LiveStemsState::Unavailable(LiveUnavailable::Failed(
+        "the model broke".into(),
+    )));
+    rig.loader.pump(&rig.engine, &rig.services);
+
+    let deck = rig.engine.deck(0);
+    assert!(!deck.has_stems(), "the pads go back to disabled");
+    assert_eq!(deck.live_stems().state, om_core::LiveStemState::Off);
+    assert!(deck.is_playing(), "playback is not interrupted");
+    assert_eq!(rig.loader.live_id(0), None);
+    assert_eq!(live.unregistered(), [1]);
+    let note = rig.loader.stem_note(0).expect("says why");
+    assert!(note.contains("the model broke"), "{note}");
+
+    // Switched off says so too, and a later load starts clean.
+    live.set(ready());
+    rig.engine.deck(0).pause();
+    rig.load(0, first).expect("loads again");
+    live.set(LiveStemsState::Off);
+    rig.loader.pump(&rig.engine, &rig.services);
+    assert!(!rig.engine.deck(0).has_stems());
+    assert_eq!(
+        rig.loader.stem_note(0),
+        Some("live stems stopped; playing the plain track")
+    );
 }
 
 fn with_live(rig: &mut LoaderRig, live: &std::sync::Arc<FakeLive>) {
@@ -1583,4 +1651,69 @@ fn cancelling_analysis_clears_the_prefix_and_keeps_it_from_coming_back() {
     rig.loader.pump(&rig.engine, &rig.services);
     assert_eq!(rig.loader.waveform_progress(0).state, WaveformState::Failed);
     assert!(rig.loader.waveform(0).is_none());
+}
+
+#[test]
+fn a_grid_correction_is_saved_as_the_tracks_own_grid_and_wins_on_reload() {
+    let mut rig = LoaderRig::new();
+    let id = rig.add_file("grid.wav", "8A", true);
+    assert!(rig.load(0, id).is_ok());
+    assert!(rig.wait_for_waveform(0));
+    let initial = rig.engine.deck_control(0).grid().expect("grid").bpm();
+    assert!((initial - 128.0).abs() < 1e-6);
+    assert!(rig
+        .engine
+        .deck_control(0)
+        .set_deck_param(&DeckParam::GridDouble, 1.0));
+    rig.loader.pump(&rig.engine, &rig.services);
+
+    let row = rig
+        .services
+        .library()
+        .tracks()
+        .find_by_id(id)
+        .unwrap()
+        .unwrap();
+    let stored = row.beat_grid.expect("saved library grid");
+    assert!(stored.is_manual());
+    assert!((stored.bpm() - initial * 2.0).abs() < 1e-6);
+    assert_eq!(row.bpm, Some(initial * 2.0));
+    assert_eq!(
+        rig.loader.grid_confidence(0),
+        None,
+        "a user-corrected grid is trusted"
+    );
+
+    assert!(rig.load(1, id).is_ok());
+    let reloaded = rig.engine.deck_control(1).grid().expect("reloaded grid");
+    assert!(
+        (reloaded.bpm() - initial * 2.0).abs() < 1e-6,
+        "the stored grid wins over the analysed one"
+    );
+}
+
+#[test]
+fn auto_gain_sets_the_deck_trim_on_load_only_when_enabled() {
+    let mut options = memory_options();
+    options.auto_gain = true;
+    let mut rig = LoaderRig::with_options(options);
+    let id = rig.add_file("quiet.wav", "8A", true);
+    rig.services
+        .library()
+        .tracks()
+        .update_loudness(id, Some(-20.0), Some(-10.0))
+        .unwrap();
+    assert!(rig.load(0, id).is_ok());
+    let trim = rig.engine.mixer().trim(0);
+    assert!((trim - 1.995_262).abs() < 0.01, "auto gain trim {trim}");
+
+    let mut off = LoaderRig::new();
+    let id = off.add_file("quiet.wav", "8A", true);
+    off.services
+        .library()
+        .tracks()
+        .update_loudness(id, Some(-20.0), Some(-10.0))
+        .unwrap();
+    assert!(off.load(0, id).is_ok());
+    assert!((off.engine.mixer().trim(0) - 1.0).abs() < 1e-6);
 }

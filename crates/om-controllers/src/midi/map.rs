@@ -13,6 +13,9 @@
 //! it, a filter, EQ, trim, master or cue level binding that spans the control's own range uses the
 //! control's detent; any other binding is linear.
 //! `type`: cc|note|pitchbend. `channel`: 1-16, omitted or 0 = any.
+//! `pickup` (optional, absolute modes): soft takeover, the control is ignored until it reaches or
+//! crosses the parameter's current value. `shift` (optional): the binding is on the shift layer,
+//! active while a control bound to `controller.shift` is held.
 //! `mode`: absolute (default), relative (offset 64), relative2c, button (default for notes), toggle,
 //! absolute14 (CC pair: `number` is the MSB, `lsb` the LSB controller, default number + 32).
 //! The root `version` is 2 (current); a file without it is version 1 and loads unchanged. A version
@@ -48,6 +51,10 @@ pub struct Mapping {
     pub center: Option<f64>,
     /// Absolute14 only: the LSB controller number, -1 otherwise.
     pub lsb_number: i32,
+    /// Soft takeover: an absolute control waits until it reaches the parameter's value.
+    pub pickup: bool,
+    /// On the shift layer: fires only while a `controller.shift` control is held.
+    pub shift: bool,
 }
 
 impl Default for Mapping {
@@ -65,6 +72,8 @@ impl Default for Mapping {
             invert: false,
             center: None,
             lsb_number: -1,
+            pickup: false,
+            shift: false,
         }
     }
 }
@@ -278,6 +287,8 @@ fn parse_range(o: &Object, m: &mut Mapping) -> RuleResult {
     m.step = field(o, "step")?.unwrap_or((m.max - m.min) / 127.0);
     m.initial = field(o, "initial")?.unwrap_or(m.min);
     m.invert = bool_of(o.get("invert"));
+    m.pickup = bool_of(o.get("pickup"));
+    m.shift = bool_of(o.get("shift"));
     parse_center(o, m)?;
     parse_lsb(o, m)
 }

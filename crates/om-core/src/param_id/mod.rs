@@ -4,7 +4,8 @@
 //! Grammar (segments split on `.`; every segment non-empty). Index segments are 1 to 3 digits.
 //! Leading zeros parse but print canonically (`hotcue01` is `hotcue1`).
 //! ```text
-//! deck.<d>.play | cue | rate | keylock | seek | loop.exit | loop.reloop | sync | sync.master | slip | quantize
+//! deck.<d>.play | cue | rate | keylock | reverse | nudge.back | nudge.forward | jog | seek | loop.exit | loop.reloop | sync | sync.master | slip | quantize
+//! deck.<d>.grid.x2 | grid.half | grid.downbeat | grid.nudge.back | grid.nudge.forward | grid.meter
 //! deck.<d>.hotcue<k>[.clear]          k < 8
 //! deck.<d>.loop.quantized.<beats>     beats: digits with at most one dot, > 0 (e.g. 4, 0.5)
 //! mixer.ch<c>.trim | fader | filter | pfl | xfader | eq.low | eq.mid | eq.high     c < 4
@@ -25,10 +26,12 @@
 //! lighting.enable                    >= 0.5 on, below off
 //! lighting.brightness                0..1 (strip brightness, pixel mode)
 //! lighting.pattern                   0 spectrum, 1 VU meter, 2 pulse
+//! library.browse | browse.up | browse.down | load.<d>   browse: signed rows; the rest: >= 0.5 acts
+//! controller.shift                   held shift layer; the mapper consumes it, never routed
 //! <prefix>.<rest>                                     any other id: Ext, routed by prefix
 //! ```
 //! `<d>` < [`MAX_DECKS`]. Namespaces `deck`, `mixer`, `fx`, `sync`, `stem`, `sampler`, `automix`, `record`,
-//! `broadcast`, `dvs`, `video`, `connector`, `discord`, `lighting` are reserved: a malformed id in them is an error, never an `Ext`. Plugin prefixes must avoid them.
+//! `broadcast`, `dvs`, `video`, `connector`, `discord`, `lighting`, `library`, `controller` are reserved: a malformed id in them is an error, never an `Ext`. Plugin prefixes must avoid them.
 //!
 //! Threads: pure data and parsing; usable from any thread.
 
@@ -87,6 +90,8 @@ pub enum ParamId {
     Discord(DiscordParam),
     Laser(LaserParam),
     Lighting(LightingParam),
+    Library(LibraryParam),
+    Controller(ControllerParam),
     /// An id outside the engine namespaces, routed to a registered prefix with `rest` as its id.
     Ext {
         prefix: String,
@@ -113,10 +118,12 @@ pub enum Namespace {
     Discord,
     Lighting,
     Laser,
+    Library,
+    Controller,
 }
 
 impl Namespace {
-    pub const ALL: [Namespace; 15] = [
+    pub const ALL: [Namespace; 17] = [
         Namespace::Deck,
         Namespace::Mixer,
         Namespace::Fx,
@@ -132,6 +139,8 @@ impl Namespace {
         Namespace::Discord,
         Namespace::Lighting,
         Namespace::Laser,
+        Namespace::Library,
+        Namespace::Controller,
     ];
 
     /// The root segment of this namespace's ids.
@@ -152,6 +161,8 @@ impl Namespace {
             Self::Discord => "discord",
             Self::Lighting => "lighting",
             Self::Laser => "laser",
+            Self::Library => "library",
+            Self::Controller => "controller",
         }
     }
 
@@ -184,7 +195,13 @@ pub enum DeckParam {
     Keylock,
     /// Play backwards at the rate's speed while on (a turntable spun back).
     Reverse,
+    /// Momentary pitch bend: held (>= 0.5) it plays a little slower, released it returns.
+    NudgeBack,
+    /// Momentary pitch bend: held (>= 0.5) it plays a little faster, released it returns.
+    NudgeForward,
     Seek,
+    /// Signed jog-wheel ticks: a short speed bend while playing, a fine seek while paused.
+    Jog,
     LoopExit,
     LoopReloop,
     /// Loop length in beats, from the nearest grid step.
@@ -197,6 +214,14 @@ pub enum DeckParam {
     SyncMaster,
     Slip,
     Quantize,
+    /// Beat-grid corrections for the loaded track: double or halve the tempo, set the nearest
+    /// beat to the playhead as a downbeat, nudge the grid by 1/16 beat, or set the meter.
+    GridDouble,
+    GridHalf,
+    GridDownbeatHere,
+    GridNudgeBack,
+    GridNudgeForward,
+    GridBeatsPerBar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -322,6 +347,24 @@ pub enum LaserParam {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibraryParam {
+    /// Moves the browser's selection by this many rows (negative is up); for encoders.
+    Browse,
+    /// A value of 0.5 or more moves the selection up one row.
+    BrowseUp,
+    /// A value of 0.5 or more moves the selection down one row.
+    BrowseDown,
+    /// A value of 0.5 or more loads the selected track into this deck.
+    Load(u8),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControllerParam {
+    /// Held: bindings on the shift layer fire. Consumed by the controller mapper.
+    Shift,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LightingParam {
     /// A value of 0.5 or more starts the lighting output; below stops it.
     Enable,
@@ -349,6 +392,22 @@ pub enum AutomixParam {
 }
 
 impl ParamId {
+    /// Whether `id` takes signed steps (encoder ticks), not a position.
+    pub fn is_delta_id(id: &str) -> bool {
+        id == "library.browse" || (id.starts_with("deck.") && id.ends_with(".jog"))
+    }
+
+    /// Whether `id` starts or stops something live, so a control surface may only fire it on a
+    /// rising edge: a knob held above the middle must not press it again and again.
+    pub fn is_edge_id(id: &str) -> bool {
+        id.starts_with("record.") || id.starts_with("broadcast.")
+    }
+
+    /// Whether `id` reaches other people or starts a recording, worth naming when a map loads.
+    pub fn is_live_id(id: &str) -> bool {
+        Self::is_edge_id(id) || id == "connector.enable" || id == "discord.enable"
+    }
+
     /// The engine namespace this id belongs to, or `None` for plugin (`Ext`) ids.
     pub fn namespace(&self) -> Option<Namespace> {
         match self {
@@ -367,6 +426,8 @@ impl ParamId {
             Self::Discord(_) => Some(Namespace::Discord),
             Self::Lighting(_) => Some(Namespace::Lighting),
             Self::Laser(_) => Some(Namespace::Laser),
+            Self::Library(_) => Some(Namespace::Library),
+            Self::Controller(_) => Some(Namespace::Controller),
             Self::Ext { .. } => None,
         }
     }
@@ -394,6 +455,8 @@ impl fmt::Display for ParamId {
             Self::Connector(p) => write!(f, "connector.{p}"),
             Self::Discord(p) => write!(f, "discord.{p}"),
             Self::Laser(p) => write!(f, "laser.{p}"),
+            Self::Library(p) => write!(f, "library.{p}"),
+            Self::Controller(p) => write!(f, "controller.{p}"),
             Self::Lighting(p) => write!(f, "lighting.{p}"),
             Self::Ext { prefix, rest } => write!(f, "{prefix}.{rest}"),
         }
@@ -408,7 +471,10 @@ impl fmt::Display for DeckParam {
             Self::Rate => f.write_str("rate"),
             Self::Keylock => f.write_str("keylock"),
             Self::Reverse => f.write_str("reverse"),
+            Self::NudgeBack => f.write_str("nudge.back"),
+            Self::NudgeForward => f.write_str("nudge.forward"),
             Self::Seek => f.write_str("seek"),
+            Self::Jog => f.write_str("jog"),
             Self::LoopExit => f.write_str("loop.exit"),
             Self::LoopReloop => f.write_str("loop.reloop"),
             Self::LoopQuantized(beats) => write!(f, "loop.quantized.{beats}"),
@@ -421,6 +487,12 @@ impl fmt::Display for DeckParam {
             Self::SyncMaster => f.write_str("sync.master"),
             Self::Slip => f.write_str("slip"),
             Self::Quantize => f.write_str("quantize"),
+            Self::GridDouble => f.write_str("grid.x2"),
+            Self::GridHalf => f.write_str("grid.half"),
+            Self::GridDownbeatHere => f.write_str("grid.downbeat"),
+            Self::GridNudgeBack => f.write_str("grid.nudge.back"),
+            Self::GridNudgeForward => f.write_str("grid.nudge.forward"),
+            Self::GridBeatsPerBar => f.write_str("grid.meter"),
         }
     }
 }
@@ -549,6 +621,25 @@ impl fmt::Display for ConnectorParam {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Enable => "enable",
+        })
+    }
+}
+
+impl fmt::Display for LibraryParam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Browse => f.write_str("browse"),
+            Self::BrowseUp => f.write_str("browse.up"),
+            Self::BrowseDown => f.write_str("browse.down"),
+            Self::Load(deck) => write!(f, "load.{deck}"),
+        }
+    }
+}
+
+impl fmt::Display for ControllerParam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Shift => "shift",
         })
     }
 }

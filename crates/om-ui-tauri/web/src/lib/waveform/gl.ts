@@ -49,6 +49,7 @@ export interface LanePaint {
   placeholder: boolean;
   beatLen: number;
   firstBeat: number;
+  beatsPerBar: number;
   beatLines: boolean;
   /** Device px per CSS px, rounded, at least 1. */
   scale: number;
@@ -60,7 +61,7 @@ export interface LanePaint {
 
 const UNIFORMS = [
   'u_peaks', 'u_origin', 'u_size', 'u_centre', 'u_spp', 'u_length', 'u_hasPeaks', 'u_row', 'u_count',
-  'u_spPoint', 'u_taps', 'u_fill', 'u_minHalf', 'u_beatLen', 'u_firstBeat', 'u_beatLines', 'u_lineWidth', 'u_well',
+  'u_spPoint', 'u_taps', 'u_fill', 'u_minHalf', 'u_beatLen', 'u_firstBeat', 'u_beatsPerBar', 'u_beatLines', 'u_lineWidth', 'u_well',
   'u_body', 'u_highs', 'u_highsAlpha', 'u_gridBar',
   'u_gridBeat', 'u_playhead', 'u_playheadWidth', 'u_halo', 'u_haloWidth',
   'u_coverage', 'u_placeholder', 'u_pending', 'u_pendingAlpha',
@@ -217,6 +218,7 @@ export class WaveGl {
     gl.uniform1f(u.u_length, lane.length);
     gl.uniform1f(u.u_beatLen, lane.beatLen);
     gl.uniform1f(u.u_firstBeat, lane.firstBeat);
+    gl.uniform1f(u.u_beatsPerBar, lane.beatsPerBar > 0 ? lane.beatsPerBar : 4);
     gl.uniform1i(u.u_beatLines, lane.beatLines ? 1 : 0);
     gl.uniform1f(u.u_lineWidth, lane.scale);
   }

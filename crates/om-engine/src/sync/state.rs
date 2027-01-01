@@ -15,6 +15,18 @@ use crate::grid::{BeatGrid, PhraseGrid};
 use om_core::{SyncState, TempoMatch};
 use std::sync::Arc;
 
+/// Loops shorter than this many beats are too short to steer a phase by.
+const SHORTEST_STEERED_LOOP: f64 = 0.49;
+
+fn is_short_loop(deck: &SyncDeckState, grid: &dyn BeatGrid) -> bool {
+    if deck.loop_frames <= 0 {
+        return false;
+    }
+    let from = grid.beat_at_frame(deck.position);
+    let beats = grid.beat_at_frame(deck.position + deck.loop_frames) - from;
+    beats < SHORTEST_STEERED_LOOP
+}
+
 #[derive(Default)]
 pub(super) struct Slot {
     pub grid: Option<Arc<dyn BeatGrid>>,
@@ -25,6 +37,8 @@ pub(super) struct Slot {
     touches: Option<Arc<DeckTouches>>,
     seen: TouchCounts,
     handling: Handling,
+    /// Tempo comes from a turntable, as of the last observation.
+    external: bool,
     held: Option<Held>,
     /// The step this run of play started at.
     started: Option<u64>,
@@ -35,6 +49,8 @@ pub(super) struct Slot {
     force_align: Option<f64>,
     /// When sync last asked for a one-step playhead realignment.
     realigned_at: Option<f64>,
+    /// The tempo-matched rate, while the deck's rate carries a phase nudge on top of it.
+    nudged_from: Option<f64>,
 }
 
 impl Slot {
@@ -95,6 +111,7 @@ impl Slot {
             has_grid: self.grid.is_some(),
             playing,
             sync_on: self.enabled,
+            external: self.external,
             handled: self.handling.is_handled(now),
             moving_playhead: self.handling.is_moving_playhead(now),
             stopped_long: self.last_played.is_none_or(|at| now - at >= STOP_GRACE),
@@ -214,6 +231,7 @@ impl State {
         slot.last_played = None;
         slot.realigned_at = None;
         slot.force_align = None;
+        slot.nudged_from = None;
         if self.leader == Some(deck) {
             self.leader = None;
             self.pinned = false;
@@ -231,6 +249,11 @@ impl State {
                 slot.force_align = None;
             }
             let playing = decks.get(deck).is_some_and(|d| d.playing);
+            slot.external = decks.get(deck).is_some_and(|d| d.external_clock);
+            if slot.external {
+                slot.force_align = None;
+                slot.held = None;
+            }
             slot.observe(playing, self.steps, now);
         }
         if !self.pinned {
@@ -254,15 +277,17 @@ impl State {
         let leader = self.leader?;
         let slot = self.slots.get(follower)?;
         let (ld, fd) = (decks.get(leader)?, decks.get(follower)?);
-        if follower == leader || !slot.enabled || !ld.playing {
+        // A turntable deck keeps its own tempo: it is never steered.
+        if follower == leader || !slot.enabled || !ld.playing || fd.external_clock {
             return None;
         }
         let lead_slot = self.slots.get(leader)?;
         let (lg, fg) = (lead_slot.grid.as_deref()?, slot.grid.as_deref()?);
-        if !(lg.bpm() > 0.0 && fg.bpm() > 0.0) {
+        let (leader_bpm, follower_bpm) = (lg.bpm_at(ld.position), fg.bpm_at(fd.position));
+        if !(leader_bpm > 0.0 && follower_bpm > 0.0) {
             return None;
         }
-        let direct = ld.rate * lg.bpm() / fg.bpm();
+        let direct = ld.rate * leader_bpm / follower_bpm;
         let deck = Follower {
             rate: fd.rate,
             playing: fd.playing,
@@ -272,12 +297,14 @@ impl State {
             leader,
             tempo,
             base_rate: direct * tempo.factor(),
+            // A loop this short cannot be held in phase: chasing it would only bend the tempo.
             lock: phase::lock(
                 self.settings.mode,
                 tempo,
                 lead_slot.units(lg),
                 slot.units(fg),
-            ),
+            )
+            .filter(|_| !is_short_loop(ld, lg) && !is_short_loop(fd, fg)),
             leader_beat: lg.beat_at_frame(ld.position),
             follower_beat: fg.beat_at_frame(fd.position),
         })
@@ -337,11 +364,19 @@ impl State {
         let Some(slot) = self.slots.get(follower) else {
             return DeckAction::Release;
         };
-        if !slot.enabled {
+        if !slot.enabled || decks.get(follower).is_some_and(|d| d.external_clock) {
+            self.slots[follower].nudged_from = None;
             return DeckAction::Release;
         }
         let Some(decision) = self.decide(decks, follower) else {
-            return DeckAction::Hold;
+            // A leader that stopped takes the phase with it: keep the tempo match, drop the nudge.
+            return match self.slots[follower].nudged_from.take() {
+                Some(rate) => DeckAction::Follow(SyncAction {
+                    rate,
+                    realign_to_frame: None,
+                }),
+                None => DeckAction::Hold,
+            };
         };
         let Some(deck) = decks.get(follower) else {
             return DeckAction::Release;
@@ -404,6 +439,8 @@ impl State {
             }
         }
         self.hold(follower, &decision, deck.playing);
+        self.slots[follower].nudged_from =
+            (action.rate != decision.base_rate).then_some(decision.base_rate);
         DeckAction::Follow(action)
     }
 

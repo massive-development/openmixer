@@ -28,7 +28,7 @@ export function barBeatText(
   deck: DeckFrame,
   snap: Snapshot,
   now: number,
-  info: Pick<DeckInfo, 'bpm' | 'firstBeatFrame'> | null | undefined,
+  info: (Pick<DeckInfo, 'bpm' | 'firstBeatFrame'> & { beatsPerBar?: number }) | null | undefined,
 ): string {
   const bpm = info?.bpm ?? 0;
   const first = info?.firstBeatFrame ?? null;
@@ -37,5 +37,6 @@ export function barBeatText(
   // A hair of slack, so a playhead snapped onto a beat does not read as the one before.
   const beat = Math.floor(beats + 1e-6);
   if (beat < 0) return '--';
-  return `${Math.floor(beat / BEATS_PER_BAR) + 1}.${(beat % BEATS_PER_BAR) + 1}`;
+  const perBar = info?.beatsPerBar && info.beatsPerBar > 0 ? info.beatsPerBar : BEATS_PER_BAR;
+  return `${Math.floor(beat / perBar) + 1}.${(beat % perBar) + 1}`;
 }

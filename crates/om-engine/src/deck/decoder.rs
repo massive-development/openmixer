@@ -15,6 +15,8 @@ use super::source::SourceReader;
 use super::stem_window::{Direction, Region};
 use super::stems::StemSource;
 use live::PrefetchWatch;
+use om_core::sync::LockExt;
+use om_core::DeckFault;
 use om_dsp::STEM_FRAME_FLOATS;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::Arc;
@@ -24,6 +26,8 @@ use std::time::Duration;
 pub(super) const CHUNK_FRAMES: usize = 2048;
 /// Frames in the first chunk after a reposition: audio reaches the ring sooner, then chunks grow.
 const FIRST_CHUNK_FRAMES: usize = 256;
+/// A read that fails this close to the end (half a second at 44.1 kHz) counts as the end.
+const END_SLACK_FRAMES: i64 = 22_050;
 const IDLE_SLEEP: Duration = Duration::from_millis(3);
 /// Poll interval while a seek or drain handshake is waiting on the other side.
 const HANDSHAKE_SLEEP: Duration = Duration::from_micros(200);
@@ -94,7 +98,22 @@ impl DecoderWorker {
         }
     }
 
-    pub(super) fn run(mut self) {
+    /// After a panic: forgets the track and everything built from it, so the thread can serve
+    /// the next load. The ring and the handshake counters carry on.
+    pub(super) fn recover(&mut self) {
+        self.reader = None;
+        self.stems = None;
+        self.stride = 2;
+        self.hold_epoch = None;
+        self.prefetched_start = -1;
+        self.prefetch_watch.clear();
+        self.published_rate = f64::NAN;
+        self.published_hold = None;
+        self.shared.prefetch.withdraw();
+        self.shared.live.begin(None);
+    }
+
+    pub(super) fn run(&mut self) {
         while !self.shared.stop.load(Acquire) {
             // Epoch first, reader second: a reader is published before the epoch bump naming it.
             let epoch = self.shared.request_epoch.load(Acquire);
@@ -127,9 +146,11 @@ impl DecoderWorker {
     }
 
     fn take_pending_reader(&mut self) {
-        let Ok(mut pending) = self.shared.pending.lock() else {
-            return;
-        };
+        let mut pending = self.shared.pending.lock_unpoisoned();
+        // A new track, or new stems after a failed read, starts without the old fault.
+        if pending.has || (pending.has_stems && self.shared.fault() == Some(DeckFault::Read)) {
+            self.shared.set_fault(None);
+        }
         let changed = pending.has || pending.has_stems;
         if pending.has {
             self.reader = pending.reader.take();
@@ -276,10 +297,16 @@ impl DecoderWorker {
             .map(|live| PrefetchWatch::snapshot(live.window(), start, start + len));
         let mut fallback = 0;
         let mut done = 0;
+        let mut good = start + len;
         while done < len {
             let n = (len - done).min(CHUNK_FRAMES as i64) as usize;
             if let Some(stems) = self.stems.as_mut() {
-                stems.read_frames(start + done, &mut self.stem_chunk[..n]);
+                let got = stems.read_frames(start + done, &mut self.stem_chunk[..n]);
+                good = good.min(if got < n {
+                    start + done + got as i64
+                } else {
+                    good
+                });
                 if let StemSource::Live(live) = stems {
                     fallback += live.last_read().fallback_frames;
                 }
@@ -288,7 +315,12 @@ impl DecoderWorker {
                 }
             } else {
                 if let Some(reader) = self.reader.as_mut() {
-                    reader.read_stereo(start + done, &mut self.chunk[..n]);
+                    let got = reader.read_stereo(start + done, &mut self.chunk[..n]);
+                    good = good.min(if got < n {
+                        start + done + got as i64
+                    } else {
+                        good
+                    });
                 }
                 for (i, frame) in self.chunk[..n].iter().enumerate() {
                     prefetch.write_frame(index, done as usize + i, frame);
@@ -296,6 +328,10 @@ impl DecoderWorker {
             }
             done += n as i64;
         }
+        if self.read_failed(good) {
+            self.shared.set_fault(Some(DeckFault::Read));
+        }
+        let prefetch = &self.shared.prefetch;
         prefetch.set_meta(index, start, len, self.reader_load_id, self.stride);
         prefetch.publish(index);
         self.prefetched_start = start;
@@ -388,8 +424,8 @@ impl DecoderWorker {
         self.first_chunk = false;
         let n = (len - self.read_pos).min(chunk as i64) as usize;
         let n = self.live_budget().map_or(n, |budget| n.min(budget));
-        let written = if let Some(stems) = self.stems.as_mut() {
-            stems.read_frames(self.read_pos, &mut self.stem_chunk[..n]);
+        let (frames, written, failed) = if let Some(stems) = self.stems.as_mut() {
+            let got = stems.read_frames(self.read_pos, &mut self.stem_chunk[..n]);
             if let StemSource::Live(live) = stems {
                 let summary = live.last_read();
                 self.ring_separated = n > 0 && summary.fallback_frames == 0;
@@ -399,20 +435,32 @@ impl DecoderWorker {
             let (written, _) = self
                 .ring
                 .push_partial_slice(self.stem_chunk[..n].as_flattened());
-            written.len()
+            let written = written.len();
+            (n, written, self.read_failed(self.read_pos + got as i64))
         } else {
             let Some(reader) = self.reader.as_mut() else {
                 return;
             };
-            reader.read_stereo(self.read_pos, &mut self.chunk[..n]);
+            let got = reader.read_stereo(self.read_pos, &mut self.chunk[..n]);
+            let failed = self.read_failed(self.read_pos + got as i64);
+            // The silence after a failed read is not audio: play up to it and stop.
+            let n = if failed { got } else { n };
             let (written, _) = self.ring.push_partial_slice(self.chunk[..n].as_flattened());
-            written.len()
+            (n, written.len(), failed)
         };
         self.local_written += written as u64;
         self.shared
             .written_samples
             .store(self.local_written, Relaxed);
-        self.read_pos += n as i64;
+        // Nothing past a failed read is produced until the deck moves.
+        self.read_pos = if failed {
+            len
+        } else {
+            self.read_pos + frames as i64
+        };
+        if failed {
+            self.shared.set_fault(Some(DeckFault::Read));
+        }
         if self.read_pos >= len {
             self.shared.end_of_stream.store(true, Release);
         }
@@ -421,5 +469,16 @@ impl DecoderWorker {
             live.window()
                 .publish_want(self.read_pos, Direction::Forward);
         }
+    }
+
+    /// Takes the report of a read that failed, and says whether it cost audible audio: `reached`
+    /// is where the good frames end. A damaged tail just before the end is not worth a fault.
+    fn read_failed(&mut self, reached: i64) -> bool {
+        let stems = self.stems.as_mut().is_some_and(StemSource::take_read_error);
+        let main = self
+            .reader
+            .as_mut()
+            .is_some_and(SourceReader::take_read_error);
+        (stems || main) && reached < self.length() - END_SLACK_FRAMES
     }
 }

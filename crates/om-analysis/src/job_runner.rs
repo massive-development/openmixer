@@ -162,6 +162,8 @@ fn process(
     analyzers: &[Arc<dyn Analyzer>],
     cache: Option<&dyn ResultCache>,
 ) {
+    // Hold this for the whole job so only one very long file decodes at a time.
+    let _long_clip = crate::clip_source::serialize_long_clip(source.duration_seconds());
     let Some(hash) = source.content_hash() else {
         run.fail(format!("cannot read {}", source.describe()));
         return;
@@ -224,10 +226,18 @@ fn analyse_missing(
     hash: &str,
     vocal_stem_id: Option<&str>,
 ) {
-    let (streaming, whole): (Vec<_>, Vec<_>) = missing
+    let (streaming, mut whole): (Vec<_>, Vec<_>) = missing
         .iter()
         .cloned()
         .partition(|a| a.supports_streaming());
+    // A deck is showing this job: draw the waveform before tempo or key, so the strip fills in
+    // first. The whole-clip decode still happens once and is reused by the other analysers.
+    if run.gate.is_enabled() {
+        if let Some(pos) = whole.iter().position(|a| a.id() == "waveform") {
+            let waveform = whole.remove(pos);
+            whole.insert(0, waveform);
+        }
+    }
     let clips = if whole.is_empty() {
         None
     } else {

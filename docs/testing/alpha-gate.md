@@ -2,7 +2,7 @@
 
 This is the short, ordered version of the alpha gate in issue #128. Run it on a native Linux install with a real sound card and headphones or monitors, from a source build (no package is published yet). Tick a box only after you saw or heard it. Write what you saw next to any failure and open an issue per failure. The longer checklist for optional features is [hardware-checklist.md](hardware-checklist.md).
 
-The Tauri window is the only window (the GPUI window was removed). It has the decks, mixer, FX strip and meters, Load by dialog or drop, the library browser with cover art and DJ-library import, offline and live stems, sampler, Automix bar and Record button, loudness meter and latency readout, media keys/now-playing, system notifications, and the settings pages (Audio, Appearance, Library, Sync, Automix, Recording, Broadcast, Turntables, Video, Connector, Discord, Lighting, Timecode, Laser, DMX, OSC, Link, MIDI, Mapping, Plugins, Stems). The loudness meter is in the top bar but has not yet been compared with another meter.
+The Tauri window is the only window (the GPUI window was removed). It has the decks, mixer, FX strip and meters, Load by dialog or drop, the library browser with cover art and DJ-library import, offline and live stems, sampler, Automix bar and Record button, loudness meter and latency readout, media keys/now-playing, system notifications, and the settings pages (Audio, Appearance, Library, Sync, Automix, Recording, Broadcast, Turntables, Video, Connector, Discord, Lighting, Timecode, Laser, DMX, OSC, Link, MIDI, Mapping, Plugins, Stems, About). The loudness meter is in the top bar but has not yet been compared with another meter.
 
 Install the build libraries ([README](../../README.md#building)), then build the front end and start the window. The front end is embedded in the program at compile time, so without the first line the window opens blank ([troubleshooting](../troubleshooting.md)).
 
@@ -33,7 +33,7 @@ Have two or three real tracks of different tempo and key ready (WAV, FLAC or MP3
 - [ ] `cargo run --release -p openmixer -- --version` prints the version you expect.
 - [ ] `cargo run --release -p openmixer -- --headless --smoke` exits 0.
 - [ ] The window opens with no "mock device" banner. If the banner shows, note the message: the output did not open (#135).
-- [ ] The window opens at 1600 x 960 and fits a 1080p display without clipping.
+- [ ] The window opens at 1600 x 960 and fits a 1080p display without clipping; at its smallest size (1280 x 720) the library still shows its search row and at least four tracks.
 
 ## 2. Two decks to a real device (#135, #128)
 
@@ -48,7 +48,7 @@ Have two or three real tracks of different tempo and key ready (WAV, FLAC or MP3
 - [ ] Crossfader and channel faders move the right deck; the meters follow.
 - [ ] EQ low, mid and high kill their bands; filter sweeps cleanly, no zipper noise.
 - [ ] Pitch fader changes speed; key-lock on keeps the pitch steady and keeps the displayed position and sync aligned across loops, seeks and rate changes.
-- [ ] Sync two tracks: beats stay locked for a full minute. Nudge and listen for flams.
+- [ ] Sync two tracks: beats stay locked for a full minute. Then turn Sync off on one deck, push and pull it with the − and + nudge buttons under its tempo fader, and listen for flams.
 - [ ] On Settings → Sync, try Beat, Bar, Phrase and Tempo-only modes; phrase mode moves to the phrase in one step.
 - [ ] Hot cues and loops: set, trigger, and loop wrap are seamless.
 - [ ] Waveform scrolls smoothly (no stutter) with both decks playing.

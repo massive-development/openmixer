@@ -47,6 +47,7 @@ uniform float u_fill;
 uniform float u_minHalf;
 uniform float u_beatLen;
 uniform float u_firstBeat;
+uniform float u_beatsPerBar;
 uniform bool u_beatLines;
 uniform float u_lineWidth;
 uniform vec3 u_well;
@@ -99,7 +100,7 @@ vec4 gridAt(float frame) {
   float beat = (frame - u_firstBeat) / u_beatLen;
   float k = floor(beat + 0.5);
   if (abs(beat - k) * u_beatLen / u_spp >= 0.5 * u_lineWidth) return vec4(0.0);
-  if (mod(k, 4.0) < 0.5) return u_gridBar;
+  if (mod(k, max(u_beatsPerBar, 1.0)) < 0.5) return u_gridBar;
   return u_beatLines ? u_gridBeat : vec4(0.0);
 }
 

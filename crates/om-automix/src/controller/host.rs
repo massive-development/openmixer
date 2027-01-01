@@ -66,9 +66,9 @@ pub trait AutomixHost {
         String::new()
     }
 
-    /// Audio underruns so far (deck underruns plus device xruns). A rise during a transition
-    /// cancels it and turns automix off.
-    fn underruns(&self) -> u64 {
+    /// Audio underruns of `deck` so far. Repeated rises on a deck being mixed cancel the
+    /// transition and turn automix off.
+    fn underruns(&self, _deck: u8) -> u64 {
         0
     }
 }
@@ -103,6 +103,10 @@ pub struct AutomixConfig {
     pub load_timeout_s: f64,
     /// Consecutive load failures after which automix turns itself off.
     pub max_load_failures: u32,
+    /// Dropouts of the decks being mixed after which a transition stops and automix turns off.
+    pub max_dropouts: u32,
+    /// Seconds within which further underruns belong to the same dropout.
+    pub dropout_gap_s: f64,
     /// Ticks spent in `Cleanup` before going idle.
     pub cleanup_ticks: u32,
     /// Seconds (control clock) the cued position of the incoming deck may take to show up before a
@@ -130,6 +134,8 @@ impl Default for AutomixConfig {
             stem_cancel: CancelMode::Restore,
             load_timeout_s: 30.0,
             max_load_failures: 3,
+            max_dropouts: 3,
+            dropout_gap_s: 1.0,
             cleanup_ticks: 2,
             cue_grace_s: 0.2,
             autostart: true,

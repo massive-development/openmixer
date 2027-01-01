@@ -1,7 +1,7 @@
 /** `OMS1` read little-endian: the first four bytes of every snapshot packet. */
 export const PACKET_MAGIC = 0x4f4d5331;
 /** The packet layout this decoder reads. */
-export const PACKET_VERSION = 5;
+export const PACKET_VERSION = 6;
 
 const HEADER_LEN = 24;
 const DECK_LEN = 64;
@@ -24,6 +24,12 @@ export interface DeckFrame {
   /** 0 off, 1 armed, 2 tempo-matched, 3 locked. */
   syncState: number;
   keylock: boolean;
+  slip: boolean;
+  /** Loop starts snap to the beat grid. */
+  quantize: boolean;
+  reverse: boolean;
+  /** This deck leads the tempo. */
+  leader: boolean;
   /** Loop bounds in source frames; both zero when no loop is set. */
   loopStart: number;
   loopEnd: number;
@@ -121,6 +127,8 @@ function blocks<T>(count: number, read: (i: number) => T): T[] {
 function readDeck(view: DataView, at: number): DeckFrame {
   const flags = view.getUint8(at + 32);
   const bit = (n: number): boolean => (flags & (1 << n)) !== 0;
+  const modes = view.getUint8(at + 33);
+  const mode = (n: number): boolean => (modes & (1 << n)) !== 0;
   return {
     position: Number(view.getBigInt64(at, true)),
     length: Number(view.getBigInt64(at + 8, true)),
@@ -133,6 +141,10 @@ function readDeck(view: DataView, at: number): DeckFrame {
     sync: bit(3),
     syncState: (flags >> 5) & 0b11,
     keylock: bit(4),
+    slip: mode(0),
+    quantize: mode(1),
+    reverse: mode(2),
+    leader: mode(3),
     loopStart: Number(view.getBigInt64(at + 40, true)),
     loopEnd: Number(view.getBigInt64(at + 48, true)),
   };

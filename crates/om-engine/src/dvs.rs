@@ -7,6 +7,7 @@
 
 use crate::mixer::pdc::{self, CompDelay};
 use om_core::DvsSnapshot;
+use om_dsp::PeakLimiter;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 
@@ -14,10 +15,20 @@ use std::sync::Arc;
 pub const THRU_RING_SAMPLES: usize = 96_000 * 2;
 /// Peak the master is held to while thru adds to it: -1 dBFS.
 pub const THRU_CEILING: f32 = 0.891_250_9;
-/// How fast the limiter lets go.
+/// How fast the thru limiter lets go.
 const RELEASE_SECONDS: f64 = 0.1;
 /// Queued frames beyond one block before the oldest are skipped, so latency stays bounded.
 const MAX_BACKLOG_FRAMES: usize = 4_096;
+/// Audio kept beyond the block being rendered: one input block (a late one must not leave a gap)
+/// and this margin, at most so many frames.
+const SPARE_MARGIN_SECONDS: f64 = 0.005;
+const MAX_SPARE_FRAMES: usize = 4_096;
+/// Time constant of the fill average, long against the jitter of block arrivals.
+const FILL_AVERAGE_SECONDS: f64 = 0.5;
+/// Time in which a fill error is worked off.
+const FILL_CORRECTION_SECONDS: f64 = 2.0;
+/// Most the resampling ratio is bent to follow the input's clock: under 9 cents.
+const MAX_DRIFT_CORRECTION: f64 = 0.005;
 
 /// State shared between the input callback, the audio thread and the control side.
 #[derive(Debug, Default)]
@@ -27,6 +38,8 @@ pub struct DvsLink {
     output_rate: AtomicU32,
     /// Frames in the last output block, for latency compensation.
     output_frames: AtomicU32,
+    /// Frames in the last input block: how much audio arrives at once.
+    input_frames: AtomicU32,
     dropped: AtomicU64,
     enabled: AtomicBool,
     locked: AtomicBool,
@@ -103,6 +116,7 @@ impl DvsThruTap {
             return;
         }
         let offered = interleaved.len() & !1;
+        self.link.input_frames.store((offered / 2) as u32, Relaxed);
         let take = offered.min(self.tx.slots()) & !1;
         if take > 0 {
             if let Ok(chunk) = self.tx.write_chunk_uninit(take) {
@@ -117,50 +131,6 @@ impl DvsThruTap {
     }
 }
 
-/// Stereo-linked peak limiter: the gain drops at once when a frame would pass the ceiling, and
-/// recovers over [`RELEASE_SECONDS`]. No lookahead, so no added latency.
-struct Limiter {
-    gain: f32,
-    release: f32,
-}
-
-impl Limiter {
-    fn new(sample_rate: f64) -> Self {
-        let release = if sample_rate > 0.0 {
-            1.0 - (-1.0 / (RELEASE_SECONDS * sample_rate)).exp()
-        } else {
-            1.0
-        };
-        Self {
-            gain: 1.0,
-            release: release as f32,
-        }
-    }
-
-    /// Holds the block under the ceiling while `limiting`; otherwise only releases, leaving the
-    /// block untouched once the gain is back to one.
-    fn process(&mut self, left: &mut [f32], right: &mut [f32], limiting: bool) {
-        if !limiting && self.gain >= 1.0 {
-            return;
-        }
-        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-            self.gain += (1.0 - self.gain) * self.release;
-            // Close enough to snap; smaller steps than this round away in `f32`.
-            if self.gain > 0.999 {
-                self.gain = 1.0;
-            }
-            if limiting {
-                let peak = l.abs().max(r.abs());
-                if peak * self.gain > THRU_CEILING {
-                    self.gain = THRU_CEILING / peak;
-                }
-            }
-            *l *= self.gain;
-            *r *= self.gain;
-        }
-    }
-}
-
 /// Output audio-thread half: a small linear resampler over the ring.
 pub(crate) struct DvsThruAudio {
     rx: rtrb::Consumer<f32>,
@@ -171,7 +141,9 @@ pub(crate) struct DvsThruAudio {
     /// Fraction of the way from `prev` to `next`; 2.0 asks for both.
     phase: f64,
     primed: bool,
-    limiter: Limiter,
+    /// Average frames queued at the start of a block, for drift correction.
+    fill: f64,
+    limiter: PeakLimiter,
     /// Frames of delayed thru still to reach master after thru goes off.
     tail: usize,
     /// The block's resampled input, delayed with the decks before it joins master.
@@ -195,7 +167,8 @@ pub(crate) fn create() -> (DvsThruTap, DvsThruAudio, Arc<DvsLink>) {
         next: [0.0; 2],
         phase: 2.0,
         primed: false,
-        limiter: Limiter::new(0.0),
+        fill: 0.0,
+        limiter: PeakLimiter::new(0.0, THRU_CEILING, RELEASE_SECONDS),
         tail: 0,
         bus: [Vec::new(), Vec::new()],
         delay: CompDelay::default(),
@@ -209,7 +182,7 @@ impl DvsThruAudio {
         // Channel and master compensation add up, each to its own bound.
         self.delay.prepare(2 * pdc::max_frames(sample_rate));
         self.output_rate = sample_rate;
-        self.limiter = Limiter::new(sample_rate);
+        self.limiter = PeakLimiter::new(sample_rate, THRU_CEILING, RELEASE_SECONDS);
         self.link.output_rate.store(sample_rate as u32, Relaxed);
     }
 
@@ -246,13 +219,14 @@ impl DvsThruAudio {
             self.clear();
             return;
         }
-        let step = self.step();
-        let need = (left.len() as f64 * step).ceil() as usize + 1;
-        self.trim(need);
-        if !self.primed && self.rx.slots() / 2 < need {
+        let base = self.step();
+        let need = (left.len() as f64 * base).ceil() as usize + 1;
+        let target = need + self.spare();
+        self.trim(need, target);
+        if !self.primed && !self.prime(target) {
             return;
         }
-        self.primed = true;
+        let step = base * (1.0 + self.drift_correction(target, left.len(), base));
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             if !self.advance() {
                 return;
@@ -273,6 +247,42 @@ impl DvsThruAudio {
         (input / self.output_rate).clamp(0.25, 4.0)
     }
 
+    /// Frames to hold back so a late input block does not leave a gap.
+    fn spare(&self) -> usize {
+        let block = self.link.input_frames.load(Relaxed) as usize;
+        (block + self.margin()).min(MAX_SPARE_FRAMES)
+    }
+
+    /// The spare's margin in input frames.
+    fn margin(&self) -> usize {
+        let rate = f64::from(self.link.input_rate.load(Relaxed));
+        let rate = if rate > 0.0 { rate } else { self.output_rate };
+        (rate * SPARE_MARGIN_SECONDS) as usize
+    }
+
+    /// Starts once the target is queued.
+    fn prime(&mut self, target: usize) -> bool {
+        self.primed = self.rx.slots() / 2 >= target;
+        // Assumed on target until the average says otherwise.
+        self.fill = target as f64;
+        self.primed
+    }
+
+    /// How much faster (or slower) than the nominal ratio to read, to hold the queue at
+    /// `target` although the two devices' clocks differ.
+    fn drift_correction(&mut self, target: usize, frames: usize, step: f64) -> f64 {
+        let rate = self.output_rate.max(1.0);
+        let block_seconds = frames as f64 / rate;
+        let weight = (block_seconds / FILL_AVERAGE_SECONDS).min(1.0);
+        self.fill += weight * ((self.rx.slots() / 2) as f64 - self.fill);
+        let error = self.fill - target as f64;
+        // Block arrivals alone move the average a little.
+        let slack = self.margin() as f64 / 2.0;
+        let excess = (error.abs() - slack).max(0.0).copysign(error);
+        (excess / (FILL_CORRECTION_SECONDS * rate * step))
+            .clamp(-MAX_DRIFT_CORRECTION, MAX_DRIFT_CORRECTION)
+    }
+
     /// Moves along the ring until `phase` is between `prev` and `next`; false on underrun.
     fn advance(&mut self) -> bool {
         while self.phase >= 1.0 {
@@ -287,11 +297,11 @@ impl DvsThruAudio {
         true
     }
 
-    /// Skips the oldest frames when the input clock has run ahead.
-    fn trim(&mut self, need: usize) {
+    /// Skips the oldest frames after a stall or a jump the correction cannot work off.
+    fn trim(&mut self, need: usize, target: usize) {
         let queued = self.rx.slots() / 2;
         if queued > need + MAX_BACKLOG_FRAMES {
-            self.discard((queued - need) * 2);
+            self.discard((queued - target) * 2);
         }
     }
 
@@ -338,12 +348,17 @@ mod tests {
             .collect()
     }
 
+    /// Delivers `samples` as an input device would: in small blocks.
+    fn feed(tap: &mut DvsThruTap, samples: &[f32]) {
+        samples.chunks(64 * 2).for_each(|block| tap.push(block));
+    }
+
     #[test]
     fn equal_rates_pass_the_input_through_unchanged() {
         let (mut tap, mut audio, link) = create();
         audio.prepare(48_000.0, 8_192);
         link.set_thru(true);
-        tap.push(&ramp(64));
+        feed(&mut tap, &ramp(1_024));
         let (l, r) = mix(&mut audio, 32);
         for n in 0..32 {
             assert_eq!((l[n], r[n]), (n as f32 / 1_000.0, -(n as f32) / 1_000.0));
@@ -356,7 +371,7 @@ mod tests {
         audio.prepare(96_000.0, 8_192);
         link.set_input_rate(48_000);
         link.set_thru(true);
-        tap.push(&ramp(64));
+        feed(&mut tap, &ramp(1_024));
         let (l, _) = mix(&mut audio, 32);
         assert!((l[2] - 0.001).abs() < 1e-6, "{}", l[2]);
         assert!((l[3] - 0.0015).abs() < 1e-6, "{}", l[3]);
@@ -367,7 +382,7 @@ mod tests {
         let (mut tap, mut audio, link) = create();
         audio.prepare(48_000.0, 8_192);
         link.set_thru(true);
-        tap.push(&ramp(64));
+        feed(&mut tap, &ramp(1_024));
         let (mut l, mut r) = (vec![0.0; 32], vec![0.0; 32]);
         audio.mix_into(&mut l, &mut r, 1.0, 5);
         assert_eq!(l[..5], [0.0; 5]);
@@ -378,10 +393,10 @@ mod tests {
     fn disabled_thru_is_silent_and_keeps_nothing_for_later() {
         let (mut tap, mut audio, link) = create();
         audio.prepare(48_000.0, 8_192);
-        tap.push(&ramp(64));
+        feed(&mut tap, &ramp(1_024));
         assert_eq!(mix(&mut audio, 16).0, vec![0.0; 16], "never enabled");
         link.set_thru(true);
-        tap.push(&ramp(64));
+        feed(&mut tap, &ramp(1_024));
         link.set_thru(false);
         assert_eq!(mix(&mut audio, 16).0, vec![0.0; 16]);
         link.set_thru(true);
@@ -404,7 +419,9 @@ mod tests {
         let (mut tap, mut audio, link) = create();
         audio.prepare(48_000.0, 8_192);
         link.set_thru(true);
-        tap.push(&[f32::NAN, f32::INFINITY, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]);
+        let mut bad = vec![0.5; 1_024 * 2];
+        bad[..2].copy_from_slice(&[f32::NAN, f32::INFINITY]);
+        feed(&mut tap, &bad);
         let (l, r) = mix(&mut audio, 2);
         assert_eq!((l[0], r[0]), (0.0, 0.0));
         assert_eq!(l[1], 0.5);
@@ -434,7 +451,7 @@ mod tests {
     #[test]
     fn decks_plus_thru_never_pass_the_ceiling() {
         let (mut tap, mut audio, _link) = prepared();
-        tap.push(&vec![0.9; 4_096 * 2]);
+        feed(&mut tap, &vec![0.9; 4_096 * 2]);
         // A hot master under a hot input: 1.8 without the limiter.
         let (mut l, mut r) = (vec![0.9_f32; 1_024], vec![-0.3_f32; 1_024]);
         audio.mix_into(&mut l, &mut r, 1.0, 0);
@@ -451,7 +468,7 @@ mod tests {
     #[test]
     fn delayed_thru_still_draining_after_it_goes_off_stays_under_the_ceiling() {
         let (mut tap, mut audio, link) = prepared();
-        tap.push(&vec![0.9; 64 * 2]);
+        feed(&mut tap, &vec![0.9; 1_024 * 2]);
         let (mut l, mut r) = (vec![0.9_f32; 32], vec![0.9_f32; 32]);
         audio.mix_into(&mut l, &mut r, 1.0, 32);
         link.set_thru(false);
@@ -464,7 +481,7 @@ mod tests {
     #[test]
     fn quiet_thru_is_unchanged_and_the_gain_recovers_after_a_peak() {
         let (mut tap, mut audio, link) = prepared();
-        tap.push(&vec![0.25; 64 * 2]);
+        feed(&mut tap, &vec![0.25; 1_024 * 2]);
         let (l, _) = mix(&mut audio, 16);
         assert!(l.iter().all(|&v| v == 0.25));
 
@@ -479,5 +496,35 @@ mod tests {
         let (mut l, mut r) = (vec![1.5_f32; 8], vec![1.5_f32; 8]);
         audio.mix_into(&mut l, &mut r, 1.0, 0);
         assert_eq!(l, vec![1.5; 8]);
+    }
+
+    /// Runs thru for `seconds` with the input clock off by `ppm`; returns the queued frames at
+    /// the end and whether the output ever dropped to silence after starting.
+    fn run_with_drift(ppm: f64, seconds: f64) -> (usize, bool) {
+        const BLOCK: usize = 256;
+        let (mut tap, mut audio, link) = prepared();
+        link.set_input_rate(48_000);
+        let (mut owed, mut started, mut gap) = (0.0, false, false);
+        for _ in 0..(seconds * 48_000.0 / BLOCK as f64) as usize {
+            owed += BLOCK as f64 * (1.0 + ppm * 1e-6);
+            while owed >= BLOCK as f64 {
+                tap.push(&vec![0.25; BLOCK * 2]);
+                owed -= BLOCK as f64;
+            }
+            let (l, _) = mix(&mut audio, BLOCK);
+            gap |= started && l.contains(&0.0);
+            started |= l.iter().all(|&v| v != 0.0);
+        }
+        assert!(started);
+        (audio.rx.slots() / 2, gap)
+    }
+
+    #[test]
+    fn clock_drift_is_followed_without_gaps_or_a_growing_delay() {
+        for ppm in [-800.0, -100.0, 0.0, 100.0, 800.0] {
+            let (queued, gap) = run_with_drift(ppm, 120.0);
+            assert!(!gap, "{ppm} ppm underran");
+            assert!(queued < 1_200, "{ppm} ppm left {queued} frames queued");
+        }
     }
 }

@@ -5,7 +5,7 @@ import { formatTime } from '../format';
 import { decodeSnapshot } from '../packet';
 import { barBeatText, effectiveBpmText, remainingSeconds, remainingText } from './deckHeader';
 
-const golden = readFileSync(new URL('../../../../../../fixtures/ui-bridge/snapshot-v5.bin', import.meta.url));
+const golden = readFileSync(new URL('../../../../../../fixtures/ui-bridge/snapshot-v6.bin', import.meta.url));
 const buf = golden.buffer.slice(golden.byteOffset, golden.byteOffset + golden.byteLength) as ArrayBuffer;
 
 test('header BPM follows the effective rate, not the tempo fader', () => {
@@ -44,4 +44,15 @@ test('bar and beat count from 1 on the grid, and are blank off it', () => {
   expect(text(0.5)).toBe('--');
   expect(barBeatText(at(3), s, 1000, { bpm: 120, firstBeatFrame: null })).toBe('--');
   expect(barBeatText(at(3), s, 1000, null)).toBe('--');
+});
+
+test('bar/beat follows the deck grid meter', () => {
+  const s = decodeSnapshot(buf, 1000);
+  const rate = s.decks[0].fileRate;
+  const at = (seconds: number) => ({ ...s.decks[0], playing: false, position: seconds * rate });
+  const grid = { bpm: 120, firstBeatFrame: rate, beatsPerBar: 3 };
+  // 3 beats per bar: 2.6 s is beat 3 (zero-based 3) -> bar 2 beat 1; 1 s is bar 1 beat 1.
+  expect(barBeatText(at(1), s, 1000, grid)).toBe('1.1');
+  expect(barBeatText(at(2.6), s, 1000, grid)).toBe('2.1');
+  expect(barBeatText(at(3), s, 1000, grid)).toBe('2.2');
 });

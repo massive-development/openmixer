@@ -27,8 +27,11 @@ fn mixer_and_deck_render_paths_do_not_allocate() {
     }
     om_testing::wav::write_float_wav(&wav, 2, 44_100, &samples);
 
-    let (mut mixer, _control) = Mixer::new(2);
+    let (mut mixer, control) = Mixer::new(2);
     mixer.prepare(RATE, BLOCK);
+    // A killed band and a sum over full scale, so the kill and the limiter both work.
+    control.set_eq(0, 0, -48.0);
+    control.set_trim(0, 4.0);
     let (deck, mut audio) = Deck::new(1 << 16);
     audio.prepare(RATE, BLOCK);
     deck.load(&wav).expect("fixture loads");
@@ -1158,6 +1161,10 @@ fn dj_engine_process_does_not_allocate_with_dvs_thru() {
     let mut pump = [[0.0_f32; BLOCK]; 4];
     for (on, expected) in [(false, 0.0), (true, 0.25), (false, 0.0), (true, 0.25)] {
         link.set_thru(on);
+        // Thru starts once its spare is queued; the tap takes nothing while off.
+        for _ in 0..4 {
+            tap.push(&input);
+        }
         for _ in 0..4 {
             let [a, b, c, d] = &mut pump;
             let mut outs: [&mut [f32]; 4] = [a, b, c, d];

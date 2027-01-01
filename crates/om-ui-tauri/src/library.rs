@@ -126,6 +126,8 @@ pub struct RowDto {
     pub colour_argb: Option<u32>,
     /// Analysis progress `0..=1` while the track is queued or running; absent otherwise.
     pub preparing: Option<f32>,
+    /// The track's file is gone: Locate and Remove are offered for it.
+    pub missing: bool,
 }
 
 /// A playlist name being typed in the search box's place.
@@ -274,6 +276,8 @@ pub struct TrackDetailDto {
     pub last_played_ms: Option<i64>,
     pub comment: String,
     pub path: String,
+    /// The track's file is gone.
+    pub missing: bool,
 }
 
 /// Everything the browser shows, in one answer.
@@ -289,6 +293,8 @@ pub struct LibraryView {
     pub status_is_error: bool,
     pub row_count: usize,
     pub selected: Vec<usize>,
+    /// Counts controller moves of the selection; the table scrolls to it when this changes.
+    pub browsed: u64,
     /// Column id and direction (`true` ascending) of the last header click.
     pub sort: Option<(i32, bool)>,
     /// Stems are available (a host is attached): the table shows its column and the toolbar its buttons.
@@ -302,6 +308,8 @@ pub struct LibraryView {
     pub history: Option<SharedHistory>,
     /// The selected track's metadata, when one is selected in the table.
     pub detail: Option<TrackDetailDto>,
+    /// Set when the library runs in memory because its file could not be opened or written.
+    pub notice: Option<String>,
 }
 
 /// Reads the panel: `count` rows from `first` (at most [`MAX_VIEW_ROWS`]), reusing the history DTO
@@ -340,7 +348,18 @@ fn view_inner(
         om_ui::labels::library_status(panel.browser.status(), row_count)
     };
     let status_is_error = history_failed || panel.browser.status_is_error();
-    let detail = panel.selected_track().map(|track| track_detail(&track));
+    let detail = panel.selected_track().map(|track| {
+        let missing = panel
+            .hub()
+            .borrow()
+            .services
+            .library()
+            .track_files()
+            .is_missing(track.id)
+            .unwrap_or(false);
+        track_detail(&track, missing)
+    });
+    let notice = panel.hub().borrow().services.notice().map(str::to_owned);
     LibraryView {
         sidebar: sidebar(panel),
         columns: shown.iter().map(|c| column_dto(c)).collect(),
@@ -354,6 +373,7 @@ fn view_inner(
         status_is_error,
         row_count,
         selected: panel.browser.selected_rows(),
+        browsed: panel.browsed,
         sort: panel.sort_indicator(),
         stems_available,
         stems_in_flight: panel.stems_in_flight(),
@@ -362,6 +382,7 @@ fn view_inner(
         analysis: analysis(panel, &prep),
         history,
         detail,
+        notice,
     }
 }
 
@@ -415,7 +436,7 @@ fn history_entry(row: &HistoryRow) -> HistoryEntryDto {
     }
 }
 
-fn track_detail(track: &TrackRecord) -> TrackDetailDto {
+fn track_detail(track: &TrackRecord, missing: bool) -> TrackDetailDto {
     TrackDetailDto {
         track_id: track.id,
         title: title_of(track),
@@ -433,6 +454,7 @@ fn track_detail(track: &TrackRecord) -> TrackDetailDto {
         last_played_ms: track.last_played_ms,
         comment: track.comment.clone(),
         path: track.path.clone(),
+        missing,
     }
 }
 
@@ -495,6 +517,7 @@ fn kind_name(kind: SidebarKind) -> &'static str {
         SidebarKind::WatchGroup => "watches",
         SidebarKind::WatchFolder => "watch",
         SidebarKind::PrepQueue => "prep",
+        SidebarKind::Missing => "missing",
     }
 }
 
@@ -509,6 +532,7 @@ pub(crate) fn sidebar_kind(name: &str) -> Option<SidebarKind> {
         "watches" => Some(SidebarKind::WatchGroup),
         "watch" => Some(SidebarKind::WatchFolder),
         "prep" => Some(SidebarKind::PrepQueue),
+        "missing" => Some(SidebarKind::Missing),
         _ => None,
     }
 }
@@ -531,6 +555,7 @@ fn row_dto(row: RowView, shown: &[&Column], prep: &HashMap<i64, PrepEntry>) -> R
         error: row.error,
         colour_argb: (row.colour_argb != 0).then_some(row.colour_argb),
         preparing: prep.get(&row.track_id).and_then(preparing),
+        missing: row.missing,
     }
 }
 
@@ -666,6 +691,7 @@ mod tests {
             error: None,
             colour_argb,
             drag: String::new(),
+            missing: false,
         };
         let prep = HashMap::new();
         assert_eq!(
@@ -702,6 +728,7 @@ mod tests {
             SidebarKind::WatchGroup,
             SidebarKind::WatchFolder,
             SidebarKind::PrepQueue,
+            SidebarKind::Missing,
         ] {
             assert_eq!(sidebar_kind(kind_name(kind)), Some(kind));
         }

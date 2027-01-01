@@ -587,3 +587,51 @@ fn update_control_reclaims_samples_the_audio_thread_let_go_of() {
     engine.update_control(1.0 / 30.0);
     assert_eq!(Arc::strong_count(&first), 1, "freed by the control tick");
 }
+
+/// Passes audio through; the `Arc` shows when the stage is really freed.
+struct Held(#[allow(dead_code)] Arc<()>);
+
+impl ProcessStage for Held {
+    fn process(&mut self, _left: &mut [f32], _right: &mut [f32]) {}
+}
+
+#[test]
+fn update_control_frees_stages_taken_out_of_the_inserts() {
+    let (engine, mut audio) = DjEngine::new(2);
+    audio.prepare(RATE, 256);
+    let token = Arc::new(());
+    let held = || Some(Box::new(Held(Arc::clone(&token))) as Box<dyn ProcessStage>);
+    assert!(engine.mixer().set_master_insert(1, held()));
+    assert!(engine.mixer().set_channel_insert(0, 1, held()));
+    run(&mut audio, 2, 64);
+    assert!(engine.mixer().set_master_insert(1, None));
+    assert!(engine.mixer().set_channel_insert(0, 1, None));
+    run(&mut audio, 2, 64);
+    assert_eq!(Arc::strong_count(&token), 3, "parked in the retire rings");
+    engine.update_control(1.0 / 30.0);
+    assert_eq!(Arc::strong_count(&token), 1, "freed by the control tick");
+}
+
+#[test]
+fn loading_another_track_turns_slip_off_instead_of_jumping() {
+    let dir = om_testing::fs::TempDir::new("om_engine");
+    let wav = dir.file("a.wav");
+    om_testing::wav::write_float_wav(&wav, 2, 44_100, &vec![0.1; 400_000]);
+    let (engine, _audio) = DjEngine::new(2);
+    let (deck, control) = (engine.deck(0), engine.deck_control(0));
+    deck.load(&wav).expect("loads");
+    deck.seek(150_000);
+    control.set_slip(true);
+    deck.load(&wav).expect("loads again");
+    assert!(!control.is_slipping());
+    control.set_slip(false);
+    assert_eq!(
+        deck.position_frames(),
+        0,
+        "no jump to the old track's place"
+    );
+
+    control.set_slip(true);
+    deck.unload();
+    assert!(!control.is_slipping());
+}

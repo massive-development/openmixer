@@ -4,7 +4,7 @@
 
 use crate::artwork_dao::ArtworkDao;
 use crate::cue_dao::CueDao;
-use crate::database::{fts5_module_available, Database, OpenMode};
+use crate::database::{fts5_module_available, Database, OpenMode, Transaction};
 use crate::error::{LibraryError, Result};
 use crate::migrations::{migrate_with, Migration};
 use crate::playlist_dao::PlaylistDao;
@@ -51,6 +51,15 @@ impl Library {
         // make the Library itself non-Send).
         #[allow(clippy::arc_with_non_send_sync)]
         Ok(Self { db: Arc::new(db) })
+    }
+
+    /// Fails when the library can be read but not written (a read-only file or folder, a full
+    /// disk), which opening alone does not show.
+    pub fn check_writable(&self) -> Result<()> {
+        let tx = Transaction::begin(&self.db)?;
+        self.db
+            .exec("UPDATE history_revision SET revision = revision + 1 WHERE id = 1;")?;
+        tx.commit()
     }
 
     pub fn database(&self) -> &Database {

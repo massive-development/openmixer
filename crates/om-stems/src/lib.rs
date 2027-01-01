@@ -17,6 +17,7 @@ mod manifest;
 mod model;
 #[cfg(feature = "onnx")]
 mod onnx;
+mod onnx_runtime;
 mod ort_options;
 mod pipeline;
 mod resample;
@@ -52,13 +53,16 @@ pub use manifest::{ManifestError, ModelManifest, HTDEMUCS_LICENSE_NAME, HTDEMUCS
 pub use model::{InstallState, ModelInstaller};
 #[cfg(feature = "onnx")]
 pub use onnx::{default_threads, OrtInference};
+#[cfg(feature = "onnx")]
+pub use onnx_runtime::ensure_loaded as init_onnx_runtime;
+pub use onnx_runtime::{candidate_runtime_paths, candidates_for, RuntimeError, ORT_DYLIB_ENV};
 pub use ort_options::{
     effective_ort_options, ort_options_override, GraphOptimization, OrtOptions, OrtOptionsError,
     ORT_OPTIONS_ENV,
 };
 pub use pipeline::{
-    HtDemucsPipeline, HtDemucsSeparator, RunStop, SegmentInput, SegmentOutput, StemInference,
-    EMIT_CHUNK, MIN_STD,
+    HoldCheck, HtDemucsPipeline, HtDemucsSeparator, RunStop, SegmentInput, SegmentOutput,
+    StemInference, EMIT_CHUNK, MIN_STD,
 };
 pub use resample::{ResampleSpan, StreamResampler};
 pub use segment::{

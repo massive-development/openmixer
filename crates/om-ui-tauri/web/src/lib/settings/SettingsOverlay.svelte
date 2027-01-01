@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import AboutPage from './AboutPage.svelte';
   import AppearancePage from './AppearancePage.svelte';
   import AudioPage from './AudioPage.svelte';
   import AutomixPage from './AutomixPage.svelte';
@@ -25,10 +26,14 @@
 
   interface Props {
     onclose: () => void;
+    /** Something wrong with the settings as a whole, e.g. that they are not being saved. */
+    notice?: string | null;
     /** Page id from `--settings[=TAB]`; unknown or absent opens Audio. */
     initialPage?: string;
+    /** Decks the window shows; the engine offers clips for four. */
+    deckCount?: number;
   }
-  let { onclose, initialPage }: Props = $props();
+  let { onclose, initialPage, notice = null, deckCount = 2 }: Props = $props();
 
   let dialog: HTMLElement | undefined = $state();
 
@@ -53,6 +58,7 @@
       <h2>Settings</h2>
       <button type="button" class="close" aria-label="Close settings" onclick={onclose}>Close</button>
     </header>
+    {#if notice}<p class="notice" role="alert">{notice}</p>{/if}
     <div class="body">
       <nav aria-label="Settings pages">
         {#each SETTINGS_PAGES as p (p.id)}
@@ -62,13 +68,21 @@
         {/each}
       </nav>
       <section class="page">
-        {#if page === 'audio'}<AudioPage />{:else if page === 'appearance'}<AppearancePage />{:else if page === 'library'}<LibraryPage />{:else if page === 'midi'}<MidiPage />{:else if page === 'mapping'}<MappingPage />{:else if page === 'plugins'}<PluginsPage />{:else if page === 'automix'}<AutomixPage />{:else if page === 'recording'}<RecordingPage />{:else if page === 'broadcast'}<BroadcastPage />{:else if page === 'dvs'}<DvsPage />{:else if page === 'video'}<VideoPage />{:else if page === 'connector'}<ConnectorPage />{:else if page === 'discord'}<DiscordPage />{:else if page === 'lighting'}<LightingPage />{:else if page === 'timecode'}<TimecodePage />{:else if page === 'laser'}<LaserPage />{:else if page === 'dmx'}<DmxPage />{:else if page === 'osc'}<OscPage />{:else if page === 'link'}<LinkPage />{:else if page === 'stems'}<StemsPage />{:else if page === 'sync'}<SyncPage />{/if}
+        {#if page === 'audio'}<AudioPage />{:else if page === 'appearance'}<AppearancePage />{:else if page === 'library'}<LibraryPage />{:else if page === 'midi'}<MidiPage />{:else if page === 'mapping'}<MappingPage />{:else if page === 'plugins'}<PluginsPage />{:else if page === 'automix'}<AutomixPage />{:else if page === 'recording'}<RecordingPage />{:else if page === 'broadcast'}<BroadcastPage />{:else if page === 'dvs'}<DvsPage />{:else if page === 'video'}<VideoPage {deckCount} />{:else if page === 'connector'}<ConnectorPage />{:else if page === 'discord'}<DiscordPage />{:else if page === 'lighting'}<LightingPage />{:else if page === 'timecode'}<TimecodePage />{:else if page === 'laser'}<LaserPage />{:else if page === 'dmx'}<DmxPage />{:else if page === 'osc'}<OscPage />{:else if page === 'link'}<LinkPage />{:else if page === 'stems'}<StemsPage />{:else if page === 'sync'}<SyncPage />{:else if page === 'about'}<AboutPage />{/if}
       </section>
     </div>
   </div>
 </div>
 
 <style>
+  .notice {
+    margin: 0;
+    padding: var(--om-density-space-2) var(--om-gap);
+    border-bottom: 1px solid var(--om-border);
+    color: var(--om-warning);
+    font-size: var(--om-type-label);
+  }
+
   .scrim {
     position: fixed;
     inset: 0;

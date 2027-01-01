@@ -11,7 +11,7 @@ use om_controllers::midi::{
 };
 use om_core::sync::LockExt;
 use om_core::{ParameterTarget, StateReader};
-use om_ui::settings::{MidiHost, MidiInputs, SettingsError};
+use om_ui::settings::{LearnOptions, MidiHost, MidiInputs, SettingsError};
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -230,8 +230,9 @@ impl MidiHost for MidiService {
         self.select_inputs(enable_all, inputs);
     }
 
-    fn arm_learn(&self, target: &str) {
-        self.mapper.arm_learn(LearnRequest::for_target(target));
+    fn arm_learn(&self, target: &str, options: LearnOptions) {
+        let request = LearnRequest::for_target(target).choose(options.control, options.pickup);
+        self.mapper.arm_learn(request);
     }
 
     fn cancel_learn(&self) {

@@ -27,6 +27,34 @@ export function stateText(status: { enabled: boolean; inputDevice: string; state
   return STATES[status.state];
 }
 
+/** `Inputs 3 and 4` for pair 1. */
+export function pairLabel(pair: number): string {
+  return `Inputs ${pair * 2 + 1} and ${pair * 2 + 2}`;
+}
+
+/** The chip has room for a word or two. */
+const CHIP_STATES: Record<DvsState, string> = {
+  noSignal: 'No signal',
+  stopped: 'Stopped',
+  unreadable: 'Bad signal',
+  acquiring: 'Finding',
+  locked: 'Locked',
+};
+
+/** The deck chip's few words, and whether the DJ has something to fix. */
+export function chipState(status: { enabled: boolean; mode: string; inputDevice: string; state: DvsState; error: string }): { text: string; warn: boolean; good: boolean } {
+  // The record is not followed in internal mode, so nothing about it is a fault there.
+  if (status.mode === 'internal') return { text: 'Deck plays itself', warn: false, good: false };
+  if (status.mode === 'thru') {
+    return status.error === '' ? { text: 'Thru', warn: false, good: true } : { text: 'Thru off', warn: true, good: false };
+  }
+  return {
+    text: status.inputDevice === '' ? 'No input' : CHIP_STATES[status.state],
+    warn: status.inputDevice === '' || status.state === 'noSignal' || status.state === 'unreadable',
+    good: status.inputDevice !== '' && status.state === 'locked',
+  };
+}
+
 /** `14:05.3`; a negative or non-finite time reads as zero. */
 export function vinylTime(seconds: number): string {
   const tenths = Number.isFinite(seconds) ? Math.max(0, Math.round(seconds * 10)) : 0;

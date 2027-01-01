@@ -12,7 +12,8 @@ use std::sync::Arc;
 
 use om_core::jobs::{JobHandle, JobStatus};
 use om_engine::deck::StemWindow;
-use om_library::{Library, PrepStatus};
+use om_library::{Library, PrepStatus, TrackStemsRecord};
+use om_stems::StemKey;
 
 use crate::settings::{SettingsError, SettingsResult};
 
@@ -129,6 +130,9 @@ pub trait LiveStemProvider: Send + Sync {
     fn register(&self, track: &Path) -> Result<LiveRegistration, String>;
     /// Stops separating for a registration; unknown ids are ignored.
     fn unregister(&self, id: u64);
+    /// False once a registration is no longer served: live stems were switched off, restarted,
+    /// failed or proved too slow.
+    fn is_live(&self, id: u64) -> bool;
 }
 
 /// Where the stem model is.
@@ -186,6 +190,9 @@ pub struct StemJob {
     pub content_hash: String,
 }
 
+/// The deleting half of [`StemHost::clear_cache_task`]: how many stem sets went.
+pub type ClearTask = Box<dyn FnOnce() -> SettingsResult<usize> + Send>;
+
 /// What the app provides. Implemented over `om-stems` by the app; tests use fakes.
 pub trait StemHost {
     fn model_state(&self) -> ModelState;
@@ -201,6 +208,12 @@ pub trait StemHost {
     /// Cancels the jobs the host runs, removes every stem set and index row, and returns how many
     /// sets were removed.
     fn clear_cache(&mut self) -> SettingsResult<usize>;
+    /// [`Self::clear_cache`] split for a caller that must not wait: the running jobs are
+    /// cancelled now, the files go when the returned work runs, on any thread.
+    fn clear_cache_task(&mut self) -> SettingsResult<ClearTask> {
+        let cleared = self.clear_cache()?;
+        Ok(Box::new(move || Ok(cleared)))
+    }
     /// The cap the next committed job enforces; 0 for none.
     fn set_max_cache_bytes(&mut self, bytes: u64);
     /// The preference: prepare stems for tracks analysed after the library opened.
@@ -316,12 +329,9 @@ impl StemQueue {
                 _ => {}
             }
         }
-        match library
-            .track_stems()
-            .get(track_id, separator.0, separator.1)
-        {
-            Ok(Some(_)) => StemLabel::Ready,
-            _ => StemLabel::None,
+        match current_stem_row(library, track_id, separator) {
+            Some(_) => StemLabel::Ready,
+            None => StemLabel::None,
         }
     }
 
@@ -432,6 +442,22 @@ impl StemQueue {
         };
         Ok(self.prepare(host, library, &[job])? == 1)
     }
+}
+
+/// The stem cache row of `track_id` for `separator`, when it was made from the file as it is
+/// now: a replaced file has a new content hash, so stems of the old audio no longer count.
+pub(crate) fn current_stem_row(
+    library: &Library,
+    track_id: i64,
+    separator: (&str, i32),
+) -> Option<TrackStemsRecord> {
+    let row = library
+        .track_stems()
+        .get(track_id, separator.0, separator.1)
+        .ok()??;
+    let track = library.tracks().find_by_id(track_id).ok()??;
+    let key = StemKey::new(track.content_hash, separator.0, separator.1);
+    (row.dir == key.dir_name()).then_some(row)
 }
 
 #[cfg(test)]
@@ -588,6 +614,32 @@ mod tests {
             .on_analysed(&mut host, &library, fresh, PrepStatus::Done)
             .expect("no error when the model is missing"));
         assert!(host.submitted.is_empty());
+    }
+
+    #[test]
+    fn a_stem_row_made_from_another_version_of_the_file_is_not_ready() {
+        let library = memory_library();
+        let id = add_track(&library, "/music/a.wav");
+        let hash = library
+            .tracks()
+            .find_by_id(id)
+            .unwrap()
+            .unwrap()
+            .content_hash;
+        let row = |hash: &str| TrackStemsRecord {
+            track_id: id,
+            sep_id: "htdemucs".into(),
+            version: 1,
+            dir: StemKey::new(hash, "htdemucs", 1).dir_name(),
+            bytes: 0,
+            created_ms: 0,
+        };
+        let queue = StemQueue::default();
+        let label = || queue.label(&library, id, ("htdemucs", 1));
+        library.track_stems().set(&row(&hash)).unwrap();
+        assert_eq!(label(), StemLabel::Ready);
+        library.track_stems().set(&row(&"cd".repeat(32))).unwrap();
+        assert_eq!(label(), StemLabel::None);
     }
 
     #[test]

@@ -394,8 +394,12 @@ fn read_request(stream: &mut TcpStream) -> (String, String, String) {
 }
 
 /// Plays both the connector (`/state`, `/audio.ogg`) and Discord's REST API, which only fails for
-/// the channel lookup so that the bot keeps retrying. Posted messages come out of the channel.
-fn fake_services(state: &'static str) -> (String, mpsc::Receiver<(String, String)>) {
+/// the channel lookup so that the bot keeps retrying, and for the first `refusals` messages. Posted
+/// messages come out of the channel.
+fn fake_services(
+    state: &'static str,
+    mut refusals: usize,
+) -> (String, mpsc::Receiver<(String, String)>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let (posted, messages) = mpsc::channel();
@@ -416,6 +420,9 @@ fn fake_services(state: &'static str) -> (String, mpsc::Receiver<(String, String
                 continue;
             } else if first.starts_with("GET /state") {
                 reply("200 OK", state)
+            } else if first.starts_with("POST /channels/222/messages") && refusals > 0 {
+                refusals -= 1;
+                reply("500 Internal Server Error", "{}")
             } else if first.starts_with("POST /channels/222/messages") {
                 let _ = posted.send((auth, body));
                 reply("200 OK", "{}")
@@ -458,7 +465,7 @@ fn real_bot(base: String, events: BotEvents) -> Box<dyn RunningBot> {
 
 #[test]
 fn the_real_threads_post_the_start_and_end_of_a_set() {
-    let (base, messages) = fake_services(SET_PAUSED);
+    let (base, messages) = fake_services(SET_PAUSED, 0);
     let events = BotEvents {
         status: Arc::new(|_| {}),
         ended: Box::new(|_| {}),
@@ -473,7 +480,7 @@ fn the_real_threads_post_the_start_and_end_of_a_set() {
 
 #[test]
 fn the_real_threads_announce_and_stop_promptly() {
-    let (base, messages) = fake_services(PLAYING);
+    let (base, messages) = fake_services(PLAYING, 0);
     let (phases, seen) = mpsc::channel();
     let events = BotEvents {
         status: Arc::new(move |status| {
@@ -493,4 +500,17 @@ fn the_real_threads_announce_and_stop_promptly() {
     bot.stop();
     assert!(asked.elapsed() < Duration::from_secs(5));
     assert_eq!(seen.try_iter().last(), Some(BotPhase::Stopped));
+}
+
+#[test]
+fn an_announcement_that_fails_is_sent_again() {
+    let (base, messages) = fake_services(PLAYING, 1);
+    let events = BotEvents {
+        status: Arc::new(|_| {}),
+        ended: Box::new(|_| {}),
+    };
+    let bot = real_bot(base, events);
+    let (_, body) = messages.recv_timeout(WAIT).unwrap();
+    assert!(body.contains("Now playing on deck A"), "{body}");
+    bot.stop();
 }

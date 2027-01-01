@@ -86,6 +86,18 @@ The analyzer reads the master mix. **Sensitivity** (25% to 200%, default 100%)
 scales it, and **Auto gain** (on by default) evens out quiet and loud material.
 Both apply in either mode.
 
+### Flashing
+
+**Flashing light can trigger seizures in people with photosensitive epilepsy.**
+**Maximum flashes per second** (1 to 10, default 3, the guideline of WCAG 2.3.1) limits how
+many flashes may start in any one second, counted over the whole output: a pixel that would
+brighten once too often stays dim. Brightening by less than a tenth of full is not counted,
+and neither is a change of colour at the same brightness. In pixel mode it applies to what
+OpenMixer draws. In WLED effects mode it only limits the peak flag OpenMixer sends; the
+device draws its effects itself, and their flashing is not limited. It is not a guarantee
+that a show is safe: warn your audience and watch the lights. [DMX](dmx.md) has its own
+setting; the two outputs are limited separately.
+
 ### Device and status
 
 - **Find devices** searches the local network with mDNS (`_wled._tcp`) for three

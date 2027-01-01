@@ -82,7 +82,7 @@ impl VideoFrame {
     }
 
     /// Whether both frames are clones of one buffer.
-    pub(crate) fn shares_pixels(&self, other: &Self) -> bool {
+    pub fn shares_pixels(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
     }
 

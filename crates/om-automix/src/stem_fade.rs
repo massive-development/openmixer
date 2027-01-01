@@ -17,7 +17,9 @@
 //! Threads: control thread only.
 
 use om_core::param_id::StemParam;
-use om_core::{Command, CommandError, CommandSink, DeckSnapshot, EngineSnapshot, ParamId};
+use om_core::{
+    Command, CommandError, CommandSink, DeckSnapshot, EngineSnapshot, LiveStemState, ParamId,
+};
 use std::ops::Range;
 
 /// Stem index of drums in `stem.<d>.<s>` ids.
@@ -490,7 +492,9 @@ impl StemFadeRunner {
                 report.skipped.push((i, SkipReason::InvalidId));
                 continue;
             }
-            if !stems_available(engine, fade.deck, fade.stem) {
+            // Separating live stems are not there yet; a started fade keeps sending (they queue).
+            let separating = !self.started[i] && stems_separating(engine, fade.deck);
+            if separating || !stems_available(engine, fade.deck, fade.stem) {
                 // Wait for the stems a while before giving the fade up for good.
                 self.waiting[i] += 1;
                 if self.waiting[i] > self.retry_ticks {
@@ -549,6 +553,14 @@ fn stems_available(engine: &EngineSnapshot, deck: u8, stem: u8) -> bool {
         .get(usize::from(deck))
         .and_then(|stems| stems.get(usize::from(stem)))
         .is_some_and(|s| s.available)
+}
+
+/// True while the deck's live stems still play the fallback mix.
+fn stems_separating(engine: &EngineSnapshot, deck: u8) -> bool {
+    engine
+        .decks
+        .get(usize::from(deck))
+        .is_some_and(|d| d.stems_live == LiveStemState::Pending)
 }
 
 #[cfg(test)]

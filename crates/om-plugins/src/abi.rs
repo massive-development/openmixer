@@ -353,6 +353,11 @@ impl Instance {
         }
     }
 
+    /// The instance failed and passes audio through from now on.
+    pub(crate) fn faulted(&self) -> bool {
+        self.faulted
+    }
+
     /// Processes one mono buffer in place. No allocation unless a call panics.
     pub(crate) fn process(&mut self, samples: &mut [f32]) {
         if self.faulted {

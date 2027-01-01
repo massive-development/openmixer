@@ -222,6 +222,7 @@ mod tests {
     use super::*;
     use om_ui::preferences::Preferences;
     use om_ui::preferences_applier::PreferencesApplier;
+    use om_ui::settings::LearnOptions;
     use om_ui::settings::SettingsError;
     use std::cell::RefCell;
 
@@ -305,7 +306,7 @@ mod tests {
         fn save_map(&self, _file: &Path) -> Result<(), SettingsError> {
             Ok(())
         }
-        fn arm_learn(&self, _target: &str) {}
+        fn arm_learn(&self, _target: &str, _options: LearnOptions) {}
         fn cancel_learn(&self) {}
         fn is_learning(&self) -> bool {
             false

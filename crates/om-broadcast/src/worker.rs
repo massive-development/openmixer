@@ -3,6 +3,7 @@
 use crate::cancel::Cancel;
 use crate::endpoint::Endpoint;
 use crate::pipeline::OpusPipeline;
+use crate::silence::Silence;
 use crate::status::Shared;
 use crate::transport::Connection;
 use crate::{http, BroadcastConfig, BroadcastError};
@@ -58,7 +59,9 @@ struct Progress {
 pub(crate) fn run(job: Job) {
     let mut progress = Progress::default();
     while let Err(error) = session(&job, &mut progress) {
-        job.shared.enabled.store(false, Relaxed);
+        // An abandoned worker must not mute the broadcast that replaced it.
+        job.cancel
+            .publish(|| job.shared.enabled.store(false, Relaxed));
         if !retry(&job, &mut progress, &error) {
             break;
         }
@@ -69,7 +72,8 @@ pub(crate) fn run(job: Job) {
 
 /// One connection, from dialling to a clean end. `Ok` means a stop was asked for.
 fn session(job: &Job, progress: &mut Progress) -> Result<(), BroadcastError> {
-    let mut connection = Connection::open(&job.endpoint, &job.cancel)?;
+    let certificate = job.config.certificate_file.as_deref();
+    let mut connection = Connection::open(&job.endpoint, certificate, &job.cancel)?;
     http::handshake(&mut connection, &job.config, &job.endpoint)?;
     job.cancel.release();
     tracing::info!(
@@ -129,6 +133,7 @@ fn stream(job: &Job, sink: Counted, progress: &mut Progress) -> Result<Counted, 
     let on_air = *progress.on_air.get_or_insert(now);
     progress.connected = Some(now);
     job.cancel.publish_unless_stopping(|| {
+        job.shared.no_audio.store(false, Relaxed);
         job.shared.enabled.store(true, Relaxed);
         job.shared.streaming();
     });
@@ -143,10 +148,12 @@ fn pump(
     on_air: Instant,
 ) -> Result<OpusPipeline<Counted>, BroadcastError> {
     let mut scratch = Vec::with_capacity(SCRATCH);
+    let mut silence = Silence::new(Instant::now());
     loop {
         let stopping = job.cancel.requested();
         if stopping {
-            job.shared.enabled.store(false, Relaxed);
+            job.cancel
+                .publish(|| job.shared.enabled.store(false, Relaxed));
         }
         let latest = job.shared.tags_revision.load(Acquire);
         if latest != revision && !stopping {
@@ -165,6 +172,12 @@ fn pump(
             });
             left -= n;
         }
+        if !idle {
+            silence.heard(Instant::now());
+            note_silence(job, false);
+        } else if !stopping {
+            cover_gap(job, &mut pipeline, &mut silence, &mut scratch)?;
+        }
         let elapsed = on_air.elapsed().as_millis() as u64;
         job.cancel
             .publish(|| job.shared.elapsed_ms.store(elapsed, Relaxed));
@@ -175,6 +188,35 @@ fn pump(
             std::thread::sleep(IDLE_WAIT);
         }
     }
+}
+
+/// Sends silence while no audio arrives; it does not count as frames.
+fn cover_gap(
+    job: &Job,
+    pipeline: &mut OpusPipeline<Counted>,
+    silence: &mut Silence,
+    scratch: &mut Vec<f32>,
+) -> Result<(), BroadcastError> {
+    let rate = job.shared.rate.load() as u32;
+    if let Some(samples) = silence.owed(Instant::now(), rate) {
+        scratch.clear();
+        scratch.resize(samples, 0.0);
+        pipeline.push(scratch, rate)?;
+    }
+    note_silence(job, silence.active());
+    Ok(())
+}
+
+fn note_silence(job: &Job, silent: bool) {
+    job.cancel.publish(|| {
+        if job.shared.no_audio.swap(silent, Relaxed) != silent {
+            if silent {
+                tracing::warn!("no audio from the mixer; broadcasting silence");
+            } else {
+                tracing::info!("audio is back on the broadcast");
+            }
+        }
+    });
 }
 
 fn read_into(rx: &mut rtrb::Consumer<f32>, n: usize, scratch: &mut Vec<f32>) {
@@ -191,5 +233,58 @@ fn discard(rx: &mut rtrb::Consumer<f32>) {
     let stale = rx.slots();
     if let Ok(chunk) = rx.read_chunk(stale) {
         chunk.commit_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// The state a second broadcast leaves in `shared` after the first was abandoned.
+    fn abandoned_beside_a_live_one() -> (Job, TcpListener) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let config = BroadcastConfig::new(server, "/live");
+        let shared = Arc::new(Shared::default());
+        shared.rate.store(48_000.0);
+        shared.enabled.store(true, Relaxed);
+        shared.streaming();
+        let cancel = Arc::new(Cancel::default());
+        cancel.cancel();
+        cancel.abandon();
+        let (_, rx) = rtrb::RingBuffer::new(8);
+        let endpoint = config.endpoint().unwrap();
+        let job = Job {
+            shared,
+            config,
+            endpoint,
+            rx: Arc::new(Mutex::new(rx)),
+            cancel,
+        };
+        (job, listener)
+    }
+
+    #[test]
+    fn a_worker_abandoned_while_connecting_leaves_the_tap_on() {
+        let (job, _listener) = abandoned_beside_a_live_one();
+        let shared = Arc::clone(&job.shared);
+        run(job);
+        assert!(shared.enabled.load(Relaxed));
+        assert_eq!(shared.state(), crate::BroadcastState::Streaming);
+        assert_eq!(shared.error(), None);
+    }
+
+    #[test]
+    fn a_worker_abandoned_before_streaming_leaves_the_tap_on() {
+        let (job, listener) = abandoned_beside_a_live_one();
+        let socket = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let sink = Counted {
+            connection: Connection::Plain(socket),
+            shared: Arc::clone(&job.shared),
+            cancel: Arc::clone(&job.cancel),
+        };
+        stream(&job, sink, &mut Progress::default()).unwrap();
+        assert!(job.shared.enabled.load(Relaxed));
     }
 }

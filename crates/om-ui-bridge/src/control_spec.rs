@@ -4,8 +4,9 @@
 
 use crate::control::slice_params;
 use crate::control_law::{sampled_law, snap_spec, tick_specs, SnapSpec, TickSpec, TravelLaw};
-use om_core::param_id::{ChannelParam, DeckParam, EqBand, MixerParam, MAX_CHANNELS};
+use om_core::param_id::{ChannelParam, DeckParam, DvsParam, EqBand, MixerParam, MAX_CHANNELS};
 use om_core::{ParamId, XfaderAssign};
+use om_dvs::DvsMode;
 use om_ui::binding::MixerBinding;
 use om_ui::control::{Knob, Ranged, Readout};
 use om_ui::fader_law::FaderLaw;
@@ -25,6 +26,8 @@ pub enum ControlKind {
     Toggle,
     /// A press: the front end sends 1.
     Trigger,
+    /// Held: the front end sends 1 when pressed and 0 when released.
+    Momentary,
     /// A value anywhere in `min..=max`.
     Continuous,
     /// One of `options`: the front end sends the value of the one pressed.
@@ -147,6 +150,7 @@ impl Models {
             ParamId::Mixer(MixerParam::Crossfader) => Some(ranged(&self.crossfader.slider, "")),
             ParamId::Mixer(MixerParam::CueMix) => Some(knob(&self.cue.mix)),
             ParamId::Mixer(MixerParam::CueLevel) => Some(snapping(&self.cue.level)),
+            ParamId::Dvs(DvsParam::Mode) => Some(dvs_mode()),
             _ => None,
         }
     }
@@ -197,6 +201,38 @@ fn crossfader_side(ch: u8) -> Shape {
     }
 }
 
+/// The modes a turntable deck switches between while mixing; Thru is set on the DVS page.
+fn dvs_mode() -> Shape {
+    let option = |mode: DvsMode, label, hint| ChoiceOption {
+        value: f64::from(mode.index()),
+        label,
+        hint,
+    };
+    Shape {
+        max: f64::from(DvsMode::Thru.index()),
+        default: f64::from(DvsMode::default().index()),
+        kind: ControlKind::Choice,
+        options: vec![
+            option(
+                DvsMode::Absolute,
+                "ABS",
+                "Absolute: the needle sets the position and speed",
+            ),
+            option(
+                DvsMode::Relative,
+                "REL",
+                "Relative: the record sets speed and movement only",
+            ),
+            option(
+                DvsMode::Internal,
+                "INT",
+                "Internal: the deck plays by itself",
+            ),
+        ],
+        ..trigger("Turntable mode".to_owned())
+    }
+}
+
 /// `shape` with `law`'s taper and the dB marks GPUI draws for it.
 fn tapered(shape: Shape, law: FaderLaw) -> Shape {
     Shape {
@@ -227,12 +263,49 @@ fn deck_shape(p: &DeckParam) -> Option<Shape> {
         DeckParam::Play => Some(toggle(TransportButton::Play)),
         DeckParam::Cue => Some(trigger(TransportButton::Cue.label().to_owned())),
         DeckParam::Sync => Some(toggle(TransportButton::Sync)),
+        DeckParam::Keylock => Some(toggle(TransportButton::KeyLock)),
+        DeckParam::Slip => Some(toggle(TransportButton::Slip)),
+        // The engine starts with snapping on.
+        DeckParam::Quantize => Some(Shape {
+            default: 1.0,
+            ..toggle(TransportButton::Quantize)
+        }),
+        DeckParam::SyncMaster => Some(toggle(TransportButton::Master)),
+        DeckParam::Reverse => Some(switch("Reverse")),
+        DeckParam::LoopReloop => Some(trigger("Reloop".to_owned())),
+        DeckParam::NudgeBack => Some(momentary("Nudge slower")),
+        DeckParam::NudgeForward => Some(momentary("Nudge faster")),
         DeckParam::Rate => Some(tempo()),
         DeckParam::Seek => Some(seek()),
         DeckParam::Hotcue { index, .. } => Some(trigger((index + 1).to_string())),
         DeckParam::LoopQuantized(beats) => Some(trigger(loop_name(*beats))),
         DeckParam::LoopExit => Some(trigger(String::new())),
-        _ => None,
+        DeckParam::GridDouble => Some(trigger("Double tempo".to_owned())),
+        DeckParam::GridHalf => Some(trigger("Halve tempo".to_owned())),
+        DeckParam::GridDownbeatHere => Some(trigger("Downbeat here".to_owned())),
+        DeckParam::GridNudgeBack => Some(trigger("Nudge grid back".to_owned())),
+        DeckParam::GridNudgeForward => Some(trigger("Nudge grid forward".to_owned())),
+        DeckParam::GridBeatsPerBar => Some(Shape {
+            min: 3.0,
+            max: 7.0,
+            default: 4.0,
+            detent: None,
+            kind: ControlKind::Choice,
+            label: "Meter".to_owned(),
+            options: vec![
+                (3.0, "3/4", "3 beats per bar"),
+                (4.0, "4/4", "4 beats per bar"),
+                (5.0, "5/4", "5 beats per bar"),
+                (6.0, "6/4", "6 beats per bar"),
+                (7.0, "7/4", "7 beats per bar"),
+            ]
+            .into_iter()
+            .map(|(value, label, hint)| ChoiceOption { value, label, hint })
+            .collect(),
+            ..plain()
+        }),
+        // A controller's wheel: there is nothing on screen to draw.
+        DeckParam::Jog => None,
     }
 }
 
@@ -298,6 +371,13 @@ pub(crate) fn switch(label: &str) -> Shape {
         kind: ControlKind::Toggle,
         label: label.to_owned(),
         ..trigger(String::new())
+    }
+}
+
+fn momentary(label: &str) -> Shape {
+    Shape {
+        kind: ControlKind::Momentary,
+        ..trigger(label.to_owned())
     }
 }
 

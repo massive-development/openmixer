@@ -36,7 +36,7 @@ use decoder::DecoderWorker;
 use loop_state::LoopSnapshot;
 use om_core::param_id::DeckParam;
 use om_core::sync::LockExt;
-use om_core::{ParamId, ParamTarget, ParameterTarget};
+use om_core::{DeckFault, ParamId, ParamTarget, ParameterTarget};
 use playback::Playback;
 use shared::Shared;
 use std::panic::AssertUnwindSafe;
@@ -44,6 +44,10 @@ use std::path::Path;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+
+const JOG_BEND_PER_TICK: f64 = 0.01;
+const MAX_JOG_BEND: f64 = 0.25;
+const JOG_SEEK_SECONDS: f64 = 0.01;
 
 pub(crate) use clock::{DeckClock, Heard};
 pub use hotcues::NUM_CUES;
@@ -68,6 +72,8 @@ pub const DEFAULT_PREFETCH_FRAMES: i64 = 1 << 16;
 pub const DEFAULT_RING_FRAMES: usize = 1 << 16;
 /// Rate clamp range.
 pub const MAX_RATE: f64 = 8.0;
+/// How much faster or slower a held nudge button plays: enough to pull a beat in by ear.
+pub const NUDGE_AMOUNT: f64 = 0.04;
 const DEFAULT_DEVICE_RATE: f64 = 44_100.0;
 const DEFAULT_MONO_SINK: usize = 4096;
 
@@ -131,17 +137,18 @@ impl Deck {
             .name("openmixer-deck-decoder".into())
             .spawn(move || {
                 // A panic must not unwind out of the thread unobserved: the deck records it and
-                // stays silent from then on.
-                let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| worker.run()));
-                if let Err(payload) = outcome {
+                // drops the track, and the decoder carries on for the next load.
+                while let Err(payload) = std::panic::catch_unwind(AssertUnwindSafe(|| worker.run()))
+                {
                     let message = payload
                         .downcast_ref::<&str>()
                         .map(|s| (*s).to_owned())
                         .or_else(|| payload.downcast_ref::<String>().cloned())
                         .unwrap_or_else(|| "unknown panic".to_owned());
-                    tracing::error!(error = %message, "deck decoder thread failed; deck is silenced");
-                    failed.errored.store(true, Release);
+                    tracing::error!(error = %message, "deck decoder failed; deck is silenced");
+                    worker.recover();
                     failed.playing.store(false, Relaxed);
+                    failed.set_fault(Some(DeckFault::Decoder));
                 }
             })
             .expect("spawn deck decoder thread");
@@ -169,9 +176,12 @@ impl Deck {
         let _guard = sh.reposition_lock.lock_unpoisoned();
         sh.playing.store(false, Relaxed);
         sh.finished.store(false, Relaxed);
+        sh.set_fault(None);
         sh.file_sample_rate.store(info.sample_rate);
         sh.length_frames.store(info.length_frames, Relaxed);
         sh.rate_correction.store(1.0);
+        sh.jog_bend.store(0.0);
+        sh.release_nudge();
         sh.reverse.store(false, Relaxed);
         sh.loop_state.store(LoopSnapshot::default());
         sh.hotcues.clear_all();
@@ -190,7 +200,8 @@ impl Deck {
     /// the same short gap as a seek. Control thread. On error the deck is left untouched.
     pub fn load_stems(&self, dir: &Path) -> Result<(), DeckError> {
         let sh = &self.shared;
-        if !self.is_loaded() {
+        // A crashed decoder has dropped the track.
+        if !self.is_loaded() || self.fault() == Some(DeckFault::Decoder) {
             return Err(DeckError::NotLoaded);
         }
         let track = TrackInfo {
@@ -220,7 +231,7 @@ impl Deck {
     /// window is refused.
     pub fn load_live_stems(&self, track: &Path, window: Arc<StemWindow>) -> Result<(), DeckError> {
         let sh = &self.shared;
-        if !self.is_loaded() {
+        if !self.is_loaded() || self.fault() == Some(DeckFault::Decoder) {
             return Err(DeckError::NotLoaded);
         }
         if window.is_closed() {
@@ -286,6 +297,31 @@ impl Deck {
         self.shared.stems.is_available()
     }
 
+    /// Ends live stem mode without a reposition, for a separation that stopped: the live window
+    /// closes, the stem mixer is bypassed (the four buses sum to the track, so it plays on
+    /// unbroken) and stems read as unloaded. Does nothing unless live stems are attached.
+    /// Control thread.
+    pub fn retire_live_stems(&self) {
+        let sh = &self.shared;
+        let _guard = sh.reposition_lock.lock_unpoisoned();
+        let mut pending = sh.pending.lock_unpoisoned();
+        if sh.live.source().is_none() {
+            return;
+        }
+        if let Some(window) = &pending.live_window {
+            window.close();
+        }
+        pending.live_window = None;
+        sh.stems.set_bypassed(true);
+        sh.stems.set_available(false);
+        sh.live.request(None);
+    }
+
+    /// Names the live source last attached; `None` outside live stem mode.
+    pub(crate) fn live_source(&self) -> Option<u64> {
+        self.shared.live.source()
+    }
+
     /// Live stem progress; [`LiveStemState::Off`](om_core::LiveStemState::Off) unless the deck is
     /// in live stem mode. Any control thread.
     pub fn live_stems(&self) -> LiveStemReport {
@@ -304,8 +340,11 @@ impl Deck {
         let _guard = sh.reposition_lock.lock_unpoisoned();
         sh.playing.store(false, Relaxed);
         sh.loaded.store(false, Relaxed);
+        sh.set_fault(None);
         sh.length_frames.store(0, Relaxed);
         sh.rate_correction.store(1.0);
+        sh.jog_bend.store(0.0);
+        sh.release_nudge();
         sh.reverse.store(false, Relaxed);
         sh.loop_state.store(LoopSnapshot::default());
         sh.hotcues.clear_all();
@@ -356,6 +395,7 @@ impl Deck {
         if let Some(stems) = stems {
             let live = matches!(stems, Some(StemSource::Live(_)));
             sh.live.request(live.then_some(pending.load_id));
+            sh.stems.set_bypassed(false);
             pending.stems = stems;
             pending.has_stems = true;
         }
@@ -527,6 +567,24 @@ impl Deck {
         self.shared.prefetch.is_published()
     }
 
+    /// Turns the jog wheel by `ticks` (positive is forward): while playing a short speed bend of
+    /// 1% per tick (25% at most), while paused a seek of 10 ms per tick.
+    pub fn jog(&self, ticks: f64) {
+        if !ticks.is_finite() || !self.is_loaded() {
+            return;
+        }
+        if self.is_playing() {
+            let bend = self.shared.jog_bend.load() + ticks * JOG_BEND_PER_TICK;
+            self.shared
+                .jog_bend
+                .store(bend.clamp(-MAX_JOG_BEND, MAX_JOG_BEND));
+        } else {
+            let step = ticks * JOG_SEEK_SECONDS * self.file_sample_rate();
+            let last = self.length_frames().max(1) - 1;
+            self.seek((self.position_frames() + step.round() as i64).clamp(0, last));
+        }
+    }
+
     /// Sets the user's tempo fader rate. Sync never calls this: it only changes the temporary
     /// correction in [`Self::effective_rate`].
     pub fn set_rate(&self, rate: f64) {
@@ -553,6 +611,16 @@ impl Deck {
         self.shared.effective_rate()
     }
 
+    /// Marks the deck's tempo as coming from outside (DVS): sync never steers it, and rate
+    /// changes made meanwhile are not the DJ handling it. Control threads.
+    pub fn set_externally_clocked(&self, on: bool) {
+        self.shared.external_clock.store(on, Relaxed);
+    }
+
+    pub fn is_externally_clocked(&self) -> bool {
+        self.shared.external_clock.load(Relaxed)
+    }
+
     /// Counters of what the user did to this deck. Control threads.
     pub fn touches(&self) -> Arc<DeckTouches> {
         Arc::clone(&self.shared.touches)
@@ -566,10 +634,28 @@ impl Deck {
         self.shared.playing.load(Relaxed)
     }
 
-    /// True once the decoder thread has panicked. The deck then renders silence for good: a new
-    /// `Deck` is needed to play again.
+    /// Why the deck cannot go on with its track; the next load clears it.
+    pub fn fault(&self) -> Option<DeckFault> {
+        self.shared.fault()
+    }
+
+    /// Length of the active loop in source frames; 0 when not looping.
+    pub fn loop_frames(&self) -> i64 {
+        let bounds = self.loop_state();
+        if self.is_looping() {
+            (bounds.end - bounds.start).max(0)
+        } else {
+            0
+        }
+    }
+
+    /// Counts the tracks loaded and unloaded.
+    pub(crate) fn load_count(&self) -> u32 {
+        self.shared.touches.read().loads
+    }
+
     pub fn is_errored(&self) -> bool {
-        self.shared.errored.load(Relaxed)
+        self.fault().is_some()
     }
 
     pub fn has_finished(&self) -> bool {
@@ -790,6 +876,11 @@ impl DeckAudio {
 
     /// Test hook: lets the rubato path take exact unity as well.
     #[cfg(test)]
+    pub(crate) fn disable_fades(&mut self) {
+        self.playback.disable_fades();
+    }
+
+    #[cfg(test)]
     pub(crate) fn force_varispeed_at_unity(&mut self, force: bool) {
         self.playback.force_varispeed_at_unity(force);
     }
@@ -829,7 +920,8 @@ impl AudioCallback for DeckAudio {
 }
 
 impl Deck {
-    /// Applies the parameters the deck owns: `play`, `cue`, `rate`, `keylock`, loop exit and reloop,
+    /// Applies the parameters the deck owns: `play`, `cue`, `rate`, `keylock`, `reverse`, the nudge
+    /// buttons, loop exit and reloop,
     /// `seek` (0..1 of length) and hotcues (>= 0.5 triggers, `clear` clears). Returns `false` for the
     /// parameters [`crate::DeckControl`] owns (sync, slip, quantize, quantized loops) and for any
     /// id the deck does not know.
@@ -842,10 +934,15 @@ impl Deck {
                 }
             }
             DeckParam::Rate => {
-                self.shared.touches.tempo_moved();
+                // A platter is not the DJ's tempo control, so it does not disturb sync.
+                if !self.is_externally_clocked() {
+                    self.shared.touches.tempo_moved();
+                }
                 self.set_rate(value);
             }
             DeckParam::Keylock => self.set_keylock(value >= 0.5),
+            DeckParam::NudgeBack => self.shared.nudge_back.store(value >= 0.5, Relaxed),
+            DeckParam::NudgeForward => self.shared.nudge_forward.store(value >= 0.5, Relaxed),
             DeckParam::Reverse => self.set_reverse(value >= 0.5),
             DeckParam::LoopExit => {
                 if value >= 0.5 {
@@ -857,6 +954,7 @@ impl Deck {
                     self.reloop();
                 }
             }
+            DeckParam::Jog => self.jog(value),
             DeckParam::Seek => {
                 let len = self.length_frames() as f64;
                 self.seek((value.clamp(0.0, 1.0) * len) as i64);
@@ -874,7 +972,13 @@ impl Deck {
             | DeckParam::Sync
             | DeckParam::SyncMaster
             | DeckParam::Slip
-            | DeckParam::Quantize => return false,
+            | DeckParam::Quantize
+            | DeckParam::GridDouble
+            | DeckParam::GridHalf
+            | DeckParam::GridDownbeatHere
+            | DeckParam::GridNudgeBack
+            | DeckParam::GridNudgeForward
+            | DeckParam::GridBeatsPerBar => return false,
         }
         true
     }

@@ -66,6 +66,7 @@ fn fixture() -> TempDir {
 fn new_deck(dir: &TempDir) -> (Deck, DeckAudio) {
     let (deck, mut audio) = Deck::new(1 << 16);
     audio.prepare(RATE, BLOCK);
+    audio.disable_fades();
     deck.load(&dir.file("main.wav")).expect("main loads");
     assert!(pump_until_buffered(&deck, &mut audio, BLOCK * 4, 0));
     (deck, audio)
@@ -187,6 +188,7 @@ fn muting_drums_equals_a_mix_without_drums() {
     );
     let (reference, mut ref_audio) = Deck::new(1 << 16);
     ref_audio.prepare(RATE, BLOCK);
+    ref_audio.disable_fades();
     reference.load(&dir.file("nodrums.wav")).unwrap();
     settle(&reference, &mut ref_audio, 0);
     reference.play();
@@ -364,6 +366,7 @@ fn underrun_in_stem_mode_behaves_like_plain_mode() {
     let dir = fixture();
     let (deck, mut audio) = Deck::new(1 << 12);
     audio.prepare(RATE, BLOCK);
+    audio.disable_fades();
     deck.load(&dir.file("main.wav")).unwrap();
     deck.load_stems(dir.path()).unwrap();
     assert!(pump_until_buffered(&deck, &mut audio, 2048, 0));
@@ -533,4 +536,36 @@ fn stress_transport_script_under_cpu_contention() {
         h.join().unwrap();
     }
     eprintln!("{runs} runs");
+}
+
+#[test]
+fn reverse_hears_the_stem_controls_as_they_are_now() {
+    let dir = fixture();
+    let (deck, mut audio) = new_deck(&dir);
+    deck.load_stems(dir.path()).unwrap();
+    settle(&deck, &mut audio, 0);
+    deck.play();
+    // Played forwards with every stem, then reversed with the drums muted.
+    render(&deck, &mut audio, 40, |_, _| {});
+    let turned = deck.position_frames();
+    deck.stem_control().set_muted(0, true);
+    deck.set_reverse(true);
+    let (left, right) = render(&deck, &mut audio, 20, |_, _| {});
+    // Past the mute fade, each output frame is an earlier frame of the mix without drums.
+    let heard = 18 * BLOCK..20 * BLOCK;
+    let end = deck.position_frames() as usize;
+    assert!((end as i64) < turned);
+    let without = mix_samples(STEM_FRAMES, &[0]);
+    let first = end + BLOCK * 2;
+    for (i, n) in heard.clone().enumerate() {
+        let frame = first - i;
+        assert!(
+            (left[n] - without[frame * 2]).abs() < 1e-3,
+            "left at {frame}"
+        );
+        assert!(
+            (right[n] - without[frame * 2 + 1]).abs() < 1e-3,
+            "right at {frame}"
+        );
+    }
 }

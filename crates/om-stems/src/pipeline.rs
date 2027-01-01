@@ -22,7 +22,8 @@ use crate::resample::StreamResampler;
 use crate::segment::{SegmentCore, SegmentGrid, SegmentScratch, SegmentStems};
 use crate::separator::{StemError, StemKind, StemSeparator, StemSink, StereoSource};
 use om_analysis::AnalysisContext;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 /// Largest chunk handed to a sink, in frames.
 pub const EMIT_CHUNK: usize = 16_384;
@@ -32,6 +33,11 @@ const READ_CHUNK: usize = 16_384;
 pub const MIN_STD: f32 = 1e-4;
 /// Output frames held back so the final length can be trimmed to the input length exactly.
 const HOLD: usize = 8;
+/// How often a held run looks again.
+const HOLD_POLL: Duration = Duration::from_millis(100);
+
+/// True while a separation must pause between segments.
+pub type HoldCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// One segment for the network.
 pub struct SegmentInput<'a> {
@@ -71,6 +77,9 @@ pub trait StemInference: Send {
     fn device_outcome(&self) -> Option<DeviceOutcome> {
         None
     }
+
+    /// Gives back memory the next run can build again (an ONNX session holds gigabytes).
+    fn rest(&mut self) {}
 }
 
 /// Ends a [`StemInference`] run from another thread.
@@ -83,6 +92,7 @@ pub trait RunStop: Send + Sync {
 
 pub struct HtDemucsPipeline<I: StemInference> {
     core: SegmentCore<I>,
+    hold: Option<HoldCheck>,
 }
 
 /// Writes model-rate blocks to the sink at the input's rate.
@@ -204,11 +214,27 @@ impl<I: StemInference> HtDemucsPipeline<I> {
     pub fn new(inference: I, contract: ModelContract) -> Result<Self, StemError> {
         Ok(Self {
             core: SegmentCore::new(inference, contract)?,
+            hold: None,
         })
     }
 
     pub fn contract(&self) -> &ModelContract {
         self.core.contract()
+    }
+
+    /// Waits between segments while the run is held, with the network's memory given back.
+    fn wait_hold(&mut self, ctx: &dyn AnalysisContext) -> Result<(), StemError> {
+        let Some(hold) = self.hold.clone().filter(|hold| hold()) else {
+            return Ok(());
+        };
+        self.core.rest();
+        while hold() {
+            if ctx.is_cancelled() {
+                return Err(StemError::Cancelled);
+            }
+            std::thread::sleep(HOLD_POLL);
+        }
+        Ok(())
     }
 
     pub fn run(
@@ -257,6 +283,7 @@ impl<I: StemInference> HtDemucsPipeline<I> {
             if ctx.is_cancelled() {
                 return Err(StemError::Cancelled);
             }
+            self.wait_hold(ctx)?;
             // Fill the window plus one look-ahead frame (tells whether this segment is the last).
             while inbuf[0].len() < n + 1 && !eof {
                 let got = input.read(&mut left_read, &mut right_read)?;
@@ -344,6 +371,17 @@ impl<I: StemInference> HtDemucsSeparator<I> {
             native_rate,
             pipeline: Mutex::new(HtDemucsPipeline::new(inference, contract)?),
         })
+    }
+
+    /// Pauses between segments while `hold` says so, so a second model session (live stems)
+    /// has the memory and the processor to itself.
+    #[must_use]
+    pub fn pausing_while(mut self, hold: HoldCheck) -> Self {
+        self.pipeline
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .hold = Some(hold);
+        self
     }
 }
 

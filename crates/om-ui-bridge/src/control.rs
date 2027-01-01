@@ -3,7 +3,8 @@
 
 use crate::BridgeError;
 use om_core::param_id::{
-    ChannelParam, DeckParam, EqBand, MixerParam, HOTCUES_PER_DECK, MAX_CHANNELS, MAX_DECKS,
+    ChannelParam, DeckParam, DvsParam, EqBand, MixerParam, HOTCUES_PER_DECK, MAX_CHANNELS,
+    MAX_DECKS,
 };
 use om_core::{ParamId, ParameterRouter};
 use om_ui::widgets::loops::{loop_param, SIZES};
@@ -41,7 +42,12 @@ pub fn slice_control_ids(decks: u8, channels: u8) -> Vec<(String, String)> {
 pub(crate) fn slice_params(decks: u8, channels: u8) -> Vec<(String, ParamId)> {
     let decks = (0..decks.min(MAX_DECKS)).flat_map(deck_controls);
     let channels = (0..channels.min(MAX_CHANNELS)).flat_map(channel_controls);
-    decks.chain(channels).chain(master_controls()).collect()
+    let dvs = ("dvs.mode".to_owned(), ParamId::Dvs(DvsParam::Mode));
+    decks
+        .chain(channels)
+        .chain(master_controls())
+        .chain([dvs])
+        .collect()
 }
 
 fn master_controls() -> impl Iterator<Item = (String, ParamId)> {
@@ -55,12 +61,26 @@ fn master_controls() -> impl Iterator<Item = (String, ParamId)> {
     .map(|(key, p)| (key.to_owned(), ParamId::Mixer(p)))
 }
 
-const DECK_CONTROLS: [(&str, DeckParam); 5] = [
+const DECK_CONTROLS: [(&str, DeckParam); 19] = [
     ("play", DeckParam::Play),
     ("cue", DeckParam::Cue),
     ("sync", DeckParam::Sync),
     ("tempo", DeckParam::Rate),
     ("seek", DeckParam::Seek),
+    ("keylock", DeckParam::Keylock),
+    ("quantize", DeckParam::Quantize),
+    ("slip", DeckParam::Slip),
+    ("reverse", DeckParam::Reverse),
+    ("leader", DeckParam::SyncMaster),
+    ("reloop", DeckParam::LoopReloop),
+    ("nudge.back", DeckParam::NudgeBack),
+    ("nudge.forward", DeckParam::NudgeForward),
+    ("grid.x2", DeckParam::GridDouble),
+    ("grid.half", DeckParam::GridHalf),
+    ("grid.downbeat", DeckParam::GridDownbeatHere),
+    ("grid.nudge.back", DeckParam::GridNudgeBack),
+    ("grid.nudge.forward", DeckParam::GridNudgeForward),
+    ("grid.meter", DeckParam::GridBeatsPerBar),
 ];
 
 const CHANNEL_CONTROLS: [(&str, ChannelParam); 8] = [
@@ -202,10 +222,18 @@ mod tests {
     #[test]
     fn slice_ids_cover_the_slice() {
         let ids = slice_control_ids(2, 2);
-        let per_deck = 5 + 2 * usize::from(HOTCUES_PER_DECK) + SIZES.len() + 1;
-        assert_eq!(ids.len(), 2 * per_deck + 2 * 8 + 4);
+        let per_deck = DECK_CONTROLS.len() + 2 * usize::from(HOTCUES_PER_DECK) + SIZES.len() + 1;
+        assert_eq!(ids.len(), 2 * per_deck + 2 * 8 + 4 + 1);
+        assert_eq!(id_for("dvs.mode"), "dvs.mode");
         assert_eq!(id_for("deck1.tempo"), "deck.1.rate");
         assert_eq!(id_for("deck0.cue"), "deck.0.cue");
+        assert_eq!(id_for("deck0.keylock"), "deck.0.keylock");
+        assert_eq!(id_for("deck1.leader"), "deck.1.sync.master");
+        assert_eq!(id_for("deck0.reloop"), "deck.0.loop.reloop");
+        assert_eq!(id_for("deck1.nudge.forward"), "deck.1.nudge.forward");
+        assert_eq!(id_for("deck0.grid.x2"), "deck.0.grid.x2");
+        assert_eq!(id_for("deck1.grid.downbeat"), "deck.1.grid.downbeat");
+        assert_eq!(id_for("deck0.grid.meter"), "deck.0.grid.meter");
         assert_eq!(id_for("deck0.hotcue3"), "deck.0.hotcue3");
         assert_eq!(id_for("deck0.hotcue3.clear"), "deck.0.hotcue3.clear");
         assert_eq!(id_for("deck1.loop.0.25"), "deck.1.loop.quantized.0.25");

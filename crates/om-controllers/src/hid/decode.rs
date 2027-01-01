@@ -45,6 +45,22 @@ impl Decoder {
         }
         changes
     }
+
+    /// The release of every button last seen down, for a device that is going away.
+    pub fn held(&self, map: &HidMap) -> Vec<Change> {
+        map.controls()
+            .zip(&self.last)
+            .enumerate()
+            .filter(|(_, (control, last))| {
+                control.kind == ControlKind::Button && last.is_some_and(|raw| raw != 0)
+            })
+            .map(|(control, _)| Change {
+                control,
+                raw: 0,
+                ticks: 0,
+            })
+            .collect()
+    }
 }
 
 fn update(slot: &mut Option<u32>, control: &Control, index: usize, raw: u32) -> Option<Change> {

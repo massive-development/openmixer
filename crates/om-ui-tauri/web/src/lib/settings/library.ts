@@ -6,9 +6,13 @@ export interface LibraryPrefs {
   scanOnStart: boolean;
   scanIntervalMinutes: number;
   maxIntervalMinutes: number;
+  autoGain: boolean;
 }
 
-export type LibraryPrefsChange = { field: 'scanOnStart'; value: boolean } | { field: 'scanIntervalMinutes'; value: number };
+export type LibraryPrefsChange =
+  | { field: 'scanOnStart'; value: boolean }
+  | { field: 'scanIntervalMinutes'; value: number }
+  | { field: 'autoGain'; value: boolean };
 
 /** Where the last import stands; `line` says it in words. */
 export interface ImportState {
@@ -42,8 +46,15 @@ export type LibrarySourcesChange =
 
 export const libraryPrefs = (): Promise<LibraryPrefs> => invoke('library_prefs');
 
-/** Applies one edit (stored, clamped, pushed to the running library); the preferences afterwards. */
-export const libraryPrefsChange = (change: LibraryPrefsChange): Promise<LibraryPrefs> => invoke('library_prefs_change', { change });
+/** Applies one edit (stored and clamped on the main thread, then an interval edit pushed to the
+ * running library); the preferences afterwards. */
+export const libraryPrefsChange = async (change: LibraryPrefsChange): Promise<LibraryPrefs> => {
+  const prefs = await invoke<LibraryPrefs>('library_prefs_change', { change });
+  if (change.field === 'scanIntervalMinutes') {
+    await invoke('library_apply_scan_interval', { minutes: prefs.scanIntervalMinutes });
+  }
+  return prefs;
+};
 
 export const librarySources = (): Promise<View<LibrarySources>> => invoke('library_sources');
 

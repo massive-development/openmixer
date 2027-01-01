@@ -31,10 +31,10 @@ use super::stem_window::StemWindow;
 use super::stems::StemSource;
 use super::touches::DeckTouches;
 use om_core::atomic::AtomicF64;
-use om_core::LiveStemState;
+use om_core::{DeckFault, LiveStemState};
 use om_dsp::StemMixerControl;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8};
 use std::sync::{Arc, Mutex};
 
 /// Control-to-decoder hand-over. `has` distinguishes "no change" from "unload" (`reader: None`);
@@ -54,6 +54,9 @@ pub(super) struct Pending {
     pub live_window: Option<Arc<StemWindow>>,
 }
 
+/// Time constant of the jog bend fading out once the wheel stops.
+const JOG_DECAY_SECONDS: f64 = 0.08;
+
 pub(super) struct Shared {
     pub playing: AtomicBool,
     pub loaded: AtomicBool,
@@ -63,13 +66,20 @@ pub(super) struct Shared {
     pub keylock: AtomicBool,
     /// Play backwards at the effective rate.
     pub reverse: AtomicBool,
-    /// Set when the decoder thread panicked. The deck renders silence from then on.
-    pub errored: AtomicBool,
+    /// Tempo comes from outside (a turntable); control threads only.
+    pub external_clock: AtomicBool,
+    /// A [`DeckFault`] code, or 0. Cleared by the next track.
+    fault: AtomicU8,
 
     /// The user's tempo fader rate. Sync never writes this; see [`Shared::rate_correction`].
     pub rate: AtomicF64,
     /// Temporary multiplier sync puts on top of `rate`; 1.0 when not following.
     pub rate_correction: AtomicF64,
+    /// Short speed bend from a jog wheel, decaying to 0; the audio thread decays it.
+    pub jog_bend: AtomicF64,
+    /// Nudge buttons held down.
+    pub nudge_back: AtomicBool,
+    pub nudge_forward: AtomicBool,
     pub device_sample_rate: AtomicF64,
     pub file_sample_rate: AtomicF64,
     pub length_frames: AtomicI64,
@@ -125,9 +135,50 @@ pub(super) struct Shared {
 }
 
 impl Shared {
-    /// What the audio side plays at: the tempo fader times the temporary sync correction.
+    pub(super) fn fault(&self) -> Option<DeckFault> {
+        match self.fault.load(Acquire) {
+            1 => Some(DeckFault::Decoder),
+            2 => Some(DeckFault::Read),
+            _ => None,
+        }
+    }
+
+    pub(super) fn set_fault(&self, fault: Option<DeckFault>) {
+        let code = match fault {
+            None => 0,
+            Some(DeckFault::Decoder) => 1,
+            Some(DeckFault::Read) => 2,
+        };
+        self.fault.store(code, Release);
+    }
+
+    /// What the audio side plays at: the tempo fader times the sync correction, a held nudge and
+    /// the jog bend.
     pub(super) fn effective_rate(&self) -> f64 {
-        (self.rate.load() * self.rate_correction.load()).clamp(0.0, super::MAX_RATE)
+        let rate = self.rate.load() * self.rate_correction.load() * self.nudge_bend();
+        (rate * (1.0 + self.jog_bend.load())).clamp(0.0, super::MAX_RATE)
+    }
+
+    /// Fades the jog bend over `seconds` of audio. Lock-free, for the audio thread.
+    pub(super) fn decay_jog(&self, seconds: f64) {
+        let bend = self.jog_bend.load();
+        if bend == 0.0 {
+            return;
+        }
+        let left = bend * (-seconds / JOG_DECAY_SECONDS).exp();
+        self.jog_bend
+            .store(if left.abs() < 1e-4 { 0.0 } else { left });
+    }
+
+    // Both held cancel out.
+    fn nudge_bend(&self) -> f64 {
+        let held = |b: &AtomicBool| f64::from(u8::from(b.load(Relaxed)));
+        1.0 + super::NUDGE_AMOUNT * (held(&self.nudge_forward) - held(&self.nudge_back))
+    }
+
+    pub(super) fn release_nudge(&self) {
+        self.nudge_back.store(false, Relaxed);
+        self.nudge_forward.store(false, Relaxed);
     }
 
     /// Initial state of an unloaded deck. Device and file rates default to 44.1 kHz.
@@ -140,9 +191,13 @@ impl Shared {
             stop: AtomicBool::new(false),
             keylock: AtomicBool::new(false),
             reverse: AtomicBool::new(false),
-            errored: AtomicBool::new(false),
+            external_clock: AtomicBool::new(false),
+            fault: AtomicU8::new(0),
             rate: AtomicF64::new(1.0),
             rate_correction: AtomicF64::new(1.0),
+            jog_bend: AtomicF64::new(0.0),
+            nudge_back: AtomicBool::new(false),
+            nudge_forward: AtomicBool::new(false),
             device_sample_rate: AtomicF64::new(44_100.0),
             file_sample_rate: AtomicF64::new(44_100.0),
             length_frames: AtomicI64::new(0),
@@ -265,6 +320,12 @@ impl LiveStemStatus {
     /// Decoder: the reader's running counters.
     pub fn record_stats(&self, stats: &LiveStemStats) {
         self.hard_switches.store(stats.hard_switches, Relaxed);
+    }
+
+    /// Any thread: the live source asked for, or `None` outside live stem mode.
+    pub fn source(&self) -> Option<u64> {
+        let requested = self.requested.load(Acquire);
+        (requested != NO_SOURCE).then_some(requested)
     }
 
     /// Any thread: the status as plain values.

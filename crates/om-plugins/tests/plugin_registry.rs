@@ -6,7 +6,7 @@ use om_core::{ParameterRouter, ParameterTarget};
 use om_engine::{ChannelInput, Mixer, MixerControl, ProcessStage};
 use om_plugins::{
     InsertAt, InsertPoint, Plugin, PluginError, PluginHost, PluginInfo, PluginRegistry,
-    StageFactory, StageKind, API_VERSION,
+    StageFactory, StageKind, API_VERSION, FIRST_PLUGIN_SLOT,
 };
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -215,16 +215,25 @@ fn stages_attach_to_channel_and_master_then_detach_on_unload() {
 
     reg.add_plugin(Box::new(TestPlugin::new("test.a", &rec, &unloads)))
         .expect("loads");
-    reg.attach_stage("test.mute", &rig.point(), InsertAt::Master, 0)
-        .expect("attaches");
+    reg.attach_stage(
+        "test.mute",
+        &rig.point(),
+        InsertAt::Master,
+        FIRST_PLUGIN_SLOT,
+    )
+    .expect("attaches");
     assert!(rig.master_peak() < baseline * 0.01);
+    // The first slot belongs to the FX racks: a plugin there would silently replace them.
+    assert!(reg
+        .attach_stage("test.mute", &rig.point(), InsertAt::Master, 0)
+        .is_err());
 
     assert!(reg.unload("test.a"));
     assert!(rig.master_peak() > 0.0);
     assert!(reg.stage_ids(None).is_empty());
 
     assert!(reg
-        .attach_stage("nope", &rig.point(), InsertAt::Master, 0)
+        .attach_stage("nope", &rig.point(), InsertAt::Master, FIRST_PLUGIN_SLOT)
         .is_err());
 }
 

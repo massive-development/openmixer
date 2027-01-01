@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { open } from '@tauri-apps/plugin-dialog';
   import { onMount } from 'svelte';
   import Button from '../controls/Button.svelte';
   import { LibraryBrowser } from './browser.svelte';
@@ -20,8 +21,10 @@
     libraryHistoryNewer,
     libraryKey,
     libraryLoad,
+    libraryLocateTrack,
     libraryName,
     libraryRemoveFromPlaylist,
+    libraryRemoveTrack,
     librarySearch,
     librarySelectRow,
     librarySelectSidebar,
@@ -75,6 +78,13 @@
   let main: HTMLElement | undefined = $state();
   let mainWidth = $state(0);
   let follow: number | null = $state(null);
+  // The table scrolls with a controller's browse knob as it does with the arrow keys.
+  let browsedSeen = 0;
+  $effect(() => {
+    if (!view || view.browsed === browsedSeen) return;
+    browsedSeen = view.browsed;
+    follow = view.selected[0] ?? null;
+  });
   // The box's own text while it is focused: it is what the user types, whatever the shell last said.
   let typed = $state('');
   let boxFocused = $state(false);
@@ -187,6 +197,21 @@
     searchSession.whenIdle(() => void browser.run((w) => libraryRemoveFromPlaylist(w)));
   }
 
+  async function locateTrack(trackId: number): Promise<void> {
+    try {
+      const path = await open({ directory: false, multiple: false, title: 'Locate the missing file' });
+      if (typeof path === 'string') {
+        searchSession.whenIdle(() => void browser.run((w) => libraryLocateTrack(trackId, path, w)));
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  function removeTrack(trackId: number): void {
+    searchSession.whenIdle(() => void browser.run((w) => libraryRemoveTrack(trackId, w)));
+  }
+
   function historyLoad(trackId: number): void {
     searchSession.whenIdle(() => void browser.run((w) => libraryHistoryLoad(trackId, w)));
   }
@@ -222,7 +247,8 @@
   const name = (action: NameAction): void => {
     searchSession.whenIdle(() => void browser.run((w) => libraryName(action, null, w)));
   };
-  const status = $derived(view?.status ?? '');
+  const failed = $derived(browser.failure ?? browser.problem);
+  const status = $derived(failed ?? view?.status ?? '');
   const analysis = $derived(view?.analysis ?? null);
   const queue = $derived(analysis ? prepSummary(analysis.queued, analysis.running, analysis.failed) : '');
   const selectedTrack = $derived(analysis?.track ?? null);
@@ -275,8 +301,8 @@
         <Button disabled={searching} onpress={deletePlaylist}>Delete playlist</Button>
         <Button disabled={searching} onpress={removeFromPlaylist}>Remove from playlist</Button>
       </div>
-      <div class="status" class:error={view.statusIsError}>
-        <span class="line" role="status">{status}</span>
+      <div class="status" class:error={failed !== null || view.statusIsError}>
+        <span class="line" role="status" title={status}>{status}</span>
         {#if queue}
           <span class="queue" title="The analysis queue">
             {queue}
@@ -306,6 +332,9 @@
           </span>
         {/if}
       </div>
+      {#if view.notice}
+        <p class="notice" role="status">{view.notice}</p>
+      {/if}
       {#if view.history}
         <History
           history={view.history}
@@ -331,7 +360,11 @@
               searchSession.whenIdle(() => void browser.run((w) => libraryActivate(row, w)))}
           />
           {#if showDetail}
-            <TrackDetail detail={view.detail} />
+            <TrackDetail
+              detail={view.detail}
+              onlocate={() => view.detail && void locateTrack(view.detail.trackId)}
+              onremove={() => view.detail && removeTrack(view.detail.trackId)}
+            />
           {/if}
         </div>
       {/if}
@@ -346,6 +379,14 @@
 {/if}
 
 <style>
+  .notice {
+    margin: 0;
+    padding: var(--om-inner-gap) var(--om-gap);
+    border-bottom: var(--om-border-width) solid var(--om-border);
+    background: color-mix(in srgb, var(--om-warning) 14%, transparent);
+    color: var(--om-text-primary);
+  }
+
   .library {
     display: grid;
     grid-template-columns: var(--om-library-sidebar-width) minmax(0, 1fr);

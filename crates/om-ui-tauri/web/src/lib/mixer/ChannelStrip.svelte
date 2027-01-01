@@ -206,4 +206,35 @@
     justify-content: center;
     gap: var(--om-density-space-2);
   }
+
+  /* A short window: the headphone cue moves up beside the channel's name. */
+  @media (max-height: 899px) {
+    .strip,
+    .mirrored {
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      row-gap: var(--om-inset-small);
+    }
+
+    .strip {
+      grid-template-areas:
+        'title title cue'
+        'knobs meter fader'
+        'side side side';
+    }
+
+    .mirrored {
+      grid-template-areas:
+        'cue title title'
+        'fader meter knobs'
+        'side side side';
+    }
+
+    h2 {
+      align-self: center;
+    }
+
+    .meter {
+      padding: var(--om-inset-small) 0;
+    }
+  }
 </style>

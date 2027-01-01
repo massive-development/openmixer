@@ -4,6 +4,7 @@ import type { VideoOutputStatus, VideoDeckState, VideoFrame } from '../ipc';
 const DECK_STATES: Record<VideoDeckState, string> = {
   empty: 'No clip',
   idle: 'Ready, no track on the deck',
+  loading: 'Opening the clip',
   waiting: 'Waiting for the clip to start',
   showing: 'Showing',
   ended: 'Clip finished',
@@ -57,9 +58,37 @@ export function deckLetter(index: number): string {
   return String.fromCharCode('A'.charCodeAt(0) + index);
 }
 
+/** How many deck rows the Video page shows: only the decks the window has. */
+export function shownDecks(windowDecks: number, availableDecks: number): number {
+  return Math.max(0, Math.min(windowDecks, availableDecks));
+}
+
+/** The decks a page names, e.g. "A" or "A to B". */
+export function deckRange(count: number): string {
+  return count <= 1 ? 'A' : `A to ${deckLetter(count - 1)}`;
+}
+
 /** What the output window is doing, in one line. */
 export function outputWindowText(status: VideoOutputStatus): string {
-  if (!status.open) return 'The output window is closed.';
+  if (!status.open) {
+    const note = status.fixedPosition ? ' On Wayland only a fullscreen output can be put on a chosen display.' : '';
+    return `The output window is closed.${note}`;
+  }
+  if (status.fixedPosition && !status.fullscreen) {
+    return 'Open in a window. Wayland does not let apps place windows: drag it to the display you want, or use Fullscreen.';
+  }
   if (status.waiting) return 'The chosen display is not connected. The output waits in a window on the primary display.';
   return `Open on ${status.display}${status.fullscreen ? ', fullscreen' : ''}.`;
+}
+
+/** The file types the clip dialog offers first; ffmpeg reads many more. */
+export const CLIP_EXTENSIONS = ['mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi', 'mpg', 'mpeg', 'gif', 'png', 'jpg', 'jpeg', 'bmp', 'webp'];
+
+/** Marks a deck's clip row, so a dropped file knows which deck it is for. */
+export const CLIP_ROW = 'data-video-deck';
+
+/** The video deck whose clip row holds `element`, or null. */
+export function clipRow(element: Element | null): number | null {
+  const deck = element?.closest(`[${CLIP_ROW}]`)?.getAttribute(CLIP_ROW);
+  return deck === null || deck === undefined ? null : Number(deck);
 }

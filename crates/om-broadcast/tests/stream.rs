@@ -4,7 +4,7 @@ mod support;
 
 use om_broadcast::{BroadcastConfig, BroadcastState, BroadcastSummary, Broadcaster};
 use om_testing::level::rms;
-use support::{decode, feed_tone, frequency, wait_state, MockServer};
+use support::{decode, feed_tone, frequency, wait_state, Icecast, MockServer};
 
 const OK: &str = "HTTP/1.0 200 OK\r\n\r\n";
 const CONTINUE_OK: &str = "HTTP/1.0 100 Continue\r\n\r\nHTTP/1.0 200 OK\r\n\r\n";
@@ -167,4 +167,57 @@ fn stop_interrupts_a_server_that_never_answers() {
     assert!(started.elapsed() < std::time::Duration::from_secs(3));
     assert_eq!(summary.error, None);
     assert_eq!(control.state(), BroadcastState::Idle);
+}
+
+#[test]
+fn goes_live_with_every_kind_of_source_handshake() {
+    for version in [Icecast::V244, Icecast::V250, Icecast::IgnoresExpect] {
+        let server = MockServer::icecast(version);
+        let config = BroadcastConfig::new(&server.url, "/live");
+        let (mut tap, control) = Broadcaster::create();
+        tap.prepare(48_000.0);
+
+        control.start(&config).unwrap();
+        wait_state(&control, BroadcastState::Streaming);
+        feed_tone(&mut tap, 48_000.0, 48_000);
+        server.wait_for("audio", |c| c.body.len() > 8_000);
+        let summary = control.stop();
+        server.wait_for("the end of the stream", |c| c.closed);
+
+        assert_eq!(summary.error, None, "{version:?}");
+        assert_eq!(summary.frames, 48_000, "{version:?}");
+        assert_tone(&decode(&server.captured().body).1);
+    }
+}
+
+#[test]
+fn a_mixer_that_delivers_nothing_is_reported_and_covered_with_silence() {
+    let server = MockServer::start(OK);
+    let config = BroadcastConfig::new(&server.url, "/live");
+    let (mut tap, control) = Broadcaster::create();
+    tap.prepare(48_000.0);
+    control.start(&config).unwrap();
+    wait_state(&control, BroadcastState::Streaming);
+    server.wait_for("the Ogg headers", |c| {
+        c.body.windows(8).any(|w| w == b"OpusTags")
+    });
+    let headers = server.captured().body.len();
+    assert!(!control.status().no_audio);
+
+    server.wait_for("silence", |c| c.body.len() > headers + 500);
+    assert!(control.status().no_audio);
+    assert_eq!(control.status().state, BroadcastState::Streaming);
+    assert_eq!(
+        control.status().frames,
+        0,
+        "silence is not the mixer's audio"
+    );
+
+    feed_tone(&mut tap, 48_000.0, 4_800);
+    let back =
+        om_testing::wait::wait_until(support::TIMEOUT, om_testing::wait::DEFAULT_POLL, || {
+            !control.status().no_audio
+        });
+    assert!(back, "still reported silent once audio returned");
+    control.stop();
 }

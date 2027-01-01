@@ -3,7 +3,8 @@
 
 use crate::analyzer::INTERFACE_VERSION;
 use crate::{
-    Analyzer, BpmAnalyzer, KeyAnalyzer, StructureAnalyzer, VocalActivityAnalyzer, WaveformAnalyzer,
+    Analyzer, BpmAnalyzer, KeyAnalyzer, LoudnessAnalyzer, StructureAnalyzer, VocalActivityAnalyzer,
+    WaveformAnalyzer,
 };
 use om_core::sync::LockExt;
 use std::collections::BTreeMap;
@@ -29,15 +30,17 @@ impl AnalyzerRegistry {
         Self::default()
     }
 
-    /// The built-in analysers: bpm (beat grid), key, waveform, structure and vocal activity.
+    /// The built-in analysers: bpm (beat grid), key, waveform, structure, vocal activity and
+    /// loudness.
     pub fn builtin() -> Self {
         let registry = Self::new();
-        let builtins: [Arc<dyn Analyzer>; 5] = [
+        let builtins: [Arc<dyn Analyzer>; 6] = [
             Arc::new(BpmAnalyzer::default()),
             Arc::new(KeyAnalyzer::default()),
             Arc::new(WaveformAnalyzer::default()),
             Arc::new(StructureAnalyzer::default()),
             Arc::new(VocalActivityAnalyzer::default()),
+            Arc::new(LoudnessAnalyzer),
         ];
         for analyzer in builtins {
             registry

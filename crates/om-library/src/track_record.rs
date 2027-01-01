@@ -40,4 +40,8 @@ pub struct TrackRecord {
     /// The track's library beat grid (imported or user-corrected). When set it wins over the
     /// automatic analysis grid and its BPM is kept when analysis runs.
     pub beat_grid: Option<BeatGridModel>,
+    /// Offline EBU R128 integrated loudness, LUFS.
+    pub loudness_lufs: Option<f64>,
+    /// Offline true peak, dBTP.
+    pub true_peak_dbtp: Option<f64>,
 }

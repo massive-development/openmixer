@@ -200,7 +200,7 @@ fn configuration_is_validated() {
 #[test]
 fn speed_limits_are_readable() {
     for rate in [44_100.0, 96_000.0] {
-        for speed in [2.4, -2.4, 0.4, -0.15] {
+        for speed in [3.4, -3.4, 2.7, -2.4, 0.4, -0.15] {
             let (mut g, mut d) = rig(rate);
             g.set_position(450.0);
             let reading = play(&mut g, &mut d, speed, (rate * 0.4) as usize / BLOCK);
@@ -208,7 +208,7 @@ fn speed_limits_are_readable() {
         }
     }
     let (mut g, mut d) = rig(48_000.0);
-    let reading = play(&mut g, &mut d, 3.0, 80);
+    let reading = play(&mut g, &mut d, 3.6, 80);
     assert_eq!(reading.state, SignalState::Unreadable);
 }
 
@@ -222,4 +222,54 @@ fn accuracy_survives_moderate_noise() {
         audio.iter_mut().zip(hiss).for_each(|(s, n)| *s += n);
         assert_tracks(d.process(&audio), speed, g.position(), "noisy");
     }
+}
+
+/// Feeds `audio` in small blocks and returns the reading after each.
+fn readings(d: &mut TimecodeDecoder, audio: &[f32]) -> Vec<DvsReading> {
+    audio.chunks(2 * 48).map(|block| d.process(block)).collect()
+}
+
+#[test]
+fn one_bad_hop_does_not_stop_the_record() {
+    let (mut g, mut d) = rig(48_000.0);
+    play(&mut g, &mut d, 1.0, 100);
+    for bad in [vec![0.0; 2 * 240], noise(240, 0.5)] {
+        for reading in readings(&mut d, &bad) {
+            assert!(reading.speed > 0.99, "{reading:?}");
+            assert!(reading.locked);
+        }
+        assert!(play(&mut g, &mut d, 1.0, 10).locked);
+    }
+}
+
+#[test]
+fn a_lifted_needle_still_stops_within_sixty_milliseconds() {
+    let (mut g, mut d) = rig(48_000.0);
+    play(&mut g, &mut d, 1.0, 100);
+    let silence = vec![0.0; 2 * 2_880];
+    let reading = *readings(&mut d, &silence).last().unwrap();
+    assert_eq!((reading.speed, reading.state), (0.0, SignalState::NoSignal));
+}
+
+#[test]
+fn a_braked_record_stops_without_holding_on() {
+    let (mut g, mut d) = rig(48_000.0);
+    play(&mut g, &mut d, 1.0, 100);
+    // Down to a standstill over 150 ms, then nothing.
+    for step in 0..30 {
+        play(&mut g, &mut d, 1.0 - f64::from(step) / 30.0, 1);
+    }
+    let reading = play(&mut g, &mut d, 0.0, 3);
+    assert_eq!(reading.speed, 0.0, "{reading:?}");
+}
+
+#[test]
+fn a_throw_past_the_limit_keeps_the_last_speed() {
+    let (mut g, mut d) = rig(48_000.0);
+    g.set_position(450.0);
+    play(&mut g, &mut d, -3.2, 80);
+    for reading in readings(&mut d, &g.render_vec(-4.5, 9_600)) {
+        assert!(reading.speed < -3.0, "{reading:?}");
+    }
+    assert!(play(&mut g, &mut d, 1.0, 20).speed > 0.99);
 }

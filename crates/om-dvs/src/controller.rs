@@ -5,6 +5,9 @@
 //! only a needle drop (an error over [`JUMP_SECONDS`]) seeks; smaller drift is closed by nudging
 //! the rate by at most [`MAX_NUDGE`].
 //!
+//! Relative mode follows speed alone, so it starts as soon as the speed is readable; it does not
+//! wait for a position fix. It does not nudge while the deck loops, which would bend the pitch.
+//!
 //! In absolute mode the target leads the needle by the measured latency (see
 //! [`DvsController::set_latency`]), so the deck does not trail it.
 //!
@@ -31,6 +34,12 @@ const LATENCY_RANGE: (f64, f64) = (-0.2, 0.5);
 const RATE_DEADBAND: f64 = 0.002;
 /// In relative mode a deck this far from the accumulator was moved by the user.
 const REANCHOR_SECONDS: f64 = 0.25;
+/// Speed magnitudes that can be a platter at a settled pitch, rather than one stopping or thrown.
+const STEADY_RANGE: (f64, f64) = (0.5, 2.0);
+/// Speeds this close together count as unchanging.
+const STEADY_TOLERANCE: f64 = 0.01;
+/// How long the speed must hold to count as steady.
+const STEADY_SECONDS: f64 = 0.5;
 
 /// One thing the deck's owner should do, in order.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -99,6 +108,10 @@ pub struct DvsController {
     latency: f64,
     relative: Option<f64>,
     remaining: f64,
+    looping: bool,
+    /// The speed being timed, and for how long it has held.
+    settling: (f64, f64),
+    steady: Option<f64>,
 }
 
 impl DvsController {
@@ -116,6 +129,9 @@ impl DvsController {
             latency: 0.0,
             relative: None,
             remaining: vinyl_length,
+            looping: false,
+            settling: (0.0, 0.0),
+            steady: None,
         })
     }
 
@@ -142,6 +158,26 @@ impl DvsController {
         }
     }
 
+    /// Whether the deck has an active loop or loop roll.
+    pub fn set_looping(&mut self, looping: bool) {
+        self.looping = looping;
+    }
+
+    /// Absolute or relative: the modes in which the record moves the deck.
+    pub fn follows_record(&self) -> bool {
+        matches!(self.mode, DvsMode::Absolute | DvsMode::Relative)
+    }
+
+    /// The record has been read in a mode that follows it, so this controller drives the deck.
+    pub fn is_driving(&self) -> bool {
+        self.engaged && self.follows_record()
+    }
+
+    /// The last rate the platter held, forwards: the deck's tempo once the record lets go.
+    pub fn steady_rate(&self) -> Option<f64> {
+        self.steady
+    }
+
     /// The deck was last told to play backwards.
     pub fn is_reversing(&self) -> bool {
         self.reverse
@@ -164,6 +200,7 @@ impl DvsController {
         self.remaining = reading.remaining_seconds.clamp(0.0, self.vinyl_length);
         let mut actions = DvsActions::default();
         self.update_thru(&mut actions);
+        self.settle(reading, dt);
         match self.mode {
             DvsMode::Absolute => self.absolute(reading, deck_position, &mut actions),
             DvsMode::Relative => self.relative(reading, deck_position, dt, &mut actions),
@@ -173,6 +210,26 @@ impl DvsController {
         DvsUpdate {
             deck: self.deck,
             actions,
+        }
+    }
+
+    /// Times how long the platter has held one speed; a braking or scratched one never settles.
+    fn settle(&mut self, reading: &DvsReading, dt: f64) {
+        let speed = reading.speed;
+        let plausible = (STEADY_RANGE.0..=STEADY_RANGE.1).contains(&speed);
+        if !reading.has_speed() || !plausible {
+            self.settling = (0.0, 0.0);
+            return;
+        }
+        let (anchor, held) = self.settling;
+        if (speed - anchor).abs() > STEADY_TOLERANCE {
+            self.settling = (speed, 0.0);
+            return;
+        }
+        let held = held + dt;
+        self.settling = (anchor, held);
+        if held + 1e-9 >= STEADY_SECONDS {
+            self.steady = Some(anchor);
         }
     }
 
@@ -203,14 +260,15 @@ impl DvsController {
     }
 
     fn relative(&mut self, reading: &DvsReading, deck: f64, dt: f64, actions: &mut DvsActions) {
-        if !reading.is_playing() {
+        if !reading.has_speed() {
             self.relative = None;
             return self.stop(actions);
         }
         self.engaged = true;
         let mut position = self.relative.map_or(deck, |p| p + reading.speed * dt);
-        // The deck plays by itself, so a large gap means a hotcue or loop moved it.
-        if (position - deck).abs() > REANCHOR_SECONDS {
+        // The deck plays by itself, so a large gap means a hotcue or loop moved it. A loop moves
+        // it backwards over and over, so the accumulator stays with the deck while it lasts.
+        if self.looping || (position - deck).abs() > REANCHOR_SECONDS {
             position = deck;
         }
         let position = position.max(0.0);

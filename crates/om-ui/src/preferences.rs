@@ -27,9 +27,11 @@ use thiserror::Error;
 
 mod laser;
 mod link;
+mod plugin_slots;
 mod timecode;
 pub use laser::LaserPrefs;
 pub use link::{LinkPrefs, MAX_LINK_OFFSET_MS};
+pub use plugin_slots::PluginSlot;
 pub use timecode::{
     TimecodePrefs, MAX_LTC_CHANNEL, MAX_TIMECODE_LEAD, MAX_TIMECODE_OFFSET_SECONDS,
 };
@@ -48,7 +50,11 @@ pub use timecode::{
 /// its token is not stored here). 11 adds `lighting` (WLED lighting output). 12 adds `dmx` (Art-Net
 /// and sACN output) and `osc` (OSC output).
 /// 13 adds `timecode` (MTC and LTC) and `laser`. 14 adds `link` (Ableton Link output).
-pub const PREFERENCES_VERSION: i64 = 14;
+/// `dvs.inputPair` came without a bump: a file without it reads inputs 1 and 2.
+/// `maxFlashes` in `lighting` and `dmx` came without a bump: a file without it reads as the
+/// default. 15 adds `library.autoGain` (auto-gain trim on track load, off by default). 16 adds
+/// `plugins.slots` (the plugin in each mixer slot).
+pub const PREFERENCES_VERSION: i64 = 16;
 
 /// Longest clip offset, in seconds of deck position.
 pub const MAX_VIDEO_OFFSET_SECONDS: f64 = 86_400.0;
@@ -147,6 +153,8 @@ pub struct LightingPrefs {
     /// Percent.
     pub sensitivity: u8,
     pub auto_gain: bool,
+    /// Flashes OpenMixer may start in any one second.
+    pub max_flashes: u8,
     /// Sound sync goes to the multicast group; off sends it to `host` alone.
     pub sync_multicast: bool,
     pub mirror: bool,
@@ -172,6 +180,7 @@ impl Default for LightingPrefs {
             gamma: 2.2,
             sensitivity: 100,
             auto_gain: true,
+            max_flashes: om_lighting::DEFAULT_FLASHES,
             sync_multicast: true,
             mirror: false,
             reverse: false,
@@ -261,6 +270,8 @@ pub const MIN_DVS_LATENCY_MS: i32 = -100;
 pub const MAX_DVS_LATENCY_MS: i32 = 200;
 /// Decks DVS can control (the grammar's `deck.0` to `deck.3`).
 pub const DVS_DECKS: u8 = om_core::param_id::MAX_DECKS;
+/// Input pairs DVS can take: inputs 1 and 2 up to 31 and 32.
+pub const DVS_INPUT_PAIRS: u8 = 16;
 
 /// Digital vinyl system settings. DVS is off until the user turns it on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -272,6 +283,8 @@ pub struct DvsPrefs {
     pub deck: u8,
     /// Input device name; empty is the system default.
     pub input_device: String,
+    /// Which pair of the device's inputs: 0 is inputs 1 and 2, 1 is 3 and 4.
+    pub input_pair: u8,
     pub vinyl_length_seconds: u32,
     /// Added to the measured latency, for device buffering nothing reports.
     pub latency_offset_ms: i32,
@@ -284,6 +297,7 @@ impl Default for DvsPrefs {
             mode: om_dvs::DvsMode::Absolute.as_str().to_owned(),
             deck: 0,
             input_device: String::new(),
+            input_pair: 0,
             vinyl_length_seconds: DEFAULT_DVS_VINYL_SECONDS,
             latency_offset_ms: 0,
         }
@@ -406,6 +420,8 @@ pub struct BroadcastPrefs {
     pub description: String,
     pub genre: String,
     pub bitrate_kbps: u32,
+    /// Full path of a PEM certificate to trust for an `https://` server; empty = public only.
+    pub certificate_file: String,
 }
 
 pub const DEFAULT_BROADCAST_MOUNT: &str = "/openmixer";
@@ -422,6 +438,7 @@ impl Default for BroadcastPrefs {
             description: String::new(),
             genre: String::new(),
             bitrate_kbps: DEFAULT_BITRATE_KBPS,
+            certificate_file: String::new(),
         }
     }
 }
@@ -446,6 +463,7 @@ impl BroadcastPrefs {
         c.description = self.description.clone();
         c.genre = self.genre.clone();
         c.bitrate_kbps = self.bitrate_kbps;
+        c.certificate_file = set(&self.certificate_file).map(Into::into);
         c
     }
 
@@ -574,6 +592,8 @@ impl Default for MidiPrefs {
 pub struct LibraryPrefs {
     pub scan_on_start: bool,
     pub scan_interval_minutes: i32,
+    /// Apply an automatic loudness gain trim when a track loads (true-peak limited). Off by default.
+    pub auto_gain: bool,
 }
 
 impl Default for LibraryPrefs {
@@ -581,6 +601,7 @@ impl Default for LibraryPrefs {
         Self {
             scan_on_start: true,
             scan_interval_minutes: 5,
+            auto_gain: false,
         }
     }
 }
@@ -631,6 +652,8 @@ pub struct Preferences {
     pub plugin_folder: String,
     /// Consent for CLAP plugins; the folder above stays a plain string for compatibility.
     pub plugins: PluginPrefs,
+    /// The plugins in the mixer's slots.
+    pub plugin_slots: Vec<PluginSlot>,
     pub stems: StemsPrefs,
     pub automix: AutomixPrefs,
     pub record: RecordPrefs,
@@ -659,6 +682,7 @@ impl Default for Preferences {
             library: LibraryPrefs::default(),
             plugin_folder: String::new(),
             plugins: PluginPrefs::default(),
+            plugin_slots: Vec::new(),
             stems: StemsPrefs::default(),
             automix: AutomixPrefs::default(),
             record: RecordPrefs::default(),
@@ -695,7 +719,7 @@ impl PreferencesError {
     /// `.bad`, so replacing it loses nothing. An unreadable file or one from a newer schema holds
     /// data this build cannot read, so it must be left alone.
     pub fn allows_replacing_file(&self) -> bool {
-        matches!(self, Self::Json(_))
+        matches!(self, Self::Json(_) | Self::NotAnObject)
     }
 }
 
@@ -777,6 +801,7 @@ impl Preferences {
             "scanIntervalMinutes".into(),
             self.library.scan_interval_minutes.into(),
         );
+        library.insert("autoGain".into(), self.library.auto_gain.into());
 
         let mut plugins = Map::new();
         plugins.insert("folder".into(), self.plugin_folder.clone().into());
@@ -785,6 +810,7 @@ impl Preferences {
             "clapWarningAccepted".into(),
             self.plugins.clap_warning_accepted.into(),
         );
+        plugins.insert("slots".into(), plugin_slots::write(&self.plugin_slots));
 
         let mut root = Map::new();
         root.insert("version".into(), PREFERENCES_VERSION.into());
@@ -885,6 +911,7 @@ impl Preferences {
             plugins.get("clapWarningAccepted"),
             p.plugins.clap_warning_accepted,
         );
+        p.plugin_slots = plugin_slots::read(plugins.get("slots"));
         read_stems(section(root, "stems"), &mut p.stems);
         read_automix(section(root, "automix"), &mut p.automix);
         read_record(section(root, "record"), &mut p.record);
@@ -950,6 +977,13 @@ impl Preferences {
     }
 }
 
+/// Locks the file's folder for this run, so a second copy of the app cannot overwrite the
+/// preferences this one holds. `Ok(None)` when another copy already holds it; the lock lasts until
+/// the returned value is dropped or the process ends.
+pub fn lock_instance(prefs_file: &Path) -> std::io::Result<Option<om_library::FileLock>> {
+    om_library::FileLock::beside(prefs_file)
+}
+
 /// Saves share one temp file, and some come from helper threads.
 static SAVING: Mutex<()> = Mutex::new(());
 
@@ -964,7 +998,9 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     // A leftover file keeps its old mode, so set it again before writing the text.
     #[cfg(unix)]
     file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-    std::io::Write::write_all(&mut file, text.as_bytes())
+    std::io::Write::write_all(&mut file, text.as_bytes())?;
+    // On disk before the rename, so a power cut cannot leave an empty file in its place.
+    file.sync_all()
 }
 
 fn write_broadcast(b: &BroadcastPrefs) -> Map<String, Value> {
@@ -977,6 +1013,7 @@ fn write_broadcast(b: &BroadcastPrefs) -> Map<String, Value> {
     s.insert("description".into(), b.description.clone().into());
     s.insert("genre".into(), b.genre.clone().into());
     s.insert("bitrateKbps".into(), b.bitrate_kbps.into());
+    s.insert("certificateFile".into(), b.certificate_file.clone().into());
     s
 }
 
@@ -997,6 +1034,9 @@ fn read_broadcast(s: &Map<String, Value>, b: &mut BroadcastPrefs) {
     b.name = text("name", DEFAULT_BROADCAST_NAME, |c, v| c.name = v);
     b.description = text("description", "", |c, v| c.description = v);
     b.genre = text("genre", "", |c, v| c.genre = v);
+    b.certificate_file = text("certificateFile", "", |c, v| {
+        c.certificate_file = (!v.is_empty()).then(|| v.into());
+    });
     if let Some(kbps) = s.get("bitrateKbps").and_then(Value::as_u64) {
         b.bitrate_kbps = kbps.clamp(MIN_BITRATE_KBPS.into(), MAX_BITRATE_KBPS.into()) as u32;
     }
@@ -1057,6 +1097,12 @@ fn read_connector(s: &Map<String, Value>, c: &mut ConnectorPrefs) {
     c.max_clients = int_or(s.get("maxClients"), 1, max, c.max_clients.into()) as u32;
 }
 
+/// A damaged or out-of-range limit reads as the default, never as more flashing.
+fn read_flashes(s: &Map<String, Value>, fallback: u8) -> u8 {
+    let (lo, hi) = (om_lighting::MIN_FLASHES, om_lighting::MAX_FLASHES);
+    int_or(s.get("maxFlashes"), lo.into(), hi.into(), fallback.into()) as u8
+}
+
 fn write_lighting(l: &LightingPrefs) -> Map<String, Value> {
     let mut m = Map::new();
     m.insert("enabled".into(), l.enabled.into());
@@ -1071,6 +1117,7 @@ fn write_lighting(l: &LightingPrefs) -> Map<String, Value> {
     m.insert("gamma".into(), l.gamma.into());
     m.insert("sensitivity".into(), l.sensitivity.into());
     m.insert("autoGain".into(), l.auto_gain.into());
+    m.insert("maxFlashes".into(), l.max_flashes.into());
     m.insert("syncMulticast".into(), l.sync_multicast.into());
     m.insert("mirror".into(), l.mirror.into());
     m.insert("reverse".into(), l.reverse.into());
@@ -1120,6 +1167,7 @@ fn read_lighting(s: &Map<String, Value>, l: &mut LightingPrefs) {
         MAX_LIGHTING_SENSITIVITY.into(),
     );
     l.sensitivity = clamped_or(s.get("sensitivity"), lo, hi, l.sensitivity.into()) as u8;
+    l.max_flashes = read_flashes(s, l.max_flashes);
     read_bands(s, l);
 }
 
@@ -1200,6 +1248,7 @@ fn write_dvs(d: &DvsPrefs) -> Map<String, Value> {
     m.insert("mode".into(), d.mode.clone().into());
     m.insert("deck".into(), d.deck.into());
     m.insert("inputDevice".into(), d.input_device.clone().into());
+    m.insert("inputPair".into(), d.input_pair.into());
     m.insert("vinylLengthSeconds".into(), d.vinyl_length_seconds.into());
     m.insert("latencyOffsetMs".into(), d.latency_offset_ms.into());
     m
@@ -1216,6 +1265,8 @@ fn read_dvs(s: &Map<String, Value>, d: &mut DvsPrefs) {
     let last = i64::from(DVS_DECKS) - 1;
     d.deck = int_or(s.get("deck"), 0, last, d.deck.into()) as u8;
     d.input_device = string_or(s.get("inputDevice"), d.input_device.clone());
+    let pairs = i64::from(DVS_INPUT_PAIRS) - 1;
+    d.input_pair = int_or(s.get("inputPair"), 0, pairs, d.input_pair.into()) as u8;
     if let Some(seconds) = s.get("vinylLengthSeconds").and_then(Value::as_u64) {
         d.vinyl_length_seconds =
             seconds.clamp(MIN_DVS_VINYL_SECONDS.into(), MAX_DVS_VINYL_SECONDS.into()) as u32;
@@ -1378,6 +1429,7 @@ fn read_library(s: &Map<String, Value>, l: &mut LibraryPrefs) {
         MAX_INTERVAL_MINUTES,
         l.scan_interval_minutes.into(),
     ) as i32;
+    l.auto_gain = bool_or(s.get("autoGain"), l.auto_gain);
 }
 
 #[cfg(test)]
@@ -1402,8 +1454,14 @@ mod tests {
             library: LibraryPrefs {
                 scan_on_start: false,
                 scan_interval_minutes: 15,
+                auto_gain: true,
             },
             plugin_folder: "/opt/openmixer/plugins".into(),
+            plugin_slots: vec![PluginSlot {
+                channel: Some(1),
+                plugin: "om.gain".into(),
+                bypass: true,
+            }],
             plugins: PluginPrefs {
                 clap_scan: ClapScan::Allowed,
                 clap_warning_accepted: true,
@@ -1447,12 +1505,17 @@ mod tests {
                 description: "d".into(),
                 genre: "house".into(),
                 bitrate_kbps: 192,
+                certificate_file: std::env::temp_dir()
+                    .join("server.pem")
+                    .display()
+                    .to_string(),
             },
             dvs: DvsPrefs {
                 enabled: true,
                 mode: "relative".into(),
                 deck: 1,
                 input_device: "Phono".into(),
+                input_pair: 1,
                 vinyl_length_seconds: 600,
                 latency_offset_ms: 25,
             },
@@ -1571,7 +1634,7 @@ mod tests {
 
         let hostile = Preferences::from_json(
             r#"{"version":7,"dvs":{"enabled":"yes","mode":"warp","deck":4,"inputDevice":3,
-                "vinylLengthSeconds":5,"latencyOffsetMs":-9999}}"#,
+                "inputPair":99,"vinylLengthSeconds":5,"latencyOffsetMs":-9999}}"#,
         )
         .unwrap();
         let expected = DvsPrefs {
@@ -1588,6 +1651,7 @@ mod tests {
             mode: "thru".into(),
             deck: 3,
             input_device: "USB Phono".into(),
+            input_pair: 3,
             vinyl_length_seconds: 1_200,
             latency_offset_ms: -40,
         };
@@ -1623,6 +1687,7 @@ mod tests {
             gamma: 1.8,
             sensitivity: 200,
             auto_gain: false,
+            max_flashes: 7,
             sync_multicast: false,
             mirror: true,
             reverse: true,
@@ -2081,7 +2146,7 @@ mod tests {
             "[]",
             "{}",
             r#"{"version":0}"#,
-            r#"{"version":15}"#,
+            r#"{"version":17}"#,
             r#"{"version":"1"}"#,
         ] {
             assert!(Preferences::from_json(bad).is_err(), "{bad}");
@@ -2140,12 +2205,27 @@ mod tests {
             "kept as .bad, so replacing it loses nothing"
         );
 
+        fs::write(&file, "[]").unwrap();
+        let not_an_object = Preferences::load(&file).unwrap_err();
+        assert!(matches!(not_an_object, PreferencesError::NotAnObject));
+        assert!(not_an_object.allows_replacing_file(), "also kept as .bad");
+
         fs::write(&file, r#"{"version": 99}"#).unwrap();
         let newer = Preferences::load(&file).unwrap_err();
         assert!(
             !newer.allows_replacing_file(),
             "a newer schema is not ours to overwrite"
         );
+    }
+
+    #[test]
+    fn only_one_copy_can_lock_the_settings_folder() {
+        let dir = tempfile::tempdir().expect("dir");
+        let prefs = dir.path().join("OpenMixer").join("preferences.json");
+        let first = lock_instance(&prefs).expect("lock").expect("free");
+        assert!(lock_instance(&prefs).expect("lock").is_none());
+        drop(first);
+        assert!(lock_instance(&prefs).expect("lock").is_some());
     }
 
     #[test]

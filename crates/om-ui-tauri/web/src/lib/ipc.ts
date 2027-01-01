@@ -10,7 +10,7 @@ import { decodePeaks, type Peaks } from './peaks';
 export type ControlKey = string;
 
 /** How a control is pressed or moved. */
-export type ControlKind = 'toggle' | 'trigger' | 'continuous' | 'choice';
+export type ControlKind = 'toggle' | 'trigger' | 'momentary' | 'continuous' | 'choice';
 
 /** One control as the shell lists it, from the GPUI widget models; values are engine units. */
 export interface ControlSpec {
@@ -135,6 +135,12 @@ export interface DeckInfo {
   key: string | null;
   /** Source frame of the grid's beat 0, a downbeat. */
   firstBeatFrame: number | null;
+  /** Beats per bar of the grid (default 4). */
+  beatsPerBar: number;
+  /** 0..1 confidence of the analysed grid, or null for a stored/manual grid. */
+  gridConfidence: number | null;
+  /** True when the analysed grid is below the low-confidence threshold. */
+  gridLowConfidence: boolean;
   sampleRate: number;
   numSamples: number;
   /** False for a colourless silhouette (all height in the low byte). */
@@ -159,6 +165,8 @@ export interface DeckInfo {
   peaksGeneration: number;
   /** Whether the waveform is complete, filling in, pending, failed or absent. */
   waveformProgress: WaveformProgress;
+  /** Why the deck cannot go on with its track, in the shell's words, or null. */
+  fault: string | null;
   /** The title as GPUI's deck header prints it: the track's, or its words for an empty deck. */
   titleText: string;
   /** The key as GPUI's deck header prints it, or `--`. */
@@ -244,6 +252,13 @@ export const stripInk = (deck: number): Promise<StripInk> => invoke<StripInk>('s
 /** The active theme as one `:root` block of `--om-*` variables. */
 export const themeCss = (): Promise<string> => invoke<string>('theme_css');
 
+/** Why the last settings change was not saved, or null. */
+export const saveNotice = (): Promise<string | null> => invoke<string | null>('save_notice');
+
+/** Tells the shell the window's size; the new theme CSS when that changed the density. */
+export const windowResized = (width: number, height: number): Promise<string | null> =>
+  invoke<string | null>('window_resized', { width, height });
+
 /** Tells the shell the window has painted; a smoke run exits on it. */
 export const ready = (): Promise<void> => invoke<void>('ready');
 
@@ -270,6 +285,17 @@ export interface RunConfig {
   /** Settings overlay page to open at start (`--settings[=TAB]`), or null to keep it closed. */
   settingsTab: string | null;
 }
+
+
+/** The About page's data: app version, source URL and generated third-party notices. */
+export interface AboutInfo {
+  version: string;
+  sourceUrl: string;
+  license: string;
+  notices: string;
+}
+
+export const aboutInfo = (): Promise<AboutInfo> => invoke<AboutInfo>('about_info');
 
 /** The shell's run options. */
 export const runConfig = (): Promise<RunConfig> => invoke<RunConfig>('run_config');
@@ -546,11 +572,10 @@ export interface Stem {
 export interface QueuedStem {
   /** The mute it will get; null when none waits. */
   mute: boolean | null;
-  /** A solo press: true plays it alone, false ends its solo; null when none waits. */
-  solo: boolean | null;
+  /** True when a solo press waits and this stem will play alone. */
+  solo: boolean;
   volume: boolean;
   filter: boolean;
-  allOn: boolean;
 }
 
 /** Why live stems cannot run, as the shell names it. */
@@ -837,6 +862,7 @@ export interface BroadcastPage {
   name: string;
   description: string;
   genre: string;
+  certificateFile: string;
   bitrateKbps: number;
   bitrates: number[];
   /** Why a broadcast cannot start; empty when it can try. */
@@ -845,7 +871,7 @@ export interface BroadcastPage {
 
 /** One edit of the Broadcast page; an empty password clears the stored one. */
 export type BroadcastChange =
-  | { field: 'server' | 'mount' | 'username' | 'password' | 'name' | 'description' | 'genre'; value: string }
+  | { field: 'server' | 'mount' | 'username' | 'password' | 'name' | 'description' | 'genre' | 'certificateFile'; value: string }
   | { field: 'bitrateKbps'; value: number };
 
 export const broadcastSettings = (): Promise<BroadcastPage> => invoke<BroadcastPage>('broadcast_settings');
@@ -938,6 +964,10 @@ export interface DvsPage {
   decks: number;
   /** Empty is the system default input. */
   inputDevice: string;
+  /** Which pair of its inputs: 0 is 1 and 2. */
+  inputPair: number;
+  /** Pairs the setting offers. */
+  inputPairs: number;
   vinylLengthSeconds: number;
   vinylMinSeconds: number;
   vinylMaxSeconds: number;
@@ -953,7 +983,7 @@ export interface DvsPage {
 export type DvsChange =
   | { field: 'enabled'; value: boolean }
   | { field: 'mode' | 'inputDevice'; value: string }
-  | { field: 'deck' | 'vinylLengthSeconds' | 'latencyOffsetMs'; value: number };
+  | { field: 'deck' | 'inputPair' | 'vinylLengthSeconds' | 'latencyOffsetMs'; value: number };
 
 export type DvsState = 'noSignal' | 'stopped' | 'unreadable' | 'acquiring' | 'locked';
 
@@ -961,6 +991,8 @@ export type DvsState = 'noSignal' | 'stopped' | 'unreadable' | 'acquiring' | 'lo
 export interface DvsStatus {
   enabled: boolean;
   mode: string;
+  /** The mode as the `dvs.mode` control's value. */
+  modeValue: number;
   deck: number;
   state: DvsState;
   locked: boolean;
@@ -1023,7 +1055,7 @@ export type VideoChange =
   | { field: 'width' | 'height' | 'fps'; value: number }
   | { field: 'reload' };
 
-export type VideoDeckState = 'empty' | 'idle' | 'waiting' | 'showing' | 'ended' | 'failed';
+export type VideoDeckState = 'empty' | 'idle' | 'loading' | 'waiting' | 'showing' | 'ended' | 'failed';
 
 export interface VideoDeckStatus {
   path: string;
@@ -1051,7 +1083,7 @@ export interface VideoStatus {
 export interface VideoFrame {
   width: number;
   height: number;
-  /** Rises with every rendered frame. */
+  /** The picture's number: it changes when the picture does. */
   frame: number;
   pngBase64: string;
 }
@@ -1080,6 +1112,8 @@ export interface VideoOutputStatus {
   fullscreen: boolean;
   /** The chosen display is not connected, so the window waits on the primary one. */
   waiting: boolean;
+  /** The desktop places windows itself (Wayland): only fullscreen can name a display. */
+  fixedPosition: boolean;
 }
 
 export const videoOutputState = (): Promise<VideoOutputStatus> => invoke<VideoOutputStatus>('video_output_state');
@@ -1212,6 +1246,8 @@ export interface LightingLimits {
   maxGamma: number;
   minSensitivity: number;
   maxSensitivity: number;
+  minFlashes: number;
+  maxFlashes: number;
   bandCount: number;
 }
 
@@ -1270,6 +1306,8 @@ export interface LightingPage {
   /** Percent. */
   sensitivity: number;
   autoGain: boolean;
+  /** Flashes OpenMixer may start in any one second. */
+  maxFlashes: number;
   syncMulticast: boolean;
   mirror: boolean;
   reverse: boolean;
@@ -1285,7 +1323,7 @@ export interface LightingPage {
 export type LightingChange =
   | { field: 'enable'; value: boolean }
   | { field: 'host'; value: string }
-  | { field: 'ddpPort' | 'syncPort' | 'ledCount' | 'brightness' | 'fps' | 'gamma' | 'sensitivity'; value: number }
+  | { field: 'ddpPort' | 'syncPort' | 'ledCount' | 'brightness' | 'fps' | 'gamma' | 'sensitivity' | 'maxFlashes'; value: number }
   | { field: 'mode'; value: LightingMode }
   | { field: 'pattern'; value: LightingPattern }
   | { field: 'autoGain' | 'syncMulticast' | 'mirror' | 'reverse' | 'manualSpectrum'; value: boolean }
@@ -1362,6 +1400,8 @@ export interface LaserPage {
   color: string;
   brightness: number;
   size: number;
+  /** Below this Size some figures are too small to be drawn. */
+  minVisibleSize: number;
   minHeight: number;
   status: LaserStatus;
 }
@@ -1409,6 +1449,8 @@ export interface DmxLimits {
   maxPriority: number;
   minSensitivity: number;
   maxSensitivity: number;
+  minFlashes: number;
+  maxFlashes: number;
 }
 
 /** The DMX settings page. */
@@ -1423,6 +1465,8 @@ export interface DmxPage {
   /** Percent. */
   sensitivity: number;
   autoGain: boolean;
+  /** Flashes the fixtures may start in any one second. */
+  maxFlashes: number;
   /** `#rrggbb`, decks A to D. */
   deckColors: string[];
   fixtures: Fixture[];
@@ -1434,7 +1478,7 @@ export type DmxChange =
   | { field: 'enable' | 'multicast' | 'autoGain'; value: boolean }
   | { field: 'protocol'; value: DmxProtocol }
   | { field: 'host'; value: string }
-  | { field: 'priority' | 'fps' | 'brightness' | 'sensitivity'; value: number }
+  | { field: 'priority' | 'fps' | 'brightness' | 'sensitivity' | 'maxFlashes'; value: number }
   | { field: 'deckColor'; index: number; value: string }
   | { field: 'fixtures'; value: Fixture[] };
 

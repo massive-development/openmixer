@@ -63,6 +63,17 @@ pub struct View<P> {
 
 // ---- MIDI ----
 
+/// HID controllers: what is in use and what went wrong.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HidSection {
+    pub maps: Vec<String>,
+    pub devices: Vec<String>,
+    pub errors: Vec<String>,
+    /// How to fix a device that would not open.
+    pub hint: Option<String>,
+}
+
 /// The MIDI page: the inputs, the controller map in use and MIDI learn.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +91,11 @@ pub struct MidiPage {
     pub unmapped: bool,
     /// The maps that ship with the app.
     pub builtin_maps: Vec<Choice>,
+    pub hid: HidSection,
+    /// The words for what this map can start or stop (recording, going on air).
+    pub live_targets: Vec<String>,
+    /// How learn may read a control.
+    pub learn_controls: Vec<Choice>,
     /// What MIDI learn can bind, with the words the page shows.
     pub targets: Vec<Choice>,
     /// The target an armed learn waits on.
@@ -98,11 +114,23 @@ pub enum MidiChange {
     UseDefaultMap,
     /// Loads a built-in map, named by its file name, from the user's copy of it.
     UseBuiltinMap(String),
-    Learn(String),
+    Learn(LearnChange),
     CancelLearn,
 }
 
 // ---- Mapping ----
+
+/// What to learn, and how to read the control that answers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LearnChange {
+    pub target: String,
+    /// A `learnControls` id; empty is automatic.
+    #[serde(default)]
+    pub control: String,
+    #[serde(default)]
+    pub pickup: bool,
+}
 
 /// What the binding table can be filtered by.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +168,10 @@ pub struct MappingForm {
     pub step: String,
     pub initial: String,
     pub invert: bool,
+    #[serde(default)]
+    pub pickup: bool,
+    #[serde(default)]
+    pub shift: bool,
     pub lsb: String,
     #[serde(skip_deserializing)]
     pub error: Option<String>,
@@ -223,16 +255,37 @@ pub struct PluginParam {
     pub text: String,
 }
 
+/// The plugin slot of one deck, or of the master bus.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSlotRow {
+    /// The mixer channel; null is the master.
+    pub channel: Option<usize>,
+    pub label: String,
+    /// The stored plugin id, kept while that plugin is not loaded.
+    pub plugin: Option<String>,
+    pub bypass: bool,
+    /// Why the slot is not doing what it says: not loaded, failed, too slow.
+    pub problem: Option<String>,
+    /// `0.12 ms a block, peak 0.40 ms`, while a stage is in the mixer.
+    pub cost: Option<String>,
+}
+
 /// One loaded plugin.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginRow {
     pub id: String,
+    pub name: String,
     /// `Latency 128 fr / 2.9 ms`; null when the plugin reports none.
     pub latency: Option<String>,
     /// The plugin has a window of its own to open.
     pub has_window: bool,
     pub params: Vec<PluginParam>,
+    /// Why its stage stopped; null while it runs or is in no slot.
+    pub fault: Option<String>,
+    /// `0.12 ms a block, peak 0.40 ms`; null while it is in no slot.
+    pub cost: Option<String>,
 }
 
 /// What the page shows about CLAP plugins; absent in a build without CLAP.
@@ -257,6 +310,16 @@ pub struct PluginsPage {
     pub loaded: Vec<PluginRow>,
     /// Built-in plugins that are not loaded: id and name.
     pub builtins: Vec<Choice>,
+    /// Decks first, the master last.
+    pub slots: Vec<PluginSlotRow>,
+    /// What a slot can hold: loaded plugins with a stage, and the built-ins.
+    pub slot_choices: Vec<Choice>,
+    /// What failed or was refused on the last load.
+    pub errors: Vec<String>,
+    /// Plugin files skipped because they took the app down while loading.
+    pub skipped: Vec<String>,
+    /// Started with `--no-plugins`.
+    pub disabled: bool,
     pub clap: Option<ClapSection>,
     /// How many plugin themes Appearance lists.
     pub theme_count: usize,
@@ -278,6 +341,19 @@ pub enum PluginsChange {
     },
     ClapScan(bool),
     ClapAcceptWarning,
+    /// Takes the acceptance back: CLAP plugins are unloaded and wait again.
+    ClapRevokeWarning,
+    /// Puts a plugin in a slot, or empties it (`plugin` null).
+    SetSlot {
+        channel: Option<usize>,
+        plugin: Option<String>,
+    },
+    SlotBypass {
+        channel: Option<usize>,
+        bypass: bool,
+    },
+    /// Lets a skipped plugin file load again.
+    RetrySkipped(String),
 }
 
 /// What the app offers the MIDI, mapping and plugins pages.

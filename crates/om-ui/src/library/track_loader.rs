@@ -21,7 +21,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use om_analysis::{StructureResult, VocalActivityResult, WaveformData};
+use om_analysis::{BeatGridModel, StructureResult, VocalActivityResult, WaveformData};
 use om_core::param_id::HOTCUES_PER_DECK;
 use om_core::{Command, CommandSink, StemSetRef};
 use om_engine::deck::STEM_FILES;
@@ -36,7 +36,7 @@ use super::cue_saver::{CueSaver, DeckCues};
 use super::play_tracker::PlayTracker;
 use super::services::{LibraryEvent, LibraryServices, TrackAnalysis};
 use super::waveform_progress::{WaveformDisplay, WaveformProgress, WaveformState};
-use crate::stems::{LiveRegistration, LiveStemProvider, LiveStemsState};
+use crate::stems::{current_stem_row, LiveRegistration, LiveStemProvider, LiveStemsState};
 use crate::widgets::deck::TrackInfo;
 
 mod suggestions;
@@ -122,6 +122,8 @@ struct Slot {
     timing: Timing,
     /// Why the track's stems did not load after the last load, for the status line.
     stem_note: Option<String>,
+    /// The analysed grid's confidence, cleared once the user corrects the grid.
+    grid_confidence: Option<f64>,
     /// The deck's live separation, while it has one.
     live: Option<LiveRegistration>,
     /// A track waiting for live stems to finish starting.
@@ -195,10 +197,7 @@ impl TrackLoader {
     /// separator. A row whose files are gone does not count.
     pub fn cached_stems(&self, library: &Library, track_id: i64) -> Option<PathBuf> {
         let source = self.stem_source.as_ref()?;
-        let record = library
-            .track_stems()
-            .get(track_id, &source.sep_id, source.version)
-            .ok()??;
+        let record = current_stem_row(library, track_id, (&source.sep_id, source.version))?;
         let dir = source.root.join(&record.dir);
         STEM_FILES
             .iter()
@@ -255,6 +254,27 @@ impl TrackLoader {
         registration.window.close();
         if let Some(live) = &self.live {
             live.unregister(registration.id);
+        }
+    }
+
+    /// Hands decks whose separation stopped (live stems switched off, restarted, failed or too
+    /// slow) back to the plain track, without a break in the audio.
+    fn release_stopped_live(&mut self, engine: &DjEngine) {
+        let Some(live) = self.live.clone() else {
+            return;
+        };
+        for deck in 0..self.slots.len() {
+            let registration = self.slots[deck].live.as_ref();
+            if registration.is_none_or(|r| live.is_live(r.id)) {
+                continue;
+            }
+            engine.deck(deck).retire_live_stems();
+            self.release_live(deck);
+            let why = match live.state() {
+                LiveStemsState::Unavailable(why) => why.line(),
+                _ => "live stems stopped".to_owned(),
+            };
+            self.slots[deck].stem_note = Some(format!("{why}; playing the plain track"));
         }
     }
 
@@ -466,6 +486,7 @@ impl TrackLoader {
         slot.awaiting_analysis = !found.analysed;
         slot.stem_note = None;
         apply(engine, slot, deck, track, &found, phrase, structure);
+        apply_auto_gain(engine, deck, track, services.auto_gain());
         self.sync_watched(services);
         self.auto_load_stems(engine, services.library(), deck, track);
         // An outdated structure still serves automix, so the deck does not wait for the new one.
@@ -589,6 +610,7 @@ impl TrackLoader {
         }
         self.sync_watched(services);
         self.poll_waveform(services);
+        self.release_stopped_live(engine);
         self.retry_live(engine);
         let now = Instant::now();
         let elapsed = self
@@ -602,6 +624,7 @@ impl TrackLoader {
             self.count_plays(engine, elapsed);
             return;
         }
+        self.persist_grid_edits(engine, services);
         if let Err(error) = self.cues.save_parked(services.library()) {
             eprintln!("library: could not save cues: {error}");
         }
@@ -795,7 +818,8 @@ impl TrackLoader {
         let slot = &mut self.slots[deck];
         slot.awaiting_analysis = !found.analysed;
         apply(engine, slot, deck, &fresh, &found, phrase, structure);
-        slot.track = Some(fresh);
+        slot.track = Some(fresh.clone());
+        apply_auto_gain(engine, deck, &fresh, services.auto_gain());
     }
 
     /// The track last loaded into `deck`.
@@ -825,6 +849,54 @@ impl TrackLoader {
     /// The cached structure of the track in `deck`, once it is known.
     pub fn structure(&self, deck: usize) -> Option<&Arc<StructureResult>> {
         self.slots.get(deck)?.structure.as_ref()
+    }
+
+    /// Confidence of the analysed beat grid on `deck`, when it came from analysis.
+    pub fn grid_confidence(&self, deck: usize) -> Option<f64> {
+        self.slots.get(deck)?.grid_confidence
+    }
+
+    /// Saves a grid correction made on the engine as the track's own library grid. The engine
+    /// swaps a new immutable grid on an edit, so a pointer change here is a user correction; the
+    /// library grid then wins over analysis on every later load.
+    fn persist_grid_edits(&mut self, engine: &DjEngine, services: &LibraryServices) {
+        for deck in 0..self.slots.len() {
+            let Some(track) = self.slots[deck].track.clone() else {
+                continue;
+            };
+            let current = engine.deck_control(deck).grid();
+            let unchanged = match (&self.slots[deck].timing.grid, &current) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            };
+            if unchanged {
+                continue;
+            }
+            let Some(grid) = current else {
+                continue;
+            };
+            let Some(model) = grid_model_from_engine(grid.as_ref()) else {
+                continue;
+            };
+            let mut updated = track;
+            updated.beat_grid = Some(model);
+            if let Err(error) = services.library().tracks().set_colour_and_grid(
+                updated.id,
+                updated.colour_argb,
+                updated.beat_grid.as_ref(),
+            ) {
+                eprintln!("library: could not save beat grid: {error}");
+                continue;
+            }
+            updated.bpm = Some(grid.bpm());
+            let phrase = services.phrase_for(&updated);
+            self.slots[deck].track = Some(updated);
+            self.slots[deck].timing.grid = Some(Arc::clone(&grid));
+            self.slots[deck].timing.phrase = phrase;
+            self.slots[deck].grid_confidence = None;
+            engine.set_phrase(deck, phrase);
+        }
     }
 
     /// Header metadata for `deck`; empty when nothing is loaded.
@@ -903,6 +975,7 @@ fn apply(
     phrase: Option<PhraseGrid>,
     structure: Option<StructureResult>,
 ) {
+    slot.grid_confidence = found.grid_confidence;
     slot.timing = Timing {
         grid: found.grid.clone(),
         phrase,
@@ -918,6 +991,36 @@ fn apply(
     slot.vocal_activity = found.vocal_activity.clone();
     replace_structure(slot, structure);
     slot.track = Some(track.clone());
+}
+
+/// Applies a track's measured loudness as its deck channel trim when auto gain is on. The pure
+/// trim helper caps the gain at the true-peak ceiling.
+fn apply_auto_gain(engine: &DjEngine, deck: usize, track: &TrackRecord, enabled: bool) {
+    if !enabled {
+        return;
+    }
+    let Some(ratio) = track
+        .loudness_lufs
+        .zip(track.true_peak_dbtp)
+        .and_then(|(lufs, peak)| om_analysis::auto_gain_linear(lufs, peak))
+    else {
+        return;
+    };
+    engine.mixer().set_trim(deck, ratio as f32);
+}
+
+/// Builds the library grid model for an edited engine grid so it can be stored and win over
+/// analysis. Edits are constant-tempo first-step corrections.
+fn grid_model_from_engine(grid: &dyn BeatGrid) -> Option<BeatGridModel> {
+    let bpm = grid.bpm();
+    let rate = grid.source_sample_rate();
+    let beats = grid.beats_per_bar();
+    if !(bpm.is_finite() && bpm > 0.0 && rate.is_finite() && rate > 0.0 && beats > 0) {
+        return None;
+    }
+    let mut model = BeatGridModel::constant(bpm, rate, grid.frame_at_beat(0.0) as f64, beats);
+    model.set_manual(true);
+    model.is_valid().then_some(model)
 }
 
 /// Keeps the existing `Arc` when a prep refresh reads the same structure again, so the deck's

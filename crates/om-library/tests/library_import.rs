@@ -903,7 +903,18 @@ fn dao_update_analysis_writes_only_set_values() {
         .unwrap();
     r = lib.tracks().find_by_id(id).unwrap().unwrap();
     assert_eq!(r.bpm, Some(124.0));
-    assert_eq!(r.key, "C");
-    assert_eq!(r.camelot, "8B");
+    assert_eq!(r.camelot, "8A", "a stored key is never replaced");
+    let empty = lib
+        .tracks()
+        .insert(&TrackRecord {
+            path: "/m/empty.wav".into(),
+            ..TrackRecord::default()
+        })
+        .unwrap();
+    lib.tracks()
+        .update_analysis(empty, None, Some(&MusicalKey::new(0, false)))
+        .unwrap();
+    r = lib.tracks().find_by_id(empty).unwrap().unwrap();
+    assert_eq!((r.key.as_str(), r.camelot.as_str()), ("C", "8B"));
     assert!(lib.tracks().update_analysis(999, Some(1.0), None).is_err());
 }

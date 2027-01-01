@@ -10,6 +10,7 @@
 use crate::lock;
 use om_analysis::{StructureResult, VocalActivityResult, WaveformData};
 use om_core::param_id::HOTCUES_PER_DECK;
+use om_core::DeckFault;
 use om_engine::grid::PhraseGrid;
 use om_engine::DjEngine;
 use om_library::{Library, LibraryError};
@@ -54,6 +55,8 @@ pub struct PublishedDeck {
     pub structure: Option<Arc<StructureResult>>,
     /// The cached vocal-activity result, when the track has one.
     pub vocal_activity: Option<Arc<VocalActivityResult>>,
+    /// Confidence of the analysed beat grid, cleared for a stored/manual grid.
+    pub grid_confidence: Option<f64>,
     pub track: TrackInfo,
     /// Saved cue presentation by slot, shared with the cache; empty without a loaded track.
     pub hotcue_meta: Arc<Vec<HotcueMeta>>,
@@ -70,6 +73,7 @@ impl PublishedDeck {
             waveform_progress: loader.waveform_progress(deck),
             structure: loader.structure(deck).cloned(),
             vocal_activity: loader.vocal_activity(deck).cloned(),
+            grid_confidence: loader.grid_confidence(deck),
             track: loader.track_info(deck),
             hotcue_meta,
             cue_suggestions: Arc::default(),
@@ -270,6 +274,8 @@ pub(crate) struct DeckView {
     /// The library track loaded in the deck, for its cover art.
     pub(crate) track_id: Option<i64>,
     pub(crate) track: TrackInfo,
+    /// Confidence of the analysed grid; `None` for a stored/manual grid.
+    pub(crate) grid_confidence: Option<f64>,
     pub(crate) waveform: Option<Arc<WaveformData>>,
     pub(crate) waveform_progress: WaveformProgress,
     pub(crate) structure: Option<Arc<StructureResult>>,
@@ -289,10 +295,12 @@ struct Seen {
     waveform_progress: WaveformProgress,
     hotcues: Cues,
     main_cue: Option<i64>,
+    fault: Option<DeckFault>,
     hotcue_meta: Arc<Vec<HotcueMeta>>,
     cue_suggestions: Arc<Vec<i64>>,
     structure: Option<Arc<StructureResult>>,
     vocal_activity: Option<Arc<VocalActivityResult>>,
+    grid_confidence: Option<f64>,
     grid: usize,
     phrase: Option<PhraseGrid>,
 }
@@ -314,10 +322,12 @@ impl PartialEq for Seen {
             && self.waveform_progress == other.waveform_progress
             && self.hotcues == other.hotcues
             && self.main_cue == other.main_cue
+            && self.fault == other.fault
             && self.hotcue_meta == other.hotcue_meta
             && self.cue_suggestions == other.cue_suggestions
             && same_structure
             && same_vocal
+            && self.grid_confidence == other.grid_confidence
             && self.grid == other.grid
             && self.phrase == other.phrase
     }
@@ -435,6 +445,7 @@ impl Decks {
             waveform_progress: shown.map(|d| d.waveform_progress).unwrap_or_default(),
             structure: shown.and_then(|d| d.structure.clone()),
             vocal_activity: shown.and_then(|d| d.vocal_activity.clone()),
+            grid_confidence: shown.and_then(|d| d.grid_confidence),
             hotcue_meta: shown.map(|d| d.hotcue_meta.clone()).unwrap_or_default(),
             cue_suggestions: shown.map(|d| d.cue_suggestions.clone()).unwrap_or_default(),
         })
@@ -484,10 +495,12 @@ fn seen(state: &DeckState, engine: &DjEngine, deck: usize) -> Seen {
         waveform_progress: shown.map(|d| d.waveform_progress).unwrap_or_default(),
         hotcues: snapshot.map(|s| s.hotcues).unwrap_or_default(),
         main_cue: snapshot.and_then(|s| s.main_cue),
+        fault: snapshot.and_then(|s| s.fault),
         hotcue_meta: shown.map(|d| d.hotcue_meta.clone()).unwrap_or_default(),
         cue_suggestions: shown.map(|d| d.cue_suggestions.clone()).unwrap_or_default(),
         structure: shown.and_then(|d| d.structure.clone()),
         vocal_activity: shown.and_then(|d| d.vocal_activity.clone()),
+        grid_confidence: shown.and_then(|d| d.grid_confidence),
         // The address tells one grid from the next; it is never dereferenced.
         grid: engine
             .deck_control(deck)

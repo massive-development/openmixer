@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { onMount } from 'svelte';
   import { laserChange, laserSettings, laserStatus, type LaserChange, type LaserPage } from '../ipc';
   import { singleFlight } from './video';
@@ -12,8 +13,7 @@
   let page: LaserPage | null = $state(null);
   let error = $state('');
   let confirmed = $state(false);
-  // Bumped on a refused edit, so the controls show the stored values again.
-  let refusals = $state(0);
+  const refusals = new Refusals();
   const live = $derived.by(() => {
     const phase = (page as LaserPage | null)?.status.phase;
     return phase === 'armed' || phase === 'connecting';
@@ -26,7 +26,7 @@
     } catch (e) {
       error = String(e);
       page = await laserSettings().catch(() => page);
-      refusals += 1;
+      refusals.add();
     }
   }
 
@@ -74,7 +74,7 @@
     </div>
     {#if page.status.error}<p class="s-error" role="alert">{page.status.error}</p>{/if}
 
-    {#key refusals}
+    {#key refusals.count}
       <label class="field">
         <span class="s-title">Protocol</span>
         <select class="s-field" value={page.protocol} onchange={(e) => void change({ field: 'protocol', value: e.currentTarget.value as LaserPage['protocol'] })}>
@@ -108,6 +108,7 @@
         <input type="range" min="-100" max="100" value={page.minHeight} onchange={(e) => void change({ field: 'minHeight', value: Number(e.currentTarget.value) })} />
       </label>
     {/key}
+    <p class="s-note">Below {page.minVisibleSize}% Size some figures are too small to pass the safety check and stay dark.</p>
     <p class="s-note">Lowest beam 0% lights only the upper half of the field. Where that lands in the room depends on how the projector is mounted: check it.</p>
     <p class="s-note">While armed, raising Power limit or Size, or lowering Lowest beam, disarms. Tightening them applies at once.</p>
     {#if error}<p class="s-error" role="alert">{error}</p>{/if}

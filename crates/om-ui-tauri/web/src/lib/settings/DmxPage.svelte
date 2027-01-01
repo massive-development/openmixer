@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { onMount } from 'svelte';
   import { dmxChange, dmxSettings, dmxStatus, type DmxChange, type DmxPage, type Fixture } from '../ipc';
   import { serialQueue, typedWhole } from './lighting';
@@ -11,12 +12,11 @@
 
   let page: DmxPage | null = $state(null);
   let error = $state('');
-  // Rebuilds the controls after a refusal: an unchanged stored value would not redraw them.
-  let refusals = $state(0);
+  const refusals = new Refusals();
 
   function refuse(why: string): void {
     error = why;
-    refusals += 1;
+    refusals.add();
   }
   // Counts edits, so a status read that started before one cannot undo its reply.
   let edits = 0;
@@ -73,7 +73,7 @@
   });
 </script>
 
-{#snippet slider(field: 'fps' | 'brightness' | 'sensitivity', label: string, value: number, min: number, max: number, unit: string)}
+{#snippet slider(field: 'fps' | 'brightness' | 'sensitivity' | 'maxFlashes', label: string, value: number, min: number, max: number, unit: string)}
   <label class="o-field">
     <span class="s-title">{label}: {value}{unit}</span>
     <input type="range" {min} {max} {value} onchange={(e) => send({ field, value: Number(e.currentTarget.value) })} />
@@ -81,7 +81,7 @@
 {/snippet}
 
 {#if page}
-  {#key refusals}
+  {#key refusals.count}
   {@const limits = page.limits}
   <div class="s-stack">
     <div class="o-head">
@@ -127,6 +127,12 @@
         <span>Automatic gain</span>
       </label>
     </div>
+
+    <h3 class="o-title">Flashing</h3>
+    <div class="o-wide">
+      {@render slider('maxFlashes', 'Maximum flashes per second', page.maxFlashes, limits.minFlashes, limits.maxFlashes, '')}
+    </div>
+    <p class="s-note">Flashing light can trigger seizures in people with photosensitive epilepsy; 3 is the usual guideline. This limits what OpenMixer sends, not a fixture's own strobe or programs.</p>
 
     <h3 class="o-title">Deck colours</h3>
     <div class="o-fields">

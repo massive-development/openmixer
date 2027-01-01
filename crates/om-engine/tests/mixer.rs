@@ -3,6 +3,7 @@
 
 use om_core::ParameterTarget;
 use om_dsp::{CrossfaderAssign, CrossfaderCurve};
+use om_engine::MASTER_CEILING;
 use om_engine::{ChannelInput, Mixer, MixerControl, ProcessStage};
 use om_testing::level::{gain_to_db, rms_tail};
 use om_testing::signals::sine_amp;
@@ -452,4 +453,57 @@ fn mixer_test_null_inputs_produce_silence_and_oversize_blocks_are_chunked() {
     r.mixer
         .process(&inputs, &mut r.ml, &mut r.mr, &mut r.cl, &mut r.cr);
     assert!((Rig::rms(&r.ml) - unity()).abs() <= 0.005);
+}
+
+/// Largest sample-to-sample change.
+fn largest_step(x: &[f32]) -> f32 {
+    x.windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn two_loud_channels_are_limited_to_full_scale_not_clipped_past_it() {
+    let mut r = Rig::new();
+    r.set_sine(0, 1000.0, 0.9);
+    r.set_sine(1, 1000.0, 0.9);
+    r.run();
+    let peak = r.ml.iter().fold(0.0_f32, |p, s| p.max(s.abs()));
+    assert!(peak <= MASTER_CEILING && peak > 0.99, "{peak}");
+    // Turned down as a sine, not flattened: RMS stays that of a sine at the ceiling.
+    let rms = Rig::rms(&r.ml);
+    assert!((rms - 1.0 / 2.0_f64.sqrt()).abs() < 0.05, "{rms}");
+    assert_eq!(
+        r.ctl.master_peak_left(),
+        peak,
+        "the meter reads what leaves"
+    );
+}
+
+#[test]
+fn audio_under_full_scale_passes_the_limiter_unchanged() {
+    let mut r = Rig::new();
+    r.set_sine(0, 1000.0, 0.99);
+    r.run();
+    assert_eq!(r.ml, r.ins[0][0]);
+}
+
+#[test]
+fn master_gain_and_headphone_controls_ramp_instead_of_stepping() {
+    let mut r = Rig::new();
+    r.ins[0][0].fill(0.5);
+    r.ins[0][1].fill(0.5);
+    r.ctl.set_pfl(0, true);
+    r.run();
+    r.ctl.set_master_gain(0.0);
+    r.ctl.set_cue_level(0.2);
+    r.run();
+    // Each of these jumped 0.4 or more in one sample before.
+    assert!(r.ml[0] > 0.49 && largest_step(&r.ml) < 0.01);
+    assert!(r.cl[0] > 0.49 && largest_step(&r.cl) < 0.01);
+    assert_eq!(r.ml[N - 1], 0.0);
+    r.ctl.set_cue_mix(1.0);
+    r.run();
+    assert!(r.cl[0] > 0.09 && largest_step(&r.cl) < 0.01);
+    assert_eq!(r.cl[N - 1], 0.0, "master is down");
 }

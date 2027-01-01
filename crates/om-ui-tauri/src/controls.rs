@@ -121,6 +121,7 @@ fn kind_name(kind: ControlKind) -> &'static str {
     match kind {
         ControlKind::Toggle => "toggle",
         ControlKind::Trigger => "trigger",
+        ControlKind::Momentary => "momentary",
         ControlKind::Continuous => "continuous",
         ControlKind::Choice => "choice",
     }
@@ -210,10 +211,14 @@ mod tests {
         let names = [
             ControlKind::Toggle,
             ControlKind::Trigger,
+            ControlKind::Momentary,
             ControlKind::Continuous,
             ControlKind::Choice,
         ]
         .map(kind_name);
-        assert_eq!(names, ["toggle", "trigger", "continuous", "choice"]);
+        assert_eq!(
+            names,
+            ["toggle", "trigger", "momentary", "continuous", "choice"]
+        );
     }
 }

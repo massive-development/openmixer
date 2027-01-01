@@ -11,6 +11,7 @@ use om_dvs::{CalibrationIssue, Channel, SignalState};
 use om_engine::{SyncMode, SyncSettings};
 use om_lighting::dmx::{MAX_DMX_FPS, MAX_FIXTURES, MAX_FIXTURE_COUNT, MAX_UNIVERSE};
 use om_lighting::{band_label, BAND_COUNT, MAX_LED_COUNT};
+use om_ui::main_layout::resolve_density;
 use om_ui::preferences::RECORD_FORMATS;
 use om_ui::preferences::{
     valid_live_tier, valid_stem_device, AutomixPrefs, DmxPrefs, LibraryPrefs, LightingPrefs,
@@ -29,7 +30,7 @@ use om_ui::settings::{
     RecordSettingsPage, SettingsResult, StemsSettingsPage, VideoSettingsPage, BITRATE_CHOICES,
     LENGTH_CHOICES, RECORD_FORMAT_LABELS, STYLE_LABELS, SYNC_MODE_ORDER,
 };
-use om_ui::theme::DensityChoice;
+use om_ui::theme::{Density, DensityChoice};
 use om_ui_tauri::{
     AppearanceChange, AppearancePage, AppearanceResult, AudioChange, AudioDeviceEntry, AudioPage,
     AutomixChange, AutomixPage, BroadcastChange, BroadcastPage, ConnectorChange, ConnectorPage,
@@ -38,9 +39,9 @@ use om_ui_tauri::{
     LibraryPrefsChange, LibraryPrefsPage, LightingChange, LightingDiscovery, LightingEffectiveMode,
     LightingFound, LightingLimits, LightingPage, LightingPhase, LightingSearch, LightingSetup,
     LightingStatus, OscChange, OscLimits, OscPage, OutputStatus, QueueSource, RecordChange,
-    RecordPage, SettingsHost, StemsPrefsChange, StemsPrefsPage, SyncChange, SyncModeChoice,
-    SyncPage, ThemeChoice, VideoChange, VideoDeckPage, VideoDeckStatus, VideoFeed, VideoFrameDto,
-    VideoPage, VideoStatus,
+    RecordPage, SettingsHost, ShellTheme, StemsPrefsChange, StemsPrefsPage, SyncChange,
+    SyncModeChoice, SyncPage, ThemeChoice, VideoChange, VideoDeckPage, VideoDeckStatus, VideoFeed,
+    VideoFrameDto, VideoPage, VideoStatus,
 };
 use om_ui_tauri::{LaserChange, LaserPage, LaserStatusDto};
 use om_ui_tauri::{LinkChange, LinkPage, LinkStatusDto};
@@ -61,7 +62,7 @@ use openmixer::osc_service::{AppOscHost, OscService};
 use openmixer::record_service::{default_folder, AppRecordHost};
 use openmixer::video_service::VideoService;
 use openmixer::video_service::{self, AppVideoHost};
-use std::cell::{RefCell, RefMut};
+use std::cell::{Cell, RefCell, RefMut};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -70,6 +71,15 @@ use std::time::Duration;
 /// Longest the window waits for the keychain before showing the Discord page without it.
 const TOKEN_READ_WAIT: Duration = Duration::from_millis(500);
 
+/// Holds the settings folder for this run; a second copy is refused rather than overwriting the
+/// first copy's preferences.
+pub(crate) fn lock_instance(
+    prefs_file: &std::path::Path,
+) -> Result<Option<om_library::FileLock>, String> {
+    om_ui::preferences::lock_instance(prefs_file)
+        .map_err(|error| format!("could not lock the settings folder: {error}"))
+}
+
 /// The shared composition and where the preferences are saved. The settings pages share one
 /// store, and every page edits the composition's own preferences, so a page never saves a section
 /// another page changed since it last looked.
@@ -77,6 +87,8 @@ pub struct PrefsStore {
     composition: Rc<RefCell<AppComposition>>,
     output: SharedOutput,
     prefs_file: PathBuf,
+    /// Why the last save did not happen; `None` once one succeeds.
+    save_problem: RefCell<Option<String>>,
 }
 
 impl PrefsStore {
@@ -89,7 +101,12 @@ impl PrefsStore {
             composition,
             output,
             prefs_file,
+            save_problem: RefCell::new(None),
         }
+    }
+
+    pub fn save_problem(&self) -> Option<String> {
+        self.save_problem.borrow().clone()
     }
 
     /// The folder of the preferences file, where the app's other user files go.
@@ -115,14 +132,15 @@ impl PrefsStore {
         // The connector may have generated its token since these preferences were loaded.
         let connector = &composition.connector;
         connector.keep_token(&mut composition.prefs.connector);
-        if !composition.prefs_replaceable {
-            eprintln!(
-                "openmixer: not saving preferences: {} could not be read, so it is left as it is",
-                self.prefs_file.display()
-            );
-        } else if let Err(error) = composition.prefs.save(&self.prefs_file) {
-            eprintln!("openmixer: could not save preferences: {error}");
+        let saved = openmixer::wiring::save_prefs(
+            &composition.prefs,
+            composition.prefs_replaceable,
+            &self.prefs_file,
+        );
+        if let Err(problem) = &saved {
+            eprintln!("openmixer: {problem}");
         }
+        self.save_problem.replace(saved.err());
         let mut settings = self.output.lock();
         let pairs = settings.pairs();
         let device: &mut dyn AudioDeviceControl = &mut *settings;
@@ -136,6 +154,8 @@ pub struct TauriSettings {
     mock: bool,
     decks: usize,
     devices: Devices,
+    /// The window's logical size, which an `Automatic` density follows.
+    window: Cell<(i32, i32)>,
 }
 
 impl TauriSettings {
@@ -147,7 +167,25 @@ impl TauriSettings {
             mock,
             decks,
             devices,
+            window: Cell::new(crate::gui_tauri::WINDOW_SIZE),
         }
+    }
+
+    /// The size the window opens at, until the front end reports the real one.
+    pub fn opening_at(self, size: (i32, i32)) -> Self {
+        self.window.set(size);
+        self
+    }
+
+    fn density(&self) -> Density {
+        let composition = self.store.composition().borrow();
+        let tokens = composition.themes.current();
+        resolve_density(composition.prefs.density, tokens, self.window.get())
+    }
+
+    fn theme(&self) -> ShellTheme {
+        let composition = self.store.composition().borrow();
+        crate::gui_tauri::shell_theme(&composition, self.decks, self.window.get())
     }
 
     fn composition(&self) -> RefMut<'_, AppComposition> {
@@ -302,12 +340,22 @@ impl SettingsHost for TauriSettings {
                 self.edit_appearance(|page| Ok(page.pick_density(choice)))?;
             }
         }
-        let theme = crate::gui_tauri::shell_theme(&self.store.composition().borrow(), self.decks);
+        let theme = self.theme();
         Ok(AppearanceResult {
             page: self.appearance_page(),
             css: theme.css,
             strip_inks: theme.strip_inks,
         })
+    }
+
+    fn window_resized(&self, size: (i32, i32)) -> Option<ShellTheme> {
+        let before = self.density();
+        self.window.set(size);
+        (self.density() != before).then(|| self.theme())
+    }
+
+    fn save_notice(&self) -> Option<String> {
+        self.store.save_problem()
     }
 
     fn stems_prefs(&self) -> StemsPrefsPage {
@@ -443,6 +491,7 @@ impl SettingsHost for TauriSettings {
                 BroadcastChange::Name(v) => page.set_name(&v),
                 BroadcastChange::Description(v) => page.set_description(&v),
                 BroadcastChange::Genre(v) => page.set_genre(&v),
+                BroadcastChange::CertificateFile(v) => page.set_certificate_file(&v),
                 BroadcastChange::BitrateKbps(kbps) => page.set_bitrate_kbps(kbps),
             }
             .map_err(|e| e.to_string())?
@@ -657,6 +706,7 @@ impl SettingsHost for TauriSettings {
                 DvsChange::Mode(v) => page.set_mode(v),
                 DvsChange::Deck(v) => page.set_deck(*v),
                 DvsChange::InputDevice(v) => page.set_input_device(v),
+                DvsChange::InputPair(v) => page.set_input_pair(*v),
                 DvsChange::VinylLengthSeconds(v) => page.set_vinyl_length_seconds(*v),
                 DvsChange::LatencyOffsetMs(v) => page.set_latency_offset_ms(*v),
             }
@@ -751,6 +801,7 @@ impl SettingsHost for TauriSettings {
                     prefs.library.scan_interval_minutes =
                         minutes.clamp(1, LibrarySettingsPage::MAX_INTERVAL_MINUTES);
                 }
+                LibraryPrefsChange::AutoGain(on) => prefs.library.auto_gain = on,
             }
             prefs.library != before
         });
@@ -792,6 +843,7 @@ fn library_page(library: &LibraryPrefs) -> LibraryPrefsPage {
         scan_on_start: library.scan_on_start,
         scan_interval_minutes: library.scan_interval_minutes,
         max_interval_minutes: LibrarySettingsPage::MAX_INTERVAL_MINUTES,
+        auto_gain: library.auto_gain,
     }
 }
 
@@ -895,6 +947,8 @@ fn dvs_page(d: &om_ui::preferences::DvsPrefs, decks: usize) -> DvsPage {
         deck: d.deck,
         decks: decks.min(usize::from(DVS_DECKS)) as u8,
         input_device: d.input_device.clone(),
+        input_pair: d.input_pair,
+        input_pairs: om_ui::preferences::DVS_INPUT_PAIRS,
         vinyl_length_seconds: d.vinyl_length_seconds,
         vinyl_min_seconds: MIN_DVS_VINYL_SECONDS,
         export_sample_rates: om_ui::settings::EXPORT_SAMPLE_RATES.to_vec(),
@@ -962,6 +1016,7 @@ fn dvs_status_dto(s: &dvs_service::DvsStatus) -> DvsStatus {
     DvsStatus {
         enabled: s.enabled,
         mode: s.mode.as_str().to_owned(),
+        mode_value: s.mode.index(),
         deck: s.deck,
         state: state.to_owned(),
         locked: s.locked,
@@ -984,6 +1039,7 @@ fn dvs_issue(issue: CalibrationIssue) -> DvsIssue {
         CalibrationIssue::InsufficientHeadroom => "headroom",
         CalibrationIssue::MonoSignal => "mono",
         CalibrationIssue::LeftRightSwapped => "swapped",
+        CalibrationIssue::InvertedChannel => "inverted",
         CalibrationIssue::LowFrequencyInterference => "lowFrequency",
         CalibrationIssue::ExcessiveNoise => "noise",
         CalibrationIssue::InvalidSignal => "invalid",
@@ -1004,6 +1060,7 @@ fn broadcast_page(b: &om_ui::preferences::BroadcastPrefs) -> BroadcastPage {
         name: b.name.clone(),
         description: b.description.clone(),
         genre: b.genre.clone(),
+        certificate_file: b.certificate_file.clone(),
         bitrate_kbps: b.bitrate_kbps,
         bitrates: BITRATE_CHOICES.to_vec(),
         problem: b.problem().unwrap_or_default(),
@@ -1120,6 +1177,7 @@ fn edit_dmx(page: &mut DmxSettingsPage<'_>, change: DmxChange) -> SettingsResult
         C::Brightness { value } => page.set_brightness(value),
         C::Sensitivity { value } => page.set_sensitivity(value),
         C::AutoGain { value } => page.set_auto_gain(value),
+        C::MaxFlashes { value } => page.set_max_flashes(value),
         C::DeckColor { index, value } => page.set_deck_color(index, &value),
         C::Fixtures { value } => page.set_fixtures(value),
     }
@@ -1174,6 +1232,7 @@ fn dmx_page(d: &DmxPrefs, service: &DmxService) -> DmxPage {
         brightness: d.brightness,
         sensitivity: d.sensitivity,
         auto_gain: d.auto_gain,
+        max_flashes: d.max_flashes,
         deck_colors: d
             .deck_colors
             .iter()
@@ -1189,6 +1248,8 @@ fn dmx_page(d: &DmxPrefs, service: &DmxService) -> DmxPage {
             max_priority: MAX_DMX_PRIORITY,
             min_sensitivity: MIN_LIGHTING_SENSITIVITY,
             max_sensitivity: MAX_LIGHTING_SENSITIVITY,
+            min_flashes: om_lighting::MIN_FLASHES,
+            max_flashes: om_lighting::MAX_FLASHES,
         },
         status: output_status(service.status()),
     }
@@ -1234,6 +1295,7 @@ fn edit_lighting(
         C::Gamma { value } => page.set_gamma(value),
         C::Sensitivity { value } => page.set_sensitivity(value),
         C::AutoGain { value } => page.set_auto_gain(value),
+        C::MaxFlashes { value } => page.set_max_flashes(value),
         C::SyncMulticast { value } => page.set_sync_multicast(value),
         C::Mirror { value } => page.set_mirror(value),
         C::Reverse { value } => page.set_reverse(value),
@@ -1258,6 +1320,7 @@ fn lighting_page(l: &LightingPrefs, service: &LightingService) -> LightingPage {
         gamma: l.gamma,
         sensitivity: l.sensitivity,
         auto_gain: l.auto_gain,
+        max_flashes: l.max_flashes,
         sync_multicast: l.sync_multicast,
         mirror: l.mirror,
         reverse: l.reverse,
@@ -1277,6 +1340,8 @@ fn lighting_page(l: &LightingPrefs, service: &LightingService) -> LightingPage {
             max_gamma: MAX_LIGHTING_GAMMA,
             min_sensitivity: MIN_LIGHTING_SENSITIVITY,
             max_sensitivity: MAX_LIGHTING_SENSITIVITY,
+            min_flashes: om_lighting::MIN_FLASHES,
+            max_flashes: om_lighting::MAX_FLASHES,
             band_count: BAND_COUNT,
         },
         status: lighting_status_dto(service.status()),

@@ -1,12 +1,17 @@
-//! Container video through the `ffmpeg` executable; nothing is linked. Blocks the calling thread
-//! for at most the frame timeout per frame.
+//! Container video through the `ffmpeg` executable; nothing is linked. [`FfmpegSource`] blocks the
+//! calling thread for at most the frame timeout per frame; [`BackgroundSource`] runs it on a
+//! thread of its own, which is what the engine uses.
 
+mod background;
+mod cache;
+mod plan;
 mod process;
 
 use std::ffi::OsString;
 use std::path::Path;
 use std::time::Duration;
 
+pub use self::background::BackgroundSource;
 use self::process::{Request, Stream};
 use super::{check_fps, ClipLength, ClipMetadata, VideoSource};
 use crate::frame::byte_len;
@@ -29,6 +34,8 @@ pub struct FfmpegSource {
     length: Option<u64>,
     /// Lowest index known to be past the end.
     past_end: u64,
+    /// The stream ended after exactly one frame: a picture, not a clip.
+    still: bool,
     failed: Option<VideoError>,
 }
 
@@ -72,6 +79,7 @@ impl FfmpegSource {
             last: None,
             length: None,
             past_end: u64::MAX,
+            still: false,
             failed: None,
         })
     }
@@ -87,6 +95,14 @@ impl FfmpegSource {
         index >= self.past_end || self.length.is_some_and(|n| index >= n)
     }
 
+    /// Starts a new stream at `index`.
+    fn restart(&mut self, index: u64) -> Result<(), VideoError> {
+        // Dropping first kills the old child before a new one starts.
+        self.stream = None;
+        self.stream = Some(Stream::start(&self.request, index)?);
+        Ok(())
+    }
+
     /// Keeps the running stream when `index` is at or shortly after its position.
     fn seek(&mut self, index: u64) -> Result<(), VideoError> {
         let skip = (self.request.fps * SKIP_SECONDS).ceil() as u64;
@@ -95,9 +111,7 @@ impl FfmpegSource {
             .as_ref()
             .is_some_and(|s| index >= s.next_index() && index - s.next_index() <= skip);
         if !reachable {
-            // Dropping first kills the old child before a new one starts.
-            self.stream = None;
-            self.stream = Some(Stream::start(&self.request, index)?);
+            self.restart(index)?;
         }
         Ok(())
     }
@@ -125,6 +139,7 @@ impl FfmpegSource {
         let (start, end) = (stream.start_index(), stream.next_index());
         if end > start {
             self.length = Some(end);
+            self.still |= start == 0 && end == 1;
         } else if start > 0 {
             self.past_end = self.past_end.min(start);
         } else {
@@ -170,14 +185,20 @@ impl FfmpegSource {
 
 impl VideoSource for FfmpegSource {
     fn metadata(&self) -> ClipMetadata {
+        let length = if self.still {
+            ClipLength::Still
+        } else {
+            self.length.map_or(ClipLength::Unknown, ClipLength::Frames)
+        };
         ClipMetadata {
-            length: self.length.map_or(ClipLength::Unknown, ClipLength::Frames),
+            length,
             fps: self.request.fps,
         }
     }
 
     fn frame_at(&mut self, index: u64) -> Result<Option<VideoFrame>, VideoError> {
         self.check_failed()?;
+        let index = if self.still { 0 } else { index };
         match &self.last {
             Some((at, frame)) if *at == index => return Ok(Some(frame.clone())),
             _ if self.is_past_end(index) => return Ok(None),

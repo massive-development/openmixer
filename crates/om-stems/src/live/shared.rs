@@ -4,7 +4,7 @@
 use super::scheduler::DeckView;
 use super::{LiveServiceState, LiveServiceStats, LiveStemConfig};
 use crate::contract::ModelContract;
-use crate::device::{Device, DeviceOutcome};
+use crate::device::{log_fallback, Device, DeviceOutcome};
 use crate::resample::StreamResampler;
 use crate::segment::{RandomAccessSource, SegmentInputReader};
 use om_core::atomic::AtomicF64;
@@ -122,6 +122,8 @@ pub(super) struct Shared {
     pub device: Mutex<DeviceSlot>,
     /// A device change asked the worker to build its network again.
     pub reload: AtomicBool,
+    /// False when the network was built by a one-shot factory.
+    pub rebuildable: bool,
     /// [`LiveStemConfig::sleep_after`] when the network can be built again, else `None`.
     pub sleep_after: Option<Duration>,
 }
@@ -130,6 +132,8 @@ pub(super) struct DeviceSlot {
     pub wanted: Device,
     /// `None` while the network is being built or after it failed.
     pub outcome: Option<DeviceOutcome>,
+    /// Set once a failing device was given up for CPU, and reported in place of the outcome.
+    pub demoted: Option<DeviceOutcome>,
 }
 
 impl Shared {
@@ -157,7 +161,9 @@ impl Shared {
             device: Mutex::new(DeviceSlot {
                 wanted: device,
                 outcome: None,
+                demoted: None,
             }),
+            rebuildable,
             reload: AtomicBool::new(false),
             sleep_after,
         }
@@ -172,7 +178,22 @@ impl Shared {
     }
 
     pub fn set_outcome(&self, outcome: Option<DeviceOutcome>) {
-        self.device.lock_unpoisoned().outcome = outcome;
+        let mut slot = self.device.lock_unpoisoned();
+        slot.outcome = slot.demoted.clone().or(outcome);
+    }
+
+    /// After a network on a graphics device kept failing: the next build is on CPU. False when
+    /// it already ran on CPU or cannot be built again.
+    pub fn demote_to_cpu(&self, why: &str) -> bool {
+        let mut slot = self.device.lock_unpoisoned();
+        let requested = match &slot.outcome {
+            Some(o) if o.used != Device::Cpu && self.rebuildable => o.requested,
+            _ => return false,
+        };
+        log_fallback(requested, why);
+        slot.demoted = Some(DeviceOutcome::fell_back(requested, why.to_owned()));
+        slot.wanted = Device::Cpu;
+        true
     }
 
     pub fn state(&self) -> LiveServiceState {

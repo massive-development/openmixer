@@ -11,28 +11,41 @@
     "category": "Music",
     "shortDescription": "Open DJ software",
     "longDescription": "OpenMixer DJ is open, original DJ software: decks, mixer, effects, sync, sampler, stems and a music library.",
+    "resources": {
+      "../../LICENSE": "licenses/LICENSE",
+      "../../NOTICE": "licenses/NOTICE",
+      "../../THIRD-PARTY-NOTICES.txt": "licenses/THIRD-PARTY-NOTICES.txt",
+      "../../resources/fonts/Sansation-OFL.txt": "licenses/fonts/Sansation-OFL.txt",
+      "../../resources/fonts/SourceSans3-OFL.txt": "licenses/fonts/SourceSans3-OFL.txt",
+      "../../resources/fonts/UbuntuMono-UFL.txt": "licenses/fonts/UbuntuMono-UFL.txt"
+    },
     "linux": {
       "deb": {
         "depends": [
           "libasound2",
-          "libdbus-1-3"
+          "libdbus-1-3",
+          "libstdc++6",
+          "libgcc-s1"
         ]
       },
       "rpm": {
         "depends": [
           "alsa-lib",
-          "dbus-libs"
+          "dbus-libs",
+          "libstdc++",
+          "libgcc"
         ]
       }
     },
     "macOS": {
-      "minimumSystemVersion": "11.0",
+      "minimumSystemVersion": "13.4",
       "signingIdentity": "-"
     },
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
-      }
+      },
+      "bundleVCRuntime": true
     }
   }
 }

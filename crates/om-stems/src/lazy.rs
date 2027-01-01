@@ -20,7 +20,7 @@ enum LazyState {
     /// Not loaded: never yet, or released since.
     Unloaded,
     Ready(Arc<dyn StemSeparator>),
-    /// The factory failed or panicked. Every later job fails with this message.
+    /// The factory failed or panicked. Jobs fail with this message until the next release.
     Failed(String),
 }
 
@@ -72,7 +72,7 @@ impl LazySeparator {
         }
     }
 
-    /// Builds the separator into `state`; a failure is kept, so later jobs fail the same way.
+    /// Builds the separator into `state`; a failure is kept, so queued jobs fail the same way.
     fn load(&self, state: &mut LazyState) -> Result<Arc<dyn StemSeparator>, StemError> {
         let mut factory = self.factory.lock().unwrap_or_else(PoisonError::into_inner);
         match factory() {
@@ -101,11 +101,10 @@ impl StemSeparator for LazySeparator {
         self.loaded.load(Ordering::Acquire)
     }
 
+    /// Forgets a failed load too, so the next Prepare tries again; jobs already queued share the
+    /// one failure.
     fn release(&self) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if matches!(*state, LazyState::Ready(_)) {
-            *state = LazyState::Unloaded;
-        }
+        *self.state.lock().unwrap_or_else(PoisonError::into_inner) = LazyState::Unloaded;
     }
 
     fn version(&self) -> i32 {

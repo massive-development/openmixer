@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { watchContext } from './context';
   import { onMount, untrack } from 'svelte';
   import { deckName, Paced } from '../a11y';
   import { interpolate } from '../clock';
@@ -91,6 +92,7 @@
     shown: number;
     spp: number;
     beatLen: number;
+    beatsPerBar: number;
     bars: HTMLElement[];
     barN: Int32Array;
     barX: Float64Array;
@@ -200,6 +202,7 @@
       shown: NaN,
       spp: NaN,
       beatLen: 0,
+      beatsPerBar: 4,
       bars: [],
       barN: new Int32Array(BAR_SLOTS.length).fill(-1),
       barX: new Float64Array(BAR_SLOTS.length).fill(NaN),
@@ -336,6 +339,27 @@
     wgl?.release(lane.peaks);
     lane.peaks = peaks;
     lane.levels = levels;
+    dirty = true;
+  }
+
+  const NO_GL = 'Waveforms need WebGL2, which is not available here. Playback is unaffected.';
+  // Why the lanes are not drawing, shown in their place.
+  let glProblem: string | null = $state(null);
+
+  function contextLost(): void {
+    wgl = null;
+    glProblem = 'The graphics context was lost. Waveforms return when it is restored.';
+  }
+
+  // The new context holds nothing: rebuild the program and fetch every deck's peaks again.
+  function contextRestored(): void {
+    wgl = WaveGl.create(canvas);
+    glProblem = wgl ? null : NO_GL;
+    for (let i = 0; i < lanes.length; i++) {
+      lanes[i].peaks = null;
+      lanes[i].sync = new PeakSync();
+      void loadInfo(i);
+    }
     dirty = true;
   }
 
@@ -548,8 +572,11 @@
     const first = lane.info?.firstBeatFrame ?? null;
     const rate = sampleRateOf(lane, deck);
     lane.beatLen = bpm !== null && bpm > 0 && first !== null && rate > 0 ? (60 / bpm) * rate : 0;
+    const perBar = lane.info?.beatsPerBar ?? BEATS_PER_BAR;
+    lane.beatsPerBar = perBar > 0 ? perBar : BEATS_PER_BAR;
     p.beatLen = lane.beatLen;
     p.firstBeat = first ?? 0;
+    p.beatsPerBar = lane.beatsPerBar;
     p.beatLines = lane.spp > 0 && lane.beatLen / lane.spp >= MIN_BEAT_SPACING_PX;
   }
 
@@ -557,7 +584,7 @@
     return {
       originY: 0, width: 0, height: 0, centre: 0, spp: 0, length: 0, peaks: null, level: -1,
       count: 0, spPoint: 0, coverage: 1, placeholder: false, beatLen: 0, firstBeat: 0,
-      beatLines: false, scale: 1, ink, fill: 1, minHalfPx: 0,
+      beatsPerBar: 4, beatLines: false, scale: 1, ink, fill: 1, minHalfPx: 0,
     };
   }
 
@@ -566,7 +593,7 @@
     const first = lane.info?.firstBeatFrame ?? null;
     const dto = lane.dto;
     if (!dto || first === null || lane.beatLen <= 0 || lane.spp <= 0) return hideAll(lane.bars, lane.barOn);
-    const perBar = lane.beatLen * BEATS_PER_BAR;
+    const perBar = lane.beatLen * lane.beatsPerBar;
     const step = barStep(perBar / lane.spp / scale, dto.barNumberMinSpacingPx);
     const left = lane.shown - (devWidth / 2 + dto.barNumberMinSpacingPx * scale) * lane.spp;
     const n0 = firstLabelledBar(left, first, perBar, step);
@@ -716,6 +743,8 @@
   onMount(() => {
     measureMainCueReach();
     wgl = WaveGl.create(canvas);
+    if (!wgl) glProblem = NO_GL;
+    const stopWatching = watchContext(canvas, contextLost, contextRestored);
     const observer = new ResizeObserver(([entry]) => {
       cssWidth = entry.contentRect.width;
       cssHeight = entry.contentRect.height;
@@ -745,6 +774,7 @@
     sliders.onKey = onLaneKey;
     return () => {
       sliders.onKey = null;
+      stopWatching();
       stopFrames();
       observer.disconnect();
       root.removeEventListener('wheel', onWheel);
@@ -765,6 +795,7 @@
   title={`Zoom: ${zoomLabel(zoomPlan, zoomStep)}`}
 >
   <canvas bind:this={canvas}>{summary}</canvas>
+  {#if glProblem}<p class="gl-problem" role="status">{glProblem}</p>{/if}
   {#each boxes as box, i (i)}
     {#if i > 0}
       <div class="separator" style:top="{box.top}px" style:transform="translateY(-100%)"></div>
@@ -852,6 +883,16 @@
     background: var(--om-well);
     touch-action: none;
     user-select: none;
+  }
+
+  .gl-problem {
+    position: absolute;
+    inset: auto var(--om-gap) var(--om-gap);
+    z-index: 1;
+    margin: 0;
+    color: var(--om-text-secondary);
+    font-size: var(--om-type-body);
+    text-align: center;
   }
 
   canvas {

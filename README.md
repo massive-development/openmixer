@@ -93,6 +93,7 @@ Not planned: Spotify integration (its terms prohibit DJ mixing) and mobile apps.
 | [ROADMAP.md](ROADMAP.md) | Tracks, milestones and key decisions |
 | [docs/adr/](docs/adr/INDEX.md) | Architecture decision records |
 | [docs/DESIGN_PATTERNS.md](docs/DESIGN_PATTERNS.md) | Design patterns in use and when to reuse them |
+| [docs/releasing.md](docs/releasing.md) | Release procedure: versions, pre-tag checks, install checks, signing, legal gate |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
 | [SECURITY.md](SECURITY.md) | Reporting a vulnerability |
 

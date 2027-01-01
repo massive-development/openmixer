@@ -22,6 +22,13 @@ export interface Choice {
 
 // ---- MIDI ----
 
+export interface HidSection {
+  maps: string[];
+  devices: string[];
+  errors: string[];
+  hint: string | null;
+}
+
 export interface MidiPage {
   /** False when no MIDI backend started. */
   available: boolean;
@@ -37,6 +44,9 @@ export interface MidiPage {
   /** The maps that ship with the app. */
   builtinMaps: Choice[];
   /** What MIDI learn can bind. */
+  learnControls: Choice[];
+  hid: HidSection;
+  liveTargets: string[];
   targets: Choice[];
   /** The target an armed learn waits on. */
   learning: string | null;
@@ -49,7 +59,7 @@ export type MidiChange =
   | { field: 'loadCurrentMap' }
   | { field: 'useDefaultMap' }
   | { field: 'useBuiltinMap'; value: string }
-  | { field: 'learn'; value: string }
+  | { field: 'learn'; value: { target: string; control: string; pickup: boolean } }
   | { field: 'cancelLearn' };
 
 /** The MIDI page as it stands; a learn that ended reports its notice here. */
@@ -84,6 +94,8 @@ export interface MappingForm {
   step: string;
   initial: string;
   invert: boolean;
+  pickup: boolean;
+  shift: boolean;
   lsb: string;
   error: string | null;
 }
@@ -153,12 +165,30 @@ export interface PluginParam {
   text: string;
 }
 
+export interface PluginSlotRow {
+  /** The deck; null for the master bus. */
+  channel: number | null;
+  label: string;
+  /** The chosen plugin id; null for an empty slot. */
+  plugin: string | null;
+  bypass: boolean;
+  /** Why the chosen plugin is not processing; null while all is well. */
+  problem: string | null;
+  /** `0.12 ms a block, 0.40 ms at most`; null when no stage runs there. */
+  cost: string | null;
+}
+
 export interface PluginRow {
   id: string;
+  name: string;
   /** `Latency 128 fr / 2.9 ms`; null when the plugin reports none. */
   latency: string | null;
   hasWindow: boolean;
   params: PluginParam[];
+  /** Why its stage stopped; null while it runs or is in no slot. */
+  fault: string | null;
+  /** Its cost in the slots it sits in; null when it sits in none. */
+  cost: string | null;
 }
 
 export interface ClapSection {
@@ -174,6 +204,16 @@ export interface PluginsPage {
   available: boolean;
   folder: string;
   loaded: PluginRow[];
+  /** `--no-plugins`: nothing loads this run. */
+  disabled: boolean;
+  /** Decks first, the master last. */
+  slots: PluginSlotRow[];
+  /** What a slot can hold; choosing a built-in loads it. */
+  slotChoices: Choice[];
+  /** What failed or was refused on the last load. */
+  errors: string[];
+  /** Plugin files skipped because they took the app down while loading. */
+  skipped: string[];
   /** Built-in plugins that are not loaded. */
   builtins: Choice[];
   clap: ClapSection | null;
@@ -187,7 +227,11 @@ export type PluginsChange =
   | { field: 'unload'; value: string }
   | { field: 'setParam'; value: { id: string; param: string; value: number } }
   | { field: 'clapScan'; value: boolean }
-  | { field: 'clapAcceptWarning' };
+  | { field: 'clapAcceptWarning' }
+  | { field: 'clapRevokeWarning' }
+  | { field: 'setSlot'; value: { channel: number | null; plugin: string | null } }
+  | { field: 'slotBypass'; value: { channel: number | null; bypass: boolean } }
+  | { field: 'retrySkipped'; value: string };
 
 export const pluginsPage = (): Promise<View<PluginsPage>> => invoke('plugins_page');
 

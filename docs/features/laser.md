@@ -2,7 +2,7 @@
 
 OpenMixer can drive a laser DAC with a few figures that move with the music, set up in Settings → Laser.
 
-**A laser can blind. OpenMixer is not a safety system and meets no laser regulation.** The software limits below reduce accidents; they are not protection. Use a qualified operator, a projector with its own scan-fail safety, key switch and hardware emergency stop, a beam path a person has checked, and whatever permits your jurisdiction requires (audience scanning in particular). No real projector or DAC has been tested with this code.
+**A laser can blind. OpenMixer is not a safety system and meets no laser regulation.** The software limits below reduce accidents; they are not protection. Use a qualified operator, a projector with its own scan-fail safety, key switch and hardware emergency stop, a beam path a person has checked, and whatever permits your jurisdiction requires (audience scanning in particular). No real projector or DAC has been tested with this code; see the laser hardware check (#481).
 
 ## Spike decision: draw, don't forward
 
@@ -17,7 +17,7 @@ Protocols: both are implemented from their public descriptions (ADR 0001), the I
 | Unintended output | Disarmed at every start; no armed or enabled state is stored. Arming needs a per-arm operator confirmation on the Laser page. No control id or MIDI mapping can arm; the only `laser.*` id disarms. Nothing is connected while disarmed. Mock and demo runs refuse to connect. |
 | Wrong destination | Changing the protocol or address disarms. |
 | Limits loosened after the check | While armed, raising Power limit or Size, or lowering "Lowest beam", disarms; tightening applies on the next frame. |
-| Static or near-static beam | Every frame passes `om_laser::Gate`: a lit point resting for more than 8 samples (0.4 ms), also across frames, is blanked; a lit figure spanning under 5 % of the field, or visiting only a few spots, is blanked whole. |
+| Static or near-static beam | Every frame passes `om_laser::Gate`: a lit point resting for more than 8 samples (0.4 ms), also across frames, is blanked; a lit figure spanning under 5 % of the field, or visiting only a few spots, is blanked whole; no square 4.7 % of the field wide holds more than a quarter of a frame's points lit, so a jittering beam does not pass as a figure. |
 | Beam into the crowd | Points outside the size limit or below "Lowest beam" are blanked (not clamped onto the border). Default: upper half, half size. What that means in the room depends on mounting. |
 | Too bright | Every colour channel is capped at "Power limit", default 10 %. A damaged preference reads as the default. |
 | Silence | Below 2 % master level the frame is dark. The level is the master output after its gain, sampler included, so pulling the master down darkens the laser. |
@@ -30,9 +30,18 @@ Protocols: both are implemented from their public descriptions (ADR 0001), the I
 
 If the computer or app hangs or is killed, only the device's own behaviour protects: underflow on Ether Dream, and on IDN the `once` flag and the unit's session timeout. A software process cannot replace a hardware interlock.
 
+## Small figures
+
+A small figure is traced several times in each frame, so the scanners keep moving fast enough
+for the gate, and a quiet figure is not drawn narrower than the gate accepts. Passes beyond
+the share above are blanked, so a small figure is dimmer, not broken. Below **15 % Size** some
+figures are still too small and stay dark; the page says so.
+
 ## Stopping
 
-While the laser is armed or connecting, the top bar shows **LASER ARMED** beside the wordmark; pressing it disarms. It stays clickable over the Settings overlay. The control id `laser.disarm` (0.5 or more) does the same from a mapped MIDI button, OSC or anything else that sends control ids. There is no control id that arms. Both depend on the app still running and responding: the stop to rely on is the hardware one.
+While the laser is armed or connecting, the top bar shows **LASER ARMED** beside the wordmark; pressing it disarms. It stays clickable over the Settings overlay. The control id `laser.disarm` (0.5 or more) does the same from a mapped MIDI button, OSC or anything else that sends control ids. There is no control id that arms. While the device is still being connected, disarming takes
+effect at once and the window does not wait: that connection is closed unlit when it returns,
+and a new arm waits for it. Both depend on the app still running and responding: the stop to rely on is the hardware one.
 
 ## Code
 

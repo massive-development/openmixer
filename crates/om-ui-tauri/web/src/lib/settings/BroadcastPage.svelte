@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { Refusals } from './refusals.svelte';
   import { onMount } from 'svelte';
   import { broadcastChange, broadcastSettings, type BroadcastChange, type BroadcastPage } from '../ipc';
   import './shared.css';
 
-  type TextField = 'server' | 'mount' | 'username' | 'name' | 'description' | 'genre';
+  type TextField = 'server' | 'mount' | 'username' | 'name' | 'description' | 'genre' | 'certificateFile';
 
   const TEXT_FIELDS: { field: TextField; label: string; hint: string }[] = [
     { field: 'server', label: 'Server', hint: 'https://host:8000' },
@@ -12,19 +13,21 @@
     { field: 'name', label: 'Stream name', hint: 'OpenMixer DJ' },
     { field: 'description', label: 'Description', hint: 'Optional' },
     { field: 'genre', label: 'Genre', hint: 'Optional' },
+    { field: 'certificateFile', label: 'Trusted certificate', hint: "Optional: full path of your own server's PEM file" },
   ];
 
   let page: BroadcastPage | null = $state(null);
   // The text fields as typed; each is applied on Enter or when it loses focus.
-  let typed: Record<TextField, string> = $state({ server: '', mount: '', username: '', name: '', description: '', genre: '' });
+  let typed: Record<TextField, string> = $state({ server: '', mount: '', username: '', name: '', description: '', genre: '', certificateFile: '' });
   let password = $state('');
   let error: string | null = $state(null);
   let saved = $state(false);
   let busy = $state(false);
+  const refusals = new Refusals();
 
   function show(p: BroadcastPage): void {
     page = p;
-    typed = { server: p.server, mount: p.mount, username: p.username, name: p.name, description: p.description, genre: p.genre };
+    typed = { server: p.server, mount: p.mount, username: p.username, name: p.name, description: p.description, genre: p.genre, certificateFile: p.certificateFile };
   }
 
   async function change(c: BroadcastChange): Promise<void> {
@@ -37,6 +40,9 @@
     } catch (e) {
       // The typed text stays, so a mistake can be corrected rather than typed again.
       error = String(e);
+      // What is stored goes back on screen.
+      if (page) show(page);
+      refusals.add();
     } finally {
       busy = false;
     }
@@ -57,6 +63,7 @@
 </script>
 
 {#if page}
+  {#key refusals.count}
   <form class="s-stack" onsubmit={(e) => e.preventDefault()} aria-busy={busy}>
     {#each TEXT_FIELDS as f (f.field)}
       <label class="row">
@@ -107,6 +114,7 @@
       <p class="s-note" role="status">Saved. Press Go live in the top bar to broadcast.</p>
     {/if}
   </form>
+  {/key}
 {:else if error}
   <p class="s-error" role="alert">{error}</p>
 {:else}

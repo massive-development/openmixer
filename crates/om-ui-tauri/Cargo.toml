@@ -28,8 +28,13 @@ raw-window-handle = "0.6"
 souvlaki = { version = "=0.9.3", default-features = false, features = ["use_zbus"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2.8"
+# SIGTERM, SIGINT and Windows console signals, so they reach the normal exit path.
+ctrlc = { version = "3.4", features = ["termination"] }
 thiserror.workspace = true
 tracing.workspace = true
+# Keeps displays awake while a show runs: freedesktop ScreenSaver and logind over zbus,
+# SetThreadExecutionState on Windows, IOPM assertions on macOS.
+keepawake = "0.6"
 # OS desktop notifications (recording stopped, stem queue emptied); default `z` uses zbus, so no
 # system libdbus is needed on Linux.
 notify-rust = { version = "4.19", default-features = false, features = ["z"] }
@@ -43,5 +48,9 @@ tauri = { version = "2", features = ["test"] }
 tauri-build = { version = "2", features = [] }
 
 # Probe the session bus before souvlaki's zbus backend attaches, so headless runs fail softly.
+# Fullscreen on a chosen monitor, which Wayland only allows through GTK.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
 zbus = "5"

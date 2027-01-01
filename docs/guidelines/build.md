@@ -46,7 +46,9 @@ cargo bench -p om-analysis
 
 # Optional features: CLAP hosting, real stem separation, ffmpeg decode fallback
 cargo build -p openmixer --features clap
-cargo test -p om-stems --features onnx
+# ONNX Runtime is loaded at run time: stage the pinned CPU build first (or set OPENMIXER_ORT_DYLIB)
+node tools/package/fetch-ort.mjs --triple "$(rustc -vV | sed -n 's/^host: //p')" --stage target/onnxruntime/local
+OPENMIXER_ORT_DYLIB="$PWD/target/onnxruntime/local/libonnxruntime.so.1" cargo test -p om-stems --features onnx
 cargo test -p om-engine -p om-analysis --features om-engine/ffmpeg,om-analysis/ffmpeg
 ```
 
@@ -67,13 +69,13 @@ cargo test -p openmixer --test ui_gate -- --ignored --nocapture
 valgrind --leak-check=full ./target/debug/openmixer --headless --smoke
 ```
 
-Cargo features of the `openmixer` binary. Off by default: `clap` (CLAP plugin hosting, ADR 0007), `onnx` (real stem separation through ONNX Runtime), `ep-cuda` (`onnx` plus CUDA on Linux, see [stems](../features/stems.md)), `ffmpeg` (decode fallback). On by default: `gui-tauri` (the Tauri window) and `realtime-dbus` (real-time priority for the audio callback on Linux). `--no-default-features` turns both off and leaves the headless binary.
+Cargo features of the `openmixer` binary. Off by default: `clap` (CLAP plugin hosting, ADR 0007), `onnx` (real stem separation through ONNX Runtime, loaded dynamically at run time from beside the program or `OPENMIXER_ORT_DYLIB`; final-release installers enable it, alpha packages do not), `ep-cuda` (`onnx` plus CUDA on Linux, see [stems](../features/stems.md)), `ffmpeg` (decode fallback). On by default: `gui-tauri` (the Tauri window) and `realtime-dbus` (real-time priority for the audio callback on Linux). `--no-default-features` turns both off and leaves the headless binary.
 
-Environment variables: `OPENMIXER_PREFS` (preferences file), `OPENMIXER_LIBRARY_DB` (library database), `OPENMIXER_THEME` (theme id), `OPENMIXER_MOCK_STEMS` (mock stem separator), `OPENMIXER_DEMO_TRACK` (a real file for `--demo-scene=track`), `OPENMIXER_BENCH_OUT` (the `--ui-bench` report file) and `OPENMIXER_FFMPEG` (the `ffmpeg` executable).
+Environment variables: `OPENMIXER_PREFS` (preferences file), `OPENMIXER_LIBRARY_DB` (library database), `OPENMIXER_THEME` (theme id), `OPENMIXER_MOCK_STEMS` (mock stem separator), `OPENMIXER_ORT_DYLIB` (ONNX Runtime library path; `ORT_DYLIB_PATH` is the fallback), `OPENMIXER_DEMO_TRACK` (a real file for `--demo-scene=track`), `OPENMIXER_BENCH_OUT` (the `--ui-bench` report file) and `OPENMIXER_FFMPEG` (the `ffmpeg` executable).
 
 Stems and logging (debugging; each overrides a setting for the session only):
 
-- `OPENMIXER_STEMS_DEVICE`: the compute device for stem separation, one of `auto`, `cpu`, `gpu`, `cuda`, `rocm`, `coreml`, `directml` (case-insensitive). It wins over the `stems.device` preference. No GPU provider is built in by default; in the default build only `auto` and `cpu` are available and any other choice falls back to CPU with one log line. A Linux build with `--features ep-cuda` registers CUDA for `auto`, `gpu` and `cuda`; it has not been run on GPU hardware. An unknown name is ignored with a warning.
+- `OPENMIXER_STEMS_DEVICE`: the compute device for stem separation, one of `auto`, `cpu`, `cuda`, `rocm`, `coreml`, `directml` (case-insensitive). It wins over the `stems.device` preference. No GPU provider is built in by default; in the default build only `auto` and `cpu` are available and any other choice falls back to CPU with one log line. A Linux build with `--features ep-cuda` registers CUDA for `auto` and `cuda`; it has not been run on GPU hardware. An unknown name is ignored with a warning.
 - `OPENMIXER_STEMS_ORT`: ONNX Runtime session options as a comma-separated `key=value` list over the shipped defaults (`om-stems/src/ort_options.rs`, `OrtOptions`), for example `arena=on,shrink=off,threads=8`. Keys: `threads` (a count or `auto`), `opt` (`off`, `basic`, `extended`, `layout`, `all`), and the switches `arena`, `pattern`, `shrink`, `init-device-alloc` (`on`/`off`). Used for memory measurement; applies to offline and live sessions, only with the `onnx` feature; an invalid value is ignored with a warning.
 - `OPENMIXER_LOG`: the most detailed log level printed to stderr, `error`, `warn`, `info` (default), `debug` or `trace` (`openmixer/src/logging.rs`).
 
