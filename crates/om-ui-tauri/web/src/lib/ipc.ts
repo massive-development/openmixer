@@ -926,7 +926,7 @@ export interface DiscordStatus {
   running: boolean;
   /** A start, stop or keychain call is in progress. */
   busy: boolean;
-  phase: 'off' | 'starting' | 'connecting' | 'joining' | 'streaming' | 'reconnecting' | 'error' | 'stopped';
+  phase: 'off' | 'starting' | 'connecting' | 'joining' | 'streaming' | 'paused' | 'waiting' | 'reconnecting' | 'error' | 'stopped';
   message: string;
   lastError: string;
 }

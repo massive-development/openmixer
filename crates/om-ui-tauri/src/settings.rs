@@ -624,8 +624,8 @@ pub struct DiscordStatus {
     pub running: bool,
     /// A start, stop or keychain call is in progress.
     pub busy: bool,
-    /// `off`, `starting`, `connecting`, `joining`, `streaming`, `reconnecting`, `error` or
-    /// `stopped`.
+    /// `off`, `starting`, `connecting`, `joining`, `streaming`, `paused`, `waiting`,
+    /// `reconnecting`, `error` or `stopped`.
     pub phase: String,
     /// Text for the current phase.
     pub message: String,

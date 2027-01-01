@@ -64,10 +64,10 @@ pub fn bot_user_id_from_token(token: &str) -> Option<String> {
     is_snowflake(&id).then_some(id)
 }
 
-/// The page where the user adds their bot to a server.
+/// The page where the user adds their bot to a server, with room for slash commands.
 pub fn invite_url(client_id: &str) -> String {
     format!(
-        "https://discord.com/oauth2/authorize?client_id={client_id}&scope=bot&permissions={PERMISSIONS}"
+        "https://discord.com/oauth2/authorize?client_id={client_id}&scope=bot%20applications.commands&permissions={PERMISSIONS}"
     )
 }
 
@@ -112,7 +112,7 @@ mod tests {
         );
         assert_eq!(
             invite_url("42"),
-            "https://discord.com/oauth2/authorize?client_id=42&scope=bot&permissions=3148800"
+            "https://discord.com/oauth2/authorize?client_id=42&scope=bot%20applications.commands&permissions=3148800"
         );
     }
 

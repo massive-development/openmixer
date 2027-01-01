@@ -6,6 +6,7 @@
 //! Should Discord still refuse the connection (code 4017), that is [`DiscordError::E2eeRequired`].
 
 pub mod bot;
+pub mod commands;
 pub mod config;
 pub mod connector;
 mod dave;

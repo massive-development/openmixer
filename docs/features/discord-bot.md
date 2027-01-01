@@ -27,8 +27,10 @@ remains an example of a separate consumer.
 1. In the Discord Developer Portal, create an application, open its **Bot**
    page and create the bot token.
 2. Paste the token into Settings → Discord, then open the invite link the page
-   builds from the token's bot id (permissions `3148800`: View Channel, Send
-   Messages, Connect, Speak) and add the bot to your server.
+   builds from the token's bot id (scope `bot` and `applications.commands`,
+   permissions `3148800`: View Channel, Send Messages, Connect, Speak) and add
+   the bot to your server. A bot invited before slash commands existed has to be
+   invited again with the current link.
 3. Enter the voice channel ID and, for set and "now playing" messages, a text channel ID
    (Discord: Developer Mode, then right-click a channel → Copy Channel ID).
 4. Accept the music-rights notice and enable the bot.
@@ -83,6 +85,23 @@ changed, and it stays on when the bot is switched off.
 - The control id `discord.enable` switches the bot for the session without
   changing the stored setting ([control ids](../guidelines/control-ids.md)).
 
+## Commands
+
+At start-up the bot registers four guild slash commands on its server, limited
+to members with **Manage Server** or **Administrator**. The bot checks the
+member's permissions again when a command arrives and answers ephemerally, so
+only the member who ran it sees the reply.
+
+- `/join [channel]` joins the configured voice channel, or the chosen voice or
+  stage channel, and starts streaming. Run while connected, it moves the bot
+  there; the configured channel ID is not changed.
+- `/leave` leaves the voice channel. The bot stays connected to Discord and
+  waits for `/join`.
+- `/stream [on|off]` pauses or resumes the mix without leaving voice (default
+  `on`).
+- `/status` says whether the bot is streaming, paused or waiting, and in which
+  channel.
+
 ## Security
 
 - The token is kept **only in the OS keychain** (Secret Service on Linux,
@@ -115,3 +134,5 @@ changed, and it stays on when the bot is switched off.
 - One server and one voice channel at a time.
 - The bot needs the View Channel, Connect and Speak permissions in the voice
   channel, and Send Messages in the announcement channel.
+- `/leave` keeps the bot running until it is switched off; slash commands are
+  only registered on the server of the configured voice channel.

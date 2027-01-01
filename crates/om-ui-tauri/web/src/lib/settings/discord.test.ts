@@ -22,6 +22,8 @@ describe('discord page wording', () => {
     expect(stateText({ ...off, busy: true })).toBe('Working…');
     expect(stateText({ ...off, enabled: true, busy: true, phase: 'starting' })).toBe('Starting…');
     expect(stateText({ ...off, enabled: true, running: true, phase: 'streaming' })).toBe('Streaming');
+    expect(stateText({ ...off, enabled: true, running: true, phase: 'paused' })).toBe('Paused');
+    expect(stateText({ ...off, enabled: true, running: true, phase: 'waiting' })).toBe('Waiting for /join');
     expect(stateText({ ...off, running: true, busy: true, phase: 'streaming' })).toBe('Stopping…');
     expect(stateText({ ...off, enabled: true, phase: 'error' })).toBe('Error');
   });
@@ -29,6 +31,7 @@ describe('discord page wording', () => {
   it('adds the bot’s words only where they say more', () => {
     expect(detailText({ ...off, phase: 'streaming', message: 'streaming to the voice channel' })).toBe('');
     expect(detailText({ ...off, phase: 'reconnecting', message: 'connection lost' })).toBe('connection lost');
+    expect(detailText({ ...off, phase: 'waiting', message: 'left the voice channel' })).toBe('left the voice channel');
     expect(detailText({ ...off, phase: 'stopped', message: 'stopped' })).toBe('');
   });
 
