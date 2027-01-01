@@ -9,6 +9,7 @@ pub fn edit_laser(app: &mut AppComposition, change: LaserChange) -> Result<bool,
     let prefs = &mut app.prefs.laser;
     let before = prefs.clone();
     match change {
+        LaserChange::Enable { value } => prefs.enabled = value,
         LaserChange::Protocol { value } => prefs.protocol = value,
         LaserChange::Host { value } => prefs.host = value.trim().to_owned(),
         LaserChange::Pattern { value } => prefs.pattern = value,
@@ -43,6 +44,7 @@ pub fn laser_page(app: &AppComposition) -> LaserPage {
     let prefs = &app.prefs.laser;
     let [r, g, b] = prefs.color;
     LaserPage {
+        enabled: prefs.enabled,
         protocol: prefs.protocol,
         host: prefs.host.clone(),
         pattern: prefs.pattern,

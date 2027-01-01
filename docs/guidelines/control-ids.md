@@ -67,7 +67,7 @@ Rules: writers never write engine state directly; readers pull an `EngineSnapsho
 
 ## Laser ids
 
-- `laser.disarm` (0.5 or more disarms; below does nothing). It returns at once and the output stops within a frame. There is deliberately no `laser.arm`: arming is a confirmed act on the Laser page. `laser` is a reserved namespace; the target is `openmixer::laser_service::LaserService`. MIDI learn offers it as a button. See [laser](../features/laser.md).
+- `laser.disarm` (0.5 or more disarms; below does nothing). It returns at once and the output stops within a frame. There is deliberately no `laser.arm` or `laser.enable`: enabling and arming are confirmed acts on the Laser page. `laser` is a reserved namespace; the target is `openmixer::laser_service::LaserService`. MIDI learn offers it as a button. See [laser](../features/laser.md).
 
 ## Sampler ids
 

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaserPage {
+    pub enabled: bool,
     pub protocol: Protocol,
     pub host: String,
     pub pattern: Pattern,
@@ -43,6 +44,7 @@ pub struct LaserStatusDto {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "field", rename_all = "camelCase", deny_unknown_fields)]
 pub enum LaserChange {
+    Enable { value: bool },
     Protocol { value: Protocol },
     Host { value: String },
     Pattern { value: Pattern },

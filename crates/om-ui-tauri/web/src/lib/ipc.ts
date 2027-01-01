@@ -491,8 +491,6 @@ export interface HeaderState {
   broadcast: BroadcastBarState;
   audio: AudioBarState;
   loudness: LoudnessState;
-  /** Armed or connecting: the header shows the ARMED badge. */
-  laserArmed: boolean;
 }
 
 export type AutomixAction = 'start' | 'skip' | 'cancel';
@@ -513,8 +511,6 @@ export const automixPress = (action: AutomixAction): Promise<void> => invoke<voi
 export const recordToggle = (): Promise<void> => invoke<void>('record_toggle');
 
 /** Stops the laser. Arming is only on the Laser page. */
-export const laserDisarm = (): Promise<void> => invoke<void>('laser_disarm');
-
 /** Goes on or off air. */
 export const broadcastToggle = (): Promise<void> => invoke<void>('broadcast_toggle');
 
@@ -1393,6 +1389,7 @@ export interface LaserStatus {
 
 /** The Laser settings page; mirrors `LaserPage` in Rust. */
 export interface LaserPage {
+  enabled: boolean;
   protocol: LaserProtocol;
   host: string;
   pattern: LaserPattern;
@@ -1407,6 +1404,7 @@ export interface LaserPage {
 }
 
 export type LaserChange =
+  | { field: 'enable'; value: boolean }
   | { field: 'protocol'; value: LaserProtocol }
   | { field: 'host' | 'color'; value: string }
   | { field: 'pattern'; value: LaserPattern }

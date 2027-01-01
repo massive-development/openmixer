@@ -32,7 +32,7 @@ The no-literals rule applies to the web front end too: colours, sizes and fonts 
 ## Design decisions (#427)
 
 - **Signal Red stays for the playhead and recording** (ADR 0008). The meters' top zone, from `meterHighDb` (-3 dB), and the OVER clip lamp use `meterHigh`, which is amber in the built-in themes. The zone marks and the word OVER keep clipping readable without colour.
-- **Warnings are amber** (`warning`, `--om-warning`): failures, dropouts, low disk and an armed laser. The dark themes use the `meterHigh` amber; Daylight uses a darker one, because warnings are text and need 4.5:1 on every surface. `meterHigh` is for meters only.
+- **Warnings are amber** (`warning`, `--om-warning`): failures, dropouts, low disk and the Laser page while armed. The dark themes use the `meterHigh` amber; Daylight uses a darker one, because warnings are text and need 4.5:1 on every surface. `meterHigh` is for meters only.
 - **Deck title** size is the density metric `deckTitleSize`: 16 px Roomy, 13 px Compact (`--om-density-deck-title-size`).
 - **Selected library rows** use the neutral `selection` colour with a bar at the start, never a deck hue.
 - **Control edges** (the resting outline of buttons, fields, pads, tabs and fader slots) use `--om-border-strong`, at least 3:1 on panel and ground; the window pushes a user theme's `borderStrong` to that floor. `--om-border` is for decorative lines only. Hover, on and open states step up to `--om-text-muted`.
