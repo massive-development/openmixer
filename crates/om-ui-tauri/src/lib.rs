@@ -614,7 +614,6 @@ fn build_app(
             header::record_toggle,
             header::broadcast_toggle,
             header::loudness_reset,
-            header::laser_disarm,
             commands::automix_settings,
             commands::automix_change,
             commands::record_settings,

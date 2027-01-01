@@ -1,12 +1,14 @@
-//! The `laser` preferences section. There is deliberately no stored on or armed state: arming is
-//! an explicit action in each session.
+//! The `laser` preferences section. The feature is off by default (`enabled`) and there is no
+//! stored armed state: arming is an explicit action in each session.
 
-use super::{int_or, string_or};
+use super::{bool_or, int_or, string_or};
 use om_laser::{Pattern, Protocol};
 use serde_json::{Map, Value};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaserPrefs {
+    /// The user has turned the laser output on in settings; arming is still separate.
+    pub enabled: bool,
     pub protocol: Protocol,
     /// Host name or IP address, optionally with `:port`; empty = not set up.
     pub host: String,
@@ -23,6 +25,7 @@ pub struct LaserPrefs {
 impl Default for LaserPrefs {
     fn default() -> Self {
         Self {
+            enabled: false,
             protocol: Protocol::default(),
             host: String::new(),
             pattern: Pattern::default(),
@@ -36,6 +39,7 @@ impl Default for LaserPrefs {
 
 pub(super) fn write(l: &LaserPrefs) -> Map<String, Value> {
     let mut s = Map::new();
+    s.insert("enabled".into(), l.enabled.into());
     s.insert(
         "protocol".into(),
         serde_json::to_value(l.protocol).unwrap_or_default(),
@@ -55,6 +59,7 @@ pub(super) fn write(l: &LaserPrefs) -> Map<String, Value> {
 /// A damaged or out-of-range value reads as the default, never as more light.
 pub(super) fn read(s: &Map<String, Value>, l: &mut LaserPrefs) {
     let int = |key: &str, lo: i64, hi: i64, fallback: i64| int_or(s.get(key), lo, hi, fallback);
+    l.enabled = bool_or(s.get("enabled"), l.enabled);
     if let Some(Ok(protocol)) = s.get("protocol").cloned().map(serde_json::from_value) {
         l.protocol = protocol;
     }
@@ -78,11 +83,12 @@ mod tests {
     #[test]
     fn laser_round_trips_and_hostile_values_never_add_light() {
         let mut p = Preferences::default();
+        p.laser.enabled = true;
         p.laser.protocol = Protocol::EtherDream;
         p.laser.host = "dac.local".into();
         p.laser.min_height = 20;
         assert_eq!(Preferences::from_json(&p.to_json()).unwrap().laser, p.laser);
-        let bad = r#"{"version":13,"laser":{"protocol":"usb","brightness":1000,"size":-1,
+        let bad = r#"{"version":13,"laser":{"enabled":"yes","protocol":"usb","brightness":1000,"size":-1,
             "minHeight":-500,"color":[999,0,0],"armed":true}}"#;
         assert_eq!(
             Preferences::from_json(bad).unwrap().laser,

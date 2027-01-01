@@ -1,5 +1,6 @@
-//! What happens as the main window goes. It holds the Disarm button, so the laser stops first;
-//! the plugin windows close with it, or they would keep the app alive with nothing to disarm from.
+//! What happens as the main window goes. Its Settings overlay holds the Disarm button, so the laser
+//! stops first; the plugin windows close with it, or they would keep the app alive with nothing to
+//! disarm from.
 
 use tauri::{AppHandle, Manager, RunEvent, Runtime, WindowEvent};
 

@@ -13,7 +13,7 @@ use om_ui_tauri::{AutomixAction, HeaderHost};
 use openmixer::audio_settings::SharedOutput;
 use openmixer::automix_service::AutomixShared;
 use openmixer::broadcast_service::BroadcastService;
-use openmixer::laser_service::{LaserPhase, LaserService};
+use openmixer::laser_service::LaserService;
 use openmixer::plugin_slots::PluginHealth;
 use openmixer::record_service::RecordService;
 use std::sync::Arc;
@@ -107,17 +107,6 @@ impl HeaderHost for TauriHeader {
         self.engine.loudness().reading()
     }
 
-    fn laser_armed(&self) -> bool {
-        matches!(
-            self.laser.status().phase,
-            LaserPhase::Armed | LaserPhase::Connecting
-        )
-    }
-
-    fn disarm_laser(&self) {
-        let _ = self.router.set_parameter("laser.disarm", 1.0);
-    }
-
     fn shut_down_laser(&self) {
         self.laser.shutdown();
     }
@@ -131,21 +120,7 @@ impl HeaderHost for TauriHeader {
 mod tests {
     use super::*;
     use om_core::Namespace;
-    use om_laser::Dac;
-    use om_ui::preferences::LaserPrefs;
     use openmixer::startup::mock_output;
-
-    /// A DAC that takes frames and drives nothing.
-    struct Silent;
-
-    impl Dac for Silent {
-        fn send(&mut self, _frame: &[om_laser::Point]) -> Result<(), om_laser::LaserError> {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            Ok(())
-        }
-
-        fn close(&mut self) {}
-    }
 
     fn header() -> TauriHeader {
         let (engine, _audio) = DjEngine::new(2);
@@ -169,27 +144,6 @@ mod tests {
             laser,
             mock_output(),
         )
-    }
-
-    #[test]
-    fn the_badge_disarms_through_the_control_id() {
-        let header = header();
-        header
-            .laser
-            .set_connector(Arc::new(|_, _| Ok(Box::new(Silent) as Box<dyn Dac>)));
-        header.laser.set_prefs(&LaserPrefs {
-            host: "dac".into(),
-            ..LaserPrefs::default()
-        });
-        header.laser.arm(true).unwrap();
-        assert!(header.laser_armed());
-        header.disarm_laser();
-        let done = om_testing::wait::wait_until(
-            std::time::Duration::from_secs(3),
-            om_testing::wait::DEFAULT_POLL,
-            || !header.laser_armed(),
-        );
-        assert!(done);
     }
 
     #[test]

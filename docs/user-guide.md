@@ -169,7 +169,7 @@ The show-output pages are all off by default and none has been tried on real har
 
 - **Lighting:** a WLED light strip driven from the master mix ([WLED lighting](features/lighting.md)). Flashing light can trigger seizures: **Maximum flashes per second** (default 3) limits what OpenMixer draws.
 - **Timecode:** MIDI timecode (MTC) and linear timecode (LTC) that follow the playing deck ([timecode](features/timecode.md)).
-- **Laser:** figures over IDN or Ether Dream, disarmed until you arm it. While armed, the top bar shows **LASER ARMED**; press it to disarm, or map a button to `laser.disarm`. It is not a safety system; read [laser](features/laser.md) first.
+- **Laser:** figures over IDN or Ether Dream. Off by default: turn it on on the Laser page, then arm it with the operator confirmation (disarmed on every start). The main screen has no laser control; disarm on the page or map a button to `laser.disarm`. It is not a safety system; read [laser](features/laser.md) first.
 - **DMX:** Art-Net or sACN ([DMX](features/dmx.md)), with its own **Maximum flashes per second**.
 - **OSC:** performance state as OSC messages, output only ([OSC](features/osc.md)).
 - **Link:** your tempo and bar over Ableton Link, for software that supports it. Turning it on moves every app in the session to your beat ([Ableton Link](features/link.md)).

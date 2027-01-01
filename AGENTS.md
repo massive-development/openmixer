@@ -13,7 +13,7 @@ Dependencies point toward `om-core`: `openmixer` -> `om-ui`/`om-audio` -> `om-li
 - `om-connector`: opt-in local connector for user-run bots (loopback HTTP server, token auth, SSE events, master audio Ogg Opus stream, mixed video stream, state JSON; engine holds its tap).
 - `om-discord`: the optional built-in Discord bot's protocol client (REST, gateway, voice, DAVE encryption), user's own token.
 - `om-lighting`: optional lighting outputs: WLED (master tap, 16-band spectrum, sound-sync and DDP packets, pixel patterns, HTTP client) and DMX over Art-Net and sACN.
-- `om-timecode`: MTC and LTC (pure); `om-laser`: Ether Dream/IDN output with its safety gate (disarmed until armed; read [laser](docs/features/laser.md) before touching it).
+- `om-timecode`: MTC and LTC (pure); `om-laser`: Ether Dream/IDN output with its safety gate (off by default, disarmed until armed; read [laser](docs/features/laser.md) before touching it).
 - `om-link`: Ableton Link beat output (wraps `rusty_link`; OpenMixer leads, never follows).
 - `om-dvs`: digital vinyl system (OpenMixer timecode codec, calibration, mode controller).
 - `om-video`: video frames, mixing and clip sync (PNG and external ffmpeg); the app runs it off the control loop.

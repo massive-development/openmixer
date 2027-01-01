@@ -1,9 +1,9 @@
 //! Laser output in the app: arming, the streaming thread and its status. The protocols, patterns
 //! and safety gate are `om_laser`.
 //!
-//! Nothing is connected or lit until [`LaserService::arm`], and arming is never stored. Any error,
-//! a changed destination or app exit disarms; only the operator arms again. This is not a safety
-//! system: see `docs/features/laser.md`.
+//! Nothing is connected or lit until the feature is enabled and [`LaserService::arm`] is called,
+//! and arming is never stored. Any error, a changed destination, disabling or app exit disarms;
+//! only the operator arms again. This is not a safety system: see `docs/features/laser.md`.
 
 use crate::laser_level::{LaserLevel, Watch};
 use om_core::param_id::LaserParam;
@@ -135,14 +135,15 @@ impl LaserService {
     /// Edits of the figure and tighter limits reach a running stream on its next frame. A new
     /// destination or a looser limit disarms: the operator checked the beam path for the old ones.
     pub fn set_prefs(&self, prefs: &LaserPrefs) {
-        let (moved, loosened) = {
+        let (moved, loosened, disabled) = {
             let current = self.shared.prefs.lock_unpoisoned();
             let moved =
                 current.protocol != prefs.protocol || current.host.trim() != prefs.host.trim();
-            (moved, loosens(&current, prefs))
+            let disabled = current.enabled && !prefs.enabled;
+            (moved, loosens(&current, prefs), disabled)
         };
         // Stopped before the new values are stored, so no frame is drawn with them.
-        if moved {
+        if moved || disabled {
             self.disarm();
         } else if loosened && self.disarm() {
             self.shared
@@ -157,10 +158,13 @@ impl LaserService {
         if !confirmed {
             return Err("Confirm the operator checks before arming.".into());
         }
-        let (protocol, host) = {
+        let (enabled, protocol, host) = {
             let prefs = self.shared.prefs.lock_unpoisoned();
-            (prefs.protocol, prefs.host.trim().to_owned())
+            (prefs.enabled, prefs.protocol, prefs.host.trim().to_owned())
         };
+        if !enabled {
+            return Err("Enable laser output first.".into());
+        }
         if host.is_empty() {
             return Err("Enter the laser DAC's address first.".into());
         }
@@ -400,6 +404,7 @@ mod tests {
 
     fn service_with(fail_after: usize, level: LaserLevel) -> (Arc<LaserService>, Arc<Mutex<Seen>>) {
         let prefs = LaserPrefs {
+            enabled: true,
             host: "dac".into(),
             ..LaserPrefs::default()
         };
@@ -424,6 +429,7 @@ mod tests {
     fn nothing_connects_until_armed_with_confirmation() {
         let (service, seen) = service(usize::MAX);
         service.set_prefs(&LaserPrefs {
+            enabled: true,
             host: "dac".into(),
             ..LaserPrefs::default()
         });
@@ -433,11 +439,44 @@ mod tests {
     }
 
     #[test]
+    fn a_disabled_laser_refuses_to_arm() {
+        let (service, seen) = service(usize::MAX);
+        service.set_prefs(&LaserPrefs {
+            host: "dac".into(),
+            ..LaserPrefs::default()
+        });
+        assert!(service.arm(true).is_err());
+        assert_eq!(service.status().phase, LaserPhase::Disarmed);
+        service.set_prefs(&LaserPrefs {
+            enabled: true,
+            host: "dac".into(),
+            ..LaserPrefs::default()
+        });
+        assert_eq!(service.status().phase, LaserPhase::Disarmed);
+        assert_eq!(seen.lock_unpoisoned().frames, 0);
+    }
+
+    #[test]
+    fn disabling_while_armed_stops_the_output() {
+        let (service, seen) = service(usize::MAX);
+        service.arm(true).unwrap();
+        wait(|| seen.lock_unpoisoned().frames > 3);
+        service.set_prefs(&LaserPrefs {
+            host: "dac".into(),
+            ..LaserPrefs::default()
+        });
+        assert_eq!(service.status().phase, LaserPhase::Disarmed);
+        assert!(seen.lock_unpoisoned().closed);
+        assert!(service.arm(true).is_err());
+    }
+
+    #[test]
     fn disarm_and_a_new_destination_close_the_output() {
         let (service, seen) = service(usize::MAX);
         service.arm(true).unwrap();
         wait(|| seen.lock_unpoisoned().brightest > 0);
         service.set_prefs(&LaserPrefs {
+            enabled: true,
             host: "other".into(),
             ..LaserPrefs::default()
         });
@@ -512,6 +551,7 @@ mod tests {
 
     fn limits(brightness: u8, size: u8, min_height: i8) -> LaserPrefs {
         LaserPrefs {
+            enabled: true,
             host: "dac".into(),
             brightness,
             size,
